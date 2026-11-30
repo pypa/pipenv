@@ -373,10 +373,11 @@ class PipfileLoader(pipfiles.Pipfile):
         if encoding is not None:
             content = content.decode(encoding)
         _data = tomlkit.loads(content)
-        should_reload = "source" not in _data
+        has_legacy_sources = "sources" in _data
+        should_reload = "source" not in _data or has_legacy_sources
         _data = reorder_source_keys(_data)
         if should_reload:
-            if "sources" in _data:
+            if has_legacy_sources:
                 content = tomlkit.dumps(_data)
             else:
                 # HACK: There is no good way to prepend a section to an existing
