@@ -25,8 +25,19 @@ def cleanup_toml(tml):
     lines = tml.split("\n")
     new_toml = []
     prev_blank = False
+    multiline_delimiter = None
 
     for i, line in enumerate(lines):
+        if multiline_delimiter is not None:
+            new_toml.append(line)
+            if line.count(multiline_delimiter) % 2:
+                multiline_delimiter = None
+            prev_blank = not line.strip()
+            continue
+        for delimiter in ('"""', "'''"):
+            if line.count(delimiter) % 2:
+                multiline_delimiter = delimiter
+                break
         is_blank = not line.strip()
         is_section_header = line.startswith("[")
 
