@@ -948,7 +948,13 @@ def ensure_path_is_relative(file_path):
     they already carry the necessary ``..`` prefix.
     """
     abs_path = Path(file_path).resolve()
-    current_dir = Path.cwd()
+    # Resolve the working directory as well so that both sides use the same
+    # drive spelling.  On Windows, ``Path.cwd()`` reports the drive letter as
+    # the shell typed it (``c:`` after ``cd /d c:\proj`` in cmd.exe) and a
+    # ``subst`` or mapped drive by its letter, while ``resolve()`` returns the
+    # canonical drive; comparing the two unresolved would wrongly treat the
+    # project's own directory as a foreign drive.
+    current_dir = Path.cwd().resolve()
 
     # On Windows, different drives cannot share a relative path.
     if abs_path.drive != current_dir.drive:

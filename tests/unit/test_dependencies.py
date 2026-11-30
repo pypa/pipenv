@@ -1,3 +1,4 @@
+import os
 import shlex
 from unittest.mock import MagicMock
 
@@ -806,6 +807,24 @@ class TestEnsurePathIsRelative:
         result = self._call(str(deep), cwd=str(tmp_path))
         assert "\\" not in result
         assert result == "./a/b/c"
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows drive letters only")
+    def test_lowercase_drive_letter_in_cwd_is_still_same_drive(self, tmp_path):
+        r"""A lowercase drive letter in cwd must not be mistaken for another drive.
+
+        cmd.exe keeps the drive letter exactly as typed in ``cd /d c:\proj``,
+        so ``Path.cwd()`` reports ``c:`` while ``Path(...).resolve()`` reports
+        ``C:``.  The two refer to the same drive, so the result must still be
+        a relative path, not the absolute one written for a foreign drive.
+        """
+        pkg_dir = tmp_path / "mypackage"
+        pkg_dir.mkdir()
+        lowered_cwd = tmp_path.drive.lower() + str(tmp_path)[len(tmp_path.drive) :]
+        assert lowered_cwd != str(tmp_path)
+        result = self._call(str(pkg_dir), cwd=lowered_cwd)
+        assert result == "./mypackage"
+        result = self._call(str(tmp_path), cwd=lowered_cwd)
+        assert result == "."
 
 
 # ---------------------------------------------------------------------------
