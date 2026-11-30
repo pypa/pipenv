@@ -421,6 +421,32 @@ def test_get_activate_script_windows_full_path():
     assert ".ps1" in script
 
 
+def test_get_activate_script_powershell_quotes_path_with_space():
+    """PowerShell has no backslash escapes, so the path is quoted instead."""
+    if os.name == "nt":
+        venv = r"C:\Users\Jae Min\.virtualenvs\proj-abc"
+        expected = r". 'C:\Users\Jae Min\.virtualenvs\proj-abc\Scripts\Activate.ps1'"
+    else:
+        venv = "/home/jae min/.virtualenvs/proj-abc"
+        expected = ". '/home/jae min/.virtualenvs/proj-abc/bin/activate.ps1'"
+    assert _get_activate_script("pwsh", venv).strip() == expected
+    assert _get_activate_script("powershell", venv).strip() == expected
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows virtualenv layout only")
+def test_get_activate_script_posix_shell_on_windows():
+    r"""Git Bash on Windows needs forward slashes and the Scripts directory.
+
+    Backslashes are escape characters to bash, so ``source C:\Users\...``
+    loses them, and a Windows virtualenv has no ``bin/activate`` at all.
+    """
+    venv = r"C:\Users\Jae Min\.virtualenvs\proj-abc"
+    script = _get_activate_script("bash", venv).strip()
+    assert script == r"source C:/Users/Jae\ Min/.virtualenvs/proj-abc/Scripts/activate"
+    script = _get_activate_script(r"C:\Program Files\Git\bin\bash.exe", venv)
+    assert script.strip().endswith("/Scripts/activate")
+
+
 @pytest.mark.core
 @pytest.mark.skipif(os.name == "nt", reason="PTY/pexpect not available on Windows")
 def test_fork_compat_sentinel_handshake():
