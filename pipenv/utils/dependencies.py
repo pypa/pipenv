@@ -248,8 +248,9 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
                 marker_set.add(str(Marker(f"{m} {entry}")))
             new_pipfile.pop(m)
     if marker_set:
+        # "and" binds tighter than "or", so group alternatives before joining.
         markers_str = " and ".join(
-            f"{s}" if " and " in s else s for s in sorted(dict.fromkeys(marker_set))
+            f"({s})" if " or " in s else s for s in sorted(dict.fromkeys(marker_set))
         )
         new_pipfile["markers"] = str(Marker(markers_str)).replace('"', "'")
     return new_pipfile

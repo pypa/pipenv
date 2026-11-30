@@ -1,12 +1,15 @@
 import shlex
 from unittest.mock import MagicMock
 
+import pytest
+
 from pipenv.patched.pip._internal.index.package_finder import CandidateEvaluator
 from pipenv.patched.pip._internal.models.candidate import InstallationCandidate
 from pipenv.patched.pip._internal.models.release_control import ReleaseControl
 from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
     SpecifierRequirement,
 )
+from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import (
     SpecifierSet as PipSpecifierSet,
 )
@@ -1335,3 +1338,31 @@ def test_translate_markers_omits_bare_extra_clause():
     entry = {"version": "==1.0.0", "markers": "extra == 'socks'"}
 
     assert translate_markers(entry) == {"version": "==1.0.0"}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {
+            "version": "*",
+            "markers": "sys_platform == 'linux' or sys_platform == 'darwin'",
+            "python_version": ">= '3.12'",
+        },
+        {
+            "version": "*",
+            "markers": "(sys_platform == 'linux' or sys_platform == 'darwin')",
+            "python_version": ">= '3.12'",
+        },
+    ],
+)
+def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
+    marker = Marker(translate_markers(entry)["markers"])
+
+    def matches(platform, python):
+        return marker.evaluate({"sys_platform": platform, "python_version": python})
+
+    assert not matches("linux", "3.11")
+    assert not matches("darwin", "3.11")
+    assert matches("linux", "3.12")
+    assert matches("darwin", "3.12")
+    assert not matches("win32", "3.12")
