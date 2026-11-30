@@ -1,0 +1,1 @@
+Fixed legacy ``[[sources]]`` tables being replaced with the default PyPI source when a Pipfile is loaded.
