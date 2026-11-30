@@ -1382,6 +1382,30 @@ def normalize_editable_path_for_pip(path_str):
     return path_str.replace(os.path.sep, "/")
 
 
+def quote_editable_line_for_requirements_file(line):
+    """Quote the target of an ``-e <path>`` line for a pip requirements file.
+
+    pip tokenizes the option part of a requirements-file line with
+    ``shlex.split()``, so ``-e ./my pkg`` is read as ``-e ./my`` plus a stray
+    ``pkg`` and pip rejects it as "not a valid editable requirement".  Wrapping
+    a target that contains whitespace in double quotes keeps it one token.
+    Lines that are not editable, or whose target has no whitespace, are
+    returned unchanged.
+    """
+    for prefix in ("-e ", "--editable "):
+        if line.startswith(prefix):
+            break
+    else:
+        return line
+    rest = line[len(prefix) :].strip()
+    target, sep, marker = rest.partition(";")
+    target = target.strip()
+    if not re.search(r"\s", target) or target[:1] in ("'", '"'):
+        return line
+    quoted = '"' + target.replace('"', '\\"') + '"'
+    return f"{prefix}{quoted}{sep}{marker}" if sep else f"{prefix}{quoted}"
+
+
 def file_path_from_pipfile(path_str, pipfile_entry, name=None):
     """Creates an installable file path from a pipfile entry.
     Handles local and remote paths, files and directories;
@@ -1750,7 +1774,9 @@ def prepare_constraint_file(
         constraints_file.write(f"{requirementstxt_sources}\n")
 
     if constraints:
-        constraints_file.write("\n".join(constraints))
+        constraints_file.write(
+            "\n".join(quote_editable_line_for_requirements_file(c) for c in constraints)
+        )
     constraints_file.close()
     return constraints_file.name
 
