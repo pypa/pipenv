@@ -2,6 +2,7 @@ import pytest
 
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.utils.markers import (
+    PipenvMarkers,
     marker_from_specifier,
     merge_markers,
     normalize_marker_str,
@@ -86,3 +87,31 @@ def test_merge_markers_keeps_individual_exclusions():
         'python_version >= "3.7" and python_version != "3.8" and '
         'sys_platform == "linux"'
     )
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        (
+            {"version": "*", "sys_platform": "== 'linux'"},
+            'sys_platform == "linux"',
+        ),
+        (
+            {"version": "*", "platform_machine": "== 'arm64'"},
+            'platform_machine == "arm64"',
+        ),
+        (
+            {
+                "version": "*",
+                "sys_platform": "== 'linux'",
+                "platform_machine": "== 'arm64'",
+            },
+            'platform_machine == "arm64" and sys_platform == "linux"',
+        ),
+    ],
+)
+def test_shorthand_marker_keys_in_pipfile_entry(entry, expected):
+    marker = PipenvMarkers.from_pipfile("demo", entry)
+    assert marker is not None
+    assert str(marker) == expected
