@@ -1,4 +1,0 @@
-Shorthand Pipfile marker keys such as ``sys_platform = "== 'linux'"`` and
-``platform_machine = "== 'arm64'"`` are converted to PEP 508 markers again.
-They were silently dropped, so packages with those entries could be resolved
-on platforms where their markers do not match.

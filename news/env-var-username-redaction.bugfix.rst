@@ -1,1 +1,0 @@
-Keep ``${ENV_VAR}`` placeholders in the username of a credential-bearing URL intact when redacting credentials, instead of percent-encoding them into ``%24%7BENV_VAR%7D``; ordinary usernames are still quoted.

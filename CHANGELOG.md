@@ -1,3 +1,26 @@
+2026.12.2 (2026-11-30)
+======================
+pipenv 2026.12.2 (2026-11-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Fix ``pipenv requirements --categories default`` / ``develop`` printing no packages when combined with ``--from-pipfile`` or ``--no-lock``.
+- Keep the grouping of an ``or`` expression in ``markers`` when it is combined with shorthand marker keys such as ``python_version``.
+- Shorthand Pipfile marker keys such as ``sys_platform = "== 'linux'"`` and
+  ``platform_machine = "== 'arm64'"`` are converted to PEP 508 markers again.
+  They were silently dropped, so packages with those entries could be resolved
+  on platforms where their markers do not match.  `#5884 <https://github.com/pypa/pipenv/issues/5884>`_
+- Fixed marker translation so extra-gated dependencies retain their remaining PEP 508 environment conditions instead of dropping the whole marker.  `#6810 <https://github.com/pypa/pipenv/issues/6810>`_
+- ``pipenv scripts`` now reports a malformed ``[scripts]`` entry with a
+  one-line message and exit status 1 instead of raising an unhandled
+  ``TypeError``.  A non-string value such as ``bad = 42`` is rejected the
+  same way ``pipenv run bad`` already rejects it.  `#6812 <https://github.com/pypa/pipenv/issues/6812>`_
+- Keep ``${ENV_VAR}`` placeholders in the username of a credential-bearing URL intact when redacting credentials, instead of percent-encoding them into ``%24%7BENV_VAR%7D``; ordinary usernames are still quoted.  `#env-var-username-redaction <https://github.com/pypa/pipenv/issues/env-var-username-redaction>`_
+- Fix VCS entries whose URL carries a user in the netloc (``git+ssh://git@github.com/org/repo.git``) being written to the Pipfile with the host mistaken for the revision (``git = "ssh://git"``, ``ref = "github.com/org/repo.git"``); the revision is now split off only when it appears after the netloc, so refless ssh URLs are recorded intact and branch names containing ``/`` are still detected.  `#vcs-ref-netloc <https://github.com/pypa/pipenv/issues/vcs-ref-netloc>`_
+
 2026.12.1 (2026-11-25)
 ======================
 pipenv 2026.12.1 (2026-11-25)
