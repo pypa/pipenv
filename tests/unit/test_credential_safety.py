@@ -130,6 +130,25 @@ def test_write_credentials_netrc_decodes_url_encoded_password(tmp_path):
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "password",
+    ["p ss", 'p"ss', "p#ss", "p\\ss", "pass word"],
+)
+def test_write_credentials_netrc_password_round_trips_through_netrc(
+    tmp_path, password
+):
+    import netrc
+    from urllib.parse import quote
+
+    sources = [
+        {"url": f"https://us%20er:{quote(password, safe='')}@host.example.com/simple"}
+    ]
+    netrc_path = write_credentials_netrc(sources, tmp_path)
+    auth = netrc.netrc(netrc_path).authenticators("host.example.com")
+    assert auth == ("us er", "", password)
+
+
+@pytest.mark.utils
 def test_write_credentials_netrc_pipfile_wins_over_existing_system_netrc(
     tmp_path, monkeypatch
 ):
