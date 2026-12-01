@@ -50,7 +50,8 @@ def redact_netloc(netloc: str) -> str:
         else:
             # If it is, leave it as is
             password = ":" + password
-        user = quote(user)
+        if not re.match(r"\$\{\w+\}", user):
+            user = quote(user)
     return f"{user}{password}@{netloc}"
 
 
