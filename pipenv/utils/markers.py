@@ -56,7 +56,10 @@ class PipenvMarkers:
             markers.add(marker)
         combined_marker = None
         try:
-            combined_marker = cls.make_marker(" and ".join(sorted(markers)))
+            # "and" binds tighter than "or", so group alternatives before joining.
+            combined_marker = cls.make_marker(
+                " and ".join(f"({m})" if " or " in m else m for m in sorted(markers))
+            )
         except RequirementError:
             pass  # Keep the original marker set when combination is invalid.
         else:

@@ -115,3 +115,22 @@ def test_shorthand_marker_keys_in_pipfile_entry(entry, expected):
     marker = PipenvMarkers.from_pipfile("demo", entry)
     assert marker is not None
     assert str(marker) == expected
+
+
+@pytest.mark.utils
+def test_shorthand_marker_keys_group_or_in_markers():
+    entry = {
+        "version": "*",
+        "python_version": ">= '3.12'",
+        "markers": "sys_platform == 'linux' or platform_machine == 'arm64'",
+    }
+    marker = PipenvMarkers.from_pipfile("demo", entry)
+    assert marker is not None
+    # "and" binds tighter than "or": the alternatives must stay grouped.
+    env = {
+        "python_version": "3.11",
+        "sys_platform": "darwin",
+        "platform_machine": "arm64",
+    }
+    assert marker.evaluate(env) is False
+    assert marker.evaluate({**env, "python_version": "3.12"}) is True
