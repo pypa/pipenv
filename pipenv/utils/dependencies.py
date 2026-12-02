@@ -105,6 +105,11 @@ def clean_pkg_version(version):
     return pep440_version(str(version).replace("==", ""))
 
 
+def parse_categories(value):
+    """Split a category list on commas and whitespace."""
+    return re.findall(r"[^,\s]+", value or "")
+
+
 def get_lockfile_section_using_pipfile_category(category):
     if category == "dev-packages":
         return "develop"

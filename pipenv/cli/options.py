@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from pipenv.project import Project
+from pipenv.utils.dependencies import parse_categories
 from pipenv.utils.internet import is_valid_url
 
 # Use SUPPRESS as default for options shared between the root parser and
@@ -53,12 +54,6 @@ class InstallState:
 class LockOptions:
     def __init__(self):
         self.dev_only = False
-
-
-def parse_categories(value):
-    if not value:
-        return []
-    return [category for category in re.split(r", *| ", value) if category]
 
 
 def setup_verbosity(state, value):

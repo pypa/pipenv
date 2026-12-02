@@ -783,6 +783,17 @@ def test_parse_extras_multiple_space():
 
 
 @pytest.mark.core
+def test_parse_categories_mixed_separators():
+    from pipenv.cli.options import parse_categories
+
+    assert parse_categories(" \tsystemd, monitoring\n docs\t") == [
+        "systemd",
+        "monitoring",
+        "docs",
+    ]
+
+
+@pytest.mark.core
 def test_extras_option_adds_packages_category():
     """Test that --extras ensures 'packages' is in the categories list."""
     from pipenv.cli.options import InstallState
