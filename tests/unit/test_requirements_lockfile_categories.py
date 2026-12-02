@@ -29,6 +29,8 @@ LOCK = {
         ("packages", "requests==2.32.3"),
         ("develop", "pytest==8.3.4"),
         ("dev-packages", "pytest==8.3.4"),
+        ("default\tdevelop", "requests==2.32.3\npytest==8.3.4"),
+        ("default\ndevelop", "requests==2.32.3\npytest==8.3.4"),
     ],
 )
 def test_requirements_categories_lockfile_section_names(tmp_path, mode, category, expected):
@@ -40,4 +42,4 @@ def test_requirements_categories_lockfile_section_names(tmp_path, mode, category
     args = [sys.executable, "-m", "pipenv", "requirements", "--categories", category, mode]
     result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["-i https://pypi.org/simple", expected]
+    assert result.stdout.splitlines() == ["-i https://pypi.org/simple", *expected.splitlines()]

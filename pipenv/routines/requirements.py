@@ -4,6 +4,7 @@ import sys
 from pipenv.utils.dependencies import (
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
+    parse_categories,
     requirements_from_lockfile,
     requirements_from_pipfile,
 )
@@ -79,19 +80,15 @@ def generate_requirements(
             _print_trusted_host(package_index)
 
     deps = {}
-    categories_list = re.split(r", *| ", categories) if categories else []
-
-    if categories_list:
-        for category in categories_list:
-            lockfile_category = get_lockfile_section_using_pipfile_category(
-                category.strip()
-            )
+    if categories:
+        for category in parse_categories(categories):
+            lockfile_category = get_lockfile_section_using_pipfile_category(category)
             category_deps = lockfile.get(lockfile_category, {})
             if from_pipfile:
                 # Use the specific category's package names, not combined
                 # (keyed by Pipfile category, so map ``default``/``develop`` back)
                 category_package_names = pipfile_package_names.get(
-                    get_pipfile_category_using_lockfile_section(category.strip()),
+                    get_pipfile_category_using_lockfile_section(category),
                     set(),
                 )
                 category_deps = {
@@ -158,12 +155,10 @@ def _generate_requirements_from_pipfile(
                 _print_trusted_host(source)
 
     deps = {}
-    categories_list = re.split(r", *| ", categories) if categories else []
-
-    if categories_list:
-        for category in categories_list:
+    if categories:
+        for category in parse_categories(categories):
             category_deps = project.pipfile.get_section(
-                get_pipfile_category_using_lockfile_section(category.strip())
+                get_pipfile_category_using_lockfile_section(category)
             )
             deps.update(category_deps)
     else:
