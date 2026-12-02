@@ -1298,6 +1298,24 @@ class TestNameDiscoveryParsersMalformedInput:
         content = '[tool.poetry]\npackages = [{include = "mylib"}]\n'
         assert self._toml(content) is None
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "project = 1",
+            'project = ["name"]',
+            "[project]\nname = 123",
+            "tool = false",
+            '[tool]\npoetry = "mylib"',
+            '[tool.poetry]\nname = ["mylib"]',
+        ],
+    )
+    def test_toml_invalid_metadata_shape_returns_none(self, content):
+        assert self._toml(content) is None
+
+    def test_toml_invalid_project_name_can_use_poetry_name(self):
+        content = '[project]\nname = 123\n[tool.poetry]\nname = "mylib"\n'
+        assert self._toml(content) == "mylib"
+
 
 def test_prepare_constraint_file_drops_cache_dir_value(tmp_path):
     cache_dir = "/home/Testin'User/.cache/pipenv"

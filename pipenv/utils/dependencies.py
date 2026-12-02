@@ -839,11 +839,18 @@ def parse_toml_file(content):
     except tomllib.TOMLDecodeError:
         # Malformed pyproject.toml - the name cannot be determined here.
         return None
-    if "project" in toml_dict and "name" in toml_dict["project"]:
-        return toml_dict["project"]["name"]
-    if "tool" in toml_dict and "poetry" in toml_dict["tool"]:
-        # Poetry projects may omit ``name`` when it lives in ``[project]``.
-        return toml_dict["tool"]["poetry"].get("name")
+    project = toml_dict.get("project")
+    if isinstance(project, dict):
+        name = project.get("name")
+        if isinstance(name, str):
+            return name
+
+    tool = toml_dict.get("tool")
+    poetry = tool.get("poetry") if isinstance(tool, dict) else None
+    if isinstance(poetry, dict):
+        name = poetry.get("name")
+        if isinstance(name, str):
+            return name
 
     return None
 
