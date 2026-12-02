@@ -2161,6 +2161,9 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
 
             # Build the VCS URL
             ref_str = f"@{ref}" if ref and f"@{ref}" not in vcs_url else ""
+            prefix = f"{vcs_type}+"
+            export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
+            export_url += ref_str
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
 
             if (
@@ -2170,12 +2173,12 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             ):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                line = f"-e {vcs_type}+{vcs_url}{ref_str}{egg_fragment}"
+                line = f"-e {export_url}{egg_fragment}"
                 if subdirectory:
                     line += f"&subdirectory={subdirectory}"
                 line += extras
             else:
-                line = f"{package_name}{extras} @ {vcs_type}+{vcs_url}{ref_str}"
+                line = f"{package_name}{extras} @ {export_url}"
                 if subdirectory:
                     line += f"#subdirectory={subdirectory}"
                 # pip ignores markers on an editable line, so only the direct
