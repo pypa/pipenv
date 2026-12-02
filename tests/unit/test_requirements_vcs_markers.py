@@ -1,5 +1,10 @@
 """``pipenv requirements --no-lock`` keeps markers on VCS entries (as the lockfile path does)."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from pipenv.utils.dependencies import (
@@ -27,6 +32,38 @@ def test_vcs_marker_omitted_when_markers_excluded():
 
 def test_vcs_without_markers_unchanged():
     assert requirement_from_pipfile("pkg", {"git": URL, "ref": "abc123"}) == f"pkg @ git+{URL}@abc123"
+
+
+@pytest.mark.parametrize(
+    ("editable", "expected"),
+    [
+        ("false", f"pkg @ git+{URL}@abc123"),
+        ("true", f"-e git+{URL}@abc123#egg=pkg"),
+    ],
+)
+def test_requirements_no_lock_preserves_existing_vcs_prefix(tmp_path, editable, expected):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        f'[packages]\npkg = {{git = "git+{URL}", ref = "abc123", editable = {editable}}}\n',
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[2]),
+        PIPENV_PIPFILE=str(pipfile),
+        PIPENV_IGNORE_VIRTUALENVS="1",
+        PIPENV_DONT_LOAD_ENV="1",
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "pipenv", "requirements", "--no-lock", "--exclude-index"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [expected]
 
 
 @pytest.mark.parametrize("key", ["path", "file"])
