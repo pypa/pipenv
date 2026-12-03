@@ -471,9 +471,10 @@ class PylockFile:
         try:
             # Use pip's requirement parser
             from pipenv.patched.pip._vendor.packaging.requirements import Requirement
+            from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
             req = Requirement(dep_string)
-            package: Dict[str, Any] = {"name": req.name}
+            package: Dict[str, Any] = {"name": canonicalize_name(req.name)}
 
             # Add marker if present
             if req.marker:
