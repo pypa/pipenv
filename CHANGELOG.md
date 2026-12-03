@@ -1,3 +1,15 @@
+2026.12.4 (2026-12-03)
+======================
+pipenv 2026.12.4 (2026-12-03)
+=============================
+
+
+Bug Fixes
+---------
+
+- Preserve the requested Git revision when exporting dependencies from an SSH host.
+- Escape Rich markup in the command, output and stderr printed by ``PipenvCmdError``, so bracketed text such as ``requests[socks]`` or ``[/tmp/build]`` is shown verbatim instead of being swallowed or raising ``MarkupError``.  `#cmd-error-escape-rich-markup <https://github.com/pypa/pipenv/issues/cmd-error-escape-rich-markup>`_
+
 2026.12.3 (2026-12-02)
 ======================
 pipenv 2026.12.3 (2026-12-02)

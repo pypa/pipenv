@@ -1,1 +1,0 @@
-Escape Rich markup in the command, output and stderr printed by ``PipenvCmdError``, so bracketed text such as ``requests[socks]`` or ``[/tmp/build]`` is shown verbatim instead of being swallowed or raising ``MarkupError``.
