@@ -1,3 +1,23 @@
+2026.12.3 (2026-12-02)
+======================
+pipenv 2026.12.3 (2026-12-02)
+=============================
+
+
+Bug Fixes
+---------
+
+- Handle invalid metadata types when looking up a package name in ``pyproject.toml``.
+- Keep the grouping of an ``or`` expression in ``markers`` when ``PipenvMarkers.from_pipfile`` combines it with shorthand marker keys such as ``python_version``, so ``pipenv install --skip-lock`` no longer installs packages on platforms where the combined marker is false.
+- Preserve existing VCS URL prefixes in ``pipenv requirements --no-lock`` exports.
+- Recognize tabs and line breaks as separators in Pipenv category lists.
+- Local ``path`` dependencies are written to the Pipfile as relative paths
+  again on Windows when the shell reports the working directory with a
+  lowercase drive letter (``cd /d c:\proj`` in cmd.exe) or through a ``subst``
+  or mapped drive.  Both used to be mistaken for a different drive, so
+  ``pipenv install -e .`` recorded the machine-specific absolute path instead
+  of ``.``.  `#relative-path-drive-case <https://github.com/pypa/pipenv/issues/relative-path-drive-case>`_
+
 2026.12.2 (2026-11-30)
 ======================
 pipenv 2026.12.2 (2026-11-30)

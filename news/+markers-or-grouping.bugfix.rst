@@ -1,1 +1,0 @@
-Keep the grouping of an ``or`` expression in ``markers`` when ``PipenvMarkers.from_pipfile`` combines it with shorthand marker keys such as ``python_version``, so ``pipenv install --skip-lock`` no longer installs packages on platforms where the combined marker is false.
