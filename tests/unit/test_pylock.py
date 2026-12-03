@@ -488,6 +488,29 @@ marker = "'dev' in dependency_groups"
     assert "dev-only-tool" in package_names
 
 
+def test_from_lockfile_prefers_full_python_version(tmp_path):
+    import json
+
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "requires": {
+                        "python_version": "3.12",
+                        "python_full_version": "3.12.10",
+                    }
+                },
+                "default": {},
+                "develop": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert PylockFile.from_lockfile(lockfile_path).requires_python == "==3.12.10"
+
+
 def test_from_lockfile_with_custom_dev_groups(tmp_path):
     """Test from_lockfile with custom dev_groups parameter."""
     lockfile_content = {
