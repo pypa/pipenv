@@ -491,6 +491,7 @@ def cmd_clean(args, state):
         python=state.python,
         dry_run=args.dry_run,
         bare=args.bare,
+        pypi_mirror=state.pypi_mirror,
         system=state.system,
     )
 
