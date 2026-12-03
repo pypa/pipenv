@@ -2034,7 +2034,7 @@ def requirement_from_lockfile(
             subdirectory = package_info.get("subdirectory", "")
             include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
             egg_fragment = "" if "#egg=" in vcs_url else f"#egg={package_name}"
-            ref_str = "" if not ref or f"@{ref}" in vcs_url else f"@{ref}"
+            ref_str = f"@{ref}" if ref else ""
             if (
                 is_editable_path(vcs_url)
                 or "file://" in vcs_url
@@ -2167,10 +2167,13 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            ref_str = f"@{ref}" if ref and f"@{ref}" not in vcs_url else ""
+            if ref:
+                parsed_url = urlparse(vcs_url)
+                repository_path, separator, _ = parsed_url.path.rpartition("@")
+                path = repository_path if separator else parsed_url.path
+                vcs_url = parsed_url._replace(path=f"{path}@{ref}").geturl()
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
-            export_url += ref_str
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
 
             if (

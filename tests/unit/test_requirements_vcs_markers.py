@@ -34,6 +34,20 @@ def test_vcs_without_markers_unchanged():
     assert requirement_from_pipfile("pkg", {"git": URL, "ref": "abc123"}) == f"pkg @ git+{URL}@abc123"
 
 
+@pytest.mark.parametrize("inline_ref", ["", "@release", "@release-candidate"])
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+def test_vcs_ref_not_confused_with_ssh_host(inline_ref, export):
+    url = "ssh://git@release.example.test/owner/pkg.git"
+    spec = {"git": url + inline_ref, "ref": "release"}
+    expected = f"pkg @ git+{url}@release"
+    assert export("pkg", spec) == expected
+
+
+def test_requirements_no_lock_preserves_query_and_fragment_with_ref():
+    spec = {"git": f"{URL}@older?key=value#subdirectory=src", "ref": "release"}
+    assert requirement_from_pipfile("pkg", spec) == f"pkg @ git+{URL}@release?key=value#subdirectory=src"
+
+
 @pytest.mark.parametrize(
     ("editable", "expected"),
     [
