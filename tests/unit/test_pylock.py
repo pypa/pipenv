@@ -672,6 +672,32 @@ def test_from_pyproject_missing_file(tmp_path):
         PylockFile.from_pyproject(pyproject_path)
 
 
+def test_from_pyproject_normalizes_package_names(tmp_path):
+    pyproject_path = tmp_path / "pyproject.toml"
+    pyproject_path.write_text(
+        """
+[project]
+name = "example"
+dependencies = ["Example_Package"]
+
+[project.optional-dependencies]
+extra = ["Example.Tools"]
+
+[dependency-groups]
+dev = ["Example_Test"]
+""",
+        encoding="utf-8",
+    )
+
+    pylock = PylockFile.from_pyproject(pyproject_path)
+
+    assert [package["name"] for package in pylock.data["packages"]] == [
+        "example-package",
+        "example-tools",
+        "example-test",
+    ]
+
+
 
 # --- Tests for pylock.toml as primary lockfile (no Pipfile.lock) ---
 
