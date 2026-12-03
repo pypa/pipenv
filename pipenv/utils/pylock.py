@@ -136,10 +136,10 @@ class PylockFile:
         # Add Python version requirement if present
         meta = lockfile_data.get("_meta", {})
         requires = meta.get("requires", {})
-        if "python_version" in requires:
-            pylock_data["requires-python"] = f">={requires['python_version']}"
-        elif "python_full_version" in requires:
+        if requires.get("python_full_version"):
             pylock_data["requires-python"] = f"=={requires['python_full_version']}"
+        elif "python_version" in requires:
+            pylock_data["requires-python"] = f">={requires['python_version']}"
 
         # Ensure all values are properly formatted for TOML
         # Convert None values to empty strings or arrays
