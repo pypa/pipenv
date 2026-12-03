@@ -33,6 +33,13 @@ def test_string_entry_still_lists(capsys):
 
 @pytest.mark.cli
 @pytest.mark.script
+def test_listing_preserves_package_extras(capsys):
+    cmd_scripts(None, _state('[scripts]\ninstall = "pip install .[dev]"\n'))
+    assert "pip install .[dev]" in capsys.readouterr().out
+
+
+@pytest.mark.cli
+@pytest.mark.script
 @pytest.mark.parametrize("value", ["42", "true"])
 def test_non_string_entry_reports_instead_of_raising(capsys, value):
     with pytest.raises(SystemExit) as excinfo:

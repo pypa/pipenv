@@ -519,7 +519,7 @@ def cmd_scripts(args, state):
     lines.extend(
         f"{name:<{first_column_width}}  {script}" for name, script in scripts_dict.items()
     )
-    console.print("\n".join(lines))
+    console.print("\n".join(lines), markup=False)
 
 
 def cmd_verify(args, state):
