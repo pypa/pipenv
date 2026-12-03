@@ -4,6 +4,7 @@ from traceback import format_tb
 from typing import NamedTuple, Optional
 
 from pipenv.patched.pip._vendor.rich.console import Console
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import err
 
@@ -142,11 +143,11 @@ class PipenvCmdError(PipenvException):
 
     def show(self, file=None):
         console = Console(stderr=True, file=file, highlight=False)
-        console.print(f"[red]Error running command:[/red] [bold]$ {self.cmd}[/bold]")
+        console.print(f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]")
         if self.out:
-            console.print(f"OUTPUT: {self.out}")
+            console.print(f"OUTPUT: {rich_escape(self.out)}")
         if self.err:
-            console.print(f"STDERR: {self.err}")
+            console.print(f"STDERR: {rich_escape(self.err)}")
 
 
 class JSONParseError(PipenvException):

@@ -1,3 +1,4 @@
+from pipenv.exceptions import PipenvCmdError
 from pipenv.utils.exceptions import (
     LockfileCorruptException,
     PipfileCorruptException,
@@ -41,3 +42,18 @@ def test_lockfile_load_returns_recovered_lockfile(capsys, tmp_path):
     assert recovered.path == lockfile_path
     assert backup_path.read_text() == "{corrupted}"
     assert "Your lockfile is corrupt" in capsys.readouterr().err
+
+
+def test_pipenv_cmd_error_show_does_not_interpret_rich_markup(capsys):
+    error = PipenvCmdError(
+        "pip install requests[socks]==99",
+        "[bold]collecting[/bold]",
+        "error: [/tmp/build] failed for requests[socks]==99",
+        1,
+    )
+    error.show()
+
+    output = capsys.readouterr().err
+    assert "$ pip install requests[socks]==99" in output
+    assert "OUTPUT: [bold]collecting[/bold]" in output
+    assert "STDERR: error: [/tmp/build] failed for requests[socks]==99" in output
