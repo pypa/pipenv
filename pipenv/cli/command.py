@@ -445,11 +445,12 @@ def cmd_open(args, state):
     if c.returncode:
         console.print("Module not found!", style="red")
         sys.exit(1)
-    if "__init__.py" in c.stdout:
-        p = Path(c.stdout.strip().rstrip("cdo")).parent
-    else:
-        p = c.stdout.strip().rstrip("cdo")
-    console.print(f"Opening {p!r} in your EDITOR.", style="bold")
+    p = Path(c.stdout.strip())
+    if p.suffix in {".pyc", ".pyo"}:
+        p = p.with_suffix(".py")
+    if p.name == "__init__.py":
+        p = p.parent
+    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold")
     inline_activate_virtual_environment(state.project)
     _open_editor(p)
     return 0
