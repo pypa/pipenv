@@ -139,7 +139,10 @@ class PylockFile:
         if requires.get("python_full_version"):
             pylock_data["requires-python"] = f"=={requires['python_full_version']}"
         elif "python_version" in requires:
-            pylock_data["requires-python"] = f">={requires['python_version']}"
+            version = str(requires["python_version"])
+            # A pylock import can store an entire specifier in python_version.
+            has_operator = version.lstrip().startswith(("<", ">", "=", "!", "~"))
+            pylock_data["requires-python"] = version if has_operator else f">={version}"
 
         # Ensure all values are properly formatted for TOML
         # Convert None values to empty strings or arrays
