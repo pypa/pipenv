@@ -1413,6 +1413,21 @@ def normalize_vcs_url(vcs_url):
     return vcs_url, vcs_ref
 
 
+def _vcs_url_with_ref(vcs_url, ref=""):
+    """Put ``ref`` at the end of the URL path, before any query or fragment.
+
+    A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
+    empty. An "@" in the netloc (credentials, ssh user) is not a ref.
+    """
+    parsed_url = urlparse(vcs_url)
+    repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
+    if not separator:
+        repository_path, inline_ref = parsed_url.path, ""
+    ref = ref or inline_ref
+    path = f"{repository_path}@{ref}" if ref else repository_path
+    return parsed_url._replace(path=path).geturl()
+
+
 class VCSURLProcessor:
     """Handles processing and environment variable expansion in VCS URLs."""
 
@@ -1524,9 +1539,7 @@ def install_req_from_pipfile(
             if subdirectory:
                 subdirectory = f"#subdirectory={subdirectory}"
 
-            # Process VCS URL with environment variable handling
-            vcs_url, fallback_ref = normalize_vcs_url(vcs_url)
-            ref = _pipfile.get("ref", fallback_ref)
+            ref = _pipfile.get("ref", "")
 
             # Construct requirement string.  Only append the "@<ref>" suffix
             # when a ref actually exists — an unconditional "@" leaves a
@@ -1538,8 +1551,7 @@ def install_req_from_pipfile(
             # "name[extras] @ url" form — appending them to the URL would
             # make pip read the revision as "<ref>[extras]", which git
             # cannot check out because brackets are invalid in refnames.
-            ref_str = f"@{ref}" if ref else ""
-            req_str = f"{vcs_url}{ref_str}"
+            req_str = _vcs_url_with_ref(vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
 
@@ -2020,12 +2032,7 @@ def requirement_from_lockfile(
     for vcs in VCS_LIST:
         if vcs in package_info:
             vcs_url = package_info[vcs]
-            ref = package_info.get("ref", "")
-            # We have to handle the fact that some vcs urls have a ref in them
-            # and some have a netloc with a username and password in them, and some have both
-            vcs_url, fallback_ref = normalize_vcs_url(vcs_url)
-            if not ref:
-                ref = fallback_ref
+            vcs_url = _vcs_url_with_ref(vcs_url, package_info.get("ref", ""))
             extras = (
                 "[{}]".format(",".join(package_info.get("extras", [])))
                 if "extras" in package_info
@@ -2034,7 +2041,6 @@ def requirement_from_lockfile(
             subdirectory = package_info.get("subdirectory", "")
             include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
             egg_fragment = "" if "#egg=" in vcs_url else f"#egg={package_name}"
-            ref_str = f"@{ref}" if ref else ""
             if (
                 is_editable_path(vcs_url)
                 or "file://" in vcs_url
@@ -2042,11 +2048,11 @@ def requirement_from_lockfile(
             ):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                pip_line = f"-e {include_vcs}{vcs_url}{ref_str}{egg_fragment}"
+                pip_line = f"-e {include_vcs}{vcs_url}{egg_fragment}"
                 pip_line += f"&subdirectory={subdirectory}" if subdirectory else ""
                 pip_line += extras
             else:
-                pip_line = f"{package_name}{extras} @ {include_vcs}{vcs_url}{ref_str}"
+                pip_line = f"{package_name}{extras} @ {include_vcs}{vcs_url}"
                 pip_line += f"#subdirectory={subdirectory}" if subdirectory else ""
                 # pip ignores markers on an editable line, so only the direct
                 # reference form carries them. PEP 508 wants a space before ';'
@@ -2168,10 +2174,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
 
             # Build the VCS URL
             if ref:
-                parsed_url = urlparse(vcs_url)
-                repository_path, separator, _ = parsed_url.path.rpartition("@")
-                path = repository_path if separator else parsed_url.path
-                vcs_url = parsed_url._replace(path=f"{path}@{ref}").geturl()
+                vcs_url = _vcs_url_with_ref(vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
