@@ -1243,6 +1243,8 @@ def _pylock_source_from_lockfile_entry(package_data: Dict[str, Any]) -> Dict[str
     location = package_data.get("path") or package_data["file"]
     if "file" in package_data or location.lower().endswith(ARCHIVE_SUFFIXES):
         archive = {"path" if "path" in package_data else "url": location}
+        if package_data.get("subdirectory"):
+            archive["subdirectory"] = package_data["subdirectory"]
         hashes = {
             algorithm: digest
             for algorithm, _, digest in (
@@ -1301,6 +1303,8 @@ def _lockfile_source_from_pylock_package(package: Dict[str, Any]) -> Dict[str, A
             if "url" in archive
             else {"path": _lockfile_path(archive["path"])}
         )
+        if archive.get("subdirectory"):
+            entry["subdirectory"] = archive["subdirectory"]
         if archive.get("hashes"):
             entry["hashes"] = [
                 f"{algorithm}:{digest}" for algorithm, digest in archive["hashes"].items()
