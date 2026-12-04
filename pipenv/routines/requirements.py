@@ -1,6 +1,7 @@
 import re
 import sys
 
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils.dependencies import (
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
@@ -32,6 +33,15 @@ def _print_trusted_host(source):
         return
     if host_and_port:
         print(f"--trusted-host {host_and_port}")
+
+
+def _filter_pipfile_dependencies(locked_deps, pipfile_names):
+    canonical_names = {canonicalize_name(name) for name in pipfile_names}
+    return {
+        name: spec
+        for name, spec in locked_deps.items()
+        if canonicalize_name(name) in canonical_names
+    }
 
 
 def generate_requirements(
@@ -91,9 +101,9 @@ def generate_requirements(
                     get_pipfile_category_using_lockfile_section(category),
                     set(),
                 )
-                category_deps = {
-                    k: v for k, v in category_deps.items() if k in category_package_names
-                }
+                category_deps = _filter_pipfile_dependencies(
+                    category_deps, category_package_names
+                )
             deps.update(category_deps)
     else:
         if dev or dev_only:
@@ -101,16 +111,16 @@ def generate_requirements(
             if from_pipfile:
                 # Only use dev-packages names when filtering dev dependencies
                 dev_package_names = pipfile_package_names.get("dev-packages", set())
-                dev_deps = {k: v for k, v in dev_deps.items() if k in dev_package_names}
+                dev_deps = _filter_pipfile_dependencies(dev_deps, dev_package_names)
             deps.update(dev_deps)
         if not dev_only:
             default_deps = lockfile["default"]
             if from_pipfile:
                 # Only use packages names when filtering default dependencies
                 default_package_names = pipfile_package_names.get("packages", set())
-                default_deps = {
-                    k: v for k, v in default_deps.items() if k in default_package_names
-                }
+                default_deps = _filter_pipfile_dependencies(
+                    default_deps, default_package_names
+                )
             deps.update(default_deps)
 
     pip_installable_lines = requirements_from_lockfile(
