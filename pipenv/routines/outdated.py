@@ -1,7 +1,8 @@
 import sys
 from collections import namedtuple
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
 
 from pipenv.patched.pip._vendor.packaging.utils import (
     InvalidSdistFilename,
@@ -34,7 +35,14 @@ def _get_lockfile_entry_version(lockfile_entry):
     if not file_path:
         return None
 
-    file_name = Path(file_path).name
+    try:
+        url = urlsplit(file_path)
+    except ValueError:
+        return None
+    if (url.scheme and url.netloc) or url.scheme == "file":
+        file_name = unquote(PurePosixPath(url.path).name)
+    else:
+        file_name = Path(file_path).name
     try:
         return parse_wheel_filename(file_name)[1]
     except InvalidWheelFilename:

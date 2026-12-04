@@ -23,6 +23,17 @@ def test_get_lockfile_entry_version_parses_sdist_file_path():
     assert _get_lockfile_entry_version(lockfile_entry) == Version("0.3.1.post1")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.org/demo-1.2.3-py3-none-any.whl?download=1",
+        "https://example.org/demo-1.2.3.tar.gz#sha256=abcd",
+    ],
+)
+def test_get_lockfile_entry_version_parses_archive_urls(url):
+    assert _get_lockfile_entry_version({"file": url}) == Version("1.2.3")
+
+
 def test_get_lockfile_entry_version_returns_none_without_resolved_version():
     assert _get_lockfile_entry_version({"file": "/tmp/packages/local-package"}) is None
 
