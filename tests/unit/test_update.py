@@ -558,3 +558,34 @@ def test_find_additional_categories_matches_a_package_with_a_specifier():
 def test_requirement_name_falls_back_for_non_requirement_arguments():
     assert _requirement_name("git+https://example.com/repo.git#egg=pkg") == "git+https://example.com/repo.git#egg=pkg"
     assert _requirement_name("Flask_Login==1.0") == "flask-login"
+
+
+# ---------------------------------------------------------------------------
+# get_modified_pipfile_entries
+# ---------------------------------------------------------------------------
+
+
+def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
+    """Pipfile keys that differ from the lockfile only by PEP 503 normalization
+    (case, ``_`` vs ``-``) must not be reported as new packages."""
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.pipfile.parsed = {
+        "packages": {
+            "Django": "==4.2.1",
+            "typing_extensions": "*",
+            "requests": "==2.31.0",
+        }
+    }
+    project.lockfile.as_dict.return_value = {
+        "default": {
+            "django": {"version": "==4.2.1"},
+            "typing-extensions": {"version": "==4.8.0"},
+            "requests": {"version": "==2.31.0"},
+        }
+    }
+
+    modified = get_modified_pipfile_entries(project, ["packages"])
+
+    assert modified["default"] == {}

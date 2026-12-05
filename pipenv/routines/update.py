@@ -288,14 +288,17 @@ def get_modified_pipfile_entries(project, pipfile_categories):
         lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
         pipfile_packages = project.pipfile.parsed.get(pipfile_category, {})
         locked_packages = lockfile.get(lockfile_category, {})
+        # Lockfile keys are normalized, Pipfile keys may not be (e.g. "Django").
+        normalized_locked = {pep423_name(name): name for name in locked_packages}
 
         for package_name, pipfile_entry in pipfile_packages.items():
-            if package_name not in locked_packages:
+            locked_name = normalized_locked.get(pep423_name(package_name))
+            if locked_name is None:
                 # New package
                 modified[lockfile_category][package_name] = pipfile_entry
                 continue
 
-            locked_entry = locked_packages[package_name]
+            locked_entry = locked_packages[locked_name]
             is_modified = False
             locked_version = locked_entry.get("version", "")
 
