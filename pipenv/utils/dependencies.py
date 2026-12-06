@@ -690,8 +690,7 @@ def dependency_as_pip_install_line(
             if "#egg=" in vcs_url:
                 vcs_url = vcs_url.split("#egg=")[0]
             git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}{ref}"
-            if "subdirectory" in dep:
-                git_req += f"#subdirectory={dep['subdirectory']}"
+            git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
                 git_req = f'{git_req}; {dep["markers"]}'
@@ -1428,6 +1427,22 @@ def _vcs_url_with_ref(vcs_url, ref=""):
     return parsed_url._replace(path=path).geturl()
 
 
+def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
+    """Append a ``subdirectory`` fragment to ``vcs_url``.
+
+    pip reads ``subdirectory`` from the URL fragment, where several values are
+    joined with "&" (``#egg=name&subdirectory=src``).  A URL that already has a
+    fragment, the ``#egg=`` form for instance, therefore needs "&" and not a
+    second "#": pip reads everything up to the next "&" as the egg fragment, so
+    a second "#" ends up inside it and the line is rejected with
+    ``InvalidEggFragment``.
+    """
+    if not subdirectory:
+        return vcs_url
+    separator = "&" if "#" in vcs_url else "#"
+    return f"{vcs_url}{separator}subdirectory={subdirectory}"
+
+
 class VCSURLProcessor:
     """Handles processing and environment variable expansion in VCS URLs."""
 
@@ -1536,9 +1551,6 @@ def install_req_from_pipfile(
         try:
             vcs_url = _pipfile[vcs]
             subdirectory = _pipfile.get("subdirectory", "")
-            if subdirectory:
-                subdirectory = f"#subdirectory={subdirectory}"
-
             ref = _pipfile.get("ref", "")
 
             # Construct requirement string.  Only append the "@<ref>" suffix
@@ -1554,11 +1566,12 @@ def install_req_from_pipfile(
             req_str = _vcs_url_with_ref(vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
+            req_str = _vcs_url_with_subdirectory(req_str, subdirectory)
 
             if _pipfile.get("editable", False):
-                req_str = f"-e {name}{extras_str} @ {req_str}{subdirectory}"
+                req_str = f"-e {name}{extras_str} @ {req_str}"
             else:
-                req_str = f"{name}{extras_str} @ {req_str}{subdirectory}"
+                req_str = f"{name}{extras_str} @ {req_str}"
         except PipenvUsageError as e:
             raise PipenvUsageError(
                 f"Error processing VCS URL for requirement '{name}': {str(e)}"
@@ -2052,8 +2065,8 @@ def requirement_from_lockfile(
                 pip_line += f"&subdirectory={subdirectory}" if subdirectory else ""
                 pip_line += extras
             else:
-                pip_line = f"{package_name}{extras} @ {include_vcs}{vcs_url}"
-                pip_line += f"#subdirectory={subdirectory}" if subdirectory else ""
+                url = _vcs_url_with_subdirectory(f"{include_vcs}{vcs_url}", subdirectory)
+                pip_line = f"{package_name}{extras} @ {url}"
                 # pip ignores markers on an editable line, so only the direct
                 # reference form carries them. PEP 508 wants a space before ';'
                 # after a URL.
@@ -2191,9 +2204,8 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
                     line += f"&subdirectory={subdirectory}"
                 line += extras
             else:
-                line = f"{package_name}{extras} @ {export_url}"
-                if subdirectory:
-                    line += f"#subdirectory={subdirectory}"
+                url = _vcs_url_with_subdirectory(export_url, subdirectory)
+                line = f"{package_name}{extras} @ {url}"
                 # pip ignores markers on an editable line, so only the direct
                 # reference form carries them (as requirement_from_lockfile does).
                 if markers:

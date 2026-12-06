@@ -115,6 +115,28 @@ def test_install_req_from_pipfile_subdirectory():
     assert '#subdirectory=subdir' in req_str
 
 
+def test_install_req_from_pipfile_subdirectory_with_egg_fragment():
+    """A ``subdirectory`` joins an existing ``#egg=`` fragment with "&".
+
+    A second "#" lands inside the egg fragment, and pip rejects the whole
+    requirement with InvalidEggFragment.
+    """
+    pipfile = {
+        'git': 'https://github.com/myorg/myrepo.git#egg=package-name',
+        'subdirectory': 'subdir',
+        'ref': 'main',
+    }
+
+    install_req, markers, req_str = install_req_from_pipfile("package-name", pipfile)
+
+    assert req_str == (
+        "package-name @ "
+        "git+https://github.com/myorg/myrepo.git@main#egg=package-name&subdirectory=subdir"
+    )
+    assert install_req.link.egg_fragment == "package-name"
+    assert install_req.link.subdirectory_fragment == "subdir"
+
+
 @pytest.mark.parametrize("url_format,expected_url", [
     (
         "git+https://${HOST}/${REPO}.git",
