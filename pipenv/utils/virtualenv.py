@@ -7,6 +7,7 @@ import sysconfig
 from pathlib import Path
 
 from pipenv import environments, exceptions
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.environment import ensure_environment
@@ -87,7 +88,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
         temp_dir = create_tracked_tempdir()
         c = subprocess_run(cmd, env=pip_config, cwd=temp_dir)
 
-        err.print(f"[cyan]{c.stdout}[/cyan]")
+        err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
         if c.returncode != 0:
             virtualenv_error = (
                 c.stderr if project.s.is_verbose() else exceptions.prettify_exc(c.stderr)
@@ -107,7 +108,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
                     project, python, site_packages=site_packages
                 )
                 c2 = subprocess_run(fallback_cmd, env=pip_config, cwd=temp_dir)
-                err.print(f"[cyan]{c2.stdout}[/cyan]")
+                err.print(f"[cyan]{rich_escape(c2.stdout)}[/cyan]")
                 if c2.returncode == 0:
                     err.print(
                         environments.PIPENV_SPINNER_OK_TEXT.format(
@@ -450,11 +451,11 @@ def ensure_python(project, python=None):
                 except InstallerError as e:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
                     err.print("Something went wrong...")
-                    err.print(f"[cyan]{e.err}[/cyan]")
+                    err.print(f"[cyan]{rich_escape(e.err)}[/cyan]")
                 else:
                     console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
                     # Print the results, in a beautiful blue...
-                    err.print(f"[cyan]{c.stdout}[/cyan]")
+                    err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
             # Find the newly installed Python, hopefully.
             version = str(version)
             path_to_python = find_a_system_python(
@@ -628,19 +629,19 @@ def do_where(project, virtualenv=False, bare=True):
         if not bare:
             location = shorten_path(location)
             err.print(
-                f"Pipfile found at [green]{location}[/green].\nConsidering this to be the project home."
+                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\nConsidering this to be the project home."
             )
         else:
-            console.print(project.pipfile.project_directory)
+            console.print(rich_escape(str(project.pipfile.project_directory)))
     else:
         location = project.venv_locator.location
         if not bare:
             _width = err.width
             err.width = 1000
-            err.print(f"[green]Virtualenv location: {location}[/green]")
+            err.print(f"[green]Virtualenv location: {rich_escape(str(location))}[/green]")
             err.width = _width
         else:
-            console.print(location)
+            console.print(rich_escape(str(location)))
 
 
 def inline_activate_virtual_environment(project):

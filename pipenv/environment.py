@@ -29,6 +29,7 @@ from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import Version
 from pipenv.patched.pip._vendor.packaging.version import parse as parse_version
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import console
 from pipenv.utils.fileutils import normalize_path, temp_path
 from pipenv.utils.funktools import chunked, unnest
@@ -351,8 +352,8 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {c.stderr}", style="yellow")
-            console.print(f"Output: {c.stdout}", style="yellow")
+            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         return None
 
     def get_lib_paths(self) -> dict[str, str]:
@@ -374,8 +375,8 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {c.stderr}", style="yellow")
-            console.print(f"Output: {c.stdout}", style="yellow")
+            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         if not paths:
             if not self.prefix.joinpath("lib").exists():
                 return {}
@@ -422,8 +423,8 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {c.stderr}", style="yellow")
-            console.print(f"Output: {c.stdout}", style="yellow")
+            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         return None
 
     @cached_property

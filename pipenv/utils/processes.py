@@ -2,6 +2,7 @@ import os
 import subprocess
 
 from pipenv.exceptions import PipenvCmdError
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import console, err
 
 
@@ -34,10 +35,10 @@ def run_command(cmd, *args, is_verbose=False, **kwargs):
     kwargs["env"]["PYTHONIOENCODING"] = "UTF-8"
     command = [cmd.command, *cmd.args]
     if is_verbose:
-        console.print(f"Running command: $ {cmd.cmdify()}")
+        console.print(f"Running command: $ {rich_escape(cmd.cmdify())}")
     c = subprocess_run(command, *args, **kwargs)
     if is_verbose:
-        err.print(f"[cyan]Command output: {c.stdout}[/cyan]")
+        err.print(f"[cyan]Command output: {rich_escape(c.stdout)}[/cyan]")
     if c.returncode and catch_exceptions:
         raise PipenvCmdError(cmd.cmdify(), c.stdout, c.stderr, c.returncode)
     return c
