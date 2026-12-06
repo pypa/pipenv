@@ -428,22 +428,28 @@ class PylockFile:
                         package["marker"] = extra_marker
                     pylock_data["packages"].append(package)
 
-        # Parse dependency groups (PEP 735)
-        for group_name, group_deps in dependency_groups_data.items():
-            for dep in group_deps:
-                # Skip include directives like {include-group = "..."}
-                if isinstance(dep, dict):
-                    continue
-                package = cls._parse_dependency_string(dep)
-                if package:
-                    # Add marker for dependency group
-                    existing_marker = package.get("marker", "")
-                    group_marker = f"'{group_name}' in dependency_groups"
-                    if existing_marker:
-                        package["marker"] = f"({group_marker}) and ({existing_marker})"
-                    else:
-                        package["marker"] = group_marker
-                    pylock_data["packages"].append(package)
+        # Resolve PEP 735 includes and share one entry across the groups that
+        # select it, so selecting both an include and its parent is unambiguous.
+        from pipenv.patched.pip._vendor.packaging.dependency_groups import (
+            DependencyGroupResolver,
+        )
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+        resolver = DependencyGroupResolver(dependency_groups_data)
+        groups_by_package: dict[tuple[str, str], set[str]] = {}
+        for group_name in dependency_groups:
+            for requirement in resolver.resolve(group_name):
+                name = canonicalize_name(requirement.name)
+                marker = str(requirement.marker) if requirement.marker else ""
+                groups_by_package.setdefault((name, marker), set()).add(group_name)
+
+        for (name, marker), groups in groups_by_package.items():
+            group_marker = " or ".join(
+                f"'{group}' in dependency_groups" for group in sorted(groups)
+            )
+            if marker:
+                group_marker = f"({group_marker}) and ({marker})"
+            pylock_data["packages"].append({"name": name, "marker": group_marker})
 
         # Add tool.pipenv section with metadata
         pylock_data["tool"] = {
