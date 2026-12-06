@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from pipenv import exceptions
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
@@ -41,10 +42,10 @@ def _uninstall_from_environment(project: Project, package, system=False):
         c = run_command(
             cmd, is_verbose=project.s.is_verbose(), catch_exceptions=False
         )
-        console.print(c.stdout, style="cyan")
+        console.print(rich_escape(c.stdout), style="cyan")
         if c.returncode != 0:
             if c.stderr:
-                console.print(c.stderr, style="yellow")
+                console.print(rich_escape(c.stderr), style="yellow")
             console.print(f"Error occurred while uninstalling package {package}.")
             return False
     return True
@@ -236,13 +237,13 @@ def do_purge(project, bare=False, downloads=False, allow_global=False):
         "-y",
     ] + list(to_remove)
     if project.s.is_verbose():
-        console.print(f"$ {cmd_list_to_shell(command)}")
+        console.print(f"$ {rich_escape(cmd_list_to_shell(command))}")
     c = subprocess_run(command)
     if c.returncode != 0:
         raise exceptions.UninstallError(
             installed, cmd_list_to_shell(command), c.stdout + c.stderr, c.returncode
         )
     if not bare:
-        console.print(c.stdout, style="cyan")
+        console.print(rich_escape(c.stdout), style="cyan")
         console.print("Environment now purged and fresh!", style="green")
     return installed
