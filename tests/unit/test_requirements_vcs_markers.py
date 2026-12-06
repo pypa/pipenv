@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._internal.req.constructors import install_req_from_line
 from pipenv.utils.dependencies import (
     requirement_from_lockfile,
     requirement_from_pipfile,
@@ -58,6 +59,36 @@ def test_requirements_vcs_ref_goes_before_egg_fragment(export):
 def test_requirements_lockfile_keeps_inline_ref_before_fragment():
     spec = {"git": f"{URL}@abc123#egg=pkg"}
     assert requirement_from_lockfile("pkg", spec) == f"pkg @ git+{URL}@abc123#egg=pkg"
+
+
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ({"git": URL}, f"pkg @ git+{URL}#subdirectory=src"),
+        ({"git": f"{URL}#egg=pkg"}, f"pkg @ git+{URL}#egg=pkg&subdirectory=src"),
+        (
+            {"git": f"{URL}#egg=pkg", "ref": "abc123"},
+            f"pkg @ git+{URL}@abc123#egg=pkg&subdirectory=src",
+        ),
+        (
+            {"git": f"{URL}#egg=pkg", "extras": ["dev"]},
+            f"pkg[dev] @ git+{URL}#egg=pkg&subdirectory=src",
+        ),
+    ],
+)
+def test_requirements_subdirectory_joins_an_existing_fragment(export, spec, expected):
+    assert export("pkg", {**spec, "subdirectory": "src"}) == expected
+
+
+def test_requirements_subdirectory_with_egg_fragment_is_parsed_by_pip():
+    """pip must read both fragment values back out of the exported line."""
+    line = requirement_from_lockfile(
+        "pkg", {"git": f"{URL}#egg=pkg", "ref": "abc123", "subdirectory": "src"}
+    )
+    ireq = install_req_from_line(line)
+    assert ireq.link.egg_fragment == "pkg"
+    assert ireq.link.subdirectory_fragment == "src"
 
 
 @pytest.mark.parametrize(
