@@ -70,17 +70,33 @@ def _get_activate_script(cmd, venv):
     else:
         sys.exit(f"unknown shell {cmd}")
 
+    venv_str = str(venv)
+    # Windows virtualenvs keep their activation scripts in Scripts, not bin.
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+
+    if suffix == ".ps1":
+        # PowerShell has no backslash escapes, so a path with a space must be
+        # quoted rather than escaped; a single quote inside it is doubled.
+        if os.name == "nt":
+            script = os.path.join(venv_str, bin_dir, f"Activate{suffix}")
+        else:
+            script = f"{venv_str}/bin/activate{suffix}"
+        return ". '" + script.replace("'", "''") + "'"
+
+    if os.name == "nt":
+        # POSIX shells on Windows (Git Bash, MSYS2) accept forward slashes,
+        # while unescaped backslashes would be consumed as escape characters.
+        venv_str = venv_str.replace("\\", "/")
+
     # Escape any special characters located within the virtualenv path to allow
     # for proper activation.
-    venv_location = re.sub(r"([ &$()\[\]])", r"\\\1", str(venv))
+    venv_location = re.sub(r"([ &$()\[\]])", r"\\\1", venv_str)
 
     if suffix == "nu":
         return f"overlay use {venv_location}"
-    elif suffix == ".ps1" and os.name == "nt":
-        return f". {venv_location}\\Scripts\\Activate{suffix}"
 
     # The leading space can make history cleaner in some shells.
-    return f" {command} {venv_location}/bin/activate{suffix}"
+    return f" {command} {venv_location}/{bin_dir}/activate{suffix}"
 
 
 def _get_deactivate_wrapper_script(cmd):
