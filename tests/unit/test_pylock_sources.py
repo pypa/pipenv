@@ -13,6 +13,7 @@ LOCAL_ENTRIES = {
     },
     "archivepkg": {
         "file": "https://example.com/archivepkg-1.0.tar.gz",
+        "subdirectory": "packages/archivepkg",
         "hashes": ["sha256:" + "a" * 64],
     },
 }
@@ -56,6 +57,7 @@ def test_from_lockfile_keeps_local_and_vcs_sources(tmp_path):
     }
     assert _package(pylock, "archivepkg")["archive"] == {
         "url": "https://example.com/archivepkg-1.0.tar.gz",
+        "subdirectory": "packages/archivepkg",
         "hashes": {"sha256": "a" * 64},
     }
     # These packages don't come from the index, so they get no index or wheels
