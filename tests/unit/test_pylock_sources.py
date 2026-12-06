@@ -94,3 +94,33 @@ def test_convert_directory_package_from_another_tool(tmp_path):
 
     # A bare relative path would be read as a package name, so it gets "./"
     assert lockfile["default"]["localpkg"] == {"path": "./localpkg"}
+
+
+def test_convert_relative_vcs_path_from_another_tool(tmp_path, monkeypatch):
+    manifest_dir = tmp_path / "manifest"
+    manifest_dir.mkdir()
+    repository = manifest_dir / "local repo"
+    repository.mkdir()
+    commit_id = "4f2a9c1e7b3d5a8f0c6e2b9d1a7f3c5e8b0d2a4f"
+    path = manifest_dir / "pylock.toml"
+    path.write_text(
+        "lock-version = '1.0'\n"
+        "created-by = 'test-tool'\n"
+        "[[packages]]\n"
+        "name = 'gitpkg'\n"
+        "[packages.vcs]\n"
+        "type = 'git'\n"
+        "path = 'local repo'\n"
+        f"commit-id = '{commit_id}'\n"
+        "subdirectory = 'packages/gitpkg'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    lockfile = PylockFile.from_path(path).convert_to_pipenv_lockfile()
+
+    assert lockfile["default"]["gitpkg"] == {
+        "git": repository.resolve().as_uri(),
+        "ref": commit_id,
+        "subdirectory": "packages/gitpkg",
+    }
