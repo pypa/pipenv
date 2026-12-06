@@ -687,6 +687,35 @@ dev = [
     assert "'dev' in dependency_groups" in pytest_pkg["marker"]
 
 
+def test_from_pyproject_expands_nested_dependency_group_includes(tmp_path):
+    pyproject_path = tmp_path / "pyproject.toml"
+    pyproject_path.write_text(
+        """
+[dependency-groups]
+test = ["pytest; python_version >= '3.12'"]
+qa = [{include-group = "TEST"}, "ruff"]
+ci = [{include-group = "qa"}, "coverage"]
+""",
+        encoding="utf-8",
+    )
+    pylock = PylockFile.from_pyproject(pyproject_path)
+
+    for groups in ({"ci"}, {"test", "qa", "ci"}):
+        packages = pylock.get_packages_for_environment(
+            dependency_groups=groups, environment={"python_version": "3.12"}
+        )
+        assert sorted(package["name"] for package in packages) == [
+            "coverage",
+            "pytest",
+            "ruff",
+        ]
+
+    packages = pylock.get_packages_for_environment(
+        dependency_groups={"ci"}, environment={"python_version": "3.11"}
+    )
+    assert sorted(package["name"] for package in packages) == ["coverage", "ruff"]
+
+
 def test_from_pyproject_missing_file(tmp_path):
     """Test from_pyproject raises error for missing file."""
     pyproject_path = tmp_path / "pyproject.toml"
