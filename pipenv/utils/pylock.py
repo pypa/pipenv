@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Union
 from urllib.parse import urljoin
 
 from pipenv.utils import err
+from pipenv.utils.fileutils import path_to_url
 from pipenv.utils.locking import atomic_open_for_write
 from pipenv.vendor import tomlkit
 
@@ -1003,7 +1004,7 @@ class PylockFile:
             lockfile[category] = {}
             packages = self._packages_for_category(category, groups, selected_groups)
             for package in self._narrow_package_entries(environment, packages=packages):
-                lockfile[category][package["name"]] = _pipfile_package(package)
+                lockfile[category][package["name"]] = _pipfile_package(package, self.path.parent)
 
         return lockfile
 
@@ -1084,10 +1085,10 @@ def _project_marker(marker, groups, extras):
     return str(Marker._from_markers(projected))
 
 
-def _pipfile_package(package):
+def _pipfile_package(package, lock_directory):
     """Convert an already selected package, including its remaining marker."""
     # Create the package entry
-    package_entry = _lockfile_source_from_pylock_package(package)
+    package_entry = _lockfile_source_from_pylock_package(package, lock_directory)
 
     # Add version if present, otherwise use wildcard for Pipfile.lock compatibility
     if package_entry:
@@ -1278,11 +1279,16 @@ def _lockfile_path(path: str) -> str:
     return f"./{path}"
 
 
-def _lockfile_source_from_pylock_package(package: Dict[str, Any]) -> Dict[str, Any]:
+def _lockfile_source_from_pylock_package(
+    package: Dict[str, Any], lock_directory: Path
+) -> Dict[str, Any]:
     """Map PEP 751 directory, VCS and archive fields to a Pipfile.lock entry."""
     if "vcs" in package:
         vcs = package["vcs"]
-        entry = {vcs["type"]: vcs.get("url") or vcs.get("path")}
+        url = vcs.get("url")
+        if not url and vcs.get("path"):
+            url = path_to_url(lock_directory / vcs["path"])
+        entry = {vcs["type"]: url}
         ref = vcs.get("commit-id") or vcs.get("requested-revision")
         if ref:
             entry["ref"] = ref
