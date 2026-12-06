@@ -437,5 +437,5 @@ atomicwrites = "*"
 
         c = p.pipenv("uninstall --all")
         assert c.returncode == 0
-        # uninstall --all shold not remove packages from Pipfile
+        # uninstall --all should not remove packages from Pipfile
         assert list(p.pipfile["packages"].keys()) == ["colorama", "atomicwrites"]
