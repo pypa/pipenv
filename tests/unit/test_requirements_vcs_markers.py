@@ -43,9 +43,21 @@ def test_vcs_ref_not_confused_with_ssh_host(inline_ref, export):
     assert export("pkg", spec) == expected
 
 
-def test_requirements_no_lock_preserves_query_and_fragment_with_ref():
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+def test_requirements_preserves_query_and_fragment_with_ref(export):
     spec = {"git": f"{URL}@older?key=value#subdirectory=src", "ref": "release"}
-    assert requirement_from_pipfile("pkg", spec) == f"pkg @ git+{URL}@release?key=value#subdirectory=src"
+    assert export("pkg", spec) == f"pkg @ git+{URL}@release?key=value#subdirectory=src"
+
+
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+def test_requirements_vcs_ref_goes_before_egg_fragment(export):
+    spec = {"git": f"{URL}#egg=pkg", "ref": "abc123"}
+    assert export("pkg", spec) == f"pkg @ git+{URL}@abc123#egg=pkg"
+
+
+def test_requirements_lockfile_keeps_inline_ref_before_fragment():
+    spec = {"git": f"{URL}@abc123#egg=pkg"}
+    assert requirement_from_lockfile("pkg", spec) == f"pkg @ git+{URL}@abc123#egg=pkg"
 
 
 @pytest.mark.parametrize(
