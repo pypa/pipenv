@@ -1,4 +1,5 @@
 """Unit tests for pipenv.routines.update helpers."""
+import json
 from unittest.mock import MagicMock, patch
 
 from pipenv.routines.context import RoutineContext
@@ -9,6 +10,7 @@ from pipenv.routines.update import (
     _process_package_args,
     _requirement_name,
     do_update,
+    get_reverse_dependencies,
 )
 
 
@@ -589,3 +591,35 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
     modified = get_modified_pipfile_entries(project, ["packages"])
 
     assert modified["default"] == {}
+
+
+# ---------------------------------------------------------------------------
+# get_reverse_dependencies
+# ---------------------------------------------------------------------------
+
+
+def test_get_reverse_dependencies_normalizes_package_names():
+    """pipdeptree reports metadata names ("Django"); the map must use lockfile names."""
+    tree = [
+        {
+            "key": "django",
+            "package_name": "Django",
+            "installed_version": "4.2.0",
+            "dependencies": [
+                {
+                    "key": "django-cors-headers",
+                    "package_name": "Django_Cors_Headers",
+                    "installed_version": "4.3.0",
+                    "required_version": ">=4.2",
+                    "dependencies": [],
+                }
+            ],
+        }
+    ]
+    project = _make_project()
+    result = MagicMock(returncode=0, stdout=json.dumps(tree))
+    with patch("pipenv.routines.update.run_command", return_value=result):
+        reverse_deps = get_reverse_dependencies(project)
+
+    assert reverse_deps["django"] == {("django-cors-headers", ">=4.2")}
+    assert _detect_conflicts(["Django==4.1"], reverse_deps, {}) is True
