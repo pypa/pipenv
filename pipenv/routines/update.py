@@ -164,7 +164,9 @@ def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
         if parents is None:
             parents = []
 
-        package_name = n["package_name"]
+        # pipdeptree reports the distribution's metadata name (e.g. "Django"),
+        # while callers look packages up by their normalized lockfile name.
+        package_name = pep423_name(n["package_name"])
         required_version = n.get("required_version", "Any")
 
         # Add the current node to its parents' reverse dependencies
