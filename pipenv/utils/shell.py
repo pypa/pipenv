@@ -630,22 +630,7 @@ def project_python(project, system=False):
 
 def system_which(command, path=None):
     """Emulates the system's which. Returns None if not found."""
-    import shutil
-
-    result = shutil.which(command, path=path)
-    if result is None:
-        _which = "where" if os.name == "nt" else "which -a"
-        env = {"PATH": path} if path else None
-        c = subprocess_run(f"{_which} {command}", shell=True, env=env)
-        if c.returncode == 127:
-            err.print(
-                f"[bold][red]Warning[/red][/bold]: the [yellow]{_which}[/yellow]"
-                "system utility is required for Pipenv to find Python installations properly."
-                "\nPlease install it."
-            )
-        if c.returncode == 0:
-            result = next(iter(c.stdout.splitlines()), None)
-    return result
+    return shutil.which(command, path=path)
 
 
 def shorten_path(location, bold=False):
