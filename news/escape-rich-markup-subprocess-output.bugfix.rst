@@ -1,1 +1,0 @@
-Escape Rich markup in subprocess output and paths printed by uninstall, purge, virtualenv creation and environment path loading, so bracketed text such as ``/tmp/[/x]/lib`` is shown verbatim instead of raising ``MarkupError``.

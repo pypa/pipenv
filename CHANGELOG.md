@@ -1,3 +1,40 @@
+2026.12.5 (2026-12-06)
+======================
+pipenv 2026.12.5 (2026-12-06)
+=============================
+
+
+Bug Fixes
+---------
+
+- Expand dependency group includes when generating a ``pylock.toml`` skeleton from ``pyproject.toml``.
+- Fix ``pipenv requirements --from-pipfile`` dropping direct dependencies when
+  their Pipfile and lockfile names differ in punctuation or case.
+- Fix ``pipenv update --outdated`` to detect versions of archives linked by URLs with query strings or fragments.
+- Fix ``pipenv upgrade`` missing dependent-version conflicts and dropping still-needed transitive dependencies for packages whose metadata name differs from their normalized name (e.g. ``Django``).
+- Fix ``pipenv upgrade`` without arguments treating Pipfile entries whose names are not normalized,
+  such as ``Django`` or ``typing_extensions``,
+  as new packages and re-resolving them even though they are already locked.
+- Honor the global ``--pypi-mirror`` option when preparing the environment and lockfile for ``pipenv clean``.
+- Join a VCS ``subdirectory`` to an existing URL fragment such as ``#egg=name``
+  with ``&``, so that exporting and installing such a requirement no longer fails
+  with ``InvalidEggFragment``.
+- Normalize package names when generating a ``pylock.toml`` skeleton from ``pyproject.toml``.
+- Preserve Python version specifiers when converting a ``pylock.toml`` through ``Pipfile.lock`` and back.
+- Preserve archive subdirectories when converting between ``Pipfile.lock`` and ``pylock.toml``.
+- Preserve bracketed text such as package extras in the output of ``pipenv scripts``.
+- Preserve native extension filenames and use the exact package initializer name in ``pipenv open``.
+- Preserve the exact Python version in ``pylock.toml`` when a Pipfile lock contains both version fields.
+- Put the VCS ``ref`` before a query or fragment such as ``#egg=name`` when locking
+  and exporting requirements from a lockfile.
+- Resolve local version control paths relative to the pylock.toml file when converting to Pipfile.lock.
+- ``pipenv activate`` now prints a line that works on Windows: the PowerShell
+  form quotes the virtualenv path instead of escaping spaces with a backslash,
+  and the Git Bash form uses forward slashes and the ``Scripts`` directory
+  instead of ``bin``.  A path such as ``C:\Users\Jae Min\.virtualenvs\...``
+  used to make both shells report that the script was not found.  `#activate-script-windows-paths <https://github.com/pypa/pipenv/issues/activate-script-windows-paths>`_
+- Escape Rich markup in subprocess output and paths printed by uninstall, purge, virtualenv creation and environment path loading, so bracketed text such as ``/tmp/[/x]/lib`` is shown verbatim instead of raising ``MarkupError``.  `#escape-rich-markup-subprocess-output <https://github.com/pypa/pipenv/issues/escape-rich-markup-subprocess-output>`_
+
 2026.12.4 (2026-12-03)
 ======================
 pipenv 2026.12.4 (2026-12-03)
