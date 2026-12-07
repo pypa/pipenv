@@ -2593,6 +2593,28 @@ def test_safe_expandvars_with_explicit_env_does_not_leak_ambient_vars(monkeypatc
     assert result == "$PIPENV_PROJECT_DIR/marker.txt"
 
 
+@pytest.mark.utils
+def test_safe_expandvars_with_explicit_env_is_case_insensitive_on_windows(
+    monkeypatch,
+):
+    # os.environ.copy() upper-cases names on Windows, while [scripts] entries
+    # are often written with %UserProfile% / %Temp% as in Windows docs.
+    monkeypatch.setattr(shell.os, "name", "nt")
+    env = {"USERPROFILE": r"C:\Users\me", "PATH": r"C:\bin", "Custom": "x"}
+
+    assert shell.safe_expandvars("%UserProfile%", env=env) == r"C:\Users\me"
+    assert shell.safe_expandvars("$Path;${path}", env=env) == r"C:\bin;C:\bin"
+    assert shell.safe_expandvars("%Custom% %CUSTOM%", env=env) == "x x"
+    assert shell.safe_expandvars("%Missing%", env=env) == "%Missing%"
+
+
+@pytest.mark.utils
+def test_safe_expandvars_with_explicit_env_is_case_sensitive_on_posix(monkeypatch):
+    monkeypatch.setattr(shell.os, "name", "posix")
+
+    assert shell.safe_expandvars("$home", env={"HOME": "/home/me"}) == "$home"
+
+
 class TestTargetMarkerEnvironment:
     """Tests for _target_marker_environment (GH-6647).
 
