@@ -125,11 +125,11 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     try:
         script = project.pipfile.build_script(command, args)
     except ScriptEmptyError:
-        err.print("Can't run script {0!r}-it's empty?")
-        return
+        err.print(f"Can't run script {command!r}-it's empty?")
+        sys.exit(1)
     except ScriptParseError as e:
         err.print(f"Can't run script {command!r}: {e}")
-        return
+        sys.exit(1)
 
     # Extract any inline env var assignments that prefix the real command,
     # e.g. `pipenv run FOO=bar cmd` or a [scripts] entry `FOO='a b' cmd`.
