@@ -675,12 +675,17 @@ def dependency_as_pip_install_line(
         vcs_url = dep[vcs]
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
         if is_editable_path(dep[vcs]) or "file://" in dep[vcs]:
+            # The ref belongs to the URL path, before any fragment the URL
+            # already carries (``#egg=``); appended after it, it ends up in
+            # the egg name and pip rejects the line with InvalidEggFragment.
+            url, fragment_sep, fragment = dep[vcs].partition("#")
+            editable_url = f"{include_vcs}{url}{ref}{fragment_sep}{fragment}"
             if "#egg=" not in dep[vcs]:
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                git_req = f"-e {include_vcs}{dep[vcs]}{ref}#egg={dep_name}"
+                git_req = f"-e {editable_url}#egg={dep_name}"
             else:
-                git_req = f"-e {include_vcs}{dep[vcs]}{ref}"
+                git_req = f"-e {editable_url}"
             if "subdirectory" in dep:
                 git_req += f"&subdirectory={dep['subdirectory']}"
             git_req += extras

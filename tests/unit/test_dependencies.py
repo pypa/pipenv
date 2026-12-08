@@ -896,6 +896,44 @@ class TestDependencyAsPipInstallLineEditable:
         result = self._call("pkg", dep)
         assert result == "pkg @ https://example.com/pkg-1.0-py3-none-any.whl"
 
+    @pytest.mark.parametrize(
+        "dep, expected",
+        [
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1"},
+                "-e git+file:///repo@v1#egg=pkg",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "editable": True},
+                "-e git+file:///repo@v1#egg=pkg",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "subdirectory": "sub"},
+                "-e git+file:///repo@v1#egg=pkg&subdirectory=sub",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "extras": ["x"]},
+                "-e git+file:///repo@v1#egg=pkg[x]",
+            ),
+            # Without a fragment the line is unchanged.
+            ({"git": "file:///repo", "ref": "v1"}, "-e git+file:///repo@v1#egg=pkg"),
+            ({"git": "file:///repo#egg=pkg"}, "-e git+file:///repo#egg=pkg"),
+        ],
+    )
+    def test_editable_vcs_ref_goes_before_url_fragment(self, dep, expected):
+        """The ref must go before an ``#egg=`` fragment already in the URL.
+
+        Appended after it, the egg name became ``pkg@v1`` and pip rejected the
+        line with InvalidEggFragment, so ``pipenv lock`` failed.
+        """
+        from pipenv.patched.pip._internal.req.constructors import parse_editable
+
+        result = self._call("pkg", dep)
+        assert result == expected
+        name, url, _ = parse_editable(result[len("-e ") :])
+        assert name == "pkg"
+        assert url.startswith("git+file:///repo")
+
 
 
 class TestPep423Name:
