@@ -1,3 +1,14 @@
+2026.12.6 (2026-12-08)
+======================
+pipenv 2026.12.6 (2026-12-08)
+=============================
+
+
+Bug Fixes
+---------
+
+- ``pipenv run`` now exits with status 1, and names the script in the message, when a ``[scripts]`` entry is empty or malformed, instead of exiting 0 without running anything.  `#run-invalid-script-exit-code <https://github.com/pypa/pipenv/issues/run-invalid-script-exit-code>`_
+
 2026.12.5 (2026-12-06)
 ======================
 pipenv 2026.12.5 (2026-12-06)
