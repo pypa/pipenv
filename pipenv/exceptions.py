@@ -159,10 +159,12 @@ class JSONParseError(PipenvException):
     def show(self, file=None):
         console = Console(stderr=True, file=file, highlight=False)
         console.print(
-            f"[bold][red]Failed parsing JSON results:[/red][/bold]: {self.contents}"
+            f"[bold][red]Failed parsing JSON results:[/red][/bold]: {rich_escape(self.contents)}"
         )
         if self.error_text:
-            console.print(f"[bold][red]ERROR TEXT:[/red][/bold]: {self.error_text}")
+            console.print(
+                f"[bold][red]ERROR TEXT:[/red][/bold]: {rich_escape(self.error_text)}"
+            )
 
 
 class PipenvUsageError(_UsageError):
