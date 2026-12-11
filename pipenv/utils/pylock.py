@@ -312,13 +312,15 @@ class PylockFile:
 
         # Validate lock-version
         lock_version = data_dict.get("lock-version")
-        if not lock_version:
+        if lock_version is None or lock_version == "":
             raise PylockFormatError("Missing required field: lock-version")
+        if not isinstance(lock_version, str):
+            raise PylockVersionError(f"Invalid lock-version: {lock_version!r}")
 
         # Currently, we support version 1.0. PEP 751 requires an error for an
         # unsupported major version; a newer minor version is still readable,
         # so warn that keys it adds are ignored.
-        major, _, minor = str(lock_version).partition(".")
+        major, _, minor = lock_version.partition(".")
         if not (major.isdigit() and minor.isdigit()):
             raise PylockVersionError(f"Invalid lock-version: {lock_version}")
         if int(major) != 1:
