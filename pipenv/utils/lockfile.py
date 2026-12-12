@@ -99,7 +99,10 @@ class Lockfile:
     # into a dedicated pylock subsystem behind a format-detection layer.
     @property
     def pylock_location(self) -> str | None:
-        """Returns the location of the ``pylock.toml`` file, if it exists."""
+        """Locate an existing pylock, preferring the configured output file."""
+        configured_path = Path(self.pylock_output_path)
+        if configured_path.is_file():
+            return str(configured_path)
         pylock_path = find_pylock_file(self._project.pipfile.project_directory)
         if pylock_path:
             return str(pylock_path)
