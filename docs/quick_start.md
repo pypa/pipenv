@@ -180,7 +180,7 @@ $ pipenv install --deploy
 
 ```bash
 # Scan for security vulnerabilities
-$ pipenv scan
+$ pipenv audit
 ```
 
 ## Environment Variables

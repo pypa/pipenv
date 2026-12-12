@@ -336,30 +336,29 @@ Pipenv includes several advanced security features to help protect your projects
 
 ### Vulnerability Scanning
 
-Pipenv integrates with the [safety](https://github.com/pyupio/safety) package to scan for known vulnerabilities:
+Pipenv uses [pip-audit](https://github.com/pypa/pip-audit) to check dependencies for known vulnerabilities.
+Install pip-audit in the project environment before running the command in non-interactive environments.
 
 ```bash
-$ pipenv scan
+$ pipenv audit
 ```
 
-This checks your dependencies against the PyUp Safety database of known vulnerabilities.
-
-#### Using a Custom Vulnerability Database
+#### Choosing a Vulnerability Service
 
 ```bash
-$ pipenv scan --db /path/to/custom/db
+$ pipenv audit --vulnerability-service osv
 ```
 
 #### Ignoring Specific Vulnerabilities
 
 ```bash
-$ pipenv scan --ignore 12345
+$ pipenv audit --ignore PYSEC-2021-112
 ```
 
 #### Different Output Formats
 
 ```bash
-$ pipenv scan --output json > vulnerabilities.json
+$ pipenv audit --output json > vulnerabilities.json
 ```
 
 ### Automatic Python Installation
@@ -512,7 +511,7 @@ jobs:
     - name: Run tests
       run: pipenv run pytest
     - name: Security scan
-      run: pipenv scan
+      run: pipenv audit
 ```
 
 ## Performance Optimization
