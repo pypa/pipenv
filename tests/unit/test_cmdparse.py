@@ -26,6 +26,21 @@ def test_parse_error():
 
 
 @pytest.mark.run
+@pytest.mark.script
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ('echo "hello', "No closing quotation"),
+        (["echo first", 'echo "hello'], "No closing quotation"),
+        ("echo \\", "No escaped character"),
+    ],
+)
+def test_parse_malformed_shell_syntax(value, message):
+    with pytest.raises(ScriptParseError, match=message):
+        Script.parse(value)
+
+
+@pytest.mark.run
 def test_extend():
     script = Script("python", ["-c", "print('hello')"])
     script.extend(["--verbose"])

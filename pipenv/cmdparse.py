@@ -20,6 +20,13 @@ class ScriptParseError(ValueError):
 _ENV_VAR_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
+def _split_script(value: str) -> list[str]:
+    try:
+        return shlex.split(value)
+    except ValueError as exc:
+        raise ScriptParseError(str(exc)) from exc
+
+
 def _quote_if_contains(value, pattern):
     if next(iter(re.finditer(pattern, value)), None):
         return '"{}"'.format(re.sub(r'(\\*)"', r'\1\1\\"', value))
@@ -89,9 +96,9 @@ class Script:
             return cls._parse_sequence(value)
         if isinstance(value, tomlkit.items.InlineTable):
             cmd_string = _parse_toml_inline_table(value)
-            value = shlex.split(cmd_string)
+            value = _split_script(cmd_string)
         elif isinstance(value, str):
-            value = shlex.split(value)
+            value = _split_script(value)
         else:
             raise ScriptParseError(
                 "Script must be a string, a list of strings, or an inline "
@@ -120,7 +127,7 @@ class Script:
                 raise ScriptParseError(
                     f"Each item in a script sequence must be a string, got {type(item)!r}"
                 )
-            parts = shlex.split(item)
+            parts = _split_script(item)
             if not parts:
                 raise ScriptEmptyError(item)
             scripts.append(cls(parts[0], parts[1:]))
