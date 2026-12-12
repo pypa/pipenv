@@ -219,12 +219,23 @@ def _expand_with_mapping(text, mapping):
     explicit mapping, leaving unknown names unchanged. Pure-Python — does not
     touch ``os.environ`` and is therefore thread-safe."""
 
+    # Windows environment variable names are case-insensitive, and
+    # ``os.environ.copy()`` upper-cases them there, so ``%UserProfile%`` or
+    # ``$Path`` must still find ``USERPROFILE`` / ``PATH``.
+    folded = (
+        {key.upper(): value for key, value in mapping.items()}
+        if os.name == "nt"
+        else None
+    )
+
     def _sub(match):
         name = match.group(1)
         if name.startswith("{") and name.endswith("}"):
             name = name[1:-1]
         if name in mapping:
             return str(mapping[name])
+        if folded is not None and name.upper() in folded:
+            return str(folded[name.upper()])
         return match.group(0)
 
     result = _VAR_PROG.sub(_sub, text)
