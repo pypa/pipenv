@@ -409,17 +409,17 @@ steps:
 Pipenv enhances security in several ways:
 
 1. **Hash verification**: Pipfile.lock includes hashes for all packages, which are verified during installation
-2. **Vulnerability scanning**: `pipenv scan` checks for known security vulnerabilities
+2. **Vulnerability scanning**: `pipenv audit` checks for known security vulnerabilities
 3. **Dependency pinning**: Exact versions in Pipfile.lock prevent unexpected updates
 4. **Encourages updates**: Makes it easy to keep dependencies up-to-date
 
 ### How do I check for security vulnerabilities?
 
 ```bash
-$ pipenv scan
+$ pipenv audit
 ```
 
-This command checks your dependencies against the PyUp Safety database of known vulnerabilities.
+This command checks your dependencies for known vulnerabilities using pip-audit.
 
 ## Miscellaneous
 

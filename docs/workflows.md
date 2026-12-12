@@ -192,10 +192,10 @@ $ pipenv run pytest
 
 ```bash
 # Check for security vulnerabilities
-$ pipenv scan
+$ pipenv audit
 
 # Output in JSON format for integration with other tools
-$ pipenv scan --output json
+$ pipenv audit --output json
 ```
 
 ### Generating Requirements with Hashes
@@ -390,7 +390,7 @@ $ pipenv --support
 | Update all packages | `pipenv update` |
 | Update specific package | `pipenv update [package]` |
 | Generate requirements.txt | `pipenv requirements > requirements.txt` |
-| Check security | `pipenv scan` |
+| Check security | `pipenv audit` |
 | Show dependency graph | `pipenv graph` |
 | Remove environment | `pipenv --rm` |
 | Find project/virtualenv | `pipenv --where` / `pipenv --venv` |

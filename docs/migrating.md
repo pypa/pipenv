@@ -337,7 +337,7 @@ After migration, review your dependencies:
 
 3. Check for security vulnerabilities:
    ```bash
-   $ pipenv scan
+   $ pipenv audit
    ```
 
 ## Common Migration Issues and Solutions

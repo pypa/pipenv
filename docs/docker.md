@@ -469,7 +469,7 @@ COPY Pipfile Pipfile.lock ./
 RUN pipenv install --deploy --system
 
 # Scan for vulnerabilities
-RUN pipenv scan
+RUN pipenv audit
 
 FROM python:3.11-slim
 

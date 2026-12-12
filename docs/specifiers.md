@@ -413,7 +413,7 @@ urllib3 = "<2.0.0"
 ### Security Considerations
 
 - Regularly update dependencies to get security fixes
-- Use `pipenv scan` to check for vulnerabilities
+- Use `pipenv audit` to check for vulnerabilities
 - Avoid using `*` or very loose constraints in production
 - Consider using hash verification with `pipenv lock`
 
