@@ -1,4 +1,5 @@
 import itertools
+import os
 import re
 import shlex
 
@@ -20,7 +21,47 @@ class ScriptParseError(ValueError):
 _ENV_VAR_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
+def _protect_windows_backslashes(value: str) -> str:
+    r"""Make POSIX ``shlex`` keep the backslashes of Windows paths.
+
+    ``shlex.split`` in POSIX mode treats a backslash as an escape, so an
+    unquoted ``scripts\run.py`` became ``scriptsrun.py`` and ``\\server``
+    became ``\server``.  On Windows a backslash is a path separator, and
+    CreateProcess only gives it a special meaning before a double quote, so
+    double every run of backslashes that is not followed by a quote (outside
+    single quotes, where shlex already keeps them).  ``\"`` still escapes
+    a quote as before.
+    """
+    out = []
+    quote = None
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and quote != "'":
+            j = i
+            while j < n and value[j] == "\\":
+                j += 1
+            run = value[i:j]
+            out.append(run if j < n and value[j] == '"' else run * 2)
+            if j < n and value[j] == '"' and (j - i) % 2:
+                # An escaped quote: keep it and stay in the same state.
+                out.append('"')
+                j += 1
+            i = j
+            continue
+        if quote is None and ch in "'\"":
+            quote = ch
+        elif ch == quote:
+            quote = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _split_script(value: str) -> list[str]:
+    if os.name == "nt":
+        value = _protect_windows_backslashes(value)
     try:
         return shlex.split(value)
     except ValueError as exc:
