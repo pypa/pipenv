@@ -85,6 +85,11 @@ def test_file_path_from_pipfile_with_extras_appends_bracket_for_bare_paths():
     assert req_str == "./local/pkg[dev]"
 
 
+def test_clean_resolved_dep_preserves_skipped_version_specifier():
+    dep = {"name": "demo", "version": ">=1.16.0", "markers": "sys_platform == 'darwin'"}
+    assert clean_resolved_dep(None, dep)["demo"]["version"] == ">=1.16.0"
+
+
 def test_clean_resolved_dep_with_vcs_url():
     project = {}  # Mock project object, adjust as needed
     dep = {
