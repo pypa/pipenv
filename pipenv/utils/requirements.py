@@ -4,6 +4,15 @@ from urllib.parse import quote
 
 from pipenv.patched.pip._internal.utils.misc import _transform_url, split_auth_from_netloc
 
+_ENV_VAR_PLACEHOLDERS = re.compile(r"(?:\$\{\w+\})+")
+
+
+def _is_env_var_placeholder(value: str) -> bool:
+    # Only a value made up entirely of placeholders is safe to keep.
+    # "${VAR}secret" starts with a placeholder, but the literal suffix
+    # after it is still a secret and has to be redacted.
+    return _ENV_VAR_PLACEHOLDERS.fullmatch(value) is not None
+
 
 def redact_netloc(netloc: str) -> str:
     """
@@ -38,19 +47,19 @@ def redact_netloc(netloc: str) -> str:
         return netloc
     if password is None:
         # Check if user is an environment variable or a standard SSH username
-        if not re.match(r"\$\{\w+\}", user) and user not in STANDARD_SSH_USERNAMES:
+        if not _is_env_var_placeholder(user) and user not in STANDARD_SSH_USERNAMES:
             # If not, redact the user
             user = "****"
         password = ""
     else:
         # Check if password is an environment variable
-        if not re.match(r"\$\{\w+\}", password):
+        if not _is_env_var_placeholder(password):
             # If not, redact the password
             password = ":****"
         else:
             # If it is, leave it as is
             password = ":" + password
-        if not re.match(r"\$\{\w+\}", user):
+        if not _is_env_var_placeholder(user):
             user = quote(user)
     return f"{user}{password}@{netloc}"
 
