@@ -417,7 +417,8 @@ def clean_resolved_dep(  # noqa: PLR0912
                 pass  # Invalid optional markers are omitted from the lock entry.
 
     version = dep.get("version", None)
-    if version and not version.startswith("=="):
+    # A skipped platform requirement can still carry its original specifier.
+    if version and not COMPARE_OP.match(version):
         version = f"=={version}"
     if version == "==*":
         if current_entry:

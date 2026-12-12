@@ -174,14 +174,14 @@ class TestBuildResolverRequest:
         assert request.python_marker_override == "3.11.0"
         assert list(request.extra_pip_args) == ["--no-binary", ":all:"]
 
-    def test_request_carries_resolved_default_deps(self, tmp_path):
+    @pytest.mark.parametrize(
+        "resolved", [{}, {"requests": {"name": "requests", "version": "==2.31.0"}}]
+    )
+    def test_request_carries_resolved_default_deps(self, tmp_path, resolved):
         """When the caller passes ``resolved_default_deps`` (gh-4665),
         they ride along inside the typed envelope, NOT in a separate
         tempfile via ``--resolved-default-deps-file``.
         """
-        resolved = {
-            "requests": {"name": "requests", "version": "==2.31.0"},
-        }
         request = resolver_mod._build_resolver_request(
             deps={"black": "black"},
             sources=[
@@ -199,7 +199,7 @@ class TestBuildResolverRequest:
         )
         assert request.resolved_default_deps is not None
         names = {e.name for e in request.resolved_default_deps.entries}
-        assert "requests" in names
+        assert names == set(resolved)
 
     def test_request_stamps_default_backend(self, tmp_path, monkeypatch):
         """The parent stamps the default backend onto the request so the

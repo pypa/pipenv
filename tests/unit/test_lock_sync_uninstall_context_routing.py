@@ -205,6 +205,49 @@ class TestDoLockFlagRouting:
         lockfile_call = lock_project_stub.lockfile.as_dict.call_args
         assert lockfile_call.kwargs["categories"] == ["develop"]
 
+    @pytest.mark.parametrize("category", ["develop", "test"])
+    def test_disjoint_platform_pins(
+        self, category, lock_project_stub, patch_lock_pipeline
+    ):
+        """A Windows-only pin must not constrain or overwrite a macOS-only pin."""
+        from pipenv.routines.lock import do_lock
+
+        windows = {"version": "==2", "markers": "sys_platform == 'win32'"}
+        macos = {"version": "==1", "markers": 'sys_platform == "darwin"'}
+        section = "dev-packages" if category == "develop" else category
+        project = lock_project_stub
+        project.pipfile.get_package_categories.return_value = ["default", category]
+        project.pipfile.parsed = {
+            "packages": {"demo-pkg": windows},
+            section: {"Demo_Pkg": macos},
+        }
+
+        def resolve(packages, *, pipfile_category, lockfile, **kwargs):
+            if pipfile_category == "packages":
+                lockfile["default"] = {"demo-pkg": windows}
+            else:
+                lockfile[category] = {"demo-pkg": macos}
+
+        resolver = patch_lock_pipeline["venv_resolve_deps"]
+        resolver.side_effect = resolve
+        result = do_lock(project, RoutineContext.from_cli(write=False))
+
+        assert resolver.call_args.kwargs["resolved_default_deps"] == {}
+        assert result["default"]["demo-pkg"] == windows
+        assert result[category]["demo-pkg"] == macos
+
+    @pytest.mark.parametrize(
+        "markers", [None, "sys_platform == 'win32'", "sys_platform != 'darwin'"]
+    )
+    def test_overlapping_pins_keep_default(self, markers):
+        from pipenv.routines.lock import overwrite_with_default
+
+        default = {"demo": {"version": "==2", "markers": "sys_platform == 'win32'"}}
+        dev = {"demo": {"version": "==1"}}
+        if markers:
+            dev["demo"]["markers"] = markers
+        assert overwrite_with_default(default, dev) == default
+
     def test_write_false_returns_lockfile(
         self, lock_project_stub, patch_lock_pipeline
     ):

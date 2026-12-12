@@ -554,7 +554,9 @@ class Resolver:
         # resolving the default category), use them.  They include transitive
         # dependencies and exact version pins, which is critical for ensuring
         # non-default categories resolve compatible versions.  See gh-4665.
-        if self.resolved_default_deps:
+        # An empty mapping means all pins were filtered out. Falling back to the
+        # Pipfile here would reintroduce constraints for other platforms.
+        if self.resolved_default_deps is not None:
             from .dependencies import get_constraints_from_resolved_deps
 
             default_constraints = get_constraints_from_resolved_deps(
@@ -1564,7 +1566,7 @@ def _build_resolver_request(
         for src in (sources or [])
     )
     typed_resolved: ResolvedDeps | None = None
-    if resolved_default_deps:
+    if resolved_default_deps is not None:
         entries = []
         for name, raw in resolved_default_deps.items():
             entry = dict(raw) if isinstance(raw, dict) else {"name": raw}
