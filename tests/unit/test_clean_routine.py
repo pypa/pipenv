@@ -87,3 +87,91 @@ def test_failed_uninstall_reports_stderr_and_continues(
     assert captured.err == "Permission denied: [red]\n"
     if bare:
         assert captured.out == ""
+
+
+def _project(tmp_path, monkeypatch, pipfile, pylock=None, lockfile=None):
+    from pipenv.project import Project
+
+    (tmp_path / "Pipfile").write_text(pipfile)
+    if pylock is not None:
+        pylock.write()
+    if lockfile is not None:
+        (tmp_path / "Pipfile.lock").write_text(lockfile)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / "Pipfile"))
+    return Project(chdir=False)
+
+
+def test_ensure_lockfile_keeps_existing_pylock(tmp_path, monkeypatch):
+    """clean must not resolve when the only lockfile is pylock.toml.
+
+    Resolving would rewrite the pinned versions before uninstalling.
+    """
+    from pipenv.routines.clean import ensure_lockfile
+    from pipenv.utils.pylock import PylockFile
+
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "requires-python": ">=3.11",
+            "dependency-groups": ["dev"],
+            "default-groups": ["default"],
+            "packages": [{"name": "requests", "version": "2.32.3"}],
+        },
+    )
+    project = _project(
+        tmp_path,
+        monkeypatch,
+        '[packages]\nrequests = "==2.32.3"\n\n[pipenv]\nuse_pylock = true\n',
+        pylock=pylock,
+    )
+    original = (tmp_path / "pylock.toml").read_bytes()
+
+    def fail_lock(*_args, **_kwargs):
+        raise AssertionError("clean must not lock when pylock.toml already exists")
+
+    monkeypatch.setattr("pipenv.routines.clean.do_lock", fail_lock)
+
+    ensure_lockfile(project)
+
+    assert project.lockfile.exists is False
+    assert project.lockfile.pylock_exists is True
+    assert (tmp_path / "pylock.toml").read_bytes() == original
+    assert not (tmp_path / "Pipfile.lock").exists()
+    loaded = project.lockfile.content["default"]["requests"]
+    assert loaded["version"] == "==2.32.3"
+
+
+def test_ensure_lockfile_locks_when_nothing_is_locked(tmp_path, monkeypatch):
+    from pipenv.routines.clean import ensure_lockfile
+
+    project = _project(tmp_path, monkeypatch, '[packages]\nrequests = "*"\n')
+    locked = mock.Mock()
+    monkeypatch.setattr("pipenv.routines.clean.do_lock", locked)
+
+    ensure_lockfile(project, pypi_mirror="https://example.invalid/simple")
+
+    locked.assert_called_once()
+    assert locked.call_args.args[0] is project
+    assert locked.call_args.args[1].target_env.pypi_mirror == (
+        "https://example.invalid/simple"
+    )
+
+
+def test_ensure_lockfile_does_not_relock_pipfile_lock(tmp_path, monkeypatch):
+    from pipenv.routines.clean import ensure_lockfile
+
+    project = _project(
+        tmp_path,
+        monkeypatch,
+        '[packages]\nrequests = "==2.32.3"\n',
+        lockfile='{"_meta": {"hash": {"sha256": "stale"}}, "default": {}, "develop": {}}',
+    )
+    locked = mock.Mock()
+    monkeypatch.setattr("pipenv.routines.clean.do_lock", locked)
+
+    ensure_lockfile(project)
+
+    locked.assert_not_called()
