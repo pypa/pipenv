@@ -39,7 +39,8 @@ def test_parse_error():
 )
 def test_parse_malformed_shell_syntax(monkeypatch, value, message):
     # A trailing backslash is only an escape on POSIX; on Windows it is a path.
-    monkeypatch.setattr(os, "name", "posix")
+    if value == "echo \\":
+        monkeypatch.setattr(os, "name", "posix")
     with pytest.raises(ScriptParseError, match=message):
         Script.parse(value)
 
