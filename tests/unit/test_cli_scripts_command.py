@@ -49,3 +49,14 @@ def test_non_string_entry_reports_instead_of_raising(capsys, value):
     captured = capsys.readouterr()
     assert "Can't list script 'bad'" in captured.err
     assert "Traceback" not in captured.err
+
+
+@pytest.mark.cli
+@pytest.mark.script
+def test_long_script_stays_on_one_line(capsys):
+    """Rich folds at 80 columns when stdout is not a terminal; the listing must not."""
+    script = "pytest -q --maxfail=1 --cov=mypackage --cov-report=term-missing tests/unit tests/integration"
+    cmd_scripts(None, _state(f'[scripts]\ntest = "{script}"\n'))
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == f"test     {script}"
+    assert len(lines) == 3

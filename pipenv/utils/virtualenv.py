@@ -632,7 +632,9 @@ def do_where(project, virtualenv=False, bare=True):
                 f"Pipfile found at [green]{rich_escape(str(location))}[/green].\nConsidering this to be the project home."
             )
         else:
-            console.print(rich_escape(str(project.pipfile.project_directory)))
+            # Plain print: Rich folds lines at 80 columns when stdout is not a
+            # terminal, which would split a long path in `$(pipenv --where)`.
+            print(project.pipfile.project_directory)
     else:
         location = project.venv_locator.location
         if not bare:
@@ -641,7 +643,7 @@ def do_where(project, virtualenv=False, bare=True):
             err.print(f"[green]Virtualenv location: {rich_escape(str(location))}[/green]")
             err.width = _width
         else:
-            console.print(rich_escape(str(location)))
+            print(location)
 
 
 def inline_activate_virtual_environment(project):
