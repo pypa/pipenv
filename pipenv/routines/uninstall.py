@@ -17,6 +17,7 @@ from pipenv.utils.dependencies import (
     pep423_name,
 )
 from pipenv.utils.processes import run_command, subprocess_run
+from pipenv.utils.project import ensure_project
 from pipenv.utils.resolver import venv_resolve_deps
 from pipenv.utils.shell import cmd_list_to_shell, project_python
 
@@ -125,6 +126,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     package_args = list(packages) + [f"-e {pkg}" for pkg in editable_packages]
     package_names = {}
+
+    if package_args:
+        # The resolution below runs in the project's interpreter.
+        ensure_project(
+            project, python=target.python, system=system, pypi_mirror=pypi_mirror
+        )
 
     # Determine packages and their dependencies for removal
     for category in categories:

@@ -463,6 +463,59 @@ class TestDoUninstallFlagRouting:
         assert uninstall_env.call_args.kwargs["system"] is False
         exit_mock.assert_called()  # final sys.exit(int(failure))
 
+    @pytest.mark.parametrize("system", [False, True])
+    def test_package_ensures_project_before_resolving(self, monkeypatch, system):
+        """Removing a named package resolves the remaining packages in the
+        project's interpreter, so ``ensure_project`` runs first and creates
+        a missing virtualenv, with ``python`` / ``system`` / ``pypi_mirror``
+        taken from ctx.
+        """
+        from pipenv.routines.uninstall import do_uninstall
+
+        project = mock.MagicMock()
+        project.lockfile.content = {"default": {}}
+        project.lockfile.meta.return_value = {}
+        project.pipfile.generate_entry.return_value = (
+            "requests",
+            "requests",
+            {"version": "*"},
+        )
+        project.pipfile.get_section.return_value = {"six": "*"}
+        calls = mock.MagicMock()
+        calls.venv_resolve_deps.return_value = {}
+        for name in ("ensure_project", "venv_resolve_deps"):
+            monkeypatch.setattr(
+                f"pipenv.routines.uninstall.{name}", getattr(calls, name)
+            )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall._uninstall_from_environment",
+            mock.MagicMock(return_value=True),
+        )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall.expansive_install_req_from_line",
+            mock.MagicMock(return_value=(mock.MagicMock(), None)),
+        )
+
+        ctx = RoutineContext.from_cli(
+            packages=("requests",),
+            python="3.12",
+            system=system,
+            pypi_mirror="https://mirror.example.org/simple",
+        )
+        with mock.patch("pipenv.routines.uninstall.sys.exit"):
+            do_uninstall(project, ctx)
+
+        assert [call[0] for call in calls.mock_calls] == [
+            "ensure_project",
+            "venv_resolve_deps",
+        ]
+        calls.ensure_project.assert_called_once_with(
+            project,
+            python="3.12",
+            system=system,
+            pypi_mirror="https://mirror.example.org/simple",
+        )
+
     def test_lock_triggers_post_uninstall_lock(self, monkeypatch):
         """When ``lock=True`` is set in ctx.install_policy, the post-
         uninstall ``do_lock`` call fires with target_env propagated.
@@ -475,6 +528,9 @@ class TestDoUninstallFlagRouting:
         do_lock_mock = mock.MagicMock()
         monkeypatch.setattr(
             "pipenv.routines.uninstall.do_lock", do_lock_mock
+        )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall.ensure_project", mock.MagicMock()
         )
         monkeypatch.setattr(
             "pipenv.routines.uninstall._uninstall_from_environment",
