@@ -941,6 +941,7 @@ class PylockFile:
     def convert_to_pipenv_lockfile(
         self, environment: Optional[Dict[str, str]] = None,
         categories: Optional[Iterable[str]] = None,
+        fallback_sources: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """Convert the pylock.toml file to a Pipfile.lock format.
 
@@ -951,6 +952,7 @@ class PylockFile:
             categories: Optional install selection. Group expressions are
                 evaluated against precisely this combination of categories.
                 Otherwise each category is converted independently.
+            fallback_sources: Pipfile sources for pylocks without a sources table.
 
         Returns:
             A dictionary in Pipfile.lock format
@@ -973,31 +975,42 @@ class PylockFile:
                 _pipfile_requires_from_pylock(self.requires_python)
             )
 
-        # Add sources if present
-        if "sources" in self.data:
-            # Expand ${VAR} tokens in source URLs at read time so that
-            # callers downstream (resolver, finder, netrc-writer) see the
-            # real credentials.  Mirrors the legacy ``Pipfile.lock`` reader
-            # (``Lockfile.load``); without this, users with ``[pipenv]
-            # use_pylock = true`` lose env-var expansion in private-index
-            # URLs (gh-6670).
-            from pipenv.utils.shell import expand_url_credentials
+        from pipenv.utils.shell import expand_url_credentials
 
-            sources = []
-            for source in self.data["sources"]:
-                if isinstance(source, dict) and "url" in source:
-                    source = {**source, "url": expand_url_credentials(source["url"])}
-                sources.append(source)
-            lockfile["_meta"]["sources"] = sources
-        # If no sources in pylock.toml, add a default source
-        else:
-            lockfile["_meta"]["sources"] = [
-                {
-                    "name": "pypi",
-                    "url": "https://pypi.org/simple",
-                    "verify_ssl": True,
-                }
-            ]
+        # Expand source credentials at read time, as Lockfile.load does (gh-6670).
+        sources = lockfile["_meta"]["sources"]
+        default_sources = fallback_sources or [
+            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+        ]
+        names_by_url: Dict[str, str] = {}
+        source_names = set()
+        for source in self.data.get("sources", default_sources):
+            if isinstance(source, dict) and "url" in source:
+                url = expand_url_credentials(source["url"])
+                source = {**source, "url": url}
+                if source.get("name") and url:
+                    names_by_url.setdefault(url.rstrip("/"), source["name"])
+                    source_names.add(source["name"])
+            sources.append(source)
+
+        # Allocate names before filtering by category so every read uses the same names.
+        index_names = {}
+        next_index = len(sources)
+        for package in self.packages:
+            index = package.get("index")
+            if not index or index in index_names:
+                continue
+            url = expand_url_credentials(index)
+            source_name = names_by_url.get(url.rstrip("/"))
+            if source_name is None:
+                source_name = f"index-{next_index}"
+                while source_name in source_names:
+                    next_index += 1
+                    source_name = f"index-{next_index}"
+                sources.append({"name": source_name, "url": url, "verify_ssl": True})
+                names_by_url[url.rstrip("/")] = source_name
+                source_names.add(source_name)
+            index_names[index] = source_name
 
         category_groups = self._category_groups()
         selected_groups = None
@@ -1012,7 +1025,10 @@ class PylockFile:
             lockfile[category] = {}
             packages = self._packages_for_category(category, groups, selected_groups)
             for package in self._narrow_package_entries(environment, packages=packages):
-                lockfile[category][package["name"]] = _pipfile_package(package, self.path.parent)
+                entry = _pipfile_package(package, self.path.parent)
+                if package.get("index") in index_names:
+                    entry["index"] = index_names[package["index"]]
+                lockfile[category][package["name"]] = entry
 
         return lockfile
 

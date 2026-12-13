@@ -156,8 +156,14 @@ class Lockfile:
         path = self.pylock_location
         if path is None:
             raise FileNotFoundError("No pylock.toml found")
+        sources = self._project.sources
         return PylockFile.from_path(path).convert_to_pipenv_lockfile(
-            environment=self._pylock_marker_environment(), categories=categories
+            environment=self._pylock_marker_environment(),
+            categories=categories,
+            fallback_sources=[
+                sources.populate_source(source)
+                for source in sources.pipfile_sources(expand_vars=False)
+            ],
         )
 
     @property

@@ -10,6 +10,33 @@ from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
 
 
+@pytest.mark.parametrize("command", ["install", "sync"])
+@pytest.mark.parametrize("source_name", ["custom", "pypi"])
+def test_pylock_installs_from_custom_source(
+    pipenv_instance_file_pypi, tmp_path, command, source_name
+):
+    empty_index = tmp_path / "empty-index"
+    empty_index.mkdir()
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "{source_name}"\n'
+            f'url = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n'
+            '[pipenv]\nuse_pylock = true\n',
+            encoding="utf-8",
+        )
+        result = project.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        if command == "sync":
+            project.lockfile_path.unlink()
+
+        result = project.pipenv(f"{command} --pypi-mirror {empty_index.as_uri()}")
+        assert result.returncode == 0, result.stdout + result.stderr
+        installed = project.pipenv("run python -m pip show six")
+        assert installed.returncode == 0, installed.stderr
+        assert "Version: 1.16.0" in installed.stdout
+
+
 @pytest.mark.parametrize("selection, expected", [
     ("", {"six"}),
     ("--dev", {"six", "tomli"}),

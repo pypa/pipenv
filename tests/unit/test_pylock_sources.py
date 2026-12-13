@@ -42,6 +42,35 @@ def _package(pylock, name):
     return next(package for package in pylock.packages if package["name"] == name)
 
 
+def test_convert_package_indexes(tmp_path, monkeypatch):
+    monkeypatch.setenv("INDEX_HOST", "private.example.com")
+    sources = [
+        {"name": "custom", "url": "https://mirror.example.com/simple", "verify_ssl": True},
+        {"name": "private", "url": "https://${INDEX_HOST}/simple", "verify_ssl": False},
+    ]
+    standalone_index = "https://standalone.example.com/simple/"
+    pylock = PylockFile(tmp_path / "pylock.toml", {
+        "packages": [
+            {"name": "privatepkg", "version": "1.0", "index": sources[1]["url"] + "/"},
+            {"name": "standalonepkg", "version": "2.0", "index": standalone_index},
+        ],
+    })
+
+    lockfile = pylock.convert_to_pipenv_lockfile(fallback_sources=sources)
+
+    converted_sources = lockfile["_meta"]["sources"]
+    assert converted_sources[:2] == [
+        sources[0],
+        {**sources[1], "url": "https://private.example.com/simple"},
+    ]
+    assert lockfile["default"]["privatepkg"]["index"] == "private"
+    assert converted_sources[2] == {
+        "name": lockfile["default"]["standalonepkg"]["index"],
+        "url": standalone_index,
+        "verify_ssl": True,
+    }
+
+
 def test_from_lockfile_keeps_local_and_vcs_sources(tmp_path):
     pylock = _pylock_from_lockfile(tmp_path, LOCAL_ENTRIES)
 
