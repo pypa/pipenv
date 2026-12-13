@@ -317,51 +317,29 @@ def _add_skip_lock_option(p):
 
 
 def _add_resolver_option(p):
-    """T_F.5: pluggable resolver backend selection.
-
-    Maintainer sign-off 2026-05-12 fixed the flag name as ``--resolver
-    NAME``.  The flag is used only for non-default selection; with no
-    flag, no env var, and no Pipfile field the dispatcher picks
-    ``pip`` (the existing behaviour).
-    """
     p.add_argument(
         "--resolver",
         dest="resolver",
         default=None,
         metavar="NAME",
         help=(
-            "Select the resolver backend (T_F.5 scaffolding; pip is the "
-            "only backend shipped today). Overrides PIPENV_RESOLVER and "
-            "the [pipenv] resolver Pipfile setting."
+            "Select the resolver backend. Overrides PIPENV_RESOLVER and "
+            "the Pipfile's resolver setting."
         ),
     )
 
 
 def _add_backend_option(p):
-    """T_PLUMBING (Initiative G phase 3): constrained backend selector.
-
-    User-facing surface for the pluggable resolver-backend dispatcher.
-    ``--backend NAME`` is the documented spelling on ``pipenv lock``;
-    accepted values are ``pip`` (default), ``pure-python`` and ``uv``.  Unlike
-    ``--resolver NAME`` (kept for back-compat with T_F.5 scaffolding),
-    this flag validates the value at parse time via ``choices=`` so
-    typos fail with an actionable error instead of falling through to
-    the dispatcher's KeyError → InternalError translation.
-
-    When both flags are supplied, ``--backend`` wins (it's the
-    constrained form; ``--resolver`` is a free-form passthrough kept
-    for the older T_F.5 surface).  When neither is set, the dispatcher
-    falls through to PIPENV_RESOLVER / ``[pipenv] resolver_backend`` /
-    ``[pipenv] resolver`` / ``"pip"``.
-    """
+    """Select a registered backend on ``pipenv lock``."""
     p.add_argument(
         "--backend",
         dest="backend",
         choices=("pip", "pure-python", "uv"),
         default=None,
         help=(
-            "Resolver backend to use.  Defaults to "
-            "[pipenv] resolver_backend in Pipfile, then 'pip'."
+            "Select the resolver backend. Overrides --resolver, "
+            "PIPENV_RESOLVER, and the Pipfile's resolver setting. "
+            "The default backend is 'pure-python'."
         ),
     )
 

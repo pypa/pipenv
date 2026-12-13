@@ -1167,16 +1167,9 @@ def _generate_resolution_cache_key(
     allow_global,
     pypi_mirror,
     extra_pip_args,
-    resolver_backend=None,
+    resolver_backend,
 ):
-    """Generate a cache key for resolution results.
-
-    T_PLUMBING (Initiative G phase 3): ``resolver_backend`` participates
-    in the key so a pip-resolved cache entry can't satisfy a
-    pure-python lookup.  ``None`` collapses to the empty string so the
-    default-backend cache key is byte-identical to pre-T_PLUMBING (the
-    pre-existing on-disk caches are still valid for the default path).
-    """
+    """Generate a cache key for resolution results from the selected backend."""
     # Get lockfile and pipfile modification times
     lockfile_mtime = "no-lock"
     if project.lockfile.location:
@@ -1212,19 +1205,8 @@ def _generate_resolution_cache_key(
         str(clear),
         str(allow_global),
         "|".join(env_factors),
+        f"backend={resolver_backend}",
     ]
-    # T_PLUMBING (Initiative G phase 3): backend selection
-    # participates in the cache key — but ONLY when a non-default
-    # backend is selected.  Appending unconditionally would change
-    # the cache key for every default-path call (the empty string
-    # would still hash differently than the no-component shape),
-    # which would invalidate pre-T_PLUMBING on-disk caches and break
-    # the "default path byte-identical" acceptance criterion.
-    # Also include the PIPENV_RESOLVER env var so that a pure-python
-    # lookup via env var never reuses a pip-backend cache entry.
-    effective_backend = (resolver_backend or os.environ.get("PIPENV_RESOLVER") or "").strip()
-    if effective_backend:
-        key_components.append(f"backend={effective_backend}")
 
     key_string = "|".join(key_components)
     return hashlib.sha256(key_string.encode()).hexdigest()
@@ -1535,16 +1517,19 @@ def _selected_backend_for_request(project, resolver_backend=None):
     if backend:
         return backend
 
-    # Prefer the documented ``[pipenv] resolver_backend`` key over the
-    # T_F.5 back-compat alias ``resolver``, matching ``do_lock`` and the
-    # subprocess-side fallback in ``pipenv.resolver.core``.
+    # Prefer ``resolver_backend`` over the legacy ``resolver`` key.
     pipfile_backend = None
     settings = getattr(project, "settings", None)
     if settings is not None and hasattr(settings, "get"):
         pipfile_backend = settings.get("resolver_backend") or settings.get("resolver")
 
     backend = str(pipfile_backend or "").strip()
-    return backend or "pip"
+    if backend:
+        return backend
+
+    from pipenv.resolver.backends import DEFAULT_BACKEND_NAME
+
+    return DEFAULT_BACKEND_NAME
 
 
 def _build_resolver_request(
@@ -2008,16 +1993,6 @@ def venv_resolve_deps(
     extra_pip_args = list(extra_pip_args or [])
 
     selected_backend = _selected_backend_for_request(project, resolver_backend)
-    # Preserve pre-T_PLUMBING cache-key shape for the default path:
-    # default "pip" remains unstamped (None) for byte-identical keys.
-    cache_backend = selected_backend if selected_backend != "pip" else None
-
-    # Check cache before expensive resolution
-    # T_PLUMBING (Initiative G phase 3): include the effective
-    # backend (CLI/env/Pipfile precedence) in the cache key so a
-    # pip-resolved cache entry can't satisfy a pure-python lookup
-    # (and vice versa). Keep the default "pip" path un-stamped so
-    # the cache key is byte-identical to pre-T_PLUMBING.
     cache_key = _generate_resolution_cache_key(
         deps,
         project,
@@ -2027,7 +2002,7 @@ def venv_resolve_deps(
         allow_global,
         pypi_mirror,
         extra_pip_args,
-        resolver_backend=cache_backend,
+        resolver_backend=selected_backend,
     )
 
     if _should_use_resolution_cache(cache_key, clear):

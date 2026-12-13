@@ -1,18 +1,6 @@
-"""The pluggable-resolver-backend registry (T_F.5).
+"""Registry for Pipenv's bundled resolver backends.
 
-Per the maintainer sign-off in
-``docs/dev/initiative-f-backends-design.md`` (2026-05-12), T_F.5 in
-this PR is **scaffolding only**: the ``Backend`` protocol, the
-registry, the ``[pipenv] resolver`` / ``--resolver`` / ``PIPENV_RESOLVER``
-plumbing, the fail-loud behaviour when an unknown / unavailable backend
-is requested.  The actual uv backend implementation is a follow-up
-effort (T_F.8 or similar); this package ships with one in-tree
-backend: ``"pip"``.
-
-Adding a backend is intentionally an in-tree edit: register it in
-:data:`REGISTRY` below.  No ``entry_points`` discovery, no plugin
-hook — that's a separate initiative gated on a credible third backend
-appearing (design §3.2).
+To add a backend, register it in :data:`REGISTRY` below.
 """
 from __future__ import annotations
 
@@ -21,21 +9,14 @@ from pipenv.resolver.backends.pip import PipBackend
 from pipenv.resolver.backends.pure_python import PurePythonBackend
 from pipenv.resolver.backends.uv import UvBackend
 
-# Default backend used when no explicit selection has been made via CLI,
-# env var, or Pipfile.  Kept at module scope so the dispatcher in
-# ``pipenv.resolver.core`` can reference it.
-DEFAULT_BACKEND_NAME = "pip"
+# Used when the CLI, environment, and Pipfile leave the backend unset.
+DEFAULT_BACKEND_NAME = "pure-python"
 
 # Populate the registry on import.  The dict object lives on
 # ``pipenv.resolver.backends.base`` so it is shared — tests that
 # monkey-patch via ``mock.patch.dict`` see the same dict no matter
 # which module they reach for.
 REGISTRY["pip"] = PipBackend
-# Initiative G phase 3 T10: register the pure-Python resolver backend.
-# Pip stays the default — see ``DEFAULT_BACKEND_NAME`` above.  The
-# pure-python class is zero-arg-constructible (collaborators default to
-# ``None``); the dispatcher injects cache/fetcher/session/metadata_cache
-# before invoking ``.resolve()`` (Phase 4 wiring).
 REGISTRY["pure-python"] = PurePythonBackend
 # gh-6109: the uv backend shells out to a system ``uv`` binary; its
 # ``is_available()`` gates dispatch so a missing binary fails loud.

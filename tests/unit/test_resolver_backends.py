@@ -1,23 +1,4 @@
-"""Unit tests for the pluggable resolver-backend registry scaffolding (T_F.5).
-
-T_F.5 introduces a ``pipenv/resolver/backends/`` subpackage with a
-``Backend`` protocol, a name -> backend registry, and a ``PipBackend``
-that wraps the existing :func:`pipenv.resolver.core.resolve_for_pipenv`
-flow so its behaviour is identical to the pre-T_F.5 default.  The uv
-backend is **not** part of T_F.5 — see the maintainer sign-off addendum
-in ``docs/dev/initiative-f-backends-design.md`` (2026-05-12), answer 8.
-
-The tests below verify the scaffolding only:
-
-* the registry dispatches to ``PipBackend`` by default,
-* unknown backend names fail loud with a clear message,
-* the pip backend's ``resolve(request)`` produces the same response as
-  the canonical resolve driver,
-* an unavailable backend yields a structured ``InternalError`` (NOT a
-  crash) per sign-off answer 4 (fail-loud),
-* the precedence chain CLI > env > Pipfile > default is respected,
-* the ``[pipenv] resolver`` Pipfile key is read by ``Settings``.
-"""
+"""Unit tests for resolver backend selection, registration, and dispatch."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -79,9 +60,7 @@ class TestRegistryDispatch:
         assert "pip" in msg
 
     def test_pip_backend_is_available(self):
-        """The pip backend is always available — it's the built-in
-        default, no external binary to discover.
-        """
+        """The bundled pip backend is always available."""
         from pipenv.resolver.backends import get_backend
 
         assert get_backend("pip").is_available() is True
@@ -98,7 +77,7 @@ class TestPipBackendAdapterShape:
         from pipenv.resolver.backends import get_backend
 
         locked = [LockedRequirement(name="requests", version="==2.31.0")]
-        request = _build_request()
+        request = _build_request(options=ResolverOptions(backend="pip"))
 
         # ``resolve_for_pipenv`` now dispatches through the registry to
         # ``PipBackend.resolve``; both call paths invoke the same inner
@@ -188,18 +167,22 @@ class TestPrecedence:
             chosen = core._selected_backend_name(request)
         assert chosen == "uv"
 
-    def test_resolver_default_is_pip(self):
-        """With nothing configured at any level the default is pip."""
+    def test_resolver_dispatches_to_pure_python_by_default(self):
         from pipenv.resolver import core
+        from pipenv.resolver.backends import PurePythonBackend
 
         request = _build_request(options=ResolverOptions())
         with mock.patch.object(
             core, "_resolver_name_from_pipfile", return_value=None
         ), mock.patch.object(
             core, "_resolver_name_from_env", return_value=None
-        ):
-            chosen = core._selected_backend_name(request)
-        assert chosen == "pip"
+        ), mock.patch.object(
+            PurePythonBackend, "resolve", autospec=True
+        ) as resolve:
+            response = core.resolve_for_pipenv(request)
+
+        resolve.assert_called_once_with(mock.ANY, request)
+        assert response is resolve.return_value
 
 
 class TestPipfileResolverSetting:
@@ -496,18 +479,10 @@ class TestVenvResolveDepsBackendPropagation:
         )
         assert request.options.backend == "pure-python"
 
-    def test_build_resolver_request_defaults_backend_to_pip(self):
-        """No ``resolver_backend`` kwarg + no env / Pipfile override →
-        ``"pip"``.  Per commit ``0bf0c192``
-        (``fix(resolver): stamp selected backend onto resolver requests``),
-        the parent now resolves the full
-        precedence chain (CLI/caller > env > Pipfile > default) and
-        stamps the result onto the request before sending — so the
-        subprocess no longer has to rediscover the project's Pipfile to
-        make the same decision.  The default-fallback value is ``"pip"``.
-        """
+    def test_build_resolver_request_serializes_default_backend(self, monkeypatch):
         from pipenv.utils.resolver import _build_resolver_request
 
+        monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
         request = _build_resolver_request(
             deps={"requests": "requests==2.31.0"},
             sources=[{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
@@ -521,10 +496,7 @@ class TestVenvResolveDepsBackendPropagation:
             resolved_default_deps=None,
             project=self._fake_project(),
         )
-        assert request.options.backend == "pip"
-        # The wire dict carries the resolved backend.
-        wire = request.to_json_dict()
-        assert wire["options"].get("backend") == "pip"
+        assert request.to_json_dict()["options"]["backend"] == "pure-python"
 
 
 class TestResolverSubprocessDispatch:
