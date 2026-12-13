@@ -50,6 +50,38 @@ def test_requires_python_exclusions_sort_by_version():
 
 
 @pytest.mark.utils
+def test_requires_python_major_wildcard_matches_that_major():
+    # better-profanity 0.7.0 Requires-Python (#6115)
+    marker = marker_from_specifier("==3.*")
+    assert str(marker) == 'python_version >= "3.0" and python_version < "4.0"'
+    assert _evaluate(marker, "3.0")
+    assert _evaluate(marker, "3.12")
+    assert not _evaluate(marker, "2.7")
+    assert not _evaluate(marker, "4.0")
+
+
+@pytest.mark.utils
+def test_requires_python_major_wildcard_with_lower_bound():
+    marker = marker_from_specifier(">=3.6, ==3.*")
+    assert str(marker) == 'python_version >= "3.6" and python_version < "4.0"'
+    assert not _evaluate(marker, "3.5")
+    assert _evaluate(marker, "3.6")
+    assert _evaluate(marker, "3.13")
+
+
+@pytest.mark.utils
+def test_requires_python_bounds_must_all_hold():
+    # Every comma-separated clause of Requires-Python applies, so the
+    # tightest bound of each kind is the one that counts.
+    marker = marker_from_specifier(">=3.6, >=3.8, <3.13, <3.12")
+    assert str(marker) == 'python_version >= "3.8" and python_version < "3.12"'
+    assert not _evaluate(marker, "3.7")
+    assert _evaluate(marker, "3.8")
+    assert _evaluate(marker, "3.11")
+    assert not _evaluate(marker, "3.12")
+
+
+@pytest.mark.utils
 def test_normalize_legacy_not_in_marker():
     marker_str = normalize_marker_str(
         "python_version not in '3.0, 3.1' and python_version >= '2.7'"
