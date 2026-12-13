@@ -44,6 +44,7 @@ import pytest
 from pipenv.patched.pip._vendor.urllib3 import exceptions as urllib3_exceptions
 from pipenv.resolver.pep691 import PEP691Client
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
+from pipenv.utils.internet import get_requests_session
 
 FIXTURES_JSON = Path(__file__).parent / "fixtures" / "pep691"
 FIXTURES_HTML = Path(__file__).parent / "fixtures" / "pep503"
@@ -720,6 +721,24 @@ class TestOutgoingHeaders:
 
 
 class TestCanonicalNameAndURLComposition:
+    def test_local_index_page(self, tmp_path):
+        index = tmp_path / "local index"
+        package = index / "six"
+        package.mkdir(parents=True)
+        wheel = "six-1.12.0-py2.py3-none-any.whl"
+        (package / "index.html").write_text(f'<a href="{wheel}">{wheel}</a>', encoding="utf-8")
+
+        with get_requests_session() as session:
+            client = PEP691Client(session)
+            found = client.fetch(index.as_uri(), "SIX")
+            missing = client.fetch(index.as_uri(), "missing")
+
+        assert isinstance(found, SimplePageResponse)
+        assert found.status == "fresh"
+        assert [candidate.url for candidate in found.candidates] == [(package / wheel).as_uri()]
+        assert isinstance(missing, SimplePageResponse)
+        assert missing.status == "missing"
+
     @pytest.mark.parametrize(
         "raw_name,canonical_segment",
         [

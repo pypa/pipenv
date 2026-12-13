@@ -66,6 +66,7 @@ from pipenv.resolver.schema import (
     ResolverResponse,
     ResolverSuccess,
 )
+from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
 from pipenv.vendor.packaging.specifiers import (
     InvalidSpecifier,
     SpecifierSet,
@@ -276,6 +277,7 @@ class PurePythonBackend:
             target_env=self._resolved_target_env(),
             index_urls=request_index_urls,
             allow_prereleases=bool(request.options.pre),
+            constraints=self._default_constraints(request),
         )
 
         # ---- Step 5: drive resolvelib ----------------------------------
@@ -450,6 +452,50 @@ class PurePythonBackend:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _default_constraints(request: ResolverRequest) -> dict[str, Requirement]:
+        from pipenv.utils.dependencies import (
+            filter_disjoint_platform_constraints,
+            get_constraints_from_deps,
+            get_constraints_from_resolved_deps,
+            get_pipfile_category_using_lockfile_section,
+        )
+
+        category = get_pipfile_category_using_lockfile_section(request.category)
+        if not category or category == "packages":
+            return {}
+
+        if request.resolved_default_deps is not None:
+            pins = {
+                entry.name: entry.to_lockfile_dict()
+                for entry in request.resolved_default_deps.entries
+            }
+            specs = get_constraints_from_resolved_deps(pins)
+        else:
+            # A category-only operation can reach the resolver without first
+            # locking [packages]. Match pip's fallback to the Pipfile.
+            from pipenv.project import Project
+
+            project = Project(chdir=False)
+            if not project.pipfile.exists or not project.settings.get(
+                "use_default_constraints", True
+            ):
+                return {}
+            defaults = filter_disjoint_platform_constraints(
+                project.pipfile.packages, project.pipfile.get_section(category)
+            )
+            specs = get_constraints_from_deps(defaults)
+
+        constraints = {}
+        for spec in specs:
+            parsed = PackagingRequirement(spec)
+            if parsed.specifier:
+                constraint = Requirement.from_pipfile_entry(
+                    parsed.name, str(parsed.specifier), source="constraint"
+                )
+                constraints[constraint.name] = constraint
+        return constraints
 
     @staticmethod
     def _spec_value_to_pipfile_entry(name: str, spec_value: str) -> Any:

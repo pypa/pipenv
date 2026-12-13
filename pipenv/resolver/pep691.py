@@ -822,6 +822,11 @@ class PEP691Client:
         #    ``https://host/simple`` and ``https://host/simple/``
         #    forms consistently.
         target_url = stripped_url.rstrip("/") + "/" + canonical_name + "/"
+        # The file adapter opens the given path directly. A local simple
+        # index stores each project's page as index.html in that directory.
+        page_url = target_url
+        if urlsplit(target_url).scheme == "file":
+            target_url += "index.html"
 
         # 4. Compose headers.
         headers: dict[str, str] = {"Accept": self._ACCEPT_HEADER}
@@ -887,7 +892,7 @@ class PEP691Client:
         #    parse error inside the 200 branch.
         try:
             return self._dispatch_response(
-                response, target_url=target_url, if_none_match=if_none_match
+                response, target_url=page_url, if_none_match=if_none_match
             )
         finally:
             release = getattr(response, "release_conn", None)

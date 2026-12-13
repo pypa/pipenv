@@ -731,7 +731,8 @@ requests = {requirement}
 @pytest.mark.dev
 @pytest.mark.lock
 @pytest.mark.install
-def test_dev_lock_use_default_packages_as_constraint(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_dev_lock_use_default_packages_as_constraint(pipenv_instance_file_pypi, backend):
     # See https://github.com/pypa/pipenv/issues/4371
     # See https://github.com/pypa/pipenv/issues/2987
     with pipenv_instance_file_pypi() as p:
@@ -750,7 +751,7 @@ requests = "*"
                 """.strip()
             f.write(contents)
 
-        c = p.pipenv("lock --dev")
+        c = p.pipenv(f"lock --dev --backend {backend}")
         assert c.returncode == 0
         assert "requests" in p.lockfile["default"]
         assert p.lockfile["default"]["requests"]["version"] == "==2.14.0"
