@@ -433,6 +433,27 @@ def test_get_activate_script_powershell_quotes_path_with_space():
     assert _get_activate_script("powershell", venv).strip() == expected
 
 
+def test_get_activate_script_powershell_non_ascii_path_is_ascii():
+    """PowerShell decodes pipenv's output with the console code page, which is
+    not the one Python writes with, so non-ASCII characters are spelled as
+    [char] codes to keep ``pipenv activate | Invoke-Expression`` working.
+    """
+    if os.name == "nt":
+        venv = "C:\\Users\\Jos\u00e9 $x\\.virtualenvs\\proj-abc"
+        expected = (
+            r'. "C:\Users\Jos$([char]0x00e9) `$x\.virtualenvs\proj-abc'
+            r'\Scripts\Activate.ps1"'
+        )
+    else:
+        venv = "/home/jos\u00e9 $x/.virtualenvs/proj-abc"
+        expected = '. "/home/jos$([char]0x00e9) `$x/.virtualenvs/proj-abc/bin/activate.ps1"'
+    script = _get_activate_script("pwsh", venv).strip()
+    assert script == expected
+    assert script.isascii()
+    emoji = _get_activate_script("powershell", venv.replace("\u00e9", "\U0001f600"))
+    assert "$([char]0xd83d)$([char]0xde00)" in emoji
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows virtualenv layout only")
 def test_get_activate_script_posix_shell_on_windows():
     r"""Git Bash on Windows needs forward slashes and the Scripts directory.
