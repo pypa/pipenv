@@ -206,8 +206,22 @@ class TestDoLockFlagRouting:
         assert lockfile_call.kwargs["categories"] == ["develop"]
 
     @pytest.mark.parametrize("category", ["develop", "test"])
+    @pytest.mark.parametrize(
+        "pipfile_markers",
+        [
+            {"markers": "sys_platform == 'darwin'"},
+            {"sys_platform": "== 'darwin'"},
+            {"markers": "(sys_platform == 'darwin')"},
+        ],
+    )
+    @pytest.mark.parametrize("resolved_name", ["demo-pkg", "demo.pkg"])
     def test_disjoint_platform_pins(
-        self, category, lock_project_stub, patch_lock_pipeline
+        self,
+        category,
+        pipfile_markers,
+        resolved_name,
+        lock_project_stub,
+        patch_lock_pipeline,
     ):
         """A Windows-only pin must not constrain or overwrite a macOS-only pin."""
         from pipenv.routines.lock import do_lock
@@ -219,22 +233,22 @@ class TestDoLockFlagRouting:
         project.pipfile.get_package_categories.return_value = ["default", category]
         project.pipfile.parsed = {
             "packages": {"demo-pkg": windows},
-            section: {"Demo_Pkg": macos},
+            section: {"Demo_Pkg": {"version": "==1", **pipfile_markers}},
         }
 
         def resolve(packages, *, pipfile_category, lockfile, **kwargs):
             if pipfile_category == "packages":
-                lockfile["default"] = {"demo-pkg": windows}
+                lockfile["default"] = {resolved_name: windows}
             else:
-                lockfile[category] = {"demo-pkg": macos}
+                lockfile[category] = {resolved_name: macos}
 
         resolver = patch_lock_pipeline["venv_resolve_deps"]
         resolver.side_effect = resolve
         result = do_lock(project, RoutineContext.from_cli(write=False))
 
         assert resolver.call_args.kwargs["resolved_default_deps"] == {}
-        assert result["default"]["demo-pkg"] == windows
-        assert result[category]["demo-pkg"] == macos
+        assert result["default"][resolved_name] == windows
+        assert result[category][resolved_name] == macos
 
     @pytest.mark.parametrize(
         "markers", [None, "sys_platform == 'win32'", "sys_platform != 'darwin'"]

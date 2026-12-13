@@ -37,7 +37,7 @@ from pipenv.exceptions import PipenvUsageError
 # pip-internal chain.
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
-from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import parse
@@ -259,6 +259,33 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
         )
         new_pipfile["markers"] = str(Marker(markers_str)).replace('"', "'")
     return new_pipfile
+
+
+def disjoint_platforms(default, other):
+    """Check for distinct sys_platform equality markers."""
+    if not isinstance(default, Mapping) or not isinstance(other, Mapping):
+        return False
+
+    def platform(entry):
+        try:
+            markers = translate_markers(entry).get("markers", "")
+        except (InvalidMarker, TypeError):
+            return None
+        match = re.fullmatch(r"sys_platform == '([a-zA-Z_][\w.-]*)'", markers)
+        return match[1] if match else None
+
+    left, right = platform(default), platform(other)
+    return left is not None and right is not None and left != right
+
+
+def filter_disjoint_platform_constraints(default_deps, category_deps):
+    """Drop default constraints for direct dependencies on disjoint platforms."""
+    direct = {canonicalize_name(name): entry for name, entry in category_deps.items()}
+    return {
+        name: entry
+        for name, entry in default_deps.items()
+        if not disjoint_platforms(entry, direct.get(canonicalize_name(name)))
+    }
 
 
 def unearth_hashes_for_dep(project, dep):

@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -762,6 +763,41 @@ requests = "*"
         assert "certifi" not in p.lockfile["develop"]
         assert "urllib3" not in p.lockfile["develop"]
         assert "chardet" not in p.lockfile["develop"]
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("category", [None, "dev-packages", "prereq"])
+def test_lock_disjoint_platform_pins(pipenv_instance_file_pypi, category):
+    other_platform = "darwin" if sys.platform == "win32" else "win32"
+    pipfile_category = category or "dev-packages"
+    lockfile_category = (
+        "develop" if pipfile_category == "dev-packages" else pipfile_category
+    )
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        Path(p.pipfile_path).write_text(
+            f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "test"
+
+[packages]
+six = {{version = "==1.12.0", sys_platform = "== '{other_platform}'"}}
+
+[{pipfile_category}]
+six = {{version = "==1.11.0", markers = "(sys_platform == '{sys.platform}')"}}
+""",
+            encoding="utf-8",
+        )
+
+        c = p.pipenv(f"lock --categories {category}" if category else "lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile[lockfile_category]["six"]["version"] == "==1.11.0"
+        if category is None:
+            assert p.lockfile["default"]["six"]["version"] == "==1.12.0"
+            assert p.lockfile["default"]["six"]["markers"] == (
+                f"sys_platform == '{other_platform}'"
+            )
 
 
 @pytest.mark.lock

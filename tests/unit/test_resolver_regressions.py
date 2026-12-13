@@ -1,4 +1,5 @@
 import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -15,6 +16,33 @@ from pipenv.patched.pip._internal.req.constructors import parse_editable
 from pipenv.patched.pip._internal.resolution.resolvelib.provider import PipProvider
 from pipenv.patched.pip._vendor.resolvelib.structs import RequirementInformation
 from pipenv.utils.resolver import Resolver, _get_cool_down_timedelta
+
+
+@pytest.mark.parametrize("category", ["develop", "tools"])
+def test_pipfile_default_constraints_skip_disjoint_platform_pins(tmp_path, category):
+    project = SimpleNamespace(
+        pipfile=SimpleNamespace(
+            packages={
+                "demo.pkg": {"version": "==2", "sys_platform": "== 'win32'"},
+                "shared": {"version": ">=3,<4", "sys_platform": "== 'darwin'"},
+                "transitive": "<5",
+            }
+        ),
+    )
+    resolver = Resolver(
+        set(),
+        tmp_path,
+        project,
+        [],
+        lockfile_category=category,
+        pipfile_entries={
+            "Demo_Pkg": {"version": "==1", "markers": "(sys_platform == 'darwin')"},
+            "shared": {"version": "*", "markers": "sys_platform == 'darwin'"},
+        },
+    )
+
+    constraints = Path(resolver.default_constraint_file).read_text().splitlines()
+    assert set(constraints) == {"shared>=3,<4", "transitive<5"}
 
 
 def _conflict_info(name, parent=None):

@@ -1,15 +1,15 @@
 import contextlib
 import os
-import re
 import sys
 import traceback
 from pathlib import Path
 
 from pipenv.exceptions import ResolutionFailure
-from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.routines.context import RoutineContext
 from pipenv.utils import err
 from pipenv.utils.dependencies import (
+    disjoint_platforms,
+    filter_disjoint_platform_constraints,
     get_pipfile_category_using_lockfile_section,
 )
 
@@ -430,14 +430,14 @@ def do_lock(project, ctx: RoutineContext):
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
-        if category != "default" and use_default_constraints and resolved_default_deps:
-            # Only drop pins that cannot apply to this direct requirement.
-            direct = {canonicalize_name(k): v for k, v in packages.items()}
-            category_default_deps = {
-                name: pin
-                for name, pin in resolved_default_deps.items()
-                if not _disjoint_platforms(pin, direct.get(name))
-            }
+        if (
+            category != "default"
+            and use_default_constraints
+            and resolved_default_deps is not None
+        ):
+            category_default_deps = filter_disjoint_platform_constraints(
+                resolved_default_deps, packages
+            )
 
         try:
             # Mutates the lockfile
@@ -505,23 +505,8 @@ def do_lock(project, ctx: RoutineContext):
     return None
 
 
-def _disjoint_platforms(default, other):
-    """Only skip shared pins for provably distinct sys_platform equalities."""
-
-    def platform(entry):
-        if not isinstance(entry, dict) or not isinstance(entry.get("markers"), str):
-            return None
-        match = re.fullmatch(
-            r"""\s*sys_platform\s*==\s*(['"])([a-zA-Z_][\w.-]*)\1\s*""", entry["markers"]
-        )
-        return match[2] if match else None
-
-    left, right = platform(default), platform(other)
-    return left is not None and right is not None and left != right
-
-
 def overwrite_with_default(default, dev):
     for pkg in set(dev) & set(default):
-        if not _disjoint_platforms(default[pkg], dev[pkg]):
+        if not disjoint_platforms(default[pkg], dev[pkg]):
             dev[pkg] = default[pkg]
     return dev
