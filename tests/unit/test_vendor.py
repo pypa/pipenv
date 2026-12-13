@@ -53,13 +53,13 @@ print(json.dumps({{"before": before, "after": after}}))
             datetime.time(15, 10),
             "15:10:00",
         ),
-        (  # Aware time in UTC.
+        (  # TOML local times omit offsets, including UTC.
             datetime.time(15, 10, tzinfo=pytz.UTC),
-            "15:10:00+00:00",
+            "15:10:00",
         ),
-        (  # Aware local time.
+        (  # Time with a non-UTC offset.
             datetime.time(15, 10, tzinfo=pytz.FixedOffset(8 * 60)),
-            "15:10:00+08:00",
+            "15:10:00",
         ),
         (  # Naive datetime.
             datetime.datetime(1992, 8, 19, 15, 10),
