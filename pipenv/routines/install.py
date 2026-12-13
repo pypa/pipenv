@@ -35,7 +35,7 @@ from pipenv.utils.pip import (
 from pipenv.utils.pipfile import ensure_pipfile
 from pipenv.utils.project import ensure_project
 from pipenv.utils.pylock import PylockError, PylockFile
-from pipenv.utils.shell import temp_environ
+from pipenv.utils.shell import expand_url_credentials, temp_environ
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -701,6 +701,13 @@ def do_install_validations(
                 sys.exit(1)
 
 
+def _pipfile_install_sources(project):
+    return [
+        project.sources.populate_source(source)
+        for source in project.sources.pipfile_sources(apply_mirror=False)
+    ]
+
+
 def install_build_system_packages(
     project,
     allow_global=False,
@@ -744,6 +751,7 @@ def install_build_system_packages(
         extra_indexes=None,
         trusted_hosts=get_trusted_hosts(),
         pypi_mirror=pypi_mirror,
+        lockfile_sources=_pipfile_install_sources(project) if project.lockfile.pylock_exists else None,
     )
 
     procs: queue.Queue = queue.Queue(maxsize=1)
@@ -798,11 +806,13 @@ def do_install_dependencies(
         else:
             categories = ["packages"]
 
-    if (
+    has_pylock = project.lockfile.pylock_exists
+    use_pylock = (
         not policy.skip_lock
-        and project.lockfile.pylock_exists
+        and has_pylock
         and (project.settings.use_pylock or not project.lockfile.exists)
-    ):
+    )
+    if use_pylock:
         _check_pylock_environment(
             project, categories, allow_global=target.allow_global
         )
@@ -815,22 +825,28 @@ def do_install_dependencies(
     for pipfile_category in categories:
         lockfile: Any = None
         pipfile: Any = None
+        lockfile_sources = None
         if policy.skip_lock:
             if not exec_opts.bare and not project.s.is_quiet():
                 console.print("Installing dependencies from Pipfile...", style="bold")
             pipfile = project.pipfile.get_section(pipfile_category)
+            if has_pylock:
+                lockfile_sources = _pipfile_install_sources(project)
         else:
             lockfile = project.get_or_create_lockfile(categories=categories)
+            if use_pylock:
+                lockfile_sources = lockfile["_meta"]["sources"]
+            elif has_pylock:
+                # Read sources from the same legacy lockfile that supplied the requirements.
+                lockfile_sources = [
+                    {**source, "url": expand_url_credentials(source["url"])}
+                    for source in lockfile["_meta"].get("sources", [])
+                ] or _pipfile_install_sources(project)
             if not exec_opts.bare and not project.s.is_quiet():
                 lockfile_category = get_lockfile_section_using_pipfile_category(
                     pipfile_category
                 )
-                lockfile_type = (
-                    "pylock.toml"
-                    if project.lockfile.pylock_exists
-                    and (project.settings.use_pylock or not project.lockfile.exists)
-                    else "Pipfile.lock"
-                )
+                lockfile_type = "pylock.toml" if use_pylock else "Pipfile.lock"
                 lockfile_hash = lockfile["_meta"].get("hash", {}).get("sha256", "") or ""
                 hash_suffix = f"({lockfile_hash[-6:]})" if lockfile_hash else ""
                 console.print(
@@ -896,6 +912,7 @@ def do_install_dependencies(
             procs,
             requirements_dir,
             sequential_deps=editable_or_vcs_deps,
+            lockfile_sources=lockfile_sources,
         )
 
         if not procs.empty():
@@ -960,14 +977,15 @@ def batch_install(
     requirements_dir,
     *,
     sequential_deps=None,
+    lockfile_sources=None,
 ):
     """Install a batch of deps, sharding by index where appropriate.
 
     Per T_C.7: consumes :class:`RoutineContext` for the install flags
     (``allow_global`` / ``no_deps`` / ``ignore_hashes`` / ``extra_pip_args`` /
     ``pypi_mirror``). The data-flow args (``deps_list``, ``lockfile_section``,
-    ``procs``, ``requirements_dir``) and the per-batch ``sequential_deps``
-    intent stay as direct params (design doc section 3, "other" group).
+    ``procs``, ``requirements_dir``, ``sequential_deps``, ``lockfile_sources``)
+    stay as direct params (design doc section 3, "other" group).
     """
     target = ctx.target_env
     exec_opts = ctx.execution_options
@@ -1029,6 +1047,7 @@ def batch_install(
         extra_indexes=None,
         trusted_hosts=get_trusted_hosts(),
         pypi_mirror=target.pypi_mirror,
+        lockfile_sources=lockfile_sources,
     )
 
     # Parallel wheel pre-fetch — fan out the wheel downloads across a
@@ -1104,7 +1123,7 @@ def batch_install(
                 lambda: defaultdict(list)
             )
             for dependency, pip_line in deps_to_install:
-                index = project.sources.default["name"]
+                index = str((sources[0] if sources else project.sources.default)["name"])
                 if dependency.name and dependency.name in lockfile_section:
                     entry = lockfile_section[dependency.name]
                     if isinstance(entry, dict) and "index" in entry:

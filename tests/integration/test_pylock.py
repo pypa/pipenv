@@ -29,9 +29,14 @@ def test_pylock_installs_from_custom_source(
         assert result.returncode == 0, result.stderr
         if command == "sync":
             project.lockfile_path.unlink()
+        else:
+            legacy_lock = json.loads(project.lockfile_path.read_text(encoding="utf-8"))
+            legacy_lock["default"]["six"]["version"] = "==0"
+            project.lockfile_path.write_text(json.dumps(legacy_lock), encoding="utf-8")
 
         result = project.pipenv(f"{command} --pypi-mirror {empty_index.as_uri()}")
         assert result.returncode == 0, result.stdout + result.stderr
+        assert "Installing dependencies from pylock.toml" in result.stdout
         installed = project.pipenv("run python -m pip show six")
         assert installed.returncode == 0, installed.stderr
         assert "Version: 1.16.0" in installed.stdout

@@ -162,7 +162,7 @@ class Lockfile:
             categories=categories,
             fallback_sources=[
                 sources.populate_source(source)
-                for source in sources.pipfile_sources(expand_vars=False)
+                for source in sources.pipfile_sources(expand_vars=False, apply_mirror=False)
             ],
         )
 

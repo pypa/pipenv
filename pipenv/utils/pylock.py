@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Union
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from pipenv.utils import err
 from pipenv.utils.fileutils import path_to_url
@@ -975,42 +975,12 @@ class PylockFile:
                 _pipfile_requires_from_pylock(self.requires_python)
             )
 
-        from pipenv.utils.shell import expand_url_credentials
-
-        # Expand source credentials at read time, as Lockfile.load does (gh-6670).
-        sources = lockfile["_meta"]["sources"]
         default_sources = fallback_sources or [
             {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
         ]
-        names_by_url: Dict[str, str] = {}
-        source_names = set()
-        for source in self.data.get("sources", default_sources):
-            if isinstance(source, dict) and "url" in source:
-                url = expand_url_credentials(source["url"])
-                source = {**source, "url": url}
-                if source.get("name") and url:
-                    names_by_url.setdefault(url.rstrip("/"), source["name"])
-                    source_names.add(source["name"])
-            sources.append(source)
-
-        # Allocate names before filtering by category so every read uses the same names.
-        index_names = {}
-        next_index = len(sources)
-        for package in self.packages:
-            index = package.get("index")
-            if not index or index in index_names:
-                continue
-            url = expand_url_credentials(index)
-            source_name = names_by_url.get(url.rstrip("/"))
-            if source_name is None:
-                source_name = f"index-{next_index}"
-                while source_name in source_names:
-                    next_index += 1
-                    source_name = f"index-{next_index}"
-                sources.append({"name": source_name, "url": url, "verify_ssl": True})
-                names_by_url[url.rstrip("/")] = source_name
-                source_names.add(source_name)
-            index_names[index] = source_name
+        sources, index_names, generated_sources = _pipenv_index_sources(
+            self.data.get("sources", default_sources), self.packages
+        )
 
         category_groups = self._category_groups()
         selected_groups = None
@@ -1021,16 +991,77 @@ class PylockFile:
                 category: category_groups.get(category, set()) for category in categories
             }
 
+        selected_indexes = set()
         for category, groups in category_groups.items():
             lockfile[category] = {}
             packages = self._packages_for_category(category, groups, selected_groups)
             for package in self._narrow_package_entries(environment, packages=packages):
                 entry = _pipfile_package(package, self.path.parent)
-                if package.get("index") in index_names:
-                    entry["index"] = index_names[package["index"]]
+                index_name = index_names.get(package.get("index"))
+                if index_name is not None:
+                    entry["index"] = index_name
+                    selected_indexes.add(index_name)
                 lockfile[category][package["name"]] = entry
 
+        lockfile["_meta"]["sources"] = sources + [
+            source for name, source in generated_sources.items() if name in selected_indexes
+        ]
         return lockfile
+
+
+def _index_url_key(url):
+    parsed = urlsplit(url)
+    return parsed._replace(path=parsed.path.rstrip("/")).geturl()
+
+
+def _pipenv_index_sources(configured_sources, packages):
+    from pipenv.utils.internet import _strip_credentials_from_url
+    from pipenv.utils.shell import expand_url_credentials
+
+    # Expand source credentials at read time, as Lockfile.load does (gh-6670).
+    sources = []
+    names_by_url = {}
+    names_by_endpoint: Dict[str, List[str]] = {}
+    source_names = set()
+    for source in configured_sources:
+        if isinstance(source, dict) and "url" in source:
+            url = expand_url_credentials(source["url"])
+            source = {**source, "url": url}
+            if source.get("name") and url:
+                name = source["name"]
+                names_by_url.setdefault(_index_url_key(url), name)
+                endpoint, _ = _strip_credentials_from_url(url)
+                if endpoint:
+                    names_by_endpoint.setdefault(_index_url_key(endpoint), []).append(name)
+                source_names.add(name)
+        sources.append(source)
+
+    # Allocate names from the full package list so category selection does not change them.
+    index_names = {}
+    generated_sources = {}
+    next_index = len(sources)
+    for package in packages:
+        index = package.get("index")
+        if not index or index in index_names:
+            continue
+        url = expand_url_credentials(index)
+        key = _index_url_key(url)
+        source_name = names_by_url.get(key)
+        if source_name is None:
+            # An index URL without credentials can identify a single configured source.
+            matching_names = names_by_endpoint.get(key, [])
+            if len(matching_names) == 1:
+                (source_name,) = matching_names
+            else:
+                while f"index-{next_index}" in source_names:
+                    next_index += 1
+                source_name = f"index-{next_index}"
+                generated_sources[source_name] = {"name": source_name, "url": url, "verify_ssl": True}
+                source_names.add(source_name)
+                next_index += 1
+            names_by_url[key] = source_name
+        index_names[index] = source_name
+    return sources, index_names, generated_sources
 
 
 def _lockfile_category(category):

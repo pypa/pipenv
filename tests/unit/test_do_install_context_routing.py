@@ -394,7 +394,7 @@ class TestBatchInstallSignature:
     """Post T_C.7 the helper takes a ctx plus only data-flow args.
 
     Per design doc section 3, ``deps_list`` / ``lockfile_section`` / ``procs`` /
-    ``requirements_dir`` / ``sequential_deps`` are batch-install bookkeeping
+    ``requirements_dir`` / ``sequential_deps`` / ``lockfile_sources`` are batch-install bookkeeping
     and stay as direct parameters rather than going on ``RoutineContext``.
     """
 
@@ -413,11 +413,13 @@ class TestBatchInstallSignature:
             "procs",
             "requirements_dir",
             "sequential_deps",
+            "lockfile_sources",
         ]
         assert (
             sig.parameters["sequential_deps"].kind
             == inspect.Parameter.KEYWORD_ONLY
         )
+        assert sig.parameters["lockfile_sources"].kind == inspect.Parameter.KEYWORD_ONLY
 
 
 class TestBatchInstallIterationSignature:
