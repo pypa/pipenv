@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 import pytest
 
@@ -54,31 +53,23 @@ def test_install_github_vcs_with_credentials(pipenv_instance_pypi, use_credentia
 @pytest.mark.vcs
 @pytest.mark.urls
 @pytest.mark.install
-@pytest.mark.needs_internet
-def test_install_vcs_ref_by_commit_hash(pipenv_instance_file_pypi):
-    # Doesn't need the local pypi-server: installs purely via a real
-    # github.com VCS URL and asserts on real commit hashes, never
-    # touching p.index_url.
+def test_install_vcs_ref_by_commit_hash(
+    pipenv_instance_file_pypi, local_git_repo_with_two_commits
+):
+    repo, first, second = local_git_repo_with_two_commits
     with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install -e git+https://github.com/benjaminp/six.git@5efb522b0647f7467248273ec1b893d06b984a59#egg=six")
-        assert c.returncode == 0
-        assert "six" in p.pipfile["packages"]
-        assert "six" in p.lockfile["default"]
-        assert (
-            p.lockfile["default"]["six"]["ref"]
-            == "5efb522b0647f7467248273ec1b893d06b984a59"
+        result = p.pipenv(f'install -e "git+{repo.as_uri()}@{first}#egg=commitpkg"')
+        assert result.returncode == 0, result.stderr
+        assert p.pipfile["packages"]["commitpkg"]["ref"] == first
+        assert p.lockfile["default"]["commitpkg"]["ref"] == first
+
+        p.pipfile_path.write_text(
+            p.pipfile_path.read_text().replace(first, second)
         )
-        pipfile = Path(p.pipfile_path)
-        new_content = pipfile.read_text().replace("5efb522b0647f7467248273ec1b893d06b984a59", "15e31431af97e5e64b80af0a3f598d382bcdd49a")
-        pipfile.write_text(new_content)
-        c = p.pipenv("lock")
-        assert c.returncode == 0
-        assert (
-            p.lockfile["default"]["six"]["ref"]
-            == "15e31431af97e5e64b80af0a3f598d382bcdd49a"
-        )
-        assert "six" in p.pipfile["packages"]
-        assert "six" in p.lockfile["default"]
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        assert p.pipfile["packages"]["commitpkg"]["ref"] == second
+        assert p.lockfile["default"]["commitpkg"]["ref"] == second
 
 
 @pytest.mark.vcs

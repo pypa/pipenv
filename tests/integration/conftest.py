@@ -14,9 +14,11 @@ import sys
 import tarfile
 import warnings
 import zipfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shutil import rmtree as _rmtree
 from tempfile import TemporaryDirectory
+from threading import Thread
 
 import pytest
 from packaging.utils import canonicalize_name
@@ -524,6 +526,31 @@ def local_pypi_index_root(tmp_path_factory):
 
 
 @pytest.fixture()
+def local_package_server(tmp_path, monkeypatch):
+    """Serve test wheels and index pages over loopback."""
+    root = tmp_path / "package-server"
+    root.mkdir()
+
+    class PackageHandler(SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+    handler = functools.partial(PackageHandler, directory=root)
+    no_proxy = os.environ.get("no_proxy") or os.environ.get("NO_PROXY")
+    no_proxy = f"{no_proxy},127.0.0.1" if no_proxy else "127.0.0.1"
+    monkeypatch.setenv("no_proxy", no_proxy)
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield root, f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.fixture()
 def pipenv_instance_file_pypi(capfdbinary, monkeypatch, local_pypi_index_root):
     """Like pipenv_instance_pypi/pipenv_instance_private_pypi, but backed by
     a local `file://` index instead of a real pypi server or pypi.org, so
@@ -552,36 +579,55 @@ def pipenv_instance_file_pypi(capfdbinary, monkeypatch, local_pypi_index_root):
             os.umask(original_umask)
 
 
-def _build_local_git_repo(dest: Path, files: dict[str, str], tag: str) -> None:
-    """Build a throwaway local git repo at ``dest`` with ``files`` written
-    and committed, then tagged ``tag``.
-
-    ``git clone`` (and pip's VCS support) work fine against a plain
-    ``file://`` path - no daemon, no network, not even loopback - so this
-    lets editable-VCS-dependency tests avoid a real github.com clone.
-    """
+def _commit_local_git_repo(dest: Path, message: str) -> None:
     env = {**os.environ, "GIT_AUTHOR_NAME": "pipenv-test", "GIT_AUTHOR_EMAIL": "test@example.com"}
     env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
-    # -b main: pin the initial branch name explicitly rather than relying
-    # on this machine's init.defaultBranch config (tests pin `ref = "main"`).
-    subprocess.run(["git", "init", "-q", "-b", "main", str(dest)], check=True, env=env)
-    for relpath, content in files.items():
-        path = dest / relpath
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
     subprocess.run(["git", "add", "-A"], cwd=dest, check=True, env=env)
     # -c commit.gpgsign=false: this is a disposable, in-memory-only fixture
     # repo (never pushed, not real authorship history) - skip whatever the
     # ambient git config does for signing so building the fixture doesn't
     # hang/fail on a missing gpg-agent/keyserver in CI.
     subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "initial"],
+        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message],
         cwd=dest,
         check=True,
         env=env,
     )
-    subprocess.run(["git", "tag", tag], cwd=dest, check=True, env=env)
+
+
+def _build_local_git_repo(dest: Path, files: dict[str, str], tag: str) -> None:
+    """Create a tagged fixture repo for installs using a file URL."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(dest)], check=True)
+    for relpath, content in files.items():
+        path = dest / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    _commit_local_git_repo(dest, "initial")
+    subprocess.run(["git", "-c", "tag.gpgSign=false", "tag", tag], cwd=dest, check=True)
+
+
+@pytest.fixture()
+def local_git_repo_with_two_commits(tmp_path):
+    repo = tmp_path / "commit-package"
+    _build_local_git_repo(
+        repo,
+        {
+            "setup.py": (
+                "from setuptools import setup\n"
+                "setup(name='commitpkg', version='1.0', py_modules=['commitpkg'])\n"
+            ),
+            "commitpkg.py": "VALUE = 1\n",
+        },
+        tag="first",
+    )
+    (repo / "commitpkg.py").write_text("VALUE = 2\n")
+    _commit_local_git_repo(repo, "update module")
+    refs = subprocess.check_output(
+        ["git", "rev-list", "--reverse", "HEAD"], cwd=repo, text=True
+    ).splitlines()
+    first, second = refs
+    return repo, first, second
 
 
 @pytest.fixture(scope="session")
