@@ -348,7 +348,7 @@ Perform regular maintenance to prevent issues:
 
 3. Scan for security vulnerabilities:
    ```bash
-   $ pipenv scan
+   $ pipenv audit
    ```
 
 ### Best Practices for Avoiding Issues

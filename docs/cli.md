@@ -314,28 +314,28 @@ Use the new scan command:
 $ pipenv check --scan
 ```
 
-### scan
+### audit
 
-Enhanced security scanning (replacement for check).
+Check dependencies for known vulnerabilities using pip-audit.
 
 ```bash
-pipenv scan [OPTIONS]
+pipenv audit [OPTIONS]
 ```
 
 #### Options
 
-Similar to the `check` command, with enhanced functionality.
+Use `--locked` to audit the lock file or `--output json` for machine-readable results. See `pipenv audit --help` for all options.
 
 #### Examples
 
 Scan for vulnerabilities:
 ```bash
-$ pipenv scan
+$ pipenv audit
 ```
 
 Scan with a specific output format:
 ```bash
-$ pipenv scan --output json
+$ pipenv audit --output json
 ```
 
 ### run

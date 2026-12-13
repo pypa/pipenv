@@ -128,7 +128,7 @@ For production systems, test updates thoroughly before deployment.
 Regularly scan for security vulnerabilities:
 
 ```bash
-$ pipenv scan
+$ pipenv audit
 ```
 
 Consider integrating this into your CI/CD pipeline.
@@ -238,7 +238,7 @@ steps:
   - name: Run tests
     run: pipenv run pytest
   - name: Check for security vulnerabilities
-    run: pipenv scan
+    run: pipenv audit
 ```
 
 ### Docker Integration

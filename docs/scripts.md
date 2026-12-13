@@ -197,7 +197,7 @@ lint = "flake8 ."
 type_check = "mypy ."
 format = "black ."
 check_format = "black --check ."
-security = "pipenv scan"
+security = "pipenv audit"
 ```
 
 ### Build and Deployment
