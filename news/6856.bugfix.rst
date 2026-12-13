@@ -1,0 +1,2 @@
+Keep separate lock entries for dependencies with mutually exclusive
+``sys_platform`` equality markers across package categories.

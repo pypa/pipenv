@@ -59,11 +59,13 @@ from .dependencies import (
     HackedPythonVersion,
     convert_deps_to_pip,
     expansive_install_req_from_line,
+    filter_disjoint_platform_constraints,
     get_constraints_from_deps,
     get_lockfile_section_using_pipfile_category,
     is_pinned_requirement,
     pep423_name,
     prepare_constraint_file,
+    translate_markers,
 )
 from .indexes import parse_indexes, prepare_pip_source_args
 from .internet import is_pypi_url, write_credentials_netrc
@@ -554,14 +556,19 @@ class Resolver:
         # resolving the default category), use them.  They include transitive
         # dependencies and exact version pins, which is critical for ensuring
         # non-default categories resolve compatible versions.  See gh-4665.
-        if self.resolved_default_deps:
+        # An empty mapping means all pins were filtered out. Falling back to the
+        # Pipfile here would reintroduce constraints for other platforms.
+        if self.resolved_default_deps is not None:
             from .dependencies import get_constraints_from_resolved_deps
 
             default_constraints = get_constraints_from_resolved_deps(
                 self.resolved_default_deps
             )
         else:
-            default_constraints = get_constraints_from_deps(self.project.pipfile.packages)
+            default_deps = filter_disjoint_platform_constraints(
+                self.project.pipfile.packages, self.pipfile_entries or {}
+            )
+            default_constraints = get_constraints_from_deps(default_deps)
         default_constraint_filename = prepare_constraint_file(
             default_constraints,
             directory=self.req_dir,
@@ -1035,8 +1042,8 @@ class Resolver:
         pipfile_entry: Union[str, Dict[str, Any]],
     ) -> Tuple[str, Dict[str, Any]]:
         """Clean up skipped requirements with better VCS handling."""
-        # Start with pipfile entry if it's a dict, otherwise create new dict
-        entry = pipfile_entry.copy() if isinstance(pipfile_entry, dict) else {}
+        # Normalize shorthand markers before serializing the lock entry.
+        entry = translate_markers(pipfile_entry) if isinstance(pipfile_entry, dict) else {}
         entry["name"] = req_name
 
         # Handle VCS references
@@ -1564,7 +1571,7 @@ def _build_resolver_request(
         for src in (sources or [])
     )
     typed_resolved: ResolvedDeps | None = None
-    if resolved_default_deps:
+    if resolved_default_deps is not None:
         entries = []
         for name, raw in resolved_default_deps.items():
             entry = dict(raw) if isinstance(raw, dict) else {"name": raw}
