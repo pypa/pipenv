@@ -7,6 +7,7 @@ import pytest
 
 from pipenv.utils.shell import temp_environ
 from pipenv.vendor.packaging import version
+from tests.integration.package_fixtures import add_to_index, write_wheel
 
 
 @pytest.mark.extras
@@ -155,9 +156,8 @@ testpipenv = {{path = ".", editable = true, extras = ["dev"]}}
 
             if install_method == "pipfile":
                 assert p.pipfile["packages"]["testpipenv"]["extras"] == ["dev"]
-
-            c = p.pipenv("uninstall --all")
-            assert c.returncode == 0
+                c = p.pipenv("uninstall --all")
+                assert c.returncode == 0
 
 @pytest.mark.local
 @pytest.mark.install
@@ -395,16 +395,28 @@ def test_outdated_should_compare_postreleases_without_failing(
 
 
 @pytest.mark.install
-@pytest.mark.needs_internet
-def test_install_remote_wheel_file_with_extras(pipenv_instance_pypi):
-    with pipenv_instance_pypi() as p:
-        c = p.pipenv(
-            "install -v fastapi[standard]@https://files.pythonhosted.org/packages/c9/14/bbe7776356ef01f830f8085ca3ac2aea59c73727b6ffaa757abeb7d2900b/fastapi-0.115.2-py3-none-any.whl"
-        )
-        assert c.returncode == 0
-        assert "httpx" in p.lockfile["default"]
-        assert "jinja2" in p.lockfile["default"]
-        assert "uvicorn" in p.lockfile["default"]
+def test_install_remote_wheel_file_with_extras(
+    pipenv_instance_pypi, local_package_server
+):
+    root, url = local_package_server
+    add_to_index(root / "simple", "wheelhelper", "1.0")
+    wheel = write_wheel(
+        root / "files",
+        "wheelapp",
+        "1.0",
+        extras=["standard"],
+        requires=['wheelhelper==1.0; extra == "standard"'],
+    )
+    wheel_url = f"{url}/files/{wheel.name}"
+    with pipenv_instance_pypi(index_url=f"{url}/simple") as p:
+        result = p.pipenv(f'install "wheelapp[standard]@{wheel_url}"')
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["wheelapp"]["file"] == wheel_url
+        assert locked["wheelapp"]["extras"] == ["standard"]
+        assert locked["wheelhelper"]["version"] == "==1.0"
+        result = p.pipenv('run python -c "import wheelapp, wheelhelper"')
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.install

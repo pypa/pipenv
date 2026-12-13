@@ -39,6 +39,9 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from pipenv.resolver.manifest_cache import ParsedManifestCache
+from tests.integration.package_fixtures import add_to_index
+
 PIPFILE_BODY = """\
 [[source]]
 url = "{index_url}"
@@ -179,46 +182,41 @@ def _write_sitecustomize_raising_populate(inject_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 @pytest.mark.lock
 def test_prefetch_does_not_change_resolution_result(
-    pipenv_instance_file_pypi, monkeypatch
+    pipenv_instance_pypi, local_package_server, monkeypatch, tmp_path
 ):
-    """Setting on must produce the same lockfile as setting off.
+    """Successful prefetch preserves the lockfile's pins and Pipfile hash."""
+    root, url = local_package_server
+    index = root / "simple"
+    index_url = f"{url}/simple"
+    add_to_index(index, "prefetchapp", "1.0", requires=["prefetchdep<2"])
+    add_to_index(index, "prefetchdep", "1.0")
+    add_to_index(index, "prefetchdep", "2.0")
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("PIPENV_CACHE_DIR", str(cache_root))
+    cache = ParsedManifestCache(cache_root / "pipenv-manifests")
 
-    Compares per-section ``{name: version}`` maps (robust to
-    cache-state-dependent metadata) *and* the Pipfile-derived
-    ``_meta.hash.sha256`` for parity.
-    """
-    with pipenv_instance_file_pypi() as p:
-        _write_pipfile(Path(p.pipfile_path), p.index_url, prefetch_pipfile_setting=False)
-
-        # --- Baseline run: setting OFF (no env, no Pipfile key). ---
-        monkeypatch.delenv("PIPENV_PREFETCH_INDEX_MANIFESTS", raising=False)
-        c1 = p.pipenv("lock")
-        assert c1.returncode == 0, c1.stderr
+    with pipenv_instance_pypi(index_url=index_url) as p:
+        p._pipfile.install("prefetchapp", "*")
+        monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "0")
+        # The pip backend leaves the parsed manifest cache to the prefetcher.
+        result = p.pipenv("lock --backend pip")
+        assert result.returncode == 0, result.stderr
         baseline_lock = p.lockfile
-        baseline_hash = baseline_lock["_meta"]["hash"]["sha256"]
-        baseline_pins = _project_pins(baseline_lock)
-        assert baseline_pins["default"], "baseline lock produced no default pins"
+        assert _project_pins(baseline_lock)["default"] == {
+            "prefetchapp": "==1.0",
+            "prefetchdep": "==1.0",
+        }
+        assert cache.get(index_url, "prefetchapp") is None
 
-        # --- Remove the lockfile so the second run resolves freshly. ---
-        Path(p.lockfile_path).unlink()
-        assert not Path(p.lockfile_path).exists()
-
-        # --- Prefetch ON via env-var override (avoids Pipfile drift). ---
+        p.lockfile_path.unlink()
         monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "1")
-        c2 = p.pipenv("lock")
-        assert c2.returncode == 0, c2.stderr
+        result = p.pipenv("lock --backend pip")
+        assert result.returncode == 0, result.stderr
         prefetch_lock = p.lockfile
-        prefetch_hash = prefetch_lock["_meta"]["hash"]["sha256"]
-        prefetch_pins = _project_pins(prefetch_lock)
-
-        assert prefetch_hash == baseline_hash, (
-            "prefetch run changed Pipfile-derived hash: "
-            f"{baseline_hash!r} -> {prefetch_hash!r}"
-        )
-        assert prefetch_pins == baseline_pins, (
-            "prefetch run produced different per-package pins:\n"
-            f"baseline: {baseline_pins}\nprefetch: {prefetch_pins}"
-        )
+        manifest = cache.get(index_url, "prefetchapp")
+        assert manifest is not None and manifest.candidates
+        assert prefetch_lock["_meta"]["hash"] == baseline_lock["_meta"]["hash"]
+        assert _project_pins(prefetch_lock) == _project_pins(baseline_lock)
 
 
 # ---------------------------------------------------------------------------
