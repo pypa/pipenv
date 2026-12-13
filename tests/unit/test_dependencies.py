@@ -23,6 +23,7 @@ from pipenv.utils.dependencies import (
     parse_metadata_file,
     parse_pkginfo_file,
     prepare_constraint_file,
+    requirement_from_lockfile,
     translate_markers,
 )
 from pipenv.vendor.packaging.specifiers import SpecifierSet
@@ -146,7 +147,17 @@ class TestFileUrlToRelativePath:
         base = "/home/user/my-project"
         url = "file:///home/user/my-project/vendor/local-pkg"
         result = _file_url_to_relative_path(url, base)
-        assert result == "vendor/local-pkg"
+        assert result == "./vendor/local-pkg"
+
+    def test_direct_child_keeps_dot_prefix(self):
+        # pip reads a bare "local-pkg" as a package name to fetch from the
+        # index; "./local-pkg" is the local directory.
+        base = "/home/user/my-project"
+        url = "file:///home/user/my-project/local-pkg"
+        result = _file_url_to_relative_path(url, base)
+        assert result == "./local-pkg"
+        line = requirement_from_lockfile("local-pkg", {"file": result}, include_hashes=False)
+        assert line == "./local-pkg"
 
 
 def test_clean_resolved_dep_converts_file_url_subdep():

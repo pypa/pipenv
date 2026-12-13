@@ -382,7 +382,13 @@ def _file_url_to_relative_path(file_url, base_dir):
         local_path = url2pathname(parsed.path)
         rel = os.path.relpath(local_path, base_dir)
         # Normalise to forward slashes for cross-platform lockfile portability.
-        return rel.replace(os.sep, "/") if os.sep != "/" else rel
+        rel = rel.replace(os.sep, "/") if os.sep != "/" else rel
+        # A path inside the project gets a "./" prefix, as top-level entries
+        # do (ensure_path_is_relative); pip reads a bare "pkg" as a package
+        # name to fetch from the index, not a local directory.
+        if rel != "." and not rel.startswith(".."):
+            rel = "./" + rel
+        return rel
     except (ValueError, TypeError):
         # os.path.relpath raises ValueError on Windows when source and target
         # are on different drives.  Fall back to the original URL.

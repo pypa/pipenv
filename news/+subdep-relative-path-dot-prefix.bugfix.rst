@@ -1,0 +1,1 @@
+A local sub-dependency whose directory sits directly in the project root is now locked as ``./pkg`` instead of ``pkg``, so ``pipenv sync`` installs the local directory instead of looking ``pkg`` up on the package index.
