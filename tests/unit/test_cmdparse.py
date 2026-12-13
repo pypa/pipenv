@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from pipenv.cmdparse import Script, ScriptEmptyError, ScriptParseError
@@ -35,7 +37,10 @@ def test_parse_error():
         ("echo \\", "No escaped character"),
     ],
 )
-def test_parse_malformed_shell_syntax(value, message):
+def test_parse_malformed_shell_syntax(monkeypatch, value, message):
+    # A trailing backslash is only an escape on POSIX; on Windows it is a path.
+    if value == "echo \\":
+        monkeypatch.setattr(os, "name", "posix")
     with pytest.raises(ScriptParseError, match=message):
         Script.parse(value)
 
@@ -294,3 +299,38 @@ def test_inline_env_var_not_extracted_from_args():
     assert new_script is script
     assert env == {}
     assert new_script.args == ["script.py", "FOO=bar"]
+
+
+# ---------------------------------------------------------------------------
+# Windows paths in [scripts]
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.script
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        (r"python scripts\hello.py", ["python", r"scripts\hello.py"]),
+        (r"python \\server\share\x.py", ["python", r"\\server\share\x.py"]),
+        (r'"C:\Program Files\x.exe" a\b', [r"C:\Program Files\x.exe", r"a\b"]),
+        (r'python "C:\\dir\\x.py"', ["python", r"C:\\dir\\x.py"]),
+        (r"python 'C:\dir\x.py'", ["python", r"C:\dir\x.py"]),
+        (r'python -c "print(\"hi\")"', ["python", "-c", 'print("hi")']),
+        ("pytest -x tests/", ["pytest", "-x", "tests/"]),
+        ("dir C:\\", ["dir", "C:\\"]),
+    ],
+)
+def test_parse_keeps_windows_backslashes(monkeypatch, line, expected):
+    monkeypatch.setattr(os, "name", "nt")
+    script = Script.parse(line)
+    assert [script.command, *script.args] == expected
+
+
+@pytest.mark.script
+def test_parse_sequence_keeps_windows_backslashes(monkeypatch):
+    monkeypatch.setattr(os, "name", "nt")
+    script = Script.parse([r"python scripts\a.py", r"python scripts\b.py"])
+    assert [s.args for s in script._sequence] == [
+        [r"scripts\a.py"],
+        [r"scripts\b.py"],
+    ]
