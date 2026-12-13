@@ -7,7 +7,7 @@ import pytest
 
 from pipenv.utils.shell import temp_environ
 from pipenv.vendor.packaging import version
-from tests.integration.package_fixtures import add_to_index, write_wheel
+from tests.integration.package_fixtures import add_to_index
 
 
 @pytest.mark.extras
@@ -399,15 +399,16 @@ def test_install_remote_wheel_file_with_extras(
     pipenv_instance_pypi, local_package_server
 ):
     root, url = local_package_server
-    add_to_index(root / "simple", "wheelhelper", "1.0")
-    wheel = write_wheel(
-        root / "files",
+    index = root / "simple"
+    add_to_index(index, "wheelhelper", "1.0")
+    wheel = add_to_index(
+        index,
         "wheelapp",
         "1.0",
         extras=["standard"],
         requires=['wheelhelper==1.0; extra == "standard"'],
     )
-    wheel_url = f"{url}/files/{wheel.name}"
+    wheel_url = f"{url}/simple/wheelapp/{wheel.name}"
     with pipenv_instance_pypi(index_url=f"{url}/simple") as p:
         result = p.pipenv(f'install "wheelapp[standard]@{wheel_url}"')
         assert result.returncode == 0, result.stderr

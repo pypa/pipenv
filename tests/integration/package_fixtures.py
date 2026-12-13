@@ -22,10 +22,10 @@ def write_wheel(directory, name, version, *, requires=(), extras=()):
     return wheel
 
 
-def add_to_index(root, name, version, *, requires=()):
+def add_to_index(root, name, version, *, requires=(), extras=()):
     """Add a wheel and write its project's Simple API page."""
     directory = root / name
-    wheel = write_wheel(directory, name, version, requires=requires)
+    wheel = write_wheel(directory, name, version, requires=requires, extras=extras)
     links = "".join(
         f'<a href="{file.name}">{file.name}</a>' for file in sorted(directory.glob("*.whl"))
     )
