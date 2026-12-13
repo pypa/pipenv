@@ -388,7 +388,7 @@ def do_lock(project, ctx: RoutineContext):
         if write:
             if not quiet:  # Alert the user of progress.
                 err.print(
-                    f"Locking [yellow][{pipfile_category}][/yellow] dependencies..."
+                    f"Locking [yellow]\\[{pipfile_category}][/yellow] dependencies..."
                 )
 
         # Prune old lockfile category as new one will be created.

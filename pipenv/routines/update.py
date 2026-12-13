@@ -561,7 +561,7 @@ def _resolve_and_update_lockfile(
         else list(requested_packages[pipfile_category].keys())
     )
     err.print(
-        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in [{category}] dependencies."
+        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in \\[{category}] dependencies."
     )
 
     # Resolve package to generate constraints of new package data

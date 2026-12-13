@@ -1826,7 +1826,7 @@ def _dispatch_resolver_response(response, st):
             environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
         )
         if result.message:
-            err.print(result.message)
+            err.print(rich_escape(result.message))
         if result.traceback:
             err.print(result.traceback)
         raise RuntimeError(result.message or "Resolver subprocess internal error.")
@@ -1930,7 +1930,7 @@ def _resolve_in_process(request, st, project=None):
         raise exc
     # internal_error or unknown — surface the captured traceback.
     if response.result.message:
-        err.print(response.result.message)
+        err.print(rich_escape(response.result.message))
     if response.result.traceback:
         err.print(response.result.traceback)
     raise RuntimeError(
