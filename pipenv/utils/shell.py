@@ -298,40 +298,31 @@ def expand_url_credentials(url):
     # Matches both '${VAR}' (single-quoted legacy) and ${VAR} / $VAR.
     _env_var_re = re.compile(r"'?\$\{([^}]+)\}'?|\$([A-Za-z_][A-Za-z0-9_]*)")
 
-    def _expand_only(s):
-        """Expand env-var references without URL-encoding."""
-        def _sub(m):
-            var_name = m.group(1) or m.group(2)
-            value = os.environ.get(var_name)
-            if value is None:
-                return m.group(0)  # var not set — leave token unchanged
-            return value
-
-        return _env_var_re.sub(_sub, s)
-
     # Split on the LAST '@' so any un-encoded '@' in unexpanded tokens
     # doesn't confuse the split.
     userinfo, _, hostinfo = parsed.netloc.rpartition("@")
 
-    # Expand env vars in userinfo FIRST (without encoding) so that we can
-    # correctly detect the user:password separator.  A single env var like
-    # ``${TOKEN}`` may expand to ``__token__:glpat-xxx`` and the ``:``
-    # must be treated as the delimiter, not URL-encoded.  (#6625)
-    expanded_userinfo = _expand_only(userinfo)
+    # A single env var like ``${TOKEN}`` may expand to ``__token__:glpat-xxx``
+    # and the ``:`` must be treated as the delimiter, not URL-encoded.  (#6625)
+    # That applies only while the userinfo has no user:password separator yet.
+    has_separator = ":" in _env_var_re.sub("", userinfo)
 
-    # If _expand_only() did not change anything we likely still have only
-    # unexpanded placeholders like ``${VAR}``.  Do not percent-encode them
-    # so that the URL structure is preserved and they can be expanded later.
-    if expanded_userinfo == userinfo:
-        encoded_userinfo = expanded_userinfo
-    # Split expanded userinfo on the FIRST ':' to isolate username and password.
-    elif ":" in expanded_userinfo:
-        raw_user, _, raw_pass = expanded_userinfo.partition(":")
-        encoded_userinfo = (
-            f"{quote(raw_user, safe='')}:{quote(raw_pass, safe='')}"
-        )
-    else:
-        encoded_userinfo = quote(expanded_userinfo, safe="")
+    def _expand_encoded(m):
+        """Expand one env-var reference and URL-encode the value."""
+        nonlocal has_separator
+        value = os.environ.get(m.group(1) or m.group(2))
+        if value is None:
+            return m.group(0)  # var not set — leave token unchanged
+        if not has_separator and ":" in value:
+            has_separator = True
+            raw_user, _, raw_pass = value.partition(":")
+            return f"{quote(raw_user, safe='')}:{quote(raw_pass, safe='')}"
+        return quote(value, safe="")
+
+    # Percent-encode only the expanded values.  Literal text is already
+    # encoded, and the placeholder of an unset variable must stay as written
+    # so that the URL structure is preserved and it can be expanded later.
+    encoded_userinfo = _env_var_re.sub(_expand_encoded, userinfo)
 
     # Expand the host without encoding (it may contain ${VAR} for the
     # registry hostname but must not be percent-encoded).

@@ -2552,6 +2552,40 @@ def test_expand_url_credentials_unset_var_left_unchanged():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "userinfo, expected",
+    [
+        # Literal username that is already percent-encoded.
+        ("john%40example.com:${MY_PASS}", "john%40example.com:p%40ssw0rd%21"),
+        # Literal password that is already percent-encoded.
+        ("${MY_USER}:p%40ss", "myuser:p%40ss"),
+        # Unset variable beside a set one.
+        ("${MY_USER}:${UNSET_VAR_12345}", "myuser:${UNSET_VAR_12345}"),
+        ("${UNSET_VAR_12345}:${MY_PASS}", "${UNSET_VAR_12345}:p%40ssw0rd%21"),
+        # The literal ``:`` is the separator, so a ``:`` in a value is encoded.
+        ("${MY_USER}:${COLON_VALUE}", "myuser:a%3Ab"),
+        ("${COLON_VALUE}:${MY_PASS}", "a%3Ab:p%40ssw0rd%21"),
+    ],
+)
+def test_expand_url_credentials_encodes_only_expanded_values(
+    monkeypatch, userinfo, expected
+):
+    """Only the expanded values are URL-encoded.  Literal text and the
+    placeholder of an unset variable must pass through unchanged when
+    another variable in the userinfo is expanded.
+    """
+    monkeypatch.setenv("MY_USER", "myuser")
+    monkeypatch.setenv("MY_PASS", "p@ssw0rd!")
+    monkeypatch.setenv("COLON_VALUE", "a:b")
+    monkeypatch.delenv("UNSET_VAR_12345", raising=False)
+
+    result = shell.expand_url_credentials(
+        f"https://{userinfo}@pypi.example.com/simple"
+    )
+    assert result == f"https://{expected}@pypi.example.com/simple"
+
+
+@pytest.mark.utils
 def test_is_virtual_environment_returns_false_for_directory_without_bindir(tmp_path):
     """``is_virtual_environment`` must tolerate a directory that exists
     but lacks both ``bin`` and ``Scripts`` subdirectories.
