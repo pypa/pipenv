@@ -683,7 +683,7 @@ def test_resolution_error_shows_no_markup(capsys, in_process, from_exception):
                     schema_version=schema.SCHEMA_VERSION,
                     category="default",
                     packages=schema.PackageSpecs(specs={}),
-                    options=schema.ResolverOptions(),
+                    options=schema.ResolverOptions(backend="pip"),
                     sources=(),
                 )
             )

@@ -115,18 +115,58 @@ def patch_lock_pipeline(monkeypatch):
     """Replace the heavy helpers do_lock calls."""
     install_build = mock.MagicMock()
     venv_resolve = mock.MagicMock(return_value=None)
+    prefetch = mock.MagicMock()
     monkeypatch.setattr(
         "pipenv.routines.install.install_build_system_packages", install_build
     )
     monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", venv_resolve)
+    monkeypatch.setattr(
+        "pipenv.routines.lock._prefetch_index_manifests_if_enabled", prefetch
+    )
     return {
         "install_build_system_packages": install_build,
         "venv_resolve_deps": venv_resolve,
+        "prefetch": prefetch,
     }
 
 
 class TestDoLockFlagRouting:
     """Each ctx field routes to the expected helper kwarg."""
+
+    @pytest.mark.parametrize(
+        ("cli_backend", "env_backend", "pipfile_backend", "expected"),
+        [
+            (None, None, None, "pure-python"),
+            (None, "pure-python", "pip", "pure-python"),
+            (None, "pip", "pure-python", "pip"),
+            ("pip", "pure-python", None, "pip"),
+        ],
+    )
+    def test_prefetch_and_resolution_use_the_same_backend(
+        self,
+        lock_project_stub,
+        patch_lock_pipeline,
+        monkeypatch,
+        cli_backend,
+        env_backend,
+        pipfile_backend,
+        expected,
+    ):
+        from pipenv.routines.lock import do_lock
+
+        monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
+        if env_backend is not None:
+            monkeypatch.setenv("PIPENV_RESOLVER", env_backend)
+        lock_project_stub.settings.get.side_effect = {
+            "resolver_backend": pipfile_backend
+        }.get
+
+        do_lock(lock_project_stub, RoutineContext.from_cli(resolver=cli_backend))
+
+        prefetch_kwargs = patch_lock_pipeline["prefetch"].call_args.kwargs
+        assert prefetch_kwargs["default_enabled"] == (expected == "pure-python")
+        resolver_kwargs = patch_lock_pipeline["venv_resolve_deps"].call_args.kwargs
+        assert resolver_kwargs["resolver_backend"] == expected
 
     def test_target_env_routes_to_resolver_and_build_system(
         self, lock_project_stub, patch_lock_pipeline

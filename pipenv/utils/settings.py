@@ -245,7 +245,7 @@ class Settings(MutableMapping):
         back-compat alias; the lock routine prefers
         ``resolver_backend`` over ``resolver`` when both are present.
 
-        Accepted values: ``"pip"`` (default), ``"pure-python"``.
+        Accepted values are ``"pip"``, ``"pure-python"``, and ``"uv"``.
         Unknown values still produce a structured ``InternalError``
         response from the dispatcher rather than crashing — see
         :func:`pipenv.resolver.core.resolve_for_pipenv`.

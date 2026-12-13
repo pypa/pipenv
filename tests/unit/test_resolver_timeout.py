@@ -239,7 +239,7 @@ def test_in_process_deadline_returns_internal_error(monkeypatch):
         schema_version=SCHEMA_VERSION,
         category="default",
         packages=PackageSpecs(specs={}),
-        options=ResolverOptions(),
+        options=ResolverOptions(backend="pip"),
         sources=(),
         metadata=RequestMetadata(deadline_seconds=0.2),
     )
