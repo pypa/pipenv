@@ -8,9 +8,10 @@ chain.
 
 Flow inside :meth:`PurePythonBackend.resolve`:
 
-1. **Pre-fetch** top-level package candidates via
+1. Build the active :class:`Requirement` set from ``request.packages.specs``.
+2. **Pre-fetch** active top-level package candidates via
    :meth:`ParallelFetcher.populate` (Q-B).
-2. **Top-level emptiness pre-check** (Phase 3b T_S4): scan cached
+3. **Top-level emptiness pre-check** (Phase 3b T_S4): scan cached
    candidates for each top-level package; abort with a structured
    :class:`ResolutionError` if any top-level has ZERO candidates
    across every configured index.  Catches typos, yanked-only
@@ -19,7 +20,6 @@ Flow inside :meth:`PurePythonBackend.resolve`:
    wheel-availability variant of this gate (which fired on
    sdist-only top-levels) is gone — T_S2/T_S3 build sdists
    transparently so sdist-only top-levels resolve normally.
-3. Build :class:`Requirement` set from ``request.packages.specs``.
 4. Drive :class:`resolvelib.Resolver` via
    :func:`pipenv.resolver.pure_python_provider._drive_resolver`; any
    sdist METADATA needed during expansion is built transparently via
@@ -43,6 +43,7 @@ sits on the typed schema surface, not on patched-pip internals.
 from __future__ import annotations
 
 import os
+import re
 import traceback
 from pathlib import Path
 from typing import Any, Sequence
@@ -66,6 +67,7 @@ from pipenv.resolver.schema import (
     ResolverResponse,
     ResolverSuccess,
 )
+from pipenv.vendor.packaging.requirements import InvalidRequirement
 from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
 from pipenv.vendor.packaging.specifiers import (
     InvalidSpecifier,
@@ -174,11 +176,26 @@ class PurePythonBackend:
             s.url: s.name for s in request.sources
         }
 
-        # Top-level names per the typed schema:
-        # ``request.packages.specs`` is a Mapping[str, str].
-        top_level_names = tuple(sorted(request.packages.specs.keys()))
+        # ---- Step 1: build Requirement set -----------------------------
+        # Inactive dependencies must not trigger the empty-index check
+        # or enter resolvelib as requirements no candidate can satisfy.
+        requirements: list[Requirement] = []
+        skipped = []
+        active_names = []
+        for name, spec_value in request.packages.specs.items():
+            requirement = Requirement.from_pipfile_entry(
+                name, self._spec_value_to_pipfile_entry(name, spec_value)
+            )
+            if requirement.marker and not requirement.marker.evaluate(
+                self._resolved_target_env()
+            ):
+                skipped.append(requirement)
+                continue
+            requirements.append(requirement)
+            active_names.append(name)
+        top_level_names = sorted(active_names)
 
-        # ---- Step 1: pre-fetch (Q-B) -----------------------------------
+        # ---- Step 2: pre-fetch (Q-B) -----------------------------------
         targets = [
             (idx, name)
             for idx in request_index_urls
@@ -198,7 +215,7 @@ class PurePythonBackend:
             # the "candidates exist but none satisfy" case.
             pass
 
-        # ---- Step 2: top-level emptiness pre-check (T_S4) --------------
+        # ---- Step 3: top-level emptiness pre-check (T_S4) --------------
         # For each top-level package, scan cached candidates across
         # configured indexes.  If a top-level has ZERO candidates on
         # *every* configured index → fail loud BEFORE driving
@@ -243,21 +260,6 @@ class PurePythonBackend:
                     pip_message=pip_message,
                 ),
                 diagnostics=Diagnostics(),
-            )
-
-        # ---- Step 3: build Requirement set -----------------------------
-        requirements: list[Requirement] = []
-        for name, spec_value in request.packages.specs.items():
-            # The wire-shape ``spec_value`` is a pip-install argument
-            # line (e.g. ``"requests==2.31.0"``).  Pipfile entries flow
-            # through here too — Requirement.from_pipfile_entry accepts
-            # str values (parsed as a SpecifierSet directly) and dict
-            # values.  Handle both shapes.
-            requirements.append(
-                Requirement.from_pipfile_entry(
-                    name,
-                    self._spec_value_to_pipfile_entry(name, spec_value),
-                )
             )
 
         # ---- Step 4: construct provider --------------------------------
@@ -328,6 +330,20 @@ class PurePythonBackend:
         locked = self._translate_mapping(
             result, request_index_urls, url_to_name
         )
+        # Like the pip and uv backends, keep inactive top-level entries
+        # for other platforms unless already resolved as a dependency.
+        if skipped:
+            resolved = {item.name for item in locked}
+            locked += tuple(
+                LockedRequirement(
+                    name=req.name,
+                    version=str(req.specifier) or "*",
+                    extras=tuple(sorted(req.extras)),
+                    markers=str(req.marker),
+                )
+                for req in skipped
+                if req.name not in resolved
+            )
         return ResolverResponse(
             schema_version=SCHEMA_VERSION,
             result=ResolverSuccess(kind="success", locked=locked),
@@ -499,73 +515,39 @@ class PurePythonBackend:
 
     @staticmethod
     def _spec_value_to_pipfile_entry(name: str, spec_value: str) -> Any:
-        """Translate a wire-shape pip-install line into a value that
-        :meth:`Requirement.from_pipfile_entry` understands.
-
-        The wire format is a full pip argument string like
-        ``"requests==2.31.0"``, ``"urllib3[brotli]>=2 -i https://…"``,
-        ``"psycopg[binary]"``, or just the package name (``"requests"``
-        ⇒ "any version").  Pip flags (``-i``, ``--index-url``,
-        ``--trusted-host``, etc.) appear after a whitespace separator;
-        the backend handles index URLs via
-        ``request.options.indexes``, so we drop everything past the
-        first whitespace token before extracting the specifier.
-
-        Return shape: a plain specifier string when the wire-shape
-        carries no extras (preserves backwards compatibility with the
-        existing test contract), or a dict with ``version`` + ``extras``
-        keys when ``name[extra1,extra2]`` is present.  The Pipfile
-        parser at :meth:`Requirement.from_pipfile_entry` accepts both
-        shapes — dict-form is how it normally consumes
-        ``pkg = { version = "*", extras = [...] }`` from a TOML file.
-
-        T_PARITY_REAL bench trigger (project 01 — ``psycopg[binary]``):
-        before this fix, the wire-shape ``"psycopg[binary]"`` returned
-        ``"*"`` outright (the bracketed extras section contains no
-        specifier-marker character, so the loop fell through), which
-        silently dropped the extras from the resulting
-        :class:`Requirement` and made the resolvelib identifier
-        ``("psycopg", frozenset())`` rather than
-        ``("psycopg", frozenset({"binary"}))``.  Without the right
-        identifier, T7's :meth:`get_dependencies` evaluated
-        ``Requires-Dist`` markers under ``extra=""`` and the
-        ``psycopg-binary; extra == "binary"`` transitive disappeared.
-        """
+        """Parse a pip install line, leaving index selection to the backend."""
         line = (spec_value or "").strip()
-        if not line:
+        if not line or line == "*":
             return "*"
-        # First whitespace-separated token is the
-        # ``name[extras]<specifier>`` part; everything after is pip
-        # CLI flags which the backend doesn't consume here.
-        first_token = line.split(None, 1)[0]
-        # Strip ``[extras]`` from the name segment (if present) BEFORE
-        # scanning for specifier markers; otherwise the inner bracket
-        # contents (e.g. ``security,brotli``) can confuse the scan and
-        # we'd lose the extras anyway.
-        extras: list[str] = []
-        bracket_open = first_token.find("[")
-        if bracket_open != -1:
-            bracket_close = first_token.find("]", bracket_open + 1)
-            if bracket_close != -1:
-                extras = [
-                    e.strip()
-                    for e in first_token[bracket_open + 1 : bracket_close].split(",")
-                    if e.strip()
-                ]
-                # Rejoin around the bracket span so the specifier scan
-                # below works on a flat ``name<specifier>`` shape.
-                first_token = (
-                    first_token[:bracket_open] + first_token[bracket_close + 1 :]
-                )
-        specifier = "*"
-        for marker_char in ("==", ">=", "<=", "~=", "!=", ">", "<"):
-            idx = first_token.find(marker_char)
-            if idx != -1:
-                specifier = first_token[idx:]
+
+        # Skip quoted marker values when looking for trailing pip options.
+        for match in re.finditer(r"""'[^']*'|"[^"]*"|\s+(?:-i\b|--)""", line):
+            if match[0][0].isspace():
+                line = line[: match.start()]
                 break
-        if extras:
-            return {"version": specifier, "extras": extras}
-        return specifier
+        if " @ " in line:
+            # As in the uv backend, separate a URL from its marker.
+            line = line.replace("; ", " ; ", 1)
+        if line.startswith(("=", ">", "<", "!", "~")):
+            line = name + line
+        try:
+            parsed = PackagingRequirement(line)
+        except InvalidRequirement:
+            # Keep the existing fallback for editable refs and bare paths.
+            first = line.split(maxsplit=1)[0]
+            if first in ("-e", "--editable") or "/" in first or "\\" in first:
+                return "*"
+            raise
+
+        version = str(parsed.specifier) or "*"
+        if not parsed.extras and not parsed.marker:
+            return version
+        entry: dict[str, Any] = {"version": version}
+        if parsed.extras:
+            entry["extras"] = sorted(parsed.extras)
+        if parsed.marker:
+            entry["markers"] = str(parsed.marker)
+        return entry
 
     def _resolved_target_env(self) -> dict:
         """Return a marker-environment dict for the provider.
