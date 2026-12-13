@@ -645,9 +645,8 @@ def test_lock_package_with_compatible_release_specifier(pipenv_instance_file_pyp
         assert p.pipfile["packages"]["six"] == "~=1.11"
         assert "six" in p.lockfile["default"]
         assert "version" in p.lockfile["default"]["six"]
-        # Newest six satisfying ~=1.11 (>=1.11, <2.0) in the offline index;
-        # was ==1.12.0 before six==1.16.0 was vendored for other tests.
-        assert p.lockfile["default"]["six"]["version"] == "==1.16.0"
+        # Newest six satisfying ~=1.11 (>=1.11, <2.0) in the offline index.
+        assert p.lockfile["default"]["six"]["version"] == "==1.17.0"
 
 
 @pytest.mark.lock
