@@ -7,6 +7,7 @@ import pytest
 from pipenv.patched.pip._internal.index.package_finder import CandidateEvaluator
 from pipenv.patched.pip._internal.models.candidate import InstallationCandidate
 from pipenv.patched.pip._internal.models.release_control import ReleaseControl
+from pipenv.patched.pip._internal.req.req_file import get_line_parser
 from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
     SpecifierRequirement,
 )
@@ -1487,7 +1488,6 @@ def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
     [
         ("-e ./my pkg", '-e "./my pkg"'),
         ("--editable C:/Users/First Last/pkg", '--editable "C:/Users/First Last/pkg"'),
-        ("-e ./my pkg; python_version >= '3.8'", '-e "./my pkg"; python_version >= \'3.8\''),
         ("-e ./pkg", "-e ./pkg"),
         ('-e "./my pkg"', '-e "./my pkg"'),
         ("./my pkg", "./my pkg"),
@@ -1496,6 +1496,27 @@ def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
 )
 def test_quote_editable_line_for_requirements_file(line, expected):
     assert quote_editable_line_for_requirements_file(line) == expected
+
+
+@pytest.mark.parametrize(
+    "target, marker_suffix",
+    [
+        ("./my pkg", "; python_version >= '3.8'"),
+        ("./my pkg", " ; python_version >= '3.8'"),
+        ("./pkg", "; python_version >= '3.8'"),
+        ("./my pkg;sub dir", ""),
+        ("./my pkg; sub dir", " ; platform_version == 'one;two'"),
+        ("C:\\Users\\First Last\\pkg\\", ""),
+        ("\\\\server\\my share\\pkg\\", ""),
+        ('./my "pkg"', ""),
+    ],
+)
+def test_quoted_editable_line_preserves_target_for_pip(target, marker_suffix):
+    line = quote_editable_line_for_requirements_file(f"-e {target}{marker_suffix}")
+    _, options = get_line_parser(None)(line)
+    assert options.editables == [target]
+    if marker_suffix:
+        assert line.endswith(f" {marker_suffix.lstrip()}")
 
 
 def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):

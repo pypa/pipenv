@@ -735,14 +735,23 @@ class Resolver:
 
     @property
     def possible_constraints(self):
-        possible_constraints_list = [
-            install_req_from_parsed_requirement(
+        # Pip's requirements-file parser reads only the target from an
+        # editable line. Restore the markers parsed from the original lines.
+        editable_markers = {
+            req.link: req.markers
+            for req in self.install_reqs.values()
+            if req.editable and req.link and req.markers
+        }
+        possible_constraints_list = []
+        for c in self.parsed_constraints:
+            req = install_req_from_parsed_requirement(
                 c,
                 isolated=self.pip_options.build_isolation,
                 user_supplied=True,
             )
-            for c in self.parsed_constraints
-        ]
+            if req.editable and req.link in editable_markers:
+                req.markers = editable_markers[req.link]
+            possible_constraints_list.append(req)
         return possible_constraints_list
 
     @property

@@ -1344,8 +1344,11 @@ def expansive_install_req_from_line(
             name = pip_line_parts[0]
             pip_line = pip_line_parts[1]
     if pip_line.startswith("-e "):  # Editable requirements
-        pip_line = pip_line.split("-e ")[1]
-        return install_req_from_editable(pip_line, line_source), name
+        target, marker = _split_editable_target_and_marker(pip_line[3:])
+        install_req = install_req_from_editable(target, line_source)
+        if marker:
+            install_req.markers = Marker(marker)
+        return install_req, name
 
     if expand_env:
         pip_line = expand_env_variables(pip_line)
@@ -1357,8 +1360,6 @@ def expansive_install_req_from_line(
             # Extract markers from VCS line if present (e.g., "git+https://...@ref; sys_platform == 'win32'")
             if "; " in vcs_part:
                 vcs_url, markers_str = vcs_part.split("; ", 1)
-                from pipenv.patched.pip._vendor.packaging.markers import Marker
-
                 vcs_markers = Marker(markers_str.strip())
                 vcs_part = vcs_url
             link = get_link_from_line(vcs_part)
@@ -1410,6 +1411,18 @@ def normalize_editable_path_for_pip(path_str):
     return path_str.replace(os.path.sep, "/")
 
 
+def _split_editable_target_and_marker(target):
+    # The path and the marker's quoted values can both contain semicolons.
+    for separator in re.finditer(";", target):
+        marker = target[separator.end() :].strip()
+        try:
+            Marker(marker)
+        except InvalidMarker:
+            continue
+        return target[: separator.start()].rstrip(), marker
+    return target, ""
+
+
 def quote_editable_line_for_requirements_file(line):
     """Quote the target of an ``-e <path>`` line for a pip requirements file.
 
@@ -1417,21 +1430,27 @@ def quote_editable_line_for_requirements_file(line):
     ``shlex.split()``, so ``-e ./my pkg`` is read as ``-e ./my`` plus a stray
     ``pkg`` and pip rejects it as "not a valid editable requirement".  Wrapping
     a target that contains whitespace in double quotes keeps it one token.
-    Lines that are not editable, or whose target has no whitespace, are
-    returned unchanged.
+    Keep any environment marker separate and preserve semicolons in the target.
+    Already quoted targets are returned unchanged.
     """
     for prefix in ("-e ", "--editable "):
         if line.startswith(prefix):
             break
     else:
         return line
-    rest = line[len(prefix) :].strip()
-    target, sep, marker = rest.partition(";")
-    target = target.strip()
-    if not re.search(r"\s", target) or target[:1] in ("'", '"'):
+    target = line[len(prefix) :].strip()
+    if target.startswith(("'", '"')):
         return line
-    quoted = '"' + target.replace('"', '\\"') + '"'
-    return f"{prefix}{quoted}{sep}{marker}" if sep else f"{prefix}{quoted}"
+
+    target, marker = _split_editable_target_and_marker(target)
+    if re.search(r"\s", target):
+        escaped = target.replace("\\", "\\\\").replace('"', '\\"')
+        target = f'"{escaped}"'
+    elif not marker:
+        return line
+
+    marker_suffix = f" ; {marker}" if marker else ""
+    return f"{prefix}{target}{marker_suffix}"
 
 
 def file_path_from_pipfile(path_str, pipfile_entry, name=None):
