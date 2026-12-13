@@ -183,9 +183,21 @@ class PurePythonBackend:
         skipped = []
         active_names = []
         for name, spec_value in request.packages.specs.items():
-            requirement = Requirement.from_pipfile_entry(
-                name, self._spec_value_to_pipfile_entry(name, spec_value)
-            )
+            entry = self._spec_value_to_pipfile_entry(name, spec_value)
+            if entry is None:
+                return ResolverResponse(
+                    schema_version=SCHEMA_VERSION,
+                    result=ResolutionError(
+                        kind="resolution_error",
+                        conflicts=(),
+                        pip_message=(
+                            f"The pure-python backend cannot resolve the direct "
+                            f"reference for {name!r}. Run `pipenv lock --backend pip`."
+                        ),
+                    ),
+                    diagnostics=Diagnostics(),
+                )
+            requirement = Requirement.from_pipfile_entry(name, entry)
             if requirement.marker and not requirement.marker.evaluate(
                 self._resolved_target_env()
             ):
@@ -514,8 +526,10 @@ class PurePythonBackend:
         return constraints
 
     @staticmethod
-    def _spec_value_to_pipfile_entry(name: str, spec_value: str) -> Any:
-        """Parse a pip install line, leaving index selection to the backend."""
+    def _spec_value_to_pipfile_entry(
+        name: str, spec_value: str
+    ) -> str | dict[str, Any] | None:
+        """Parse a pip install line, returning None for unsupported direct references."""
         line = (spec_value or "").strip()
         if not line or line == "*":
             return "*"
@@ -533,12 +547,14 @@ class PurePythonBackend:
         try:
             parsed = PackagingRequirement(line)
         except InvalidRequirement:
-            # Keep the existing fallback for editable refs and bare paths.
+            # Legacy editable refs and bare paths also select specific artifacts.
             first = line.split(maxsplit=1)[0]
             if first in ("-e", "--editable") or "/" in first or "\\" in first:
-                return "*"
+                return None
             raise
 
+        if parsed.url:
+            return None
         version = str(parsed.specifier) or "*"
         if not parsed.extras and not parsed.marker:
             return version

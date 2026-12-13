@@ -82,6 +82,31 @@ def test_requires_python_bounds_must_all_hold():
 
 
 @pytest.mark.utils
+def test_requires_python_equalities_must_all_hold():
+    marker = marker_from_specifier("==3.7, ==3.8")
+    assert not _evaluate(marker, "3.7")
+    assert not _evaluate(marker, "3.8")
+
+
+@pytest.mark.utils
+def test_requires_python_major_wildcard_excludes_that_major():
+    marker = marker_from_specifier("!=3.*")
+    assert _evaluate(marker, "2.7")
+    assert not _evaluate(marker, "3.0")
+    assert not _evaluate(marker, "3.12")
+    assert _evaluate(marker, "4.0")
+
+
+@pytest.mark.utils
+def test_requires_python_major_wildcard_exclusion_with_lower_bound():
+    marker = marker_from_specifier(">=2.7, !=3.*")
+    assert not _evaluate(marker, "2.6")
+    assert _evaluate(marker, "2.7")
+    assert not _evaluate(marker, "3.12")
+    assert _evaluate(marker, "4.0")
+
+
+@pytest.mark.utils
 def test_normalize_legacy_not_in_marker():
     marker_str = normalize_marker_str(
         "python_version not in '3.0, 3.1' and python_version >= '2.7'"
