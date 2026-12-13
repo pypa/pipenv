@@ -2733,3 +2733,16 @@ class TestTargetMarkerEnvironment:
         assert marker.evaluate(environment=env) is True
         env_low = {"python_version": "3.10", "python_full_version": "3.10.0"}
         assert marker.evaluate(environment=env_low) is False
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("in_virtualenv", [False, True])
+def test_do_where_bare_prints_long_path_on_one_line(tmp_path, capsys, in_virtualenv):
+    """`pipenv --where` must not fold a long path when stdout is not a terminal."""
+    long_dir = tmp_path.joinpath(*(["some-fairly-long-directory-name"] * 4), "[project]")
+    project = mock.MagicMock()
+    project.pipfile.exists = True
+    project.pipfile.project_directory = str(long_dir)
+    project.venv_locator.location = str(long_dir)
+    virtualenv.do_where(project, virtualenv=in_virtualenv, bare=True)
+    assert capsys.readouterr().out == f"{long_dir}\n"
