@@ -1,0 +1,4 @@
+``pipenv install --deploy`` no longer re-locks or overwrites ``pylock.toml``
+when it is the only lockfile present: a drifted ``Pipfile`` now aborts, and
+under ``--deploy`` a ``pylock.toml`` without a recorded Pipfile hash is left
+untouched instead of being silently rebuilt.

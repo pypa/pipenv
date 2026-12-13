@@ -368,6 +368,13 @@ def handle_new_packages(
     return new_packages, False
 
 
+def _lockfile_display_name(project) -> str:
+    """Return the user-facing name of the lockfile in use."""
+    if project.lockfile.exists:
+        return "Pipfile.lock"
+    return os.path.basename(project.lockfile.pylock_location or "pylock.toml")
+
+
 def handle_lockfile(project, ctx: RoutineContext):
     """Handle the lockfile, updating if necessary.
 
@@ -384,16 +391,46 @@ def handle_lockfile(project, ctx: RoutineContext):
     packages = list(sel.packages) if sel.packages else []
 
     if (
-        (project.lockfile.exists and not policy.ignore_pipfile)
+        (project.lockfile.any_exists and not policy.ignore_pipfile)
         and not policy.skip_lock
         and not packages
     ):
-        old_hash = project.lockfile.hash()
+        if project.lockfile.exists:
+            old_hash = project.lockfile.hash()
+        else:
+            # Only a ``pylock.toml`` is present. Pipenv records the hash of
+            # the Pipfile it was locked from in ``[tool.pipenv]``; older
+            # files carry none, so the lock cannot be verified (GH-6879).
+            try:
+                old_hash = project.lockfile.pylock_pipfile_hash
+            except (OSError, PylockError) as exc:
+                # An unreadable pylock.toml cannot be verified. Abort under
+                # ``--deploy`` instead of overwriting or installing from it;
+                # a normal install re-locks and repairs it.
+                if policy.deploy:
+                    console.print(
+                        f"Your {_lockfile_display_name(project)} is corrupt"
+                        f" or unreadable ({exc}).",
+                        style="red",
+                    )
+                    raise exceptions.DeployException from exc
+                handle_missing_lockfile(project, ctx)
+                return
+        if old_hash is None:
+            # A pylock.toml without a recorded Pipfile hash cannot be
+            # verified. Never rebuild it implicitly under ``--deploy``; a
+            # normal install re-locks so later deploys can be verified.
+            if policy.deploy:
+                return
+            handle_missing_lockfile(project, ctx)
+            return
         new_hash = project.pipfile.calculate_hash()
         if new_hash != old_hash:
             if policy.deploy:
+                lockfile_name = _lockfile_display_name(project)
                 console.print(
-                    f"Your Pipfile.lock ({old_hash}) is out of date. Expected: ({new_hash}).",
+                    f"Your {lockfile_name} ({old_hash}) is out of date."
+                    f" Expected: ({new_hash}).",
                     style="red",
                 )
                 raise exceptions.DeployException
@@ -404,7 +441,7 @@ def handle_lockfile(project, ctx: RoutineContext):
                     old_hash=old_hash,
                     new_hash=new_hash,
                 )
-    elif not project.lockfile.exists and not policy.skip_lock:
+    elif not project.lockfile.any_exists and not policy.skip_lock:
         handle_missing_lockfile(project, ctx)
 
 
@@ -423,23 +460,24 @@ def handle_outdated_lockfile(
     """
     target = ctx.target_env
     policy = ctx.install_policy
+    lockfile_name = _lockfile_display_name(project)
 
     if (target.system or target.allow_global) and not (project.s.PIPENV_VIRTUALENV):
         err.print(
-            f"Pipfile.lock ({old_hash}) out of date, but installation uses --system so"
-            f" re-building lockfile must happen in isolation."
+            f"{lockfile_name} ({old_hash}) out of date, but installation uses"
+            f" --system so re-building lockfile must happen in isolation."
             f" Please rebuild lockfile in a virtualenv. Continuing anyway...",
             style="yellow",
         )
     else:
         if old_hash:
             msg = (
-                "Pipfile.lock ({0}) out of date: run `pipenv lock` to update to ({1})..."
+                "{0} ({1}) out of date: run `pipenv lock` to update to ({2})..."
             )
         else:
-            msg = "Pipfile.lock is corrupt, replaced with ({1})..."
+            msg = "{0} is corrupt, replaced with ({2})..."
         err.print(
-            msg.format(old_hash, new_hash),
+            msg.format(lockfile_name, old_hash, new_hash),
             style="bold yellow",
         )
         if not policy.skip_lock:

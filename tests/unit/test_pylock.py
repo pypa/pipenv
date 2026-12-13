@@ -1117,3 +1117,220 @@ def test_install_aborts_when_pylock_excludes_target_python(tmp_path):
 
     with pytest.raises(PipenvException, match="requires-python '<3'"):
         _check_pylock_environment(project, ["packages"], allow_global=True)
+
+
+# --- GH-6879: ``--deploy`` with pipenv-generated ``pylock.toml`` ---
+
+_PIPFILE_TEMPLATE = """\
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = "=={version}"
+
+[pipenv]
+use_pylock = true
+"""
+
+
+def _write_project_pipfile(tmp_path, version="1.16.0"):
+    (tmp_path / "Pipfile").write_text(
+        _PIPFILE_TEMPLATE.format(version=version), encoding="utf-8"
+    )
+
+
+def _write_project_pylock(tmp_path, pipfile_hash=None):
+    tool = "[tool.pipenv]\ngenerated_from = 'Pipfile.lock'\n"
+    if pipfile_hash:
+        tool += f"pipfile_hash = '{pipfile_hash}'\n"
+    (tmp_path / "pylock.toml").write_text(
+        "lock-version = '1.0'\ncreated-by = 'pipenv'\n\n"
+        "[[packages]]\nname = 'six'\nversion = '1.16.0'\n\n" + tool,
+        encoding="utf-8",
+    )
+
+
+def test_from_lockfile_records_pipfile_hash(tmp_path):
+    import json
+
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "hash": {"sha256": "abc123"},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {},
+                "develop": {},
+            }
+        )
+    )
+
+    pylock_path = tmp_path / "pylock.toml"
+    pylock = PylockFile.from_lockfile(
+        lockfile_path=lockfile_path, pylock_path=pylock_path
+    )
+    assert pylock.pipfile_hash == "abc123"
+
+    pylock.write()
+    assert PylockFile.from_path(pylock_path).pipfile_hash == "abc123"
+
+
+def test_deploy_aborts_when_only_pylock_and_pipfile_drifted(tmp_path):
+    from pipenv import exceptions
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        locked_hash = project.pipfile.calculate_hash()
+        _write_project_pylock(tmp_path, locked_hash)
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+
+        # Edit the Pipfile without re-locking.
+        _write_project_pipfile(tmp_path, "1.17.0")
+
+        with pytest.raises(exceptions.DeployException):
+            handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        # ``--deploy`` must not re-lock or overwrite anything.
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_deploy_accepts_matching_pylock_hash_without_relocking(tmp_path):
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, project.pipfile.calculate_hash())
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+
+        handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_deploy_with_legacy_pylock_does_not_relock(tmp_path):
+    """A pylock.toml without a recorded hash must not be silently rebuilt."""
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.17.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, None)
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+
+        handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_non_deploy_drifted_pylock_relocks(tmp_path, monkeypatch):
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines import install as install_routine
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, project.pipfile.calculate_hash())
+        _write_project_pipfile(tmp_path, "1.17.0")
+
+        calls = []
+        monkeypatch.setattr(
+            install_routine,
+            "handle_outdated_lockfile",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+
+        install_routine.handle_lockfile(project, RoutineContext.from_cli())
+
+        assert len(calls) == 1
+    finally:
+        os.chdir(old_cwd)
+
+def test_deploy_aborts_on_corrupt_pylock(tmp_path):
+    """``--deploy`` aborts instead of installing from an unreadable pylock.toml."""
+    from pipenv import exceptions
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        (tmp_path / "pylock.toml").write_text("not = valid [ toml", encoding="utf-8")
+        corrupt_bytes = (tmp_path / "pylock.toml").read_bytes()
+
+        with pytest.raises(exceptions.DeployException):
+            handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == corrupt_bytes
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_non_deploy_hashless_pylock_relocks(tmp_path, monkeypatch):
+    """A normal install re-locks a pylock.toml that cannot be verified."""
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines import install as install_routine
+
+    _write_project_pipfile(tmp_path, "1.17.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, None)
+
+        calls = []
+        outdated = []
+        monkeypatch.setattr(
+            install_routine,
+            "handle_missing_lockfile",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            install_routine,
+            "handle_outdated_lockfile",
+            lambda *args, **kwargs: outdated.append((args, kwargs)),
+        )
+
+        install_routine.handle_lockfile(project, RoutineContext.from_cli())
+
+        assert len(calls) == 1
+        assert not outdated
+    finally:
+        os.chdir(old_cwd)
