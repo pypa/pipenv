@@ -375,7 +375,7 @@ $ pipenv install --ignore-pipfile
 You can supply additional arguments to pip during locking:
 
 ```bash
-$ pipenv lock --extra-pip-args="--use-feature=truststore --proxy=127.0.0.1"
+$ pipenv lock --extra-pip-args="--no-cache-dir --prefer-binary"
 ```
 
 #### Debugging Lock Issues
