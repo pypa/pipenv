@@ -20,6 +20,7 @@ def _project():
 
 @pytest.fixture(autouse=True)
 def _patch_resolution(monkeypatch):
+    monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.MagicMock())
     monkeypatch.setattr("pipenv.routines.uninstall.venv_resolve_deps", mock.MagicMock(return_value={}))
     monkeypatch.setattr(
         "pipenv.routines.uninstall.expansive_install_req_from_line",
