@@ -61,7 +61,6 @@ from .constants import (
     INSTALLABLE_EXTENSIONS,
     RELEVANT_PROJECT_FILES,
     REMOTE_SCHEMES,
-    SCHEME_LIST,
     VCS_LIST,
     VCS_SCHEMES,
 )
@@ -160,11 +159,10 @@ def pep423_name(name):
     """Normalize package name to PEP 423 style standard.
 
     Lowercases ``name`` and rewrites ``_`` to ``-`` for plain
-    distribution names. If ``name`` contains a VCS scheme token
-    (``git``, ``svn``, ``hg``, ``bzr``) or URL scheme token
-    (``http://``, ``https://``, ``ftp://``, ``ftps://``, ``file://``)
-    the underscore rewrite is skipped so URL/VCS specifiers are not
-    mangled (e.g. ``git+ssh://host/path/some_repo``).
+    distribution names. If ``name`` contains a URL scheme separator
+    (``://``) or a VCS scheme prefix (``git+``, ``svn+``, ``hg+``,
+    ``bzr+``) the underscore rewrite is skipped so URL/VCS specifiers
+    are not mangled (e.g. ``git+ssh://host/path/some_repo``).
 
     Note: prior to the W4 cleanup this function had an inverted
     predicate (``any(token not in name ...)``) that made the early
@@ -174,7 +172,11 @@ def pep423_name(name):
     unchanged.
     """
     name = name.lower()
-    if not any(token in name for token in (VCS_LIST + SCHEME_LIST)):
+    # A bare VCS name is also part of plain distribution names such as
+    # ``python_gitlab``, so only ``://`` and ``<vcs>+``, which no name can
+    # hold, mark a URL or VCS specifier.
+    url_tokens = ("://",) + tuple(f"{vcs}+" for vcs in VCS_LIST)
+    if not any(token in name for token in url_tokens):
         return name.replace("_", "-")
     return name
 

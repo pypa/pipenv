@@ -952,8 +952,8 @@ class TestPep423Name:
 
     These tests pin the post-W4 behaviour:
     * Plain names get lowercased and have ``_`` rewritten to ``-``.
-    * Inputs that contain a VCS scheme token (``git``, ``svn``, ``hg``, ``bzr``)
-      or URL scheme token (``http://``, ``https://`` ...) are returned with
+    * Inputs that contain a VCS scheme prefix (``git+``, ``svn+``, ``hg+``, ``bzr+``)
+      or URL scheme separator (``://``) are returned with
       only the lowercase rewrite applied; the ``_``->``-`` rewrite is
       *skipped* so URL/VCS specifiers are not mangled.
 
@@ -1002,6 +1002,28 @@ class TestPep423Name:
         result = self._call("git+ssh://github.com/foo/some_repo")
         assert "_" in result
         assert result == "git+ssh://github.com/foo/some_repo"
+
+    @pytest.mark.parametrize(
+        "name, expected",
+        [
+            ("python_gitlab", "python-gitlab"),
+            ("Flask_GitHub", "flask-github"),
+            ("python_digitalocean", "python-digitalocean"),
+            ("hg_evolve", "hg-evolve"),
+            ("pysvn_tools", "pysvn-tools"),
+            ("bzr_fastimport", "bzr-fastimport"),
+        ],
+    )
+    def test_vcs_name_inside_plain_name_still_rewrites_underscore(self, name, expected):
+        # "git", "hg", "svn" and "bzr" are also substrings of plain distribution
+        # names, so only ``://`` or the ``<vcs>+`` prefix marks a URL or VCS line.
+        assert self._call(name) == expected
+
+    @pytest.mark.parametrize(
+        "url", ["ssh://git@host/some_repo", "git+git@github.com:foo/some_repo.git"]
+    )
+    def test_other_url_and_vcs_forms_skip_underscore_rewrite(self, url):
+        assert self._call(url) == url
 
     def test_https_url_skips_underscore_rewrite(self):
         result = self._call("https://example.com/pkg_with_underscore.tar.gz")
