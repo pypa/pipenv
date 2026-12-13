@@ -447,6 +447,16 @@ def test_get_activate_script_posix_shell_on_windows():
     assert script.strip().endswith("/Scripts/activate")
 
 
+def test_get_activate_script_escapes_quotes_for_posix_shells():
+    """A quote in the path (C:\\Users\\IanO'Neill, #6795) must not open an
+    unterminated string in bash, zsh or fish."""
+    venv = "/home/IanO'Neill/x\"y;z/.virtualenvs/proj-abc"
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+    expected = f"source /home/IanO\\'Neill/x\\\"y\\;z/.virtualenvs/proj-abc/{bin_dir}/activate"
+    assert _get_activate_script("bash", venv).strip() == expected
+    assert _get_activate_script("fish", venv).strip() == expected + ".fish"
+
+
 @pytest.mark.core
 @pytest.mark.skipif(os.name == "nt", reason="PTY/pexpect not available on Windows")
 def test_fork_compat_sentinel_handshake():
