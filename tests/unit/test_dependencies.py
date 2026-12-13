@@ -23,6 +23,7 @@ from pipenv.utils.dependencies import (
     parse_metadata_file,
     parse_pkginfo_file,
     prepare_constraint_file,
+    quote_editable_line_for_requirements_file,
     requirement_from_lockfile,
     translate_markers,
 )
@@ -1479,3 +1480,29 @@ def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
     assert matches("linux", "3.12")
     assert matches("darwin", "3.12")
     assert not matches("win32", "3.12")
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("-e ./my pkg", '-e "./my pkg"'),
+        ("--editable C:/Users/First Last/pkg", '--editable "C:/Users/First Last/pkg"'),
+        ("-e ./my pkg; python_version >= '3.8'", '-e "./my pkg"; python_version >= \'3.8\''),
+        ("-e ./pkg", "-e ./pkg"),
+        ('-e "./my pkg"', '-e "./my pkg"'),
+        ("./my pkg", "./my pkg"),
+        ("requests==2.0; python_version >= '3.8'", "requests==2.0; python_version >= '3.8'"),
+    ],
+)
+def test_quote_editable_line_for_requirements_file(line, expected):
+    assert quote_editable_line_for_requirements_file(line) == expected
+
+
+def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
+    """pip shlex-splits the option part of a requirements line, so an
+    editable path containing a space must be quoted or pip reads ``-e ./my``."""
+    path = prepare_constraint_file(["-e ./my pkg", "six==1.16.0"], directory=str(tmp_path))
+    with open(path) as f:
+        lines = f.read().splitlines()
+    assert '-e "./my pkg"' in lines
+    assert "six==1.16.0" in lines

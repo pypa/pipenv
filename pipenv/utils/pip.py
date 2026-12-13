@@ -42,6 +42,9 @@ def pip_install_deps(
         prefix="pipenv-", suffix="-reqs.txt", dir=requirements_dir, delete=False
     )
 
+    # Local import: pipenv.utils.dependencies imports this module indirectly.
+    from pipenv.utils.dependencies import quote_editable_line_for_requirements_file
+
     for pip_line in deps:
         ignore_hash = ignore_hashes or "--hash" not in pip_line
 
@@ -50,7 +53,7 @@ def pip_install_deps(
                 f"Writing supplied requirement line to temporary file: {pip_line!r}"
             )
         target = editable_requirements if ignore_hash else standard_requirements
-        target.write(pip_line.encode())
+        target.write(quote_editable_line_for_requirements_file(pip_line).encode())
         target.write(b"\n")
 
     standard_requirements.close()
