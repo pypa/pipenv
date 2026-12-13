@@ -1,10 +1,20 @@
+import io
+import re
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
 from pipenv.routines import uninstall
+from pipenv.routines.context import RoutineContext
 from pipenv.utils import processes
 
 BRACKETED = "removed /tmp/[/x]/lib and requests[socks]"
+
+
+def _plain(text):
+    """Drop ANSI styling, which splits strings when Rich emits color."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 
 def test_run_command_verbose_does_not_interpret_rich_markup(capsys):
@@ -31,3 +41,138 @@ def test_do_purge_does_not_interpret_rich_markup_in_pip_output(capsys):
         uninstall.do_purge(project)
 
     assert BRACKETED in capsys.readouterr().out
+
+
+def test_do_lock_shows_category_in_brackets(capsys, monkeypatch):
+    from pipenv.routines.lock import do_lock
+
+    project = mock.MagicMock()
+    project.settings.get.return_value = None
+    project.pipfile.get_package_categories.return_value = ["packages"]
+    project.pipfile.parsed = {"packages": {}}
+    project.lockfile.as_dict.return_value = {"default": {}, "_meta": {}}
+    monkeypatch.setattr("pipenv.routines.install.install_build_system_packages", mock.Mock())
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", mock.Mock())
+
+    do_lock(project, RoutineContext.from_cli(write=True))
+
+    assert "Locking [packages] dependencies..." in _plain(capsys.readouterr().err)
+
+
+def test_do_install_dependencies_shows_category_in_brackets(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.s.is_quiet.return_value = False
+    project.lockfile.pylock_exists = False
+    lockfile = mock.MagicMock()
+    lockfile.__getitem__.side_effect = {"_meta": {"hash": {"sha256": "0123456789abcdef"}}, "default": {}}.get
+    lockfile.get_requirements.return_value = []
+    project.get_or_create_lockfile.return_value = lockfile
+    with (
+        mock.patch.object(install, "install_build_system_packages"),
+        mock.patch.object(install, "batch_install"),
+    ):
+        install.do_install_dependencies(project, RoutineContext.from_cli(), "reqs")
+
+    assert "Installing dependencies from Pipfile.lock [default](abcdef)..." in _plain(capsys.readouterr().out)
+
+
+def test_build_system_install_shows_section_in_brackets(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.pipfile.build_requires = ["setuptools"]
+    project.s.is_quiet.return_value = False
+    with (
+        mock.patch.object(install, "get_source_list"),
+        mock.patch.object(install, "pip_install_deps", return_value=[]),
+    ):
+        install.install_build_system_packages(project, requirements_dir="reqs")
+
+    assert "Installing [build-system] dependencies..." in _plain(capsys.readouterr().err)
+
+
+def test_upgrade_shows_category_in_brackets(capsys):
+    from pipenv.routines import update
+
+    with mock.patch.object(update, "venv_resolve_deps", return_value=None):
+        update._resolve_and_update_lockfile(
+            mock.MagicMock(),
+            RoutineContext.from_cli(),
+            requested_packages={"dev-packages": {"pytest": "*"}},
+            pipfile_category="dev-packages",
+            category="develop",
+            package_args=["pytest"],
+            lockfile={},
+        )
+
+    assert "Upgrading pytest in [develop] dependencies." in _plain(capsys.readouterr().err)
+
+
+def test_uninstall_all_dev_shows_section_in_brackets(capsys):
+    project = mock.MagicMock()
+    project.pipfile.get_section.return_value = {"pytest": "*"}
+    project.pipfile.reset_category.return_value = True
+    project.lockfile.content = {"develop": {"pytest": {}}}
+    with (
+        mock.patch.object(uninstall, "_uninstall_from_environment", return_value=True),
+        mock.patch.object(uninstall.sys, "exit"),
+    ):
+        uninstall.do_uninstall(project, RoutineContext.from_cli(all_dev=True))
+
+    out = _plain(capsys.readouterr().out)
+    assert "Un-installing all [dev-packages]..." in out
+    assert "Removed [dev-packages] from Pipfile." in out
+
+
+def test_unknown_index_hint_shows_source_section(monkeypatch):
+    from pipenv.exceptions import PipenvUsageError
+    from pipenv.utils.sources import SourceNotFound, Sources
+
+    project = mock.MagicMock()
+    project.pipfile.parsed = {"source": [{"url": "https://pypi.org/simple", "name": "pypi"}]}
+    monkeypatch.setattr(Sources, "all", [{"name": "pypi"}])
+    monkeypatch.setattr(Sources, "get_source", mock.Mock(side_effect=SourceNotFound))
+
+    with pytest.raises(PipenvUsageError) as exc_info:
+        Sources(project).add_index_to_pipfile("notasource")
+    out = io.StringIO()
+    exc_info.value.show(file=out)
+
+    assert "Pipfile [[source]] section." in _plain(out.getvalue())
+
+
+def test_source_without_url_error_shows_source_section():
+    from pipenv.exceptions import PipenvUsageError
+    from pipenv.utils.indexes import prepare_pip_source_args
+
+    with pytest.raises(PipenvUsageError) as exc_info:
+        prepare_pip_source_args([{"name": "x"}])
+    out = io.StringIO()
+    exc_info.value.show(file=out)
+
+    assert "[[source]] section does not contain a URL." in _plain(out.getvalue())
+
+
+@pytest.mark.parametrize("in_process", [False, True])
+def test_unknown_resolver_backend_hint_shows_pipenv_section(capsys, in_process):
+    from pipenv.resolver.core import resolve_for_pipenv
+    from pipenv.resolver.schema import SCHEMA_VERSION, PackageSpecs, ResolverOptions, ResolverRequest
+    from pipenv.utils import resolver
+
+    request = ResolverRequest(
+        schema_version=SCHEMA_VERSION,
+        category="default",
+        packages=PackageSpecs(specs={}),
+        options=ResolverOptions(backend="nope"),
+        sources=(),
+    )
+    st = SimpleNamespace(console=mock.MagicMock())
+    with pytest.raises(RuntimeError):
+        if in_process:
+            resolver._resolve_in_process(request, st)
+        else:
+            resolver._dispatch_resolver_response(resolve_for_pipenv(request), st)
+
+    assert "[pipenv]" in _plain(capsys.readouterr().err)

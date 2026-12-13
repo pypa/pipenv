@@ -734,7 +734,7 @@ def install_build_system_packages(
 
     if not project.s.is_quiet():
         err.print(
-            "Installing [build-system] dependencies...",
+            "Installing \\[build-system] dependencies...",
             style="bold",
         )
 
@@ -835,7 +835,7 @@ def do_install_dependencies(
                 hash_suffix = f"({lockfile_hash[-6:]})" if lockfile_hash else ""
                 console.print(
                     f"Installing dependencies from {lockfile_type} "
-                    f"[{lockfile_category}]{hash_suffix}...",
+                    f"\\[{lockfile_category}]{hash_suffix}...",
                     style="bold",
                 )
         if policy.skip_lock:

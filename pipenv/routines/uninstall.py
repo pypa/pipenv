@@ -96,7 +96,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     if all_dev:
         console.print(
-            "Un-installing all [yellow][dev-packages][/yellow]...",
+            "Un-installing all [yellow]\\[dev-packages][/yellow]...",
             style="bold",
         )
         # Uninstall all dev-packages from environment
@@ -105,7 +105,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 failure = True
         # Remove the package from the Pipfile
         if project.pipfile.reset_category(category="dev-packages"):
-            console.print("Removed [dev-packages] from Pipfile.")
+            console.print("Removed \\[dev-packages] from Pipfile.")
         # Finalize changes to lockfile
         lockfile_content["develop"] = {}
         lockfile_content.update({"_meta": project.lockfile.meta()})
