@@ -382,6 +382,23 @@ def test_remove_package_returns_false_when_missing(project_with_packages):
 
 
 @pytest.mark.utils
+def test_remove_package_matches_underscore_key_holding_vcs_name(tmp_path, monkeypatch):
+    """A key that holds a VCS name, such as ``python_gitlab``, is a plain name."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\npython_gitlab = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    name = project.pipfile.get_package_name("python-gitlab", "packages")
+    assert name == "python_gitlab"
+    assert project.pipfile.remove_package("python-gitlab", category="packages") is True
+    assert "python_gitlab" not in pipfile.read_text()
+
+
+@pytest.mark.utils
 def test_reset_category_clears_entries(project_with_packages, tmp_path):
     project_with_packages.pipfile.reset_category("packages")
     parsed = project_with_packages.pipfile.parsed
