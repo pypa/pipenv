@@ -1,4 +1,5 @@
 import io
+import re
 from types import SimpleNamespace
 from unittest import mock
 
@@ -9,6 +10,11 @@ from pipenv.routines.context import RoutineContext
 from pipenv.utils import processes
 
 BRACKETED = "removed /tmp/[/x]/lib and requests[socks]"
+
+
+def _plain(text):
+    """Drop ANSI styling, which splits strings when Rich emits color."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 
 def test_run_command_verbose_does_not_interpret_rich_markup(capsys):
@@ -50,7 +56,7 @@ def test_do_lock_shows_category_in_brackets(capsys, monkeypatch):
 
     do_lock(project, RoutineContext.from_cli(write=True))
 
-    assert "Locking [packages] dependencies..." in capsys.readouterr().err
+    assert "Locking [packages] dependencies..." in _plain(capsys.readouterr().err)
 
 
 def test_do_install_dependencies_shows_category_in_brackets(capsys):
@@ -69,7 +75,7 @@ def test_do_install_dependencies_shows_category_in_brackets(capsys):
     ):
         install.do_install_dependencies(project, RoutineContext.from_cli(), "reqs")
 
-    assert "Installing dependencies from Pipfile.lock [default](abcdef)..." in capsys.readouterr().out
+    assert "Installing dependencies from Pipfile.lock [default](abcdef)..." in _plain(capsys.readouterr().out)
 
 
 def test_build_system_install_shows_section_in_brackets(capsys):
@@ -84,7 +90,7 @@ def test_build_system_install_shows_section_in_brackets(capsys):
     ):
         install.install_build_system_packages(project, requirements_dir="reqs")
 
-    assert "Installing [build-system] dependencies..." in capsys.readouterr().err
+    assert "Installing [build-system] dependencies..." in _plain(capsys.readouterr().err)
 
 
 def test_upgrade_shows_category_in_brackets(capsys):
@@ -101,7 +107,7 @@ def test_upgrade_shows_category_in_brackets(capsys):
             lockfile={},
         )
 
-    assert "Upgrading pytest in [develop] dependencies." in capsys.readouterr().err
+    assert "Upgrading pytest in [develop] dependencies." in _plain(capsys.readouterr().err)
 
 
 def test_uninstall_all_dev_shows_section_in_brackets(capsys):
@@ -115,7 +121,7 @@ def test_uninstall_all_dev_shows_section_in_brackets(capsys):
     ):
         uninstall.do_uninstall(project, RoutineContext.from_cli(all_dev=True))
 
-    out = capsys.readouterr().out
+    out = _plain(capsys.readouterr().out)
     assert "Un-installing all [dev-packages]..." in out
     assert "Removed [dev-packages] from Pipfile." in out
 
@@ -134,7 +140,7 @@ def test_unknown_index_hint_shows_source_section(monkeypatch):
     out = io.StringIO()
     exc_info.value.show(file=out)
 
-    assert "Pipfile [[source]] section." in out.getvalue()
+    assert "Pipfile [[source]] section." in _plain(out.getvalue())
 
 
 def test_source_without_url_error_shows_source_section():
@@ -146,7 +152,7 @@ def test_source_without_url_error_shows_source_section():
     out = io.StringIO()
     exc_info.value.show(file=out)
 
-    assert "[[source]] section does not contain a URL." in out.getvalue()
+    assert "[[source]] section does not contain a URL." in _plain(out.getvalue())
 
 
 @pytest.mark.parametrize("in_process", [False, True])
@@ -169,4 +175,4 @@ def test_unknown_resolver_backend_hint_shows_pipenv_section(capsys, in_process):
         else:
             resolver._dispatch_resolver_response(resolve_for_pipenv(request), st)
 
-    assert "[pipenv]" in capsys.readouterr().err
+    assert "[pipenv]" in _plain(capsys.readouterr().err)
