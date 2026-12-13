@@ -37,6 +37,16 @@ def detect_info(project):
     raise ShellDetectionFailure
 
 
+def _powershell_char(char):
+    """Returns ``char`` for use inside a PowerShell double-quoted string."""
+    if char in '`$"':
+        return "`" + char
+    if char.isascii():
+        return char
+    units = char.encode("utf-16-le")
+    return "".join(f"$([char]0x{int.from_bytes(units[i : i + 2], 'little'):04x})" for i in range(0, len(units), 2))
+
+
 def _get_activate_script(cmd, venv):
     """Returns the string to activate a virtualenv.
 
@@ -81,7 +91,14 @@ def _get_activate_script(cmd, venv):
             script = os.path.join(venv_str, bin_dir, f"Activate{suffix}")
         else:
             script = f"{venv_str}/bin/activate{suffix}"
-        return ". '" + script.replace("'", "''") + "'"
+        if script.isascii():
+            return ". '" + script.replace("'", "''") + "'"
+        # PowerShell decodes a native command's output with the console code
+        # page (often 437 or 850), not the ANSI code page Python writes with,
+        # so a non-ASCII path (an accented user name, say) would reach
+        # Invoke-Expression mangled.  Spell those characters as [char] codes
+        # inside a double-quoted string to keep the line ASCII.
+        return '. "' + "".join(_powershell_char(c) for c in script) + '"'
 
     if os.name == "nt":
         # POSIX shells on Windows (Git Bash, MSYS2) accept forward slashes,

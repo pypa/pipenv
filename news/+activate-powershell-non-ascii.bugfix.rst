@@ -1,0 +1,1 @@
+``pipenv activate`` in PowerShell now works when the virtualenv path has non-ASCII characters, such as an accented user name: those characters are written as ``[char]`` codes so the console code page can no longer mangle them.
