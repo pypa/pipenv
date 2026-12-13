@@ -191,15 +191,38 @@ def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Spe
         return specs
     # when we aren't dealing with a string at all, we can normalize this as usual
     elif not isinstance(specs, str):
-        return {_format_pyspec(spec) for spec in specs}
+        return {
+            _format_pyspec(expanded)
+            for spec in specs
+            for expanded in _expand_major_wildcard(str(spec))
+        }
     spec_list = []
     for spec in specs.split(","):
         spec = spec.strip()
+        expanded = _expand_major_wildcard(spec)
+        if len(expanded) > 1:
+            spec_list.extend(expanded)
+            continue
         if spec.endswith(".*"):
             spec = spec[:-2]
         spec = spec.rstrip("*")
         spec_list.append(spec)
     return normalize_specifier_set(SpecifierSet(",".join(spec_list)))
+
+
+def _expand_major_wildcard(spec: str) -> List[str]:
+    """Turn a major-only ``==X.*`` into the range ``>=X.0`` and ``<X+1.0``.
+
+    Dropping the wildcard, as is done for ``==3.7.*``, would leave ``==3``,
+    and the marker ``python_version == "3"`` never matches an interpreter
+    (``python_version`` is ``3.12``, not ``3``).  Every other specifier is
+    returned unchanged.
+    """
+    match = re.fullmatch(r"==\s*(\d+)\.\*", spec.strip())
+    if match is None:
+        return [spec]
+    major = int(match.group(1))
+    return [f">={major}.0", f"<{major + 1}.0"]
 
 
 # TODO: Check if this is used by anything public otherwise make it private
@@ -574,8 +597,11 @@ def marker_from_specifier(spec) -> Marker:
         spec = "=={}".format(spec.lstrip("="))
     if not spec:
         return None
+    # The comma-separated clauses of a specifier must all hold, so bounds of
+    # the same kind are reduced with "and" (the tightest one wins).
     marker_segments = [
-        format_pyversion(marker_segment) for marker_segment in cleanup_pyspecs(spec)
+        format_pyversion(marker_segment)
+        for marker_segment in cleanup_pyspecs(spec, joiner="and")
     ]
     marker_str = " and ".join(marker_segments).replace('"', "'")
     return Marker(marker_str)
