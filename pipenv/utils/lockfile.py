@@ -121,6 +121,11 @@ class Lockfile:
         return self.exists or self.pylock_exists
 
     @property
+    def uses_pylock(self) -> bool:
+        """Whether installation should use the available pylock file."""
+        return self.pylock_exists and (self._project.settings.use_pylock or not self.exists)
+
+    @property
     def pylock_pipfile_hash(self) -> str | None:
         """Return the Pipfile hash recorded in ``pylock.toml``, if any.
 

@@ -92,19 +92,17 @@ def _check_pylock_environment(project, categories, allow_global=False):
     its ``environments``, or the ``requires-python`` of a package that would
     be installed excludes the environment being installed for.
     """
-    pylock = PylockFile.from_path(project.lockfile.pylock_location)
-    dependency_groups = pylock.groups_for_categories(categories)
+    path = project.lockfile.pylock_location
     environment = _target_marker_environment(project, allow_global=allow_global)
     try:
+        pylock = PylockFile.from_path(path)
         pylock.check_environment(
             extras=set(pylock.extras),
-            dependency_groups=dependency_groups,
+            dependency_groups=pylock.groups_for_categories(categories),
             environment=environment,
         )
-    except PylockError as e:
-        raise exceptions.PipenvException(
-            f"{project.lockfile.pylock_location} can't be installed: {e}"
-        )
+    except (OSError, PylockError) as e:
+        raise exceptions.PipenvException(f"{path} can't be installed: {e}") from e
 
 
 def _should_use_no_binary(pkg_name, extra_pip_args):
@@ -370,9 +368,9 @@ def handle_new_packages(
 
 def _lockfile_display_name(project) -> str:
     """Return the user-facing name of the lockfile in use."""
-    if project.lockfile.exists:
-        return "Pipfile.lock"
-    return os.path.basename(project.lockfile.pylock_location or "pylock.toml")
+    if project.lockfile.uses_pylock:
+        return os.path.basename(project.lockfile.pylock_location or "pylock.toml")
+    return "Pipfile.lock"
 
 
 def handle_lockfile(project, ctx: RoutineContext):
@@ -395,12 +393,7 @@ def handle_lockfile(project, ctx: RoutineContext):
         and not policy.skip_lock
         and not packages
     ):
-        if project.lockfile.exists:
-            old_hash = project.lockfile.hash()
-        else:
-            # Only a ``pylock.toml`` is present. Pipenv records the hash of
-            # the Pipfile it was locked from in ``[tool.pipenv]``; older
-            # files carry none, so the lock cannot be verified (GH-6879).
+        if project.lockfile.uses_pylock:
             try:
                 old_hash = project.lockfile.pylock_pipfile_hash
             except (OSError, PylockError) as exc:
@@ -412,18 +405,24 @@ def handle_lockfile(project, ctx: RoutineContext):
                         f"Your {_lockfile_display_name(project)} is corrupt"
                         f" or unreadable ({exc}).",
                         style="red",
+                        markup=False,
                     )
                     raise exceptions.DeployException from exc
                 handle_missing_lockfile(project, ctx)
                 return
-        if old_hash is None:
-            # A pylock.toml without a recorded Pipfile hash cannot be
-            # verified. Never rebuild it implicitly under ``--deploy``; a
-            # normal install re-locks so later deploys can be verified.
-            if policy.deploy:
+            if old_hash is None:
+                if policy.deploy:
+                    err.print(
+                        f"{_lockfile_display_name(project)} has no recorded Pipfile hash. "
+                        "Proceeding without checking for Pipfile changes.",
+                        style="yellow",
+                        markup=False,
+                    )
+                    return
+                handle_missing_lockfile(project, ctx)
                 return
-            handle_missing_lockfile(project, ctx)
-            return
+        else:
+            old_hash = project.lockfile.hash()
         new_hash = project.pipfile.calculate_hash()
         if new_hash != old_hash:
             if policy.deploy:
@@ -511,10 +510,14 @@ def handle_missing_lockfile(project, ctx: RoutineContext):
         )
     else:
         if not project.s.is_quiet():
-            err.print(
-                "Pipfile.lock not found, creating...",
-                style="bold",
-            )
+            if project.lockfile.uses_pylock:
+                err.print(
+                    f"Re-locking because {_lockfile_display_name(project)} could not be verified.",
+                    style="bold",
+                    markup=False,
+                )
+            else:
+                err.print("Pipfile.lock not found, creating...", style="bold")
         # do_lock honours ctx.execution_options.write (defaults True).
         # The pre-T_C.9 call here omitted ``categories`` so the lock
         # spans every configured Pipfile section; ensure ctx mirrors

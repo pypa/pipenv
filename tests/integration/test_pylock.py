@@ -50,6 +50,48 @@ def test_sync_installs_only_selected_pylock_groups(pipenv_instance_file_pypi, se
         assert names & {"six", "tomli", "attrs", "docutils"} == expected
 
 
+@pytest.mark.parametrize("state", ["matching", "drifted", "hashless", "invalid_hash"])
+def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pypi, state):
+    with pipenv_instance_file_pypi() as project:
+        pipfile = (
+            f'[[source]]\nname = "pypi"\nurl = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n[pipenv]\nuse_pylock = true\n'
+        )
+        project.pipfile_path.write_text(pipfile, encoding="utf-8")
+        result = project.pipenv("lock")
+        assert result.returncode == 0, result.stdout + result.stderr
+        pylock_path = Path(project.path) / "pylock.toml"
+        project.lockfile_path.unlink()
+        if state == "drifted":
+            project.pipfile_path.write_text(pipfile.replace("1.16.0", "1.17.0"), encoding="utf-8")
+        elif state in ("hashless", "invalid_hash"):
+            pylock = PylockFile.from_path(pylock_path)
+            if state == "hashless":
+                del pylock.tool["pipenv"]["pipfile_hash"]
+            else:
+                pylock.tool["pipenv"]["pipfile_hash"] = 42
+            pylock.write()
+        original_pylock = pylock_path.read_bytes()
+
+        result = project.pipenv(f"install --deploy --pypi-mirror {project.index_url}")
+        output = " ".join((result.stdout + result.stderr).split())
+        if state == "drifted":
+            assert result.returncode != 0, output
+            assert "pylock.toml" in output and "out of date" in output
+        elif state == "invalid_hash":
+            assert result.returncode != 0, output
+            assert "pipfile_hash field must be a string" in output
+        else:
+            assert result.returncode == 0, output
+            if state == "hashless":
+                assert "pylock.toml has no recorded Pipfile hash" in output
+            installed = project.pipenv("run python -m pip show six")
+            assert installed.returncode == 0, installed.stderr
+            assert "Version: 1.16.0" in installed.stdout
+        assert pylock_path.read_bytes() == original_pylock
+        assert not project.lockfile_path.exists()
+
+
 @pytest.fixture
 def pylock_project(tmp_path):
     """Create a temporary project with a pylock.toml file."""
