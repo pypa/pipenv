@@ -11,12 +11,12 @@ When you need more control over the underlying pip commands that Pipenv executes
 The `--extra-pip-args` option allows you to supply additional arguments to pip during installation:
 
 ```bash
-$ pipenv install --extra-pip-args="--use-feature=truststore --proxy=127.0.0.1"
+$ pipenv install --extra-pip-args="--no-cache-dir --prefer-binary"
 ```
 
 This is particularly useful for:
 
-- Using experimental pip features
+- Preferring binary distributions
 - Configuring proxies
 - Setting build options for packages with C extensions
 - Controlling cache behavior
@@ -37,10 +37,10 @@ one setting.
 
 ### Common Use Cases
 
-#### Using System Certificate Stores
+#### Disabling the pip Cache
 
 ```bash
-$ pipenv install --extra-pip-args="--use-feature=truststore"
+$ pipenv install --extra-pip-args="--no-cache-dir"
 ```
 
 #### Installing Platform-Specific Packages
@@ -49,10 +49,12 @@ $ pipenv install --extra-pip-args="--use-feature=truststore"
 $ pipenv install --extra-pip-args="--platform=win_amd64 --only-binary=:all:"
 ```
 
-#### Setting Build Options
+#### Building a Package from Source
+
+Use `--no-binary=pycurl` to build PycURL from its source distribution while still allowing wheels for its dependencies.
 
 ```bash
-$ pipenv install pycurl --extra-pip-args="--global-option=--with-openssl-dir=/usr/local/opt/openssl"
+$ pipenv install pycurl --extra-pip-args="--no-binary=pycurl"
 ```
 
 ### Using Environment Variables During Installation
