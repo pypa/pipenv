@@ -89,8 +89,9 @@ def _get_activate_script(cmd, venv):
         venv_str = venv_str.replace("\\", "/")
 
     # Escape any special characters located within the virtualenv path to allow
-    # for proper activation.
-    venv_location = re.sub(r"([ &$()\[\]])", r"\\\1", venv_str)
+    # for proper activation. Quotes occur in real home directories, such as
+    # C:\Users\IanO'Neill (#6795), which hold the default virtualenv location.
+    venv_location = re.sub(r"""([ &$()\[\]'";|<>])""", r"\\\1", venv_str)
 
     if suffix == "nu":
         return f"overlay use {venv_location}"
