@@ -86,16 +86,23 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
 def ensure_lockfile(project, pypi_mirror=None):
     """Ensures that a lockfile exists. If one exists but is out of date, warn
     the user but do NOT re-lock -- ``pipenv clean`` should use the current
-    Pipfile.lock as-is.  Only create a new lock file when none exists at all."""
-    if project.lockfile.exists:
-        old_hash = project.lockfile.hash()
-        new_hash = project.pipfile.calculate_hash()
-        if new_hash != old_hash:
-            err.print(
-                f"Pipfile.lock ({old_hash[-6:]}) out of date. "
-                "Run `pipenv lock` to update.",
-                style="bold yellow",
-            )
+    lockfile as-is. Only create a new lock file when none exists at all.
+
+    ``pylock.toml`` counts as a lockfile. Re-locking when it is the only
+    lock would resolve again and overwrite the pinned versions.
+    """
+    # Pipfile.lock and pylock.toml are both locks. ``exists`` is only the
+    # former, so a pylock-only project used to fall through into do_lock.
+    if project.lockfile.any_exists:
+        if project.lockfile.exists:
+            old_hash = project.lockfile.hash()
+            new_hash = project.pipfile.calculate_hash()
+            if new_hash != old_hash:
+                err.print(
+                    f"Pipfile.lock ({old_hash[-6:]}) out of date. "
+                    "Run `pipenv lock` to update.",
+                    style="bold yellow",
+                )
     else:
         lock_ctx = RoutineContext.from_cli(pypi_mirror=pypi_mirror)
         do_lock(project, lock_ctx)
