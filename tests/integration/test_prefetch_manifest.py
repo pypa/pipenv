@@ -98,8 +98,8 @@ def _write_sitecustomize_recording_populate(
     startup if its directory is on ``PYTHONPATH``.  Our injection
     monkey-patches ``pipenv.resolver.fetcher.ParallelFetcher.populate``
     so that every call appends a line to ``marker_file``.  The patch is
-    installed *lazily* via an import hook so it survives the helper's
-    own lazy import of ``ParallelFetcher`` inside ``do_lock``.
+    installed when the lock module imports ``ParallelFetcher``. The
+    resolver subprocess can still populate its cache normally.
     """
     inject_dir.mkdir(parents=True, exist_ok=True)
     (inject_dir / "sitecustomize.py").write_text(
@@ -112,6 +112,8 @@ def _write_sitecustomize_recording_populate(
 
             def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
                 module = _real_import(name, globals, locals, fromlist, level)
+                if not globals or globals.get("__name__") != "pipenv.routines.lock":
+                    return module
                 # Patch lazily the first time ParallelFetcher is resolved.
                 target = "pipenv.resolver.fetcher"
                 if name == target or (fromlist and target in (
@@ -156,6 +158,8 @@ def _write_sitecustomize_raising_populate(inject_dir: Path) -> None:
 
             def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
                 module = _real_import(name, globals, locals, fromlist, level)
+                if not globals or globals.get("__name__") != "pipenv.routines.lock":
+                    return module
                 target = "pipenv.resolver.fetcher"
                 if name == target or (fromlist and target in (
                     name, getattr(module, "__name__", "")
@@ -243,7 +247,7 @@ def test_prefetch_swallows_populate_failure(pipenv_instance_file_pypi, monkeypat
         monkeypatch.setenv("PYTHONPATH", new_pp)
         monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "1")
 
-        c = p.pipenv("lock")
+        c = p.pipenv("lock --backend pure-python")
         assert c.returncode == 0, c.stderr
         # Lockfile present and well-formed.
         assert Path(p.lockfile_path).exists()
@@ -275,7 +279,7 @@ def test_prefetch_skipped_under_clear(pipenv_instance_file_pypi, monkeypatch):
         monkeypatch.setenv("PYTHONPATH", new_pp)
         monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "1")
 
-        c = p.pipenv("lock --clear")
+        c = p.pipenv("lock --clear --backend pure-python")
         assert c.returncode == 0, c.stderr
         assert not marker.exists() or marker.read_text() == "", (
             "ParallelFetcher.populate was invoked under --clear "
@@ -432,6 +436,8 @@ def _write_sitecustomize_recording_fan_out(
 
             def _patched_import(name, globals=None, locals=None, fromlist=(), level=0):
                 module = _real_import(name, globals, locals, fromlist, level)
+                if not globals or globals.get("__name__") != "pipenv.routines.lock":
+                    return module
                 target = "pipenv.resolver.fetcher"
                 if name == target or (fromlist and target in (
                     name, getattr(module, "__name__", "")
@@ -533,7 +539,7 @@ def test_prefetch_routes_per_source_verify_ssl(
         # non-existent private index, but the prefetch helper runs
         # BEFORE the resolve, so the marker file will be populated
         # regardless of the resolve outcome.
-        p.pipenv("lock")
+        p.pipenv("lock --backend pure-python")
 
         # ----------------------------------------------------------
         # Assert: two distinct ``ParallelFetcher`` instances, each

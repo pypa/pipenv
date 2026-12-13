@@ -735,9 +735,8 @@ def _http_get_range(
 ) -> bytes:
     """Range-GET ``url`` for bytes ``[start, end_inclusive]``.
 
-    Accepts both 206 (the typical case) and 200 (some mirrors ignore
-    the ``Range`` header but still return the full body — we trim
-    locally in :class:`_PartialFile`'s consumer).  Raises
+    Accepts both 206 and 200. File URLs and some mirrors return the
+    full body, so slice it at the requested offsets. Raises
     :class:`MetadataFetchError` on any other status.
     """
     headers = {"Range": f"bytes={start}-{end_inclusive}"}
@@ -752,6 +751,8 @@ def _http_get_range(
     data = _response_body(response)
     if data is None:
         raise MetadataFetchError(f"range GET {url} returned no body")
+    if status == 200:
+        return bytes(data[start : end_inclusive + 1])
     return bytes(data)
 
 

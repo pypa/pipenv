@@ -13,9 +13,10 @@ from pipenv.utils.shell import temp_environ
 
 @pytest.mark.basic
 @pytest.mark.install
-def test_basic_install(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_basic_install(pipenv_instance_file_pypi, backend):
     with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install six -v")
+        c = p.pipenv(f"install --resolver {backend} six -v")
         assert c.returncode == 0
         assert "six" in p.pipfile["packages"]
         assert "six" in p.lockfile["default"]
@@ -690,16 +691,17 @@ extras = ["socks"]
 
 @pytest.mark.dev
 @pytest.mark.install
-def test_install_dev_use_default_constraints(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_install_dev_use_default_constraints(pipenv_instance_file_pypi, backend):
     # See https://github.com/pypa/pipenv/issues/4371
     # See https://github.com/pypa/pipenv/issues/2987
     with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install requests==2.14.0")
+        c = p.pipenv(f"install --resolver {backend} requests==2.14.0")
         assert c.returncode == 0
         assert "requests" in p.lockfile["default"]
         assert p.lockfile["default"]["requests"]["version"] == "==2.14.0"
 
-        c = p.pipenv("install --dev requests")
+        c = p.pipenv(f"install --dev --resolver {backend} requests")
         assert c.returncode == 0
         assert "requests" in p.lockfile["develop"]
         assert p.lockfile["develop"]["requests"]["version"] == "==2.14.0"

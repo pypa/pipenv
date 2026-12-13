@@ -1582,9 +1582,9 @@ class TestPartialFile:
             session=session,
             url="https://example.org/x.whl",
         )
-        pf.seek(0)
-        out = pf.read(10)
-        assert out == b"0123456789"
+        pf.seek(5)
+        out = pf.read(5)
+        assert out == b"56789"
 
     def test_read_prefix_short_read_raises(self):
         from pipenv.resolver.pure_python_metadata import (

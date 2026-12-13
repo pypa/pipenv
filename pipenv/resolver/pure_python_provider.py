@@ -224,6 +224,7 @@ class PurePythonProvider(AbstractProvider):
         target_env: Any,
         index_urls: Sequence[str] = ("https://pypi.org/simple",),
         allow_prereleases: bool = False,
+        constraints: Mapping[str, Requirement] | None = None,
     ) -> None:
         # ``Any`` rather than concrete types so unit tests can pass
         # plain object sentinels for the fields T3 doesn't touch.  T4–T7
@@ -234,6 +235,7 @@ class PurePythonProvider(AbstractProvider):
         self._fetcher = fetcher
         self._metadata_fetcher = metadata_fetcher
         self._target_env = target_env
+        self._constraints = dict(constraints or {})
         # T4: ``index_urls`` is the list of simple-API index URLs to
         # consult for candidates.  Stored as a tuple so the provider
         # can't mutate it mid-resolve (frozen-by-convention).  Order
@@ -403,6 +405,8 @@ class PurePythonProvider(AbstractProvider):
         """
         name, _extras = identifier
         reqs: list[Requirement] = list(requirements.get(identifier, []))
+        if constraint := self._constraints.get(name):
+            reqs.append(constraint)
 
         # Step 3-4: read cache; on full miss, dispatch populate then
         # re-read.  We use a tiny private helper because the same shape
