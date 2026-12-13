@@ -31,9 +31,12 @@ behaviours validated below:
 
 Mocks everything (no HTTP, no real resolvelib drive).
 """
+
 from __future__ import annotations
 
 from unittest import mock
+
+import pytest
 
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.schema import (
@@ -47,7 +50,6 @@ from pipenv.resolver.schema import (
     ResolverSuccess,
     Source,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1026,11 +1028,33 @@ class TestSpecValueTranslation:
         )
         assert entry == {"version": "*", "markers": 'platform_version == "a -- b"'}
 
-    def test_legacy_paths_still_fall_back_to_star(self):
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "pkg @ https://example.org/pkg-1.0-py3-none-any.whl",
+            "pkg @ https://example.org/pkg-1.0-py3-none-any.whl; sys_platform == 'linux'",
+            "pkg @ git+https://example.org/pkg.git",
+            "../pkg",
+            "-e ../pkg",
+        ],
+    )
+    def test_direct_references_do_not_resolve_as_index_requirements(self, line):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        for line in ("../pkg", "-e ../pkg", "git+https://example.org/pkg.git"):
-            assert PurePythonBackend._spec_value_to_pipfile_entry("pkg", line) == "*"
+        fetcher = _FakeFetcher()
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=fetcher,
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        response = backend.resolve(_build_request({"pkg": line}))
+
+        assert isinstance(response.result, ResolutionError)
+        assert "direct reference for 'pkg'" in response.result.pip_message
+        assert "pipenv lock --backend pip" in response.result.pip_message
+        assert fetcher.populate_calls == []
 
     def test_inactive_top_level_marker_skips_lookup(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
