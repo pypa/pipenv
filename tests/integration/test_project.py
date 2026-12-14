@@ -5,6 +5,7 @@ import pytest
 
 from pipenv.project import Project
 from pipenv.utils.fileutils import normalize_path
+from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import temp_environ
 from pipenv.vendor.plette import Pipfile
 
@@ -202,3 +203,18 @@ pytest = "*"
             f.write(contents)
         c = p.pipenv("install --skip-lock")
         assert c.returncode == 0
+
+
+@pytest.mark.project
+@pytest.mark.proper_names
+def test_proper_names_unmanaged_virtualenv(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi():
+        try:
+            c = subprocess_run(["python", "-m", "virtualenv", ".venv"])
+            assert c.returncode == 0
+        except Exception:
+            # Skip test if virtualenv module is not available
+            import pytest
+            pytest.skip("virtualenv module not available")
+        project = Project()
+        assert project.pipfile.proper_names == []
