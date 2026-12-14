@@ -125,18 +125,41 @@ def get_pipfile_category_using_lockfile_section(category):
     return category
 
 
+_PIP_PYTHON_PATH_UNSET = object()
+
+
 class HackedPythonVersion:
-    """A hack, which allows us to tell resolver which version of Python we're using."""
+    """Scoped override of the interpreter pip resolves against.
+
+    Sets ``PIP_PYTHON_PATH`` for the duration of the ``with`` block so the
+    patched pip resolver targets the given interpreter, then restores the
+    prior state of the variable on exit: unset if it was unset on entry,
+    the previous value otherwise. If ``python_path`` is falsy, both
+    ``__enter__`` and ``__exit__`` are no-ops (an existing
+    ``PIP_PYTHON_PATH`` is left untouched).
+    """
 
     def __init__(self, python_path):
         self.python_path = python_path
+        self._previous = _PIP_PYTHON_PATH_UNSET
+        self._active = False
 
     def __enter__(self):
-        if self.python_path:
-            os.environ["PIP_PYTHON_PATH"] = str(self.python_path)
+        if not self.python_path:
+            return
+        self._previous = os.environ.get("PIP_PYTHON_PATH", _PIP_PYTHON_PATH_UNSET)
+        os.environ["PIP_PYTHON_PATH"] = str(self.python_path)
+        self._active = True
 
-    def __exit__(self, *args):
-        pass
+    def __exit__(self, exc_type, exc_value, traceback):
+        if not self._active:
+            return False
+        if self._previous is _PIP_PYTHON_PATH_UNSET:
+            os.environ.pop("PIP_PYTHON_PATH", None)
+        else:
+            os.environ["PIP_PYTHON_PATH"] = self._previous
+        self._active = False
+        return False
 
 
 def get_canonical_names(packages):
