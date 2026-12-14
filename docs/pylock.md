@@ -73,7 +73,7 @@ Pipenv can generate pylock.toml files alongside Pipfile.lock files. To enable th
 use_pylock = true
 ```
 
-With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when running `pipenv lock`), it will also generate a pylock.toml file in the same directory.
+With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when running `pipenv lock`), it will also generate a pylock.toml file in the same directory. Pipenv records the Pipfile hash in `[tool.pipenv]`. When `pipenv install --deploy` uses `pylock.toml`, it checks that hash for Pipfile changes. For older pylocks and files from other tools that lack the hash, Pipenv warns and installs from the existing lock.
 
 You can also specify a custom name for the pylock.toml file:
 

@@ -1,0 +1,3 @@
+``pipenv install --deploy`` checks the recorded Pipfile hash when installing
+from ``pylock.toml`` and aborts if the Pipfile has changed. For pylocks without
+a recorded hash, deploy warns and installs from the existing lock.
