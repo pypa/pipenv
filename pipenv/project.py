@@ -435,14 +435,14 @@ class Project:
                 lockfile_dict[category] = _lockfile.get(category, {}).copy()
             lockfile_dict.update({"_meta": self.lockfile.meta()})
             lockfile = Req_Lockfile.from_data(path=self.lockfile.location, data=lockfile_dict, meta_from_project=False)
-        elif self.lockfile.exists:
+        elif self.lockfile.exists and not (self.settings.use_pylock and self.lockfile.pylock_exists):
             try:
                 lockfile = Req_Lockfile.load(self.lockfile.location)
             except OSError:
                 lockfile = Req_Lockfile.from_data(self.lockfile.location, self.lockfile.content)
         # TODO(pylock): pylock branch — will fold into the format-detection layer.
         elif self.lockfile.pylock_exists:
-            # Load from pylock.toml when no Pipfile.lock exists.
+            # Prefer pylock.toml when requested or when it is the only lockfile.
             lockfile_dict = self.lockfile.load_pylock(categories=categories)
             sources = lockfile_dict.get("_meta", {}).get("sources", [])
             if not sources and self.pipfile.exists:

@@ -1,7 +1,12 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from pipenv.project import Project
+from pipenv.routines import install
+from pipenv.routines.context import RoutineContext
+from pipenv.utils.indexes import get_source_list
 from pipenv.utils.pylock import PylockFile
 
 LOCAL_ENTRIES = {
@@ -40,6 +45,131 @@ def _pylock_from_lockfile(tmp_path, default):
 
 def _package(pylock, name):
     return next(package for package in pylock.packages if package["name"] == name)
+
+
+def test_convert_package_indexes(tmp_path, monkeypatch):
+    monkeypatch.setenv("INDEX_HOST", "private.example.com")
+    sources = [
+        {"name": "custom", "url": "https://mirror.example.com/simple", "verify_ssl": True},
+        {"name": "private", "url": "https://${INDEX_HOST}/simple", "verify_ssl": False},
+    ]
+    standalone_index = "https://standalone.example.com/simple/"
+    pylock = PylockFile(tmp_path / "pylock.toml", {
+        "packages": [
+            {"name": "privatepkg", "version": "1.0", "index": sources[1]["url"] + "/"},
+            {"name": "standalonepkg", "version": "2.0", "index": standalone_index},
+        ],
+    })
+
+    lockfile = pylock.convert_to_pipenv_lockfile(fallback_sources=sources)
+
+    converted_sources = lockfile["_meta"]["sources"]
+    assert converted_sources[:2] == [
+        sources[0],
+        {**sources[1], "url": "https://private.example.com/simple"},
+    ]
+    assert lockfile["default"]["privatepkg"]["index"] == "private"
+    assert converted_sources[2] == {
+        "name": lockfile["default"]["standalonepkg"]["index"],
+        "url": standalone_index,
+        "verify_ssl": True,
+    }
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_credential_free_index_matches_only_one_configured_endpoint(tmp_path, monkeypatch, ambiguous):
+    monkeypatch.setenv("INDEX_TOKEN", "placeholder")
+    endpoint = "https://private.example.com/simple"
+    source = {
+        "name": "private",
+        "url": "https://user:${INDEX_TOKEN}@private.example.com/simple",
+        "verify_ssl": False,
+    }
+    sources = [source]
+    if ambiguous:
+        sources.append({**source, "name": "second", "url": source["url"].replace("user:", "other:")})
+    pylock = PylockFile(tmp_path / "pylock.toml", {
+        "packages": [{"name": "example", "version": "1.0", "index": endpoint + "/"}],
+    })
+
+    lock = pylock.convert_to_pipenv_lockfile(fallback_sources=sources)
+    name = lock["default"]["example"]["index"]
+    chosen = next(source for source in lock["_meta"]["sources"] if source["name"] == name)
+
+    if ambiguous:
+        assert chosen["url"] == endpoint + "/"
+        assert chosen["verify_ssl"] is True
+    else:
+        assert chosen == {**source, "url": "https://user:placeholder@private.example.com/simple"}
+
+
+@pytest.mark.parametrize("use_flag", [False, True])
+def test_pylock_applies_mirror_after_matching_the_recorded_index(tmp_path, monkeypatch, use_flag):
+    monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / "Pipfile"))
+    monkeypatch.setenv("PIPENV_PYPI_MIRROR", "https://env.example.com/simple")
+    (tmp_path / "Pipfile").write_text(
+        '[[source]]\nname = "pypi"\nurl = "https://pypi.org/simple"\nverify_ssl = true\n',
+        encoding="utf-8",
+    )
+    PylockFile(tmp_path / "pylock.toml", {
+        "lock-version": "1.0",
+        "created-by": "test",
+        "packages": [{"name": "example", "version": "1.0", "index": "https://pypi.org/simple/"}],
+    }).write()
+
+    project = Project(chdir=False)
+    lock = project.lockfile.load_pylock(categories=["packages"])
+    flag = "https://flag.example.com/simple" if use_flag else None
+    sources = get_source_list(project, pypi_mirror=flag, lockfile_sources=lock["_meta"]["sources"])
+
+    assert lock["default"]["example"]["index"] == "pypi"
+    assert sources == [{"name": "pypi", "url": flag or "https://env.example.com/simple", "verify_ssl": True}]
+
+
+@pytest.mark.parametrize(("category", "package"), [("packages", "six"), ("lint", "attrs")])
+def test_install_search_uses_only_selected_pylock_indexes(tmp_path, monkeypatch, category, package):
+    monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / "Pipfile"))
+    configured_index = (tmp_path / "configured").as_uri()
+    package_indexes = {name: (tmp_path / name).as_uri() for name in ("six", "attrs")}
+    (tmp_path / "Pipfile").write_text(
+        f'[[source]]\nname = "default"\nurl = "{configured_index}"\nverify_ssl = true\n'
+        '[packages]\n[lint]\n[pipenv]\ninstall_search_all_sources = true\n'
+        '[build-system]\nrequires = ["setuptools"]\n',
+        encoding="utf-8",
+    )
+    pylock = PylockFile(tmp_path / "pylock.toml", {
+        "lock-version": "1.0",
+        "created-by": "test",
+        "default-groups": ["default"],
+        "dependency-groups": ["lint"],
+        "packages": [
+            {"name": name, "version": "1.0", "index": package_indexes[name], "marker": f"'{group}' in dependency_groups"}
+            for name, group in [("six", "default"), ("attrs", "lint")]
+        ],
+    })
+    pylock.write()
+    project = Project(chdir=False)
+    project._environment = SimpleNamespace(is_satisfied=lambda dependency: False)
+    seen = []
+    build_sources = []
+
+    def capture_install(project, ctx, dependencies, sources, procs, requirements_dir):
+        seen.extend(sources)
+
+    def capture_build_install(project, *, sources, **kwargs):
+        build_sources.extend(sources)
+        return []
+
+    monkeypatch.setattr(install, "batch_install_iteration", capture_install)
+    monkeypatch.setattr(install, "pip_install_deps", capture_build_install)
+    ctx = RoutineContext.from_cli(categories=(category,), allow_global=True)
+    install.do_install_dependencies(project, ctx, tmp_path)
+
+    category_name = "default" if category == "packages" else category
+    full_lock = project.lockfile.load_pylock()
+    assert [source["url"] for source in build_sources] == [configured_index]
+    assert [source["url"] for source in seen] == [configured_index, package_indexes[package]]
+    assert seen[1]["name"] == full_lock[category_name][package]["index"]
 
 
 def test_from_lockfile_keeps_local_and_vcs_sources(tmp_path):
