@@ -3,11 +3,12 @@ import sys
 
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils.dependencies import (
+    disjoint_platforms,
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
     parse_categories,
-    requirements_from_lockfile,
-    requirements_from_pipfile,
+    requirement_from_lockfile,
+    requirement_from_pipfile,
 )
 from pipenv.utils.indexes import get_insecure_source_host
 from pipenv.utils.internet import create_mirror_source, replace_pypi_sources
@@ -42,6 +43,26 @@ def _filter_pipfile_dependencies(locked_deps, pipfile_names):
         for name, spec in locked_deps.items()
         if canonicalize_name(name) in canonical_names
     }
+
+
+def _requirements_lines(sections, render, *, include_markers, **kwargs):
+    """Keep the last entry for each name unless pip can select disjoint platforms."""
+    by_name = {}
+    for section in sections:
+        for name, spec in section.items():
+            line = render(name, spec, include_markers=include_markers, **kwargs)
+            # Without markers (including editable lines), two pins can conflict.
+            marked = spec if include_markers and not line.startswith("-e ") else None
+            by_name[name] = [
+                (prior, text)
+                for prior, text in by_name.get(name, ())
+                if disjoint_platforms(prior, marked)
+            ]
+            by_name[name].append((marked, line))
+
+    for entries in by_name.values():
+        for _, line in entries:
+            yield line
 
 
 def generate_requirements(
@@ -89,7 +110,7 @@ def generate_requirements(
             print(f"{prefix} {_brace_env_vars(package_index['url'])}")
             _print_trusted_host(package_index)
 
-    deps = {}
+    sections = []
     if categories:
         for category in parse_categories(categories):
             lockfile_category = get_lockfile_section_using_pipfile_category(category)
@@ -104,7 +125,7 @@ def generate_requirements(
                 category_deps = _filter_pipfile_dependencies(
                     category_deps, category_package_names
                 )
-            deps.update(category_deps)
+            sections.append(category_deps)
     else:
         if dev or dev_only:
             dev_deps = lockfile["develop"]
@@ -112,7 +133,7 @@ def generate_requirements(
                 # Only use dev-packages names when filtering dev dependencies
                 dev_package_names = pipfile_package_names.get("dev-packages", set())
                 dev_deps = _filter_pipfile_dependencies(dev_deps, dev_package_names)
-            deps.update(dev_deps)
+            sections.append(dev_deps)
         if not dev_only:
             default_deps = lockfile["default"]
             if from_pipfile:
@@ -121,15 +142,15 @@ def generate_requirements(
                 default_deps = _filter_pipfile_dependencies(
                     default_deps, default_package_names
                 )
-            deps.update(default_deps)
+            sections.append(default_deps)
 
-    pip_installable_lines = requirements_from_lockfile(
-        deps, include_hashes=include_hashes, include_markers=include_markers
-    )
-
-    # Print each requirement on its own line
-    for line in pip_installable_lines:
-        print(line)  # Use print instead of console.print
+    for line in _requirements_lines(
+        sections,
+        requirement_from_lockfile,
+        include_hashes=include_hashes,
+        include_markers=include_markers,
+    ):
+        print(line)
 
     sys.exit(0)
 
@@ -164,27 +185,24 @@ def _generate_requirements_from_pipfile(
                 print(f"{prefix} {_brace_env_vars(url)}")
                 _print_trusted_host(source)
 
-    deps = {}
+    sections = []
     if categories:
         for category in parse_categories(categories):
             category_deps = project.pipfile.get_section(
                 get_pipfile_category_using_lockfile_section(category)
             )
-            deps.update(category_deps)
+            sections.append(category_deps)
     else:
         if dev or dev_only:
             dev_deps = project.pipfile.get_section("dev-packages")
-            deps.update(dev_deps)
+            sections.append(dev_deps)
         if not dev_only:
             default_deps = project.pipfile.get_section("packages")
-            deps.update(default_deps)
+            sections.append(default_deps)
 
-    pip_installable_lines = requirements_from_pipfile(
-        deps, include_markers=include_markers
-    )
-
-    # Print each requirement on its own line
-    for line in pip_installable_lines:
+    for line in _requirements_lines(
+        sections, requirement_from_pipfile, include_markers=include_markers
+    ):
         print(line)
 
     sys.exit(0)

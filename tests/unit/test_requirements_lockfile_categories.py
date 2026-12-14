@@ -1,4 +1,4 @@
-"""``pipenv requirements --categories`` accepts lockfile section names in every mode."""
+"""Category selection and merging for ``pipenv requirements``."""
 
 import json
 import os
@@ -21,6 +21,18 @@ LOCK = {
 }
 
 
+def _requirements(tmp_path, pipfile, lock, *options):
+    source = Path(__file__).resolve().parents[2]
+    (tmp_path / "Pipfile").write_text(pipfile)
+    (tmp_path / "Pipfile.lock").write_text(json.dumps(lock))
+    env = os.environ.copy()
+    env.update(PYTHONPATH=str(source), PIPENV_PIPFILE=str(tmp_path / "Pipfile"), PIPENV_IGNORE_VIRTUALENVS="1", PIPENV_DONT_LOAD_ENV="1")
+    args = [sys.executable, "-m", "pipenv", "requirements", *options]
+    result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
 @pytest.mark.parametrize("mode", ["--from-pipfile", "--no-lock"])
 @pytest.mark.parametrize(
     ("category", "expected"),
@@ -34,12 +46,35 @@ LOCK = {
     ],
 )
 def test_requirements_categories_lockfile_section_names(tmp_path, mode, category, expected):
-    source = Path(__file__).resolve().parents[2]
-    (tmp_path / "Pipfile").write_text(PIPFILE)
-    (tmp_path / "Pipfile.lock").write_text(json.dumps(LOCK))
-    env = os.environ.copy()
-    env.update(PYTHONPATH=str(source), PIPENV_PIPFILE=str(tmp_path / "Pipfile"), PIPENV_IGNORE_VIRTUALENVS="1", PIPENV_DONT_LOAD_ENV="1")
-    args = [sys.executable, "-m", "pipenv", "requirements", "--categories", category, mode]
-    result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["-i https://pypi.org/simple", *expected.splitlines()]
+    lines = _requirements(tmp_path, PIPFILE, LOCK, "--categories", category, mode)
+    assert lines == ["-i https://pypi.org/simple", *expected.splitlines()]
+
+
+WIN = "six==1.17.0; sys_platform == 'win32'"
+LINUX = "six==1.12.0; sys_platform == 'linux'"
+
+
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        (["--dev"], [LINUX, WIN]),
+        (["--dev", "--no-lock"], [LINUX, WIN]),
+        (["--categories", "packages,dev-packages", "--from-pipfile"], [WIN, LINUX]),
+        (["--categories", "default,develop,default"], [LINUX, WIN]),
+        (["--dev", "--exclude-markers"], ["six==1.17.0"]),
+    ],
+)
+def test_requirements_disjoint_platform_pins(tmp_path, options, expected):
+    pipfile = """
+[packages]
+six = {version = "==1.17.0", sys_platform = "== 'win32'"}
+
+[dev-packages]
+six = {version = "==1.12.0", markers = "sys_platform == 'linux'"}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": "sys_platform == 'win32'"}},
+        "develop": {"six": {"version": "==1.12.0", "markers": "sys_platform == 'linux'"}},
+    }
+    assert _requirements(tmp_path, pipfile, lock, "--exclude-index", *options) == expected
