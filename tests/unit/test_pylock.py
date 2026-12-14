@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils.pylock import (
     PylockEnvironmentError,
     PylockFile,
@@ -1280,7 +1281,8 @@ def test_deploy_warns_and_preserves_hashless_pylock(tmp_path, capsys):
 
         handle_lockfile(project, RoutineContext.from_cli(deploy=True))
 
-        assert "pylock.toml has no recorded Pipfile hash" in capsys.readouterr().err
+        output = Text.from_ansi(capsys.readouterr().err).plain
+        assert "pylock.toml has no recorded Pipfile hash" in " ".join(output.split())
         assert not (tmp_path / "Pipfile.lock").exists()
         assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
     finally:
@@ -1340,7 +1342,8 @@ def test_deploy_aborts_on_corrupt_pylock(tmp_path, capsys, contents, diagnostic)
         with pytest.raises(exceptions.DeployException):
             handle_lockfile(project, RoutineContext.from_cli(deploy=True))
 
-        assert diagnostic in " ".join(capsys.readouterr().out.split())
+        output = Text.from_ansi(capsys.readouterr().out).plain
+        assert diagnostic in " ".join(output.split())
         assert not (tmp_path / "Pipfile.lock").exists()
         assert (tmp_path / "pylock.toml").read_bytes() == corrupt_bytes
     finally:
@@ -1379,6 +1382,7 @@ def test_non_deploy_unverifiable_pylock_relocks(tmp_path, monkeypatch, capsys, m
 
         assert len(calls) == 1
         assert not outdated
-        assert "Re-locking because pylock.toml could not be verified." in capsys.readouterr().err
+        output = Text.from_ansi(capsys.readouterr().err).plain
+        assert "Re-locking because pylock.toml could not be verified." in " ".join(output.split())
     finally:
         os.chdir(old_cwd)

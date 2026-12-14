@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
 
@@ -74,7 +75,8 @@ def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pyp
         original_pylock = pylock_path.read_bytes()
 
         result = project.pipenv(f"install --deploy --pypi-mirror {project.index_url}")
-        output = " ".join((result.stdout + result.stderr).split())
+        output = Text.from_ansi(result.stdout + result.stderr).plain
+        output = " ".join(output.split())
         if state == "drifted":
             assert result.returncode != 0, output
             assert "pylock.toml" in output and "out of date" in output
