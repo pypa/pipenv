@@ -1,2 +1,0 @@
-Fixed the pure-Python resolver dropping version constraints after whitespace
-and mishandling environment markers on top-level packages.

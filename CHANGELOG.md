@@ -1,3 +1,88 @@
+2026.13.0 (2026-12-14)
+======================
+pipenv 2026.13.0 (2026-12-14)
+=============================
+
+
+Bug Fixes
+---------
+
+- A local sub-dependency whose directory sits directly in the project root is now locked as ``./pkg`` instead of ``pkg``, so ``pipenv sync`` installs the local directory instead of looking ``pkg`` up on the package index.
+- Create the missing virtualenv before ``pipenv uninstall <package>`` resolves the remaining packages,
+  as ``pipenv lock`` and ``pipenv clean`` do.
+  The command no longer fails with ``RuntimeError: location not created nor specified``
+  in a project that has no virtualenv.
+- Editable local packages whose path contains a space (``pipenv install -e "./my pkg"``)
+  no longer fail to lock or sync with ``./my is not a valid editable requirement``:
+  the path is quoted in the requirements files pipenv hands to pip.
+- Escape Rich markup in ``JSONParseError.show()`` so bracketed text or closing-tag-like sequences in ``pipdeptree`` output are displayed literally instead of being dropped or raising ``MarkupError``.
+- Escape the brackets around Pipfile section and lockfile category names in console output,
+  so Rich prints ``[packages]``, ``[develop]``, ``[dev-packages]``, ``[build-system]`` and ``[[source]]``
+  instead of dropping them as markup tags in ``pipenv lock``, ``pipenv install``, ``pipenv sync``,
+  ``pipenv upgrade``, ``pipenv uninstall --all-dev``, the unknown ``--index`` hint,
+  the error for a ``[[source]]`` without a URL,
+  and the ``[pipenv]`` resolver setting hint shown for an unknown or unavailable resolver backend.
+- Fix ``pipenv activate`` and ``pipenv shell`` for bash, zsh, fish and csh when the virtualenv path contains a quote or a semicolon, such as a home directory named ``C:\Users\IanO'Neill``.
+- Fixed ``pipenv --where`` and ``pipenv scripts`` folding long lines at 80 columns when their output is redirected or captured, so ``cd "$(pipenv --where)"`` works with a long project path.
+- Keep an existing pylock.toml when running ``pipenv clean``,
+  instead of resolving again and overwriting the pinned versions.
+- Lock a package whose ``Requires-Python`` is a major-only wildcard such as ``==3.*``
+  with the marker ``python_version >= "3.0" and python_version < "4.0"`` instead of
+  ``python_version == "3"``, which matched no interpreter, so ``pipenv sync`` skipped it.
+  The comma-separated clauses of ``Requires-Python`` must now all hold when bounds are merged:
+  ``>=3.6, >=3.8`` gives ``python_version >= "3.8"``.
+- Normalize underscores in package names that contain ``git``, ``hg``, ``svn`` or ``bzr``,
+  so that ``pipenv uninstall python-gitlab`` removes a ``python_gitlab`` Pipfile entry
+  and ``pipenv lock`` writes the lockfile key ``python-gitlab``.
+- On Windows, ``%UserProfile%``, ``%Temp%`` and other environment variables written in mixed case in ``[scripts]`` entries are expanded again, as Windows variable names are case-insensitive.
+- On Windows, ``pipenv run`` keeps the backslashes in unquoted ``[scripts]`` paths such as
+  ``python scripts\hello.py`` instead of running ``scriptshello.py``.
+- Prefer the configured named pylock file when reading a project lockfile.
+- Preserve conjunctive equality constraints and major-version exclusions in
+  lockfile markers derived from ``Requires-Python``.
+  Report unsupported top-level direct references in the pure-Python resolver and
+  point users to the pip backend.
+- Put the ``ref`` of an editable or ``file://`` VCS entry before an ``#egg=``
+  fragment already in its URL, so that locking it no longer fails with
+  ``InvalidEggFragment``.
+- Redact a literal suffix after an environment variable placeholder in a
+  URL credential, instead of keeping the whole value because it starts
+  with ``${...}``.
+- Reject non-string lock-version values when reading pylock.toml files.
+- Report invalid quoting in Pipfile scripts without an internal traceback.
+- Stop encoding literal credentials a second time in a ``[[source]]`` URL that also holds an environment variable,
+  such as ``https://john%40example.com:${TOKEN}@host/simple``.
+  Only the expanded values are URL-encoded,
+  and the placeholder of an unset variable stays as written.
+- The pure-Python resolver now supports local ``file://`` package indexes and
+  uses default-category version constraints when locking other categories.
+- ``pipenv activate`` in PowerShell now works when the virtualenv path has non-ASCII characters, such as an accented user name: those characters are written as ``[char]`` codes so the console code page can no longer mangle them.
+- Keep separate lock entries for dependencies with mutually exclusive
+  ``sys_platform`` equality markers across package categories.  `#6856 <https://github.com/pypa/pipenv/issues/6856>`_
+- Fixed the pure-Python resolver dropping version constraints after whitespace
+  and mishandling environment markers on top-level packages.  `#6878 <https://github.com/pypa/pipenv/issues/6878>`_
+- ``pipenv install --deploy`` checks the recorded Pipfile hash when installing
+  from ``pylock.toml`` and aborts if the Pipfile has changed. For pylocks without
+  a recorded hash, deploy warns and installs from the existing lock.  `#6879 <https://github.com/pypa/pipenv/issues/6879>`_
+- Honor custom package indexes when installing or syncing from ``pylock.toml``.  `#6880 <https://github.com/pypa/pipenv/issues/6880>`_
+
+Vendored Libraries
+------------------
+
+- Updated the bundled pip to 26.3.1, packaging to 26.4, pipdeptree to 3.1.1,
+  and tomlkit to 0.15.3. Rebased Pipenv's distutils fallback patch for pip 26.3.1.
+
+Improved Documentation
+----------------------
+
+- Replace removed and redundant pip options in the ``--extra-pip-args`` examples.
+- Use the supported ``pipenv audit`` command in vulnerability scanning examples.
+
+Relates to dev process changes
+------------------------------
+
+- Publish JUnit test reports and resolver coverage reports as GitHub Actions artifacts with seven-day retention.
+
 2026.12.6 (2026-12-08)
 ======================
 pipenv 2026.12.6 (2026-12-08)
