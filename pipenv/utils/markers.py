@@ -160,8 +160,7 @@ def _get_specs(specset):
     return sorted(result, key=operator.itemgetter(1))
 
 
-# TODO: Rename this to something meaningful
-def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
+def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     specs = [_get_specs(x) for x in list(specs)]
     flattened = [
         ((op, len(version) > 2), version) for spec in specs for op, version in spec
@@ -171,8 +170,7 @@ def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     return grouping
 
 
-# TODO: rename this to something meaningful
-def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
+def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
     """Given a specifier set, a string, or an iterable, normalize the
     specifiers.
 
@@ -207,7 +205,7 @@ def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Spe
             spec = spec[:-2]
         spec = spec.rstrip("*")
         spec_list.append(spec)
-    return normalize_specifier_set(SpecifierSet(",".join(spec_list)))
+    return expand_and_normalize_specifiers(SpecifierSet(",".join(spec_list)))
 
 
 def _expand_major_wildcard(spec: str) -> List[str]:
@@ -225,9 +223,7 @@ def _expand_major_wildcard(spec: str) -> List[str]:
     return [f">={major}.0", f"<{major + 1}.0"]
 
 
-# TODO: Check if this is used by anything public otherwise make it private
-# And rename it to something meaningful
-def get_sorted_version_string(version_set: Set[Any]) -> str:
+def format_sorted_versions(version_set: Set[Any]) -> str:
     version_list = [
         _format_version(version)
         for version in sorted(version_set, key=_version_sort_key)
@@ -236,11 +232,8 @@ def get_sorted_version_string(version_set: Set[Any]) -> str:
     return version
 
 
-# TODO: Rename this to something meaningful
-# TODO: Add a deprecation decorator and deprecate this -- i'm sure it's used
-# in other libraries
-def cleanup_pyspecs(specs, joiner="or"):
-    specs = normalize_specifier_set(specs)
+def reduce_specifier_specs(specs, joiner="or"):
+    specs = expand_and_normalize_specifiers(specs)
     # for != operator we want to group by version
     # if all are consecutive, join as a list
     results = {}
@@ -260,8 +253,8 @@ def cleanup_pyspecs(specs, joiner="or"):
         },
         # leave these the same no matter what operator we use
         ("==", "~=", "==="): {
-            "or": get_sorted_version_string,
-            "and": get_sorted_version_string,
+            "or": format_sorted_versions,
+            "and": format_sorted_versions,
         },
     }
     # Alternative ``==`` versions become an ``in`` group, which
@@ -273,7 +266,7 @@ def cleanup_pyspecs(specs, joiner="or"):
         "==": lambda x: "in" if len(x) > 1 else "==",
     }
     translation_keys = list(translation_map.keys())
-    for op_and_version_type, versions in _group_by_op(tuple(specs or ())):
+    for op_and_version_type, versions in _group_specifier_sets_by_op(tuple(specs or ())):
         op = op_and_version_type[0]
         versions = [version[1] for version in versions]
         versions = sorted(dict.fromkeys(versions))  # remove duplicate entries
@@ -579,7 +572,7 @@ def normalize_marker_str(marker) -> Optional[str]:
     pyversion = get_contained_pyversions(marker)
     marker = get_without_pyversion(marker)
     if pyversion:
-        parts = cleanup_pyspecs(pyversion)
+        parts = reduce_specifier_specs(pyversion)
         marker_str = " and ".join([format_pyversion(pv) for pv in parts])
     if marker:
         if marker_str:
@@ -611,7 +604,7 @@ def marker_from_specifier(spec) -> Marker:
     # the same kind are reduced with "and" (the tightest one wins).
     marker_segments = [
         format_pyversion(marker_segment)
-        for marker_segment in cleanup_pyspecs(remaining_specs, joiner="and")
+        for marker_segment in reduce_specifier_specs(remaining_specs, joiner="and")
     ]
     marker_segments.extend(
         format_pyversion(("!=", Specifier(clause).version))
