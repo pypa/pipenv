@@ -1,3 +1,16 @@
+2026.13.1 (2026-12-14)
+======================
+pipenv 2026.13.1 (2026-12-14)
+=============================
+
+
+Bug Fixes
+---------
+
+- Keep both requirements when the same package has distinct
+  ``sys_platform`` equality markers across categories in
+  ``pipenv requirements --dev`` or ``--categories``, including with ``--no-lock``.  `#6856 <https://github.com/pypa/pipenv/issues/6856>`_
+
 2026.13.0 (2026-12-14)
 ======================
 pipenv 2026.13.0 (2026-12-14)
