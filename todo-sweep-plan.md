@@ -1,6 +1,7 @@
 # Plan: TODO/FIXME Sweep — pipenv (non-vendor)
 
 **Generated**: 2026-12-14
+**Open PRs**: #6888 (OR-branch marker fix, `fix/markers-or-branch` → `main`) and #6889 (this sweep, stacked: `todo-sweep` → `fix/markers-or-branch`; retarget #6889 to `main` after #6888 merges).
 **Source PRD**: `docs/dev/todo-sweep-prd.md` (read it before starting any task)
 **Branching**: one small PR per task (or tight task group); `main` is the merge target. Every PR independently revertible.
 **Wave fragments**: every task PR ships its own `news/` towncrier fragment (`trivial` or `process`). Do not defer all changelog credit to T11.
