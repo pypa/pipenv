@@ -46,6 +46,7 @@ def make_posix(path: str) -> str:
 def chdir(path):
     """Context manager to change working directories."""
     if not path:
+        yield
         return
 
     # Store the current working directory
