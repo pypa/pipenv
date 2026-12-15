@@ -113,7 +113,7 @@ from pipenv.utils.toml import (
 )
 from pipenv.vendor import plette, tomlkit
 from pipenv.vendor.plette import pipfiles
-from pipenv.vendor.tomlkit.items import SingleKey, Table
+from pipenv.vendor.tomlkit.items import SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
 
@@ -377,15 +377,31 @@ class PipfileLoader(pipfiles.Pipfile):
         _data = reorder_source_keys(_data)
         if should_reload:
             if "sources" in _data:
-                content = tomlkit.dumps(_data)
+                # reorder_source_keys folded a non-empty plural "sources"
+                # table into "source"; only a (degenerate) empty plural table
+                # reaches here, so round-trip the reworked document.
+                data = tomlkit.loads(tomlkit.dumps(_data))
             else:
-                # HACK: There is no good way to prepend a section to an existing
-                # TOML document, but there's no good way to copy non-structural
-                # content from one TOML document to another either. Modify the
-                # TOML content directly, and load the new in-memory document.
-                sep = "" if content.startswith("\n") else "\n"
-                content = pipfiles.DEFAULT_SOURCE_TOML + sep + content
-        data = tomlkit.loads(content)
+                # Insert the default [[source]] table at the top of the
+                # document via tomlkit's AST instead of splicing TOML text.
+                # The default AoT is built from DEFAULT_SOURCE_TOML; after
+                # insertion we re-serialize and re-parse so the key order of
+                # the resulting document matches a plain load of the spliced
+                # document.
+                doc = tomlkit.loads(content)
+                source = tomlkit.loads(pipfiles.DEFAULT_SOURCE_TOML)["source"]
+                if len(doc.body) == 0:
+                    doc.append("source", source)
+                else:
+                    # _insert_at/_body are private tomlkit APIs; tomlkit has
+                    # no public "insert at position" for items.
+                    doc._insert_at(0, "source", source)
+                    following = doc.body[1][1]
+                    if not isinstance(following, Whitespace):
+                        doc._body.insert(1, (None, Whitespace("\n")))
+                data = tomlkit.loads(tomlkit.dumps(doc))
+        else:
+            data = tomlkit.loads(content)
         data = cls.ensure_package_sections(data)
         instance = cls(data)
         instance._data = dict(instance._data)
