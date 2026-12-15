@@ -493,6 +493,25 @@ def get_specset(marker_list: List) -> Optional[SpecifierSet]:
 
 
 # TODO: Refactor this (reduce complexity)
+
+def _marker_dict_to_str(node, top_level=False):
+    """Serialize a distlib marker AST back to marker text.
+
+    Compound nodes are parenthesized so the result can be embedded in a
+    larger marker expression without changing its meaning. Python_version
+    disjunctions are kept verbatim here instead of being reduced to a
+    specifier set.
+    """
+    if not isinstance(node, Mapping):
+        return str(node)
+    inner = "{} {} {}".format(
+        _marker_dict_to_str(node["lhs"]),
+        node["op"],
+        _marker_dict_to_str(node["rhs"]),
+    )
+    return inner if top_level else f"({inner})"
+
+
 def parse_marker_dict(marker_dict):
     op = marker_dict["op"]
     lhs = marker_dict["lhs"]
@@ -508,53 +527,55 @@ def parse_marker_dict(marker_dict):
     if any(isinstance(side, Mapping) for side in (lhs, rhs)):
         for side in (lhs, rhs):
             side_specs = set()
-            side_markers = set()
+            side_markers = []
             if isinstance(side, Mapping):
-                merged_side_specs, merged_side_markers = parse_marker_dict(side)
+                merged_side_specs, merged_side_residual = parse_marker_dict(side)
                 side_specs.update(merged_side_specs)
-                side_markers.update(merged_side_markers)
+                if merged_side_residual:
+                    residual = str(merged_side_residual)
+                    # Keep "(a or b)" parenthesized when embedded in an
+                    # "and" context so the precedence is preserved.
+                    if side.get("op") == "or":
+                        residual = f"({residual})"
+                    side_markers.append(residual)
             else:
                 marker = _ensure_marker(side)
                 marker_parts = getattr(marker, "_markers", [])
-                if marker_parts[0][0].value == "python_version":
+                if marker_parts and marker_parts[0][0].value == "python_version":
                     side_specs |= set(get_specset(marker_parts))
                 else:
-                    side_markers.add(str(marker))
+                    side_markers.append(str(marker))
             side_spec_list.append(side_specs)
             side_markers_list.append(side_markers)
         if op == "and":
             # When we are "and"-ing things together, it probably makes the most sense
             # to reduce them here into a single PySpec instance
             specs = reduce(lambda x, y: set(x) | set(y), side_spec_list)
-            markers = reduce(lambda x, y: set(x) | set(y), side_markers_list)
-            if not specs and not markers:
+            residuals = [m for markers in side_markers_list for m in markers]
+            if not specs and not residuals:
                 return specset, finalized_marker
-            if markers and isinstance(markers, (tuple, list, Set)):
-                finalized_marker = Marker(" and ".join([m for m in markers if m]))
-            elif markers:
-                finalized_marker = str(markers)
+            if residuals:
+                finalized_marker = Marker(" and ".join(dict.fromkeys(residuals)))
             specset._specs = frozenset(specs)
             return specset, finalized_marker
-        # Actually when we "or" things as well we can also just turn them into a reduced
-        # set using this logic now
-        sides = reduce(lambda x, y: set(x) & set(y), side_spec_list)
-        finalized_marker = " or ".join(
-            [normalize_marker_str(m) for m in side_markers_list]
-        )
-        specset._specs = frozenset(sorted(sides))
-        return specset, finalized_marker
+        # An "or" cannot be reduced to a conjunctive specifier set, so the
+        # whole subtree is kept as residual marker text instead of being
+        # reduced to specifiers. That preserves arbitrary nesting, including
+        # python_version constraints inside the disjunction.
+        return specset, Marker(_marker_dict_to_str(marker_dict, top_level=True))
     else:
         # At the tip of the tree we are dealing with strings all around and they just need
         # to be smashed together
-        specs = set()
         if lhs == "python_version":
             marker = Marker("{lhs} {op} {rhs}".format(**marker_dict))
             marker_parts = getattr(marker, "_markers", [])
             _set = get_specset(marker_parts)
             if _set:
-                specs |= set(_set)
-                specset._specs = frozenset(specs)
-        return specset, finalized_marker
+                specset._specs = frozenset(set(_set))
+            return specset, finalized_marker
+        # Other variables (sys_platform, python_full_version, ...) are kept
+        # verbatim as residual marker text instead of being dropped.
+        return specset, f"{lhs} {op} {rhs}"
 
 
 def _contains_micro_version(version_string):
@@ -570,12 +591,32 @@ def merge_markers(m1: Marker, m2: Marker) -> Optional[Marker]:
     return _ensure_marker(normalize_marker_str(marker_str))
 
 
+def _or_group_has_python_version(elements):
+    """True when an ``or`` group in the marker tree contains a python_version
+    constraint.
+
+    Python constraints under a disjunction cannot be split into a
+    conjunctive specifier set, so such markers must be kept verbatim instead
+    of being reduced.
+    """
+    if "or" in elements and _markers_contains_key(elements, "python_version"):
+        return True
+    return any(
+        isinstance(el, list) and _or_group_has_python_version(el)
+        for el in elements
+    )
+
+
 def normalize_marker_str(marker) -> Optional[str]:
     marker_str = ""
     if not marker:
         return None
     if not is_instance(marker, Marker):
         marker = _ensure_marker(marker)
+    if _or_group_has_python_version(marker._markers):
+        # Disjunctive python_version constraints cannot be reduced to a
+        # conjunctive specifier set; keep the marker verbatim.
+        return str(marker).replace('"', "'")
     pyversion = get_contained_pyversions(marker)
     marker = get_without_pyversion(marker)
     if pyversion:
