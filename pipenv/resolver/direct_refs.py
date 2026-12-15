@@ -205,7 +205,7 @@ def _normalize_marker_separator(s: str) -> str:
             out.append(" ")
             continue
         out.append(ch)
-    return "".join(out).replace("; ", "; ")  # stable spacing
+    return "".join(out)
 
 
 def _split_marker(line: str) -> tuple[str, Marker | None]:
