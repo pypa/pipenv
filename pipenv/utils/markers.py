@@ -485,40 +485,60 @@ def get_specset(marker_list: List) -> Optional[SpecifierSet]:
     return specifiers
 
 
-# Refactor this (reduce complexity) — tracked as T9 (parse_marker_dict)
+def _partition_marker_sides(marker_dict):
+    """Split a parsed marker dict into its per-side (specs, markers) pairs.
+
+    Mapping sides are parsed recursively; other sides are treated as raw
+    marker text.  Returns ``[(side_specs, side_markers), (side_specs,
+    side_markers)]`` for the ``lhs`` and ``rhs`` sides, in order.
+    """
+    sides = []
+    for side in (marker_dict["lhs"], marker_dict["rhs"]):
+        side_specs = set()
+        side_markers = set()
+        if isinstance(side, Mapping):
+            merged_side_specs, merged_side_markers = parse_marker_dict(side)
+            side_specs.update(merged_side_specs)
+            side_markers.update(merged_side_markers)
+        else:
+            marker = _ensure_marker(side)
+            marker_parts = getattr(marker, "_markers", [])
+            if marker_parts[0][0].value == "python_version":
+                side_specs |= set(get_specset(marker_parts))
+            else:
+                side_markers.add(str(marker))
+        sides.append((side_specs, side_markers))
+    return sides
+
+
+def _merge_side_specs(sides, joiner):
+    """Reduce the per-side specifier sets from ``_partition_marker_sides``.
+
+    ``joiner == "and"`` unions the sides; anything else intersects them.
+    """
+    spec_sides = [side_specs for side_specs, _ in sides]
+    if joiner == "and":
+        return reduce(lambda x, y: set(x) | set(y), spec_sides)
+    return reduce(lambda x, y: set(x) & set(y), spec_sides)
+
+
 def parse_marker_dict(marker_dict):
     op = marker_dict["op"]
     lhs = marker_dict["lhs"]
     rhs = marker_dict["rhs"]
-    # This is where the spec sets for each side land if we have an "or" operator
-    side_spec_list = []
-    side_markers_list = []
     finalized_marker = ""
     specset = SpecifierSet()
     # Essentially we will iterate over each side of the parsed marker if either one is
     # A mapping instance (i.e. a dictionary) and recursively parse and reduce the specset
     # Union the "and" specs, intersect the "or"s to find the most appropriate range
     if any(isinstance(side, Mapping) for side in (lhs, rhs)):
-        for side in (lhs, rhs):
-            side_specs = set()
-            side_markers = set()
-            if isinstance(side, Mapping):
-                merged_side_specs, merged_side_markers = parse_marker_dict(side)
-                side_specs.update(merged_side_specs)
-                side_markers.update(merged_side_markers)
-            else:
-                marker = _ensure_marker(side)
-                marker_parts = getattr(marker, "_markers", [])
-                if marker_parts[0][0].value == "python_version":
-                    side_specs |= set(get_specset(marker_parts))
-                else:
-                    side_markers.add(str(marker))
-            side_spec_list.append(side_specs)
-            side_markers_list.append(side_markers)
+        # This is where the spec sets for each side land if we have an "or" operator
+        sides = _partition_marker_sides(marker_dict)
+        side_markers_list = [side_markers for _, side_markers in sides]
         if op == "and":
             # When we are "and"-ing things together, it probably makes the most sense
             # to reduce them here into a single PySpec instance
-            specs = reduce(lambda x, y: set(x) | set(y), side_spec_list)
+            specs = _merge_side_specs(sides, "and")
             markers = reduce(lambda x, y: set(x) | set(y), side_markers_list)
             if not specs and not markers:
                 return specset, finalized_marker
@@ -530,11 +550,11 @@ def parse_marker_dict(marker_dict):
             return specset, finalized_marker
         # Actually when we "or" things as well we can also just turn them into a reduced
         # set using this logic now
-        sides = reduce(lambda x, y: set(x) & set(y), side_spec_list)
+        merged = _merge_side_specs(sides, "or")
         finalized_marker = " or ".join(
             [normalize_marker_str(m) for m in side_markers_list]
         )
-        specset._specs = frozenset(sorted(sides))
+        specset._specs = frozenset(sorted(merged))
         return specset, finalized_marker
     else:
         # At the tip of the tree we are dealing with strings all around and they just need

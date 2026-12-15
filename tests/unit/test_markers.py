@@ -191,3 +191,140 @@ def test_shorthand_marker_keys_group_or_in_markers():
     }
     assert marker.evaluate(env) is False
     assert marker.evaluate({**env, "python_version": "3.12"}) is True
+
+
+def _spec_strs(specset):
+    return sorted(str(spec) for spec in specset)
+
+def _parse(marker_string):
+    from pipenv.patched.pip._vendor.distlib.util import parse_marker
+
+    return parse_marker(marker_string)[0]
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_leaf_python_version_specifier():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(_parse("python_version >= '3.6'"))
+    assert str(specs) == ">=3.6"
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_leaf_python_version_in_list():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(_parse("python_version in '3.6, 3.7'"))
+    assert _spec_strs(specs) == ["==3.6", "==3.7"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_leaf_python_full_version_ignored():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(_parse("python_full_version >= '3.6.1'"))
+    assert str(specs) == ""
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_leaf_non_python_specifier_ignored():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(_parse("sys_platform == 'linux'"))
+    assert str(specs) == ""
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_and_unions_python_specs():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _parse("python_version >= '3.6' and python_version < '3.12'")
+    )
+    assert _spec_strs(specs) == ["<3.12", ">=3.6"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_and_unions_nested_mapping_specs():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _parse(
+            "python_version >= '3.6' and (python_version < '3.12' and "
+            "python_version != '3.8')"
+        )
+    )
+    assert _spec_strs(specs) == ["!=3.8", "<3.12", ">=3.6"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_and_unions_exclusion_specs():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _parse("python_version in '3.6, 3.7' and python_version >= '2.7'")
+    )
+    assert _spec_strs(specs) == ["==3.6", "==3.7", ">=2.7"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_non_mapping_python_side_fast_path():
+    from pipenv.utils.markers import parse_marker_dict
+
+    # Hand-built dict: one side is a plain string instead of a mapping,
+    # exercising the python_version fast-path branch.
+    marker_dict = {
+        "op": "and",
+        "lhs": "python_version >= '3.6'",
+        "rhs": {"op": "<", "lhs": "python_version", "rhs": "'3.12'"},
+    }
+    specs, marker = parse_marker_dict(marker_dict)
+    assert _spec_strs(specs) == ["<3.12", ">=3.6"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_non_mapping_side_python_version_in_fast_path():
+    from pipenv.utils.markers import parse_marker_dict
+
+    marker_dict = {
+        "op": "and",
+        "lhs": "python_version in '3.6, 3.7'",
+        "rhs": {"op": "<", "lhs": "python_version", "rhs": "'3.12'"},
+    }
+    specs, marker = parse_marker_dict(marker_dict)
+    assert _spec_strs(specs) == ["<3.12", "==3.6", "==3.7"]
+    assert marker == ""
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_non_mapping_non_python_side_keeps_marker():
+    from pipenv.utils.markers import parse_marker_dict
+
+    marker_dict = {
+        "op": "and",
+        "lhs": "sys_platform == 'linux'",
+        "rhs": {"op": "<", "lhs": "python_version", "rhs": "'3.12'"},
+    }
+    specs, marker = parse_marker_dict(marker_dict)
+    assert str(specs) == "<3.12"
+    assert str(marker) == 'sys_platform == "linux"'
+
+
+@pytest.mark.utils
+def test_parse_marker_dict_or_branch_current_behavior():
+    # The "or" branch currently raises TypeError: it joins
+    # normalize_marker_str() over the side_markers_list sets directly, and
+    # normalize_marker_str(set()) returns None. Pin the current behavior;
+    # do not "fix" it in this refactor.
+    from pipenv.utils.markers import parse_marker_dict
+
+    with pytest.raises(TypeError):
+        parse_marker_dict(_parse("python_version >= '3.6' or python_version >= '3.8'"))
