@@ -485,7 +485,7 @@ def get_specset(marker_list: List) -> Optional[SpecifierSet]:
     return specifiers
 
 
-# TODO: Refactor this (reduce complexity)
+# Refactor this (reduce complexity) — tracked as T9 (parse_marker_dict)
 def parse_marker_dict(marker_dict):
     op = marker_dict["op"]
     lhs = marker_dict["lhs"]
