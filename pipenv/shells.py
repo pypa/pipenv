@@ -200,7 +200,7 @@ def _venv_prompt(venv_path):
     """
     try:
         text = (venv_path / "pyvenv.cfg").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return venv_path.name
     for line in text.splitlines():
         key, sep, value = line.partition("=")
@@ -229,13 +229,10 @@ class Shell:
             yield
 
     def fork(self, venv, cwd, args):
-        # 2026-12-14: pyvenv.cfg carries a `prompt =` line for venvs created
-        # with a configured prompt (virtualenv --prompt, which pipenv uses),
-        # so prefer that. Venvs without one fall back to the directory name.
-        # The activation script itself is not parsed: it is shell-specific
-        # and locating/parsing it is not portable across platforms or shells.
         venv_path = Path(venv)
-        name = _venv_prompt(venv_path)
+        # Shells interpret prompt escapes and expansions. Restrict only the
+        # inserted label, including when it comes from the directory name.
+        name = re.sub(r"[^\w .-]", "_", _venv_prompt(venv_path))
         os.environ["VIRTUAL_ENV"] = str(venv_path)
         if "PROMPT" in os.environ:
             os.environ["PROMPT"] = f"({name}) {os.environ['PROMPT']}"
