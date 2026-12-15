@@ -536,10 +536,9 @@ def _partition_marker_sides(marker_dict):
     return sides
 
 
-def _merge_side_specs(sides, joiner):
+def _merge_side_specs(sides):
     """Union the per-side specifier sets from ``_partition_marker_sides``."""
-    spec_sides = [side_specs for side_specs, _ in sides]
-    return reduce(lambda x, y: set(x) | set(y), spec_sides)
+    return set().union(*(specs for specs, _ in sides))
 
 
 def parse_marker_dict(marker_dict):
@@ -557,7 +556,7 @@ def parse_marker_dict(marker_dict):
         if op == "and":
             # When we are "and"-ing things together, it probably makes the most sense
             # to reduce them here into a single PySpec instance
-            specs = _merge_side_specs(sides, "and")
+            specs = _merge_side_specs(sides)
             residuals = [m for markers in side_markers_list for m in markers]
             if not specs and not residuals:
                 return specset, finalized_marker
