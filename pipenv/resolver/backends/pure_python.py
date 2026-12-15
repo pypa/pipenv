@@ -211,7 +211,7 @@ class PurePythonBackend:
             if direct is not None:
                 env = self._resolved_target_env()
                 if direct.marker is not None and not direct.marker.evaluate(env):
-                    skipped.append(self._direct_skipped_requirement(direct))
+                    skipped_locked.append(_locked_skipped_direct(direct))
                     continue
                 try:
                     prepared = prepare_direct_reference(direct, session=self._session)
@@ -666,34 +666,6 @@ class PurePythonBackend:
 
             self._session = PoolManager()
 
-    @staticmethod
-    def _direct_skipped_requirement(direct) -> Requirement:
-        """Placeholder requirement for a marker-inactive direct reference.
-
-        Marker-gated direct references need a name for the skipped-marker
-        bookkeeping; fall back to a URL-derived name when the spec itself
-        carries none (e.g. a bare ``./pkg.tar.gz``).
-        """
-        name = direct.name
-        if not name:
-            tail = direct.url.rstrip("/").rsplit("/", 1)[-1].split("#")[0]
-            for suffix in sorted(
-                (".tar.gz", ".tar.bz2", ".tar", ".zip", ".tgz", ".whl"),
-                key=len,
-                reverse=True,
-            ):
-                if tail.lower().endswith(suffix):
-                    tail = tail[: -len(suffix)]
-                    break
-            name = tail or "direct-reference"
-        return Requirement(
-            name=canonicalize_name(name),
-            specifier=SpecifierSet(""),
-            extras=frozenset(direct.extras),
-            marker=direct.marker,
-            source="pipfile",
-            parent=None,
-        )
 
     def _prepare_transitive_direct(self, parsed, parent_name: str) -> PreparedDirectRef:
         """Build a direct reference discovered inside a package's
@@ -986,6 +958,51 @@ class PurePythonBackend:
 # ---------------------------------------------------------------------------
 # T_M3 — marker translation helpers (Initiative G Phase 3b)
 # ---------------------------------------------------------------------------
+
+
+def _locked_skipped_direct(direct) -> LockedRequirement:
+    """LockedRequirement for a marker-inactive direct reference.
+
+    The entry is kept (with the locator intact, like the pip backend
+    does for skipped requirements) but no clone/build is attempted and
+    no hashes are recorded.
+    """
+    if direct.name:
+        name = direct.name
+    else:
+        tail = direct.url.rstrip("/").rsplit("/", 1)[-1].split("#")[0]
+        for suffix in sorted(
+            (".tar.gz", ".tar.bz2", ".tar", ".zip", ".tgz", ".whl"),
+            key=len,
+            reverse=True,
+        ):
+            if tail.lower().endswith(suffix):
+                tail = tail[: -len(suffix)]
+                break
+        name = tail or "direct-reference"
+    markers = str(direct.marker) if direct.marker is not None else None
+    return LockedRequirement(
+        name=name,
+        version="*",
+        extras=tuple(sorted(direct.extras)),
+        markers=markers,
+        hashes=(),
+        index=None,
+        vcs=(
+            VCSPin(
+                backend=direct.vcs,
+                url=direct.url,
+                ref=direct.ref,
+                subdirectory=direct.subdirectory,
+            )
+            if direct.vcs
+            else None
+        ),
+        file=None if direct.vcs or direct.is_path else direct.url,
+        path=direct.url if direct.is_path else None,
+        editable=direct.editable,
+        subdirectory=direct.subdirectory if not direct.vcs else None,
+    )
 
 
 def _skipped_pipfile_entries(category: str | None) -> dict[str, dict]:
