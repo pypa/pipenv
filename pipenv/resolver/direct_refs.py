@@ -637,7 +637,7 @@ def _prepare_local(ref: DirectReference) -> PreparedDirectRef:
         ref,
         metadata=metadata,
         url=None,
-        path=ref.url if not ref.editable else ref.url,
+        path=ref.url,
         ref_lock=None,
         hashes=hashes,
         filename=filename,
