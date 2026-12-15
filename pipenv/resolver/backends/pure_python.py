@@ -1243,12 +1243,19 @@ def _combine_markers(parts: Sequence[str | None]) -> str | None:
     ``" and "`` in the supplied order (caller controls ordering; the
     translator passes Requires-Python first then introducing markers).
     """
+    def _paren(part: str) -> str:
+        # ``a or b`` must bind tighter than the ``and`` being added,
+        # otherwise "a or b and c" silently changes meaning.
+        if " or " in part and not (part.startswith("(") and part.endswith(")")):
+            return f"({part})"
+        return part
+
     non_none = [p for p in parts if p]
     if not non_none:
         return None
     if len(non_none) == 1:
         return _simplify_marker_conjunction(non_none[0])
-    return _simplify_marker_conjunction(" and ".join(non_none))
+    return _simplify_marker_conjunction(" and ".join(_paren(p) for p in non_none))
 
 
 __all__ = ["PurePythonBackend"]
