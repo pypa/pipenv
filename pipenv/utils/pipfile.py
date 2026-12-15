@@ -83,6 +83,7 @@ import io
 import itertools
 import os
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -184,20 +185,11 @@ def walk_up(bottom):
 
 def find_pipfile(max_depth=3):
     """Returns the path of a Pipfile in parent directories."""
-    i = 0
-    # Get current working directory as a Path object
-    current_dir = Path.cwd()
-
-    for directory, _, _ in walk_up(current_dir):
-        i += 1
-
-        if i < max_depth:
-            # Create a Path object for the potential Pipfile
-            pipfile_path = Path(directory) / "Pipfile"
-
-            # Check if it's a file
-            if pipfile_path.is_file():
-                return str(pipfile_path)
+    # The configured depth includes one extra level for the exclusive bound.
+    for directory, _, _ in islice(walk_up(Path.cwd()), max(0, max_depth - 1)):
+        candidate = Path(directory) / "Pipfile"
+        if candidate.is_file():
+            return str(candidate)
 
     raise RuntimeError("No Pipfile found!")
 
