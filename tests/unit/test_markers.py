@@ -196,10 +196,15 @@ def test_shorthand_marker_keys_group_or_in_markers():
 def _spec_strs(specset):
     return sorted(str(spec) for spec in specset)
 
+
 def _parse(marker_string):
     from pipenv.patched.pip._vendor.distlib.util import parse_marker
 
     return parse_marker(marker_string)[0]
+
+
+def _marker_dict(marker_string):
+    return _parse(marker_string)
 
 
 @pytest.mark.utils
@@ -226,7 +231,8 @@ def test_parse_marker_dict_leaf_python_full_version_ignored():
 
     specs, marker = parse_marker_dict(_parse("python_full_version >= '3.6.1'"))
     assert str(specs) == ""
-    assert marker == ""
+    # Non-python_version comparisons are kept as residual marker text.
+    assert marker == "python_full_version >= '3.6.1'"
 
 
 @pytest.mark.utils
@@ -235,7 +241,8 @@ def test_parse_marker_dict_leaf_non_python_specifier_ignored():
 
     specs, marker = parse_marker_dict(_parse("sys_platform == 'linux'"))
     assert str(specs) == ""
-    assert marker == ""
+    # Non-python_version comparisons are kept as residual marker text.
+    assert str(marker) == "sys_platform == 'linux'"
 
 
 @pytest.mark.utils
@@ -318,13 +325,122 @@ def test_parse_marker_dict_non_mapping_non_python_side_keeps_marker():
     assert str(marker) == 'sys_platform == "linux"'
 
 
-@pytest.mark.utils
-def test_parse_marker_dict_or_branch_current_behavior():
-    # The "or" branch currently raises TypeError: it joins
-    # normalize_marker_str() over the side_markers_list sets directly, and
-    # normalize_marker_str(set()) returns None. Pin the current behavior;
-    # do not "fix" it in this refactor.
+def test_parse_marker_dict_or_branch_is_kept_as_residual():
     from pipenv.utils.markers import parse_marker_dict
 
-    with pytest.raises(TypeError):
-        parse_marker_dict(_parse("python_version >= '3.6' or python_version >= '3.8'"))
+    # An "or" cannot be reduced to a conjunctive specifier set; the whole
+    # disjunction is kept verbatim as residual marker text.
+    specs, marker = parse_marker_dict(
+        _marker_dict("python_version >= '3.6' or python_version >= '3.8'")
+    )
+    assert _spec_strs(specs) == []
+    assert str(marker) == 'python_version >= "3.6" or python_version >= "3.8"'
+
+
+def test_parse_marker_dict_or_branch_python_or_non_python_leaf():
+    from pipenv.utils.markers import parse_marker_dict
+
+    # This raised TypeError before the fix: normalize_marker_str() was
+    # called on the set of side markers instead of on individual markers.
+    specs, marker = parse_marker_dict(
+        _marker_dict("python_version >= '3.6' or sys_platform == 'linux'")
+    )
+    assert _spec_strs(specs) == []
+    assert str(marker) == 'python_version >= "3.6" or sys_platform == "linux"'
+
+
+def test_parse_marker_dict_or_branch_nested_residual_marker():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _marker_dict(
+            "(sys_platform == 'linux' and python_version >= '3.6') "
+            "or python_version >= '3.8'"
+        )
+    )
+    assert _spec_strs(specs) == []
+    assert (
+        str(marker)
+        == '(sys_platform == "linux" and python_version >= "3.6") '
+        'or python_version >= "3.8"'
+    )
+
+
+def test_parse_marker_dict_or_branch_carries_handbuilt_residuals():
+    from pipenv.utils.markers import parse_marker_dict
+
+    marker_dict = {
+        "op": "or",
+        "lhs": "sys_platform == 'linux'",
+        "rhs": {"op": ">=", "lhs": "python_version", "rhs": "'3.6'"},
+    }
+    specs, marker = parse_marker_dict(marker_dict)
+    assert _spec_strs(specs) == []
+    assert str(marker) == 'sys_platform == "linux" or python_version >= "3.6"'
+
+
+def test_parse_marker_dict_and_branch_still_unions_specs():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _marker_dict("python_version >= '3.6' and python_version < '3.12'")
+    )
+    assert _spec_strs(specs) == ["<3.12", ">=3.6"]
+    assert not marker
+
+
+def test_parse_marker_dict_and_branch_keeps_parenthesized_or_residual():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _marker_dict(
+            "sys_platform == 'linux' and "
+            "(python_version >= '3.6' or python_version >= '3.8')"
+        )
+    )
+    assert _spec_strs(specs) == []
+    assert str(marker) == (
+        'sys_platform == "linux" and '
+        '(python_version >= "3.6" or python_version >= "3.8")'
+    )
+
+
+def test_parse_marker_dict_non_python_leaf_kept_as_residual():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(
+        _marker_dict("sys_platform == 'linux' and python_version >= '3.6'")
+    )
+    assert _spec_strs(specs) == [">=3.6"]
+    assert str(marker) == 'sys_platform == "linux"'
+
+
+def test_parse_marker_dict_python_full_version_leaf_kept_as_residual():
+    from pipenv.utils.markers import parse_marker_dict
+
+    specs, marker = parse_marker_dict(_marker_dict("python_full_version >= '3.6.1'"))
+    assert _spec_strs(specs) == []
+    assert str(marker) == "python_full_version >= '3.6.1'"
+
+
+def test_normalize_marker_str_or_python_kept_verbatim():
+    from pipenv.utils.markers import normalize_marker_str
+
+    assert (
+        normalize_marker_str("python_version >= '3.6' or sys_platform == 'linux'")
+        == "python_version >= '3.6' or sys_platform == 'linux'"
+    )
+    assert (
+        normalize_marker_str("python_version >= '3.6' or python_version >= '3.8'")
+        == "python_version >= '3.6' or python_version >= '3.8'"
+    )
+
+
+def test_normalize_marker_str_and_still_normalized():
+    from pipenv.utils.markers import normalize_marker_str
+
+    assert (
+        normalize_marker_str("sys_platform == 'linux' and python_version >= '3.6'")
+        == "python_version >= '3.6' and sys_platform == 'linux'"
+    )
+
