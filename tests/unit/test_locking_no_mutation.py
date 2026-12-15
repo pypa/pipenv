@@ -72,19 +72,23 @@ def project_with_cached_outline_tables(tmp_path, monkeypatch):
     return Project(chdir=False)
 
 
-def _fake_resolve_packages(*args, **kwargs):
-    """Stub for the post-T_F.3-B1 ``resolve_packages(request)`` signature.
+def _fake_resolve_for_pipenv(request):
+    """Backend-agnostic stub for ``pipenv.resolver.core.resolve_for_pipenv``.
 
-    Returns ``(locked, resolver)`` where ``locked`` is a list of
-    typed :class:`LockedRequirement` instances and ``resolver`` is the
-    unused internal handle.  Wave B2's rewrite of the in-process branch
-    at ``pipenv/utils/resolver.py:1431`` will adapt the call site to
-    this shape; until then this test exercises the new contract
-    independently.
+    Returns a typed success response carrying canned locked entries.
+    Kept deliberately independent of the selected backend so the test
+    passes whether the default is ``pure-python`` or ``pip``.
     """
-    from pipenv.resolver.schema import LockedRequirement, VCSPin
+    from pipenv.resolver.schema import (
+        SCHEMA_VERSION,
+        Diagnostics,
+        LockedRequirement,
+        ResolverResponse,
+        ResolverSuccess,
+        VCSPin,
+    )
 
-    locked = [
+    locked = (
         LockedRequirement(name="six", version="==1.16.0"),
         LockedRequirement(
             name="requests", version="==2.32.3", extras=("socks",)
@@ -97,8 +101,12 @@ def _fake_resolve_packages(*args, **kwargs):
                 ref="deadbeef",
             ),
         ),
-    ]
-    return locked, None
+    )
+    return ResolverResponse(
+        schema_version=SCHEMA_VERSION,
+        result=ResolverSuccess(kind="success", locked=locked),
+        diagnostics=Diagnostics(),
+    )
 
 
 def test_missing_lock_then_write_toml_keeps_cached_pipfile_entries(
@@ -107,7 +115,7 @@ def test_missing_lock_then_write_toml_keeps_cached_pipfile_entries(
     project = project_with_cached_outline_tables
 
     with mock.patch.object(project.s, "PIPENV_RESOLVER_PARENT_PYTHON", True), mock.patch(
-        "pipenv.resolver.resolve_packages", side_effect=_fake_resolve_packages
+        "pipenv.resolver.core.resolve_for_pipenv", side_effect=_fake_resolve_for_pipenv
     ):
         do_lock(project, RoutineContext.from_cli(write=False, quiet=True))
 

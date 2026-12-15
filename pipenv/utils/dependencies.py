@@ -424,6 +424,26 @@ def _file_url_to_relative_path(file_url, base_dir):
         return file_url
 
 
+def _merge_markers(existing, extra):
+    """AND-merge two marker strings, preserving pip's historical shape.
+
+    ``existing`` may be ``None``/empty (only ``extra`` survives).  If
+    ``extra`` is already contained in ``existing`` the merged string is
+    returned unchanged (keeps the pure-python and pip resolver paths
+    byte-identical when both merge the same Pipfile marker twice).
+    ``or``-clusters are parenthesised so the AND binding is preserved.
+    """
+    if not existing or not existing.strip():
+        return extra
+    if extra in existing:
+        return existing
+    if " or " in existing:
+        existing = f"({existing})"
+    if " or " in extra:
+        return f"{existing} and ({extra})"
+    return f"{existing} and {extra}"
+
+
 def clean_resolved_dep(  # noqa: PLR0912
     project, dep, is_top_level=False, current_entry=None
 ):
@@ -433,6 +453,15 @@ def clean_resolved_dep(  # noqa: PLR0912
 
     name = dep["name"]
     lockfile = {}
+
+    # Top-level Pipfile entries carrying the ``os_name`` shorthand get
+    # their marker AND-merged into whatever markers the resolver produced
+    # (or none, when the resolver didn't emit any).  Dropping the raw
+    # os_name here mirrors translate_markers' behaviour on the pip path.
+    if is_top_level:
+        os_name = dep.pop("os_name", None)
+        if os_name:
+            dep["markers"] = _merge_markers(dep.get("markers"), f"os_name {os_name}")
 
     # Evaluate Markers
     if "markers" in dep and dep.get("markers", "").strip():

@@ -44,6 +44,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from datetime import datetime
 from html import unescape as _html_unescape
 from html.parser import HTMLParser
@@ -176,27 +177,18 @@ def _extract_version(filename: str, canonical_name: str) -> str | None:
         # Unknown suffix — caller will skip.
         return None
 
-    # Build the set of plausible dist-name forms.  PEP 503 + PEP 427
-    # normalisation: lower-case, ``_`` ↔ ``-`` equivalence, runs of either
-    # collapsed to one ``_`` for wheels (we accept the relaxed form too).
-    lowered_stem = stem.lower()
-    name_variants = {
-        canonical_name,
-        canonical_name.replace("-", "_"),
-        canonical_name.replace("_", "-"),
-    }
-
-    matched_prefix: str | None = None
-    for variant in name_variants:
-        candidate_prefix = variant.lower() + "-"
-        if lowered_stem.startswith(candidate_prefix):
-            matched_prefix = candidate_prefix
-            break
-
-    if matched_prefix is None:
+    # PEP 503 normalisation treats ``-``, ``_`` and ``.`` as equivalent
+    # separators, and upstream artefact filenames are NOT always in the
+    # normalised form (e.g. ``backports.html-1.1.0.tar.gz`` for the
+    # ``backports-html`` project).  Build a regex for the canonical name
+    # with every ``-`` relaxed to ``[-_.]`` and match case-insensitively,
+    # so all three separator styles are accepted.
+    prefix_re = re.escape(canonical_name).replace(r"\-", r"[-_.]")
+    match = re.match(rf"(?i)^{prefix_re}[-_.]", stem)
+    if match is None:
         return None
 
-    remainder = stem[len(matched_prefix):]
+    remainder = stem[match.end():]
     if not remainder:
         return None
 

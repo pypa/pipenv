@@ -160,9 +160,16 @@ yarl = "==1.3.0"
 
 @pytest.mark.lock
 def test_resolve_skip_unmatched_requirements(pipenv_instance_file_pypi):
+    # Pip prints the marker-excluded requirement to stderr; the
+    # pure-python backend silently drops marker-excluded top-level
+    # requirements instead.  Pin this pip-behaviour assertion to the pip
+    # backend so the test documents pip's behaviour rather than the
+    # resolver's.
     with pipenv_instance_file_pypi() as p:
-        p._pipfile.add("missing-package", {"markers": "os_name=='FakeOS'"})
-        c = p.pipenv("lock")
+        with temp_environ():
+            os.environ["PIPENV_RESOLVER"] = "pip"
+            p._pipfile.add("missing-package", {"markers": "os_name=='FakeOS'"})
+            c = p.pipenv("lock")
         assert c.returncode == 0
         assert (
             'Could not find a matching version of missing-package; os_name == "FakeOS"'

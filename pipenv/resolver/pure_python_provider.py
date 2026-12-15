@@ -43,6 +43,7 @@ from dataclasses import replace as _dataclass_replace
 from typing import Any, Iterable, Mapping, Sequence
 
 from pipenv.patched.pip._vendor.resolvelib.providers import AbstractProvider
+from pipenv.resolver.direct_refs import DirectRefError, PreparedDirectRef
 from pipenv.resolver.pure_python_requirement import Requirement
 from pipenv.vendor.packaging.markers import Marker
 from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
@@ -225,6 +226,13 @@ class PurePythonProvider(AbstractProvider):
         index_urls: Sequence[str] = ("https://pypi.org/simple",),
         allow_prereleases: bool = False,
         constraints: Mapping[str, Requirement] | None = None,
+        direct_refs: dict[Identifier, PreparedDirectRef] | None = None,
+        # Called with ``(parsed_requirement, parent_name)`` for each
+        # direct reference found in a Requires-Dist; returns the prepared
+        # candidate + metadata.  Injected by the backend (it owns the
+        # session / network); ``None`` means transitive direct references
+        # are unsupported and raise :class:`DirectRefError`.
+        direct_prepare: Any = None,
     ) -> None:
         # ``Any`` rather than concrete types so unit tests can pass
         # plain object sentinels for the fields T3 doesn't touch.  T4–T7
@@ -263,6 +271,30 @@ class PurePythonProvider(AbstractProvider):
 
         self._conflict_counts: dict[Identifier, int] = defaultdict(int)
         self._conflict_promoted: set[Identifier] = set()
+        # Direct references (VCS/URL/local path).  Direct candidates
+        # bypass the index entirely — they are prepared upstream (VCS
+        # clone + PEP 517 metadata build) by the backend and handed in
+        # here.  Transitive direct references discovered inside a
+        # package's Requires-Dist are prepared lazily through
+        # ``direct_prepare`` and registered the same way.  The caller's
+        # dict is kept by reference so transitive direct references
+        # discovered during resolution are visible to the translator
+        # (it reads the same object to emit ``git``/``file``/``path``
+        # entries for every direct reference in the graph).
+        self._direct_refs: dict[Identifier, PreparedDirectRef] = (
+            direct_refs if direct_refs is not None else {}
+        )
+        self._direct_by_candidate: dict[Any, PreparedDirectRef] = {}
+        for prep in list(self._direct_refs.values()):
+            # Register bare twins for extras-carrying direct refs.  Note
+            # that ``_register_direct`` also handles bare candidates;
+            # the shared dict keeps the caller's copy consistent.
+            self._register_direct(prep)
+        self._direct_prepare = direct_prepare
+        # index provenance: candidate -> index URL that served it (set in
+        # ``_collect_cached_candidates``; first index wins when the same
+        # artefact is served by several indexes).
+        self._provenance: dict[Any, str] = {}
         # Per-resolve snapshot of parsed manifest candidates, keyed by
         # project name.  ``find_matches`` runs for the same identifier on
         # every backtracking round; re-reading and re-parsing the on-disk
@@ -407,6 +439,11 @@ class PurePythonProvider(AbstractProvider):
         reqs: list[Requirement] = list(requirements.get(identifier, []))
         if constraint := self._constraints.get(name):
             reqs.append(constraint)
+
+        direct = self._direct_refs.get(identifier)
+        if direct is not None:
+            return self._filter_direct_matches(direct, identifier, reqs,
+                                               incompatibilities)
 
         # Step 3-4: read cache; on full miss, dispatch populate then
         # re-read.  We use a tiny private helper because the same shape
@@ -586,6 +623,8 @@ class PurePythonProvider(AbstractProvider):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
+            for cand in manifest.candidates:
+                self._provenance.setdefault(cand, index_url)
             # ``manifest.candidates`` is a tuple per
             # :class:`CachedManifest`; extend rather than append.
             out.extend(manifest.candidates)
@@ -738,6 +777,59 @@ class PurePythonProvider(AbstractProvider):
                 except InvalidVersion:
                     continue
         return True
+
+    def _filter_direct_matches(
+        self,
+        direct: PreparedDirectRef,
+        identifier: Identifier,
+        reqs: Sequence[Requirement],
+        incompatibilities: Mapping[Identifier, Iterable[Any]],
+    ) -> list[Any]:
+        """Filter a prepared direct-ref candidate (no index lookup).
+
+        Applies the same requires-python gate and rejection list as the
+        index path; the (empty) specifier on direct requirements is
+        always satisfied.
+        """
+        candidate = direct.candidate
+        rejected = {
+            (c.name, c.version, c.filename)
+            for c in incompatibilities.get(identifier, ())
+        }
+        if (candidate.name, candidate.version, candidate.filename) in rejected:
+            return []
+        target_python = None
+        if isinstance(self._target_env, Mapping):
+            target_python = self._target_env.get("python_version")
+        if not self._candidate_requires_python_ok(candidate, target_python):
+            return []
+        return [candidate]
+
+    def _register_direct(self, direct: PreparedDirectRef) -> None:
+        """Register a direct reference so the resolver can resolve and
+        lock it without any index lookup.
+
+        Direct references with extras ALSO register a bare twin — the
+        same artefact with ``extras=frozenset()`` — mirroring pip's
+        ``ExtrasCandidate`` wrapping: the tie-down requirement pinning
+        the bare ``(name, frozenset())`` identifier to the direct
+        candidate's exact version needs a candidate to resolve against,
+        otherwise resolution backtracks into index lookups that fail.
+        Both identifiers produce lock entries; the lock emitter merges
+        entries that share a name, so the twin never produces a
+        duplicate line in the lock file.
+        """
+        self._direct_refs[(direct.name, frozenset(direct.extras))] = direct
+        self._direct_by_candidate[direct.candidate] = direct
+        if direct.extras:
+            bare_direct = _dataclass_replace(
+                direct,
+                candidate=_dataclass_replace(direct.candidate, extras=frozenset()),
+                extras=frozenset(),
+            )
+            if (bare_direct.name, frozenset()) not in self._direct_refs:
+                self._direct_refs[(bare_direct.name, frozenset())] = bare_direct
+            self._direct_by_candidate[bare_direct.candidate] = bare_direct
 
     # ------------------------------------------------------------------
     # T5 — get_preference (Q-C strict mirror of pip's tuple shape)
@@ -1289,7 +1381,16 @@ class PurePythonProvider(AbstractProvider):
         # 517 builder.  ``self._metadata_fetcher`` is a callable (see
         # __init__ docstring); T9 binds a session + cache around T2's
         # :func:`fetch_metadata`; tests pass a dict-backed stub.
-        metadata = self._metadata_fetcher(candidate)
+        direct = self._direct_by_candidate.get(candidate)
+        if direct is not None:
+            # Direct references carry their pre-built metadata — no
+            # index fetch, no PEP 517 rebuild for the resolution phase.
+            metadata = direct.metadata
+        else:
+            # Metadata fetch (wheel OR sdist).  The caller passes either a
+            # real ``fetch_metadata`` closure (production) or a dict-backed
+            # stub (tests).
+            metadata = self._metadata_fetcher(candidate)
 
         # Canonicalise the parent name once — multiple Requires-Dist
         # entries will share it.  Mirrors T1's
@@ -1360,6 +1461,37 @@ class PurePythonProvider(AbstractProvider):
                     parsed.marker, base_env, parent_extras
                 ):
                     continue
+
+            # Direct reference inside Requires-Dist (PEP 508 ``name @
+            # url``).  Not an index candidate — prepare it (clone /
+            # download / PEP 517 build), register it with the provider
+            # so ``find_matches`` serves the prepared candidate, and
+            # emit the requirement.
+            if getattr(parsed, "url", None):
+                if self._direct_prepare is None:
+                    raise DirectRefError(
+                        f"direct reference {raw_spec!r} from {parent_name} "
+                        f"needs a direct-reference preparer — none was "
+                        f"provided to this resolver instance"
+                    )
+                prepared = self._direct_prepare(parsed, parent_name=parent_name)
+                self._register_direct(prepared)
+                deps.append(
+                    Requirement(
+                        name=canonicalize_name(prepared.name),
+                        specifier=SpecifierSet(""),
+                        extras=frozenset(prepared.extras),
+                        marker=(
+                            _strip_extra_clauses(parsed.marker)
+                            if parsed.marker is not None
+                            else None
+                        ),
+                        source="transitive",
+                        parent=parent_name,
+                        introducing_marker=parsed.marker,
+                    )
+                )
+                continue
 
             # Translate parser-side fields into our T1 dataclass.
             # ``packaging``'s ``.extras`` is a ``set`` (mutable); freeze

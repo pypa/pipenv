@@ -1028,18 +1028,19 @@ class TestSpecValueTranslation:
         )
         assert entry == {"version": "*", "markers": 'platform_version == "a -- b"'}
 
-    @pytest.mark.parametrize(
-        "line",
-        [
-            "pkg @ https://example.org/pkg-1.0-py3-none-any.whl",
-            "pkg @ https://example.org/pkg-1.0-py3-none-any.whl; sys_platform == 'linux'",
-            "pkg @ git+https://example.org/pkg.git",
-            "../pkg",
-            "-e ../pkg",
-        ],
-    )
-    def test_direct_references_do_not_resolve_as_index_requirements(self, line):
+    def test_local_path_direct_reference_resolves(self, tmp_path):
+        """Direct references (URLs, VCS, local paths) are first-class:
+        the resolver prepares them locally instead of routing them to
+        the index.  A local path is used so the test needs no network."""
         from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        pkg = tmp_path / "demopkg"
+        (pkg / "demopkg").mkdir(parents=True)
+        (pkg / "demopkg" / "__init__.py").write_text("__version__ = '0.1'\n")
+        (pkg / "setup.py").write_text(
+            "from setuptools import setup\n"
+            "setup(name='demopkg', version='0.1', packages=['demopkg'])\n"
+        )
 
         fetcher = _FakeFetcher()
         backend = PurePythonBackend(
@@ -1049,12 +1050,38 @@ class TestSpecValueTranslation:
             metadata_cache=mock.MagicMock(),
             target_env={"sys_platform": "linux"},
         )
-        response = backend.resolve(_build_request({"pkg": line}))
+        response = backend.resolve(_build_request({"demopkg": f"-e {pkg}"}))
+
+        assert isinstance(response.result, ResolverSuccess)
+        (locked,) = response.result.locked
+        assert locked.name == "demopkg"
+        assert locked.path == str(pkg)
+        assert locked.editable is True
+        assert fetcher.populate_calls == []
+
+    def test_url_direct_reference_fails_cleanly(self):
+        """An unreachable direct URL surfaces a ResolutionError with a
+        helpful message rather than a crash."""
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        fetcher = _FakeFetcher()
+        session = mock.MagicMock()
+        session.request.return_value.status = 404
+        session.request.return_value.status_code = 404
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=fetcher,
+            session=session,
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        response = backend.resolve(
+            _build_request({"pkg": "pkg @ https://example.invalid/pkg-1.0.whl"})
+        )
 
         assert isinstance(response.result, ResolutionError)
-        assert "direct reference for 'pkg'" in response.result.pip_message
-        assert "pipenv lock --backend pip" in response.result.pip_message
-        assert fetcher.populate_calls == []
+        assert "direct reference" in response.result.pip_message
+
 
     def test_inactive_top_level_marker_skips_lookup(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
@@ -1792,7 +1819,8 @@ class TestTranslateMappingMarkers:
 
     def test_requires_python_range_emits_combined_marker(self):
         """``requires_python=">=3.8,<4"`` → ``python_version`` lower-
-        and upper-bound joined with ``and`` in stable sorted order.
+        and upper-bound joined with ``and`` in declared specifier order
+        (matching pip's emission order).
         """
         cand = self._candidate_with_requires_python("foo", "1.0", ">=3.8,<4")
         entry = self._resolve_for(
@@ -1800,10 +1828,10 @@ class TestTranslateMappingMarkers:
             criteria_info=(),
             top_name="foo",
         )
-        # The translator sorts specs to keep cross-run output stable.
-        # ``"python_version < '4'"`` sorts before ``"python_version >= '3.8'"``
-        # under default string comparison (``<`` (0x3c) < ``>`` (0x3e)).
-        assert entry.markers == "python_version < '4' and python_version >= '3.8'"
+        # Clauses follow the declaration order of the Requires-Python
+        # specifier (pip's behaviour) — deterministic across runs and
+        # byte-identical to what pip emits for the same metadata.
+        assert entry.markers == "python_version >= '3.8' and python_version < '4'"
 
     def test_introducing_marker_alone_emits_marker(self):
         """Candidate has no ``requires_python``; one ``Requirement``
