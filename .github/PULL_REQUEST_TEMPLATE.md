@@ -1,30 +1,74 @@
+<!--
 Thank you for contributing to Pipenv!
 
+Fill in every section below. PRs that leave sections blank, or that omit
+the "Models used" section, may be closed without review.
 
-### The issue
+Significant changes to the user interface or intended behavior should start
+as an issue or discussion so we can agree on the approach first.
+See CONTRIBUTING.md and AGENTS.md.
+-->
 
-What is the thing you want to fix? Is it associated with an issue on GitHub? Please mention it.
+## Summary
 
-Always consider opening an issue first to describe your problem, so we can discuss what is the best way to amend it.  Note that if you do not describe the goal of this change or link to a related issue, the maintainers may close the PR without further review.
+<!-- One or two sentences: what does this PR change? -->
 
-If your pull request makes a significant change to Pipenv, such as the user interface or intended functionality, please open a discussion or issue report first.
+## Related issue
 
-### The fix
+<!-- "Fixes #1234" or "Refs #1234". If there is no issue, describe the bug
+or need here, including steps to reproduce. -->
 
-How does this pull request fix your problem? Did you consider any alternatives? Why is this the *best* solution, in your opinion?
+## Motivation and approach
 
+<!-- Why is this change needed, and why this approach? What alternatives
+did you consider, and why did you reject them? -->
 
-### The checklist
+## User-visible changes
 
-* [ ] Associated issue
-* [ ] A news fragment in the `news/` directory to describe this fix with the extension `.bugfix.rst`, `.feature.rst`, `.behavior.rst`, `.doc.rst`. `.vendor.rst`. or `.trivial.rst` (this will appear in the release changelog). Use semantic line breaks and name the file after the issue number or the PR #.
+<!-- Changes to CLI output, logging, exit codes, Pipfile / Pipfile.lock /
+pylock.toml contents, or resolver results. Write "None" if there are none. -->
+
+## Testing
+
+<!-- How did you verify this? List the tests you added or ran, and any
+manual reproduction (commands, platform, Python version). -->
+
+## Models used
 
 <!--
-### If this is a patch to the `vendor` directory...
+Required for every PR. List every AI model whose output appears in this
+diff, including models used only for review or rewriting, with:
+  - the model name and identifier/version,
+  - the harness/toolchain (e.g. Claude Code, Codex CLI, Copilot, Cursor),
+  - which part each model did, if work was split between several.
+If you wrote everything yourself without AI assistance, write "None".
+Agent-opened PRs may not write "None" or "Human".
+Omitted or false disclosure is grounds for closing the PR without review.
+-->
 
-Please try to refrain from submitting patches directly to `vendor` or `patched`, but raise your issue to the upstream project instead, and inform Pipenv to upgrade when the upstream project accepts the fix.
+## Checklist
 
-A pull request to upgrade vendor packages is strongly discouraged, unless there is a very good reason (e.g. you need to test Pipenv’s integration to a new vendor feature). Pipenv audits and performs vendor upgrades regularly, generally before a new release is about to drop.
+- [ ] The related issue is linked above, or the problem is described in full.
+- [ ] A news fragment is added under `news/` as `<issue-or-PR-number>.<type>.rst`,
+      where `<type>` is one of `feature`, `behavior`, `bugfix`, `vendor`, `doc`,
+      `trivial`, `removal` or `process` (not needed for silent internal refactors).
+- [ ] Tests cover the change (`python -m pytest tests/unit`, plus the integration
+      tests for install/lock/resolver changes).
+- [ ] `pre-commit run --all-files` passes.
+- [ ] I did not hand-edit `pipenv/vendor/`, `pipenv/patched/`,
+      `pipenv/__version__.py` or `CHANGELOG.md`.
+- [ ] The "Models used" section is filled in.
 
-If your patch is not or cannot be accepted by upstream, but is essential to Pipenv (make sure to discuss this with maintainers!), please remember to attach a patch file in `tasks/vendoring/patched`, so this divergence from upstream can be recorded and replayed afterwards.
+<!--
+### Patches to `vendor` or `patched`
+
+Please don't send patches to `pipenv/vendor/` or `pipenv/patched/`. Report the
+problem to the upstream project, and tell us to upgrade once the fix is
+released there. Pipenv upgrades vendored packages regularly, usually before a
+release.
+
+If a fix can't go upstream but is essential to Pipenv (discuss it with the
+maintainers first), regenerate the vendored code with the tooling in
+`tasks/vendoring/` and record the divergence as a patch file under
+`tasks/vendoring/patched/`.
 -->

@@ -1,0 +1,3 @@
+The pull request template now asks for a summary, user-visible changes,
+testing notes and a required ``Models used`` disclosure,
+and lists every valid news fragment type.
