@@ -519,7 +519,7 @@ class PylockFile:
                     data_copy[key] = value
 
             # Convert None values to empty strings or arrays
-            for key in ["environments", "extras", "dependency-groups", "default-groups"]:
+            for key in ["dependency-groups", "default-groups"]:
                 if key in data_copy:
                     if data_copy[key] is None:
                         data_copy[key] = []
@@ -1247,6 +1247,8 @@ def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
 
     The JSON Simple API response carries ``size`` and ``upload-time`` for each
     file; PEP 751 says tools should record them when reasonably possible.
+    ``Link`` carries ``upload_time`` but not ``size``, so the JSON body is
+    parsed again here.
     """
     if "json" not in response.headers.get("Content-Type", "").lower():
         return {}
@@ -1254,16 +1256,28 @@ def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
         payload = json.loads(response.content)
     except (TypeError, ValueError):
         return {}
+    if not isinstance(payload, dict):
+        return {}
+    files = payload.get("files") or []
+    if not isinstance(files, list):
+        return {}
     metadata: Dict[str, Dict[str, Any]] = {}
-    for file in payload.get("files", []):
+    for file in files:
         if not isinstance(file, dict):
             continue
         filename = file.get("filename")
-        if not filename:
+        if not isinstance(filename, str) or not filename:
             continue
         entry = metadata.setdefault(filename, {})
+        url = file.get("url")
+        if isinstance(url, str):
+            # Link.filename is the URL basename; an index may disagree with
+            # the JSON filename, so register the metadata under both.
+            url_filename = url.rsplit("/", 1)[-1]
+            if url_filename != filename:
+                metadata.setdefault(url_filename, entry)
         size = file.get("size")
-        if isinstance(size, int):
+        if isinstance(size, int) and not isinstance(size, bool):
             entry["size"] = size
         upload_time = file.get("upload-time")
         if isinstance(upload_time, str) and upload_time:

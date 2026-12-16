@@ -1,7 +1,11 @@
 import datetime
 import json
 
-from pipenv.utils.pylock import PylockFile, _files_for_lockfile_hashes
+from pipenv.utils.pylock import (
+    PylockFile,
+    _files_for_lockfile_hashes,
+    _simple_api_file_metadata,
+)
 
 WHEEL_HASH = "a" * 64
 SDIST_HASH = "b" * 64
@@ -231,3 +235,48 @@ def test_html_simple_index_matches_hash_and_strips_url_credentials(monkeypatch):
             "hashes": {"sha256": SDIST_HASH},
         }
     ]
+
+
+def test_simple_api_metadata_ignores_malformed_files():
+    class Response:
+        headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
+
+        def __init__(self, payload):
+            self.content = json.dumps(payload).encode()
+
+    for payload in [
+        ["not", "an", "object"],
+        {"files": 5},
+        {"files": [{"filename": ["unhashable"], "size": 1}]},
+    ]:
+        assert _simple_api_file_metadata(Response(payload)) == {}
+
+
+def test_simple_api_metadata_ignores_boolean_size():
+    class Response:
+        content = json.dumps(
+            {"files": [{"filename": "six-1.17.0.tar.gz", "size": True}]}
+        ).encode()
+        headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
+
+    assert _simple_api_file_metadata(Response()) == {"six-1.17.0.tar.gz": {}}
+
+
+def test_simple_api_metadata_matches_url_basename():
+    class Response:
+        content = json.dumps(
+            {
+                "files": [
+                    {
+                        "filename": "six-1.17.0-py2.py3-none-any.whl",
+                        "url": "https://files.pythonhosted.org/download/abc123",
+                        "size": 61000,
+                    }
+                ]
+            }
+        ).encode()
+        headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
+
+    metadata = _simple_api_file_metadata(Response())
+    assert metadata["six-1.17.0-py2.py3-none-any.whl"]["size"] == 61000
+    assert metadata["abc123"]["size"] == 61000
