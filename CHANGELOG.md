@@ -1,3 +1,72 @@
+2026.14.0 (2026-12-15)
+======================
+pipenv 2026.14.0 (2026-12-15)
+=============================
+
+
+Behavior Changes
+----------------
+
+- The pure-python resolver backend now resolves direct references —
+  ``git+https://…`` VCS dependencies, ``file://`` / HTTPS archives and
+  wheels, local paths, and editable installs (including transitive
+  ``Requires-Dist`` entries that name a direct URL) — instead of failing
+  with "The pure-python backend cannot resolve the direct reference".
+  GitHub-flavoured refs, subdirectories, extras and markers are
+  supported, and the locked file records ``git``/``file``/``path`` and
+  ``editable`` entries.
+
+  Marker parity with the pip resolver: the Pipfile ``os_name`` marker is
+  AND-merged into locked markers, ``Requires-Python`` markers keep pip's
+  specifier order, redundant ``python_version`` constraints in markers are
+  collapsed, and OR branches are parenthesised when AND-joined. Direct
+  references whose markers exclude the current platform are kept in the
+  lock with markers and no hashes. ``skip_resolver`` entries are locked
+  as-is.  `#6872 <https://github.com/pypa/pipenv/issues/6872>`_
+
+Bug Fixes
+---------
+
+- Fix missing spaces in the warning shown when ``PIPENV_DOTENV_LOCATION`` points to a file that does not exist.  `#6821 <https://github.com/pypa/pipenv/issues/6821>`_
+- Allow the chdir context manager to run its body without changing directories when given None or an empty string.  `#6892 <https://github.com/pypa/pipenv/issues/6892>`_
+- Stop listing ancestor directories once the configured Pipfile and requirements.txt search depth is reached.  `#6893 <https://github.com/pypa/pipenv/issues/6893>`_
+- Fix broken OR handling for marker-derived specifiers. ``parse_marker_dict``
+  crashed with ``TypeError`` whenever a marker used ``or`` (e.g. ``python_version >= '3.6' or python_version >= '3.8'``)
+  because it tried to join the side marker sets directly. The OR branch now
+  keeps the disjunction as verbatim residual marker text instead of reducing it
+  to a specifier set, and non-python-version comparisons (e.g. ``sys_platform ==
+  'linux'``) are kept as residual text instead of being silently dropped. Markers
+  with a python constraint under an ``or`` are likewise kept verbatim by
+  ``normalize_marker_str`` rather than being collapsed into an ``and``.  `#markers-or-branch <https://github.com/pypa/pipenv/issues/markers-or-branch>`_
+
+Improved Documentation
+----------------------
+
+- Added ``AGENTS.md`` documenting expectations for AI coding agents contributing
+  to pipenv, including the vendored-code policy and the requirement that
+  agent-opened PRs disclose the model(s) used to produce them.  `#agents-md <https://github.com/pypa/pipenv/issues/agents-md>`_
+
+Relates to dev process changes
+------------------------------
+
+- Added a ``no-untagged-markers`` pre-commit gate (``pygrep``) that rejects
+  ``TODO``/``FIXME``/``HACK`` markers in ``pipenv/`` and ``tasks/`` unless
+  they carry one of the blessed tags ``TODO(pylock)``, ``TODO(T_F.8)`` or
+  ``TODO(swarm)``. The blessed tags, their gating initiatives and sign-off
+  dates are documented in ``docs/dev/marker-tags.md``. ``tests/`` is
+  deliberately not covered, matching the existing top-level pre-commit
+  ``exclude`` trade-off. Development-process change; no runtime behavior
+  changes.
+- Added a ``no-untagged-markers`` pre-commit gate (``pygrep``) that rejects
+  ``TODO``/``FIXME``/``HACK`` markers in ``pipenv/`` and ``tasks/`` unless
+  they carry the blessed tags ``TODO(pylock)``, ``TODO(T_F.8)`` or
+  ``TODO(swarm)``, documented in ``docs/dev/marker-tags.md``. The sweep also
+  reworded or removed every remaining untagged marker across the codebase:
+  resolver, marker and dependency helpers now carry no bare
+  ``TODO``/``FIXME``/``HACK`` markers, and the acceptance suite
+  (``grep`` sweep, unit tests, pre-commit) is green. Development-process
+  change; no runtime behavior changes.
+
 2026.13.1 (2026-12-14)
 ======================
 pipenv 2026.13.1 (2026-12-14)
