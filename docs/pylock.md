@@ -101,7 +101,7 @@ Create a pylock.toml skeleton from your pyproject.toml dependencies (PEP 621/735
 pipenv pylock --from-pyproject
 ```
 
-**Note:** This creates a skeleton file with declared dependencies. Package versions and hashes need to be resolved by running `pipenv lock`.
+**Note:** This only writes an unresolved skeleton: dependency names and markers, with no versions or files. It is not a lock file you can install from. Resolve versions and hashes by running `pipenv lock`.
 
 ### Validate pylock.toml
 
@@ -153,7 +153,19 @@ Pipenv can read dependencies from `pyproject.toml` files following PEP 621 and P
 - `[project.optional-dependencies]` - Optional dependencies (extras)
 - `[dependency-groups]` - Dependency groups (PEP 735)
 
-This allows you to use `pyproject.toml` as your primary dependency specification while generating standardized pylock.toml files.
+This allows you to use `pyproject.toml` as your primary dependency specification while generating standardized pylock.toml files. `pipenv pylock --from-pyproject` writes only an unresolved skeleton (names and markers, with no versions or files); run `pipenv lock` to produce an installable lock.
+
+## Installing a pipenv pylock.toml with other tools
+
+Pipenv-generated pylock.toml files follow PEP 751, but other installers differ in what they support:
+
+| Tool | Command | Notes |
+| --- | --- | --- |
+| Pipenv | `pipenv sync` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, and markers. |
+| pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Marker-excluded (platform-excluded) packages can make the file invalid for pip. |
+| uv | `uv pip install -r pylock.toml` | Default packages are not installed by default ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
+
+A pylock.toml with a git dependency works with `pipenv sync` but not with `pip install -r pylock.toml`.
 
 ## Marker Evaluation
 
@@ -182,10 +194,10 @@ marker = "'dev' in dependency_groups"
 - ✅ Marker evaluation for filtering packages
 - ✅ CLI commands for generation and validation
 - ✅ pyproject.toml dependency reading
+- ✅ VCS package support (`packages.vcs`)
+- ✅ Local directory support (`packages.directory`)
+- ✅ Direct archive support (`packages.archive`)
 
 ### Future Enhancements
 
-- VCS package support (`packages.vcs`)
-- Local directory support (`packages.directory`)
-- Direct archive support (`packages.archive`)
 - Attestation identities support
