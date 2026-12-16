@@ -120,11 +120,12 @@ class PylockFile:
                     )
         del group_categories["default"]
 
-        # Create the basic pylock.toml structure
+        # Create the basic pylock.toml structure.  ``environments`` and
+        # ``extras`` are only written when they have content: an empty
+        # ``environments`` list is specified but can never match, and
+        # installers must reject that (PEP 751).
         pylock_data: Dict[str, Any] = {
             "lock-version": "1.0",
-            "environments": [],
-            "extras": [],
             "dependency-groups": list(dict.fromkeys(
                 group for section, groups in category_groups.items()
                 if section != "default" for group in groups
@@ -144,12 +145,6 @@ class PylockFile:
             # A pylock import can store an entire specifier in python_version.
             has_operator = version.lstrip().startswith(("<", ">", "=", "!", "~"))
             pylock_data["requires-python"] = version if has_operator else f">={version}"
-
-        # Ensure all values are properly formatted for TOML
-        # Convert None values to empty strings or arrays
-        for key in ["environments", "extras", "dependency-groups", "default-groups"]:
-            if key in pylock_data and pylock_data[key] is None:
-                pylock_data[key] = []
 
         # Extract sources and build index URL map
         sources = meta.get("sources", [])
@@ -524,10 +519,18 @@ class PylockFile:
                     data_copy[key] = value
 
             # Convert None values to empty strings or arrays
-            for key in ["environments", "extras", "dependency-groups", "default-groups"]:
+            for key in ["dependency-groups", "default-groups"]:
                 if key in data_copy:
                     if data_copy[key] is None:
                         data_copy[key] = []
+
+            # An empty ``environments`` list is "specified" but can never
+            # match, so strict installers refuse the file; leave it out when
+            # there is nothing to put in it.  ``extras`` gets the same
+            # treatment.  Older files with empty lists are still readable.
+            for key in ["environments", "extras"]:
+                if key in data_copy and not data_copy[key]:
+                    del data_copy[key]
 
             # Convert the data to a TOML document
             doc = tomlkit.document()
@@ -1239,6 +1242,60 @@ def _same_locked_package(default_data, develop_data) -> bool:
     return without_markers(default_data) == without_markers(develop_data)
 
 
+def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
+    """Read the PEP 700 per-file metadata that pip's ``Link`` does not keep.
+
+    The JSON Simple API response carries ``size`` and ``upload-time`` for each
+    file; PEP 751 says tools should record them when reasonably possible.
+    ``Link`` carries ``upload_time`` but not ``size``, so the JSON body is
+    parsed again here. Metadata is keyed by normalized SHA256 digest because
+    filenames are not unique across indexes.
+    """
+    if "json" not in response.headers.get("Content-Type", "").lower():
+        return {}
+    try:
+        payload = json.loads(response.content)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    files = payload.get("files") or []
+    if not isinstance(files, list):
+        return {}
+    metadata: Dict[str, Dict[str, Any]] = {}
+    for file in files:
+        if not isinstance(file, dict):
+            continue
+        hashes = file.get("hashes")
+        if not isinstance(hashes, dict):
+            continue
+        digest = hashes.get("sha256")
+        if not isinstance(digest, str) or not digest:
+            continue
+        entry = metadata.setdefault(digest.lower(), {})
+        size = file.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            entry["size"] = size
+        upload_time = file.get("upload-time")
+        if isinstance(upload_time, str) and upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(upload_time)
+            except ValueError:
+                # A malformed timestamp should not break locking.
+                pass
+    return metadata
+
+
+def _utc_datetime(value: str) -> datetime.datetime:
+    """Parse an ISO 8601 timestamp and normalize it to UTC."""
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
 def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     """Find actual distribution files for hashes in a Pipfile.lock entry.
 
@@ -1284,6 +1341,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                 cache_link_parsing=False,
             )
             links = list(parse_links(page))
+            file_metadata = _simple_api_file_metadata(response)
     except (RequestException, ValueError, OSError):
         return []
 
@@ -1299,13 +1357,13 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         if digest.lower() in seen:
             continue
         seen.add(digest.lower())
-        files.append(
-            {
-                "name": filename,
-                "url": remove_auth_from_url(link.url_without_fragment),
-                "hashes": {"sha256": digest.lower()},
-            }
-        )
+        entry = {
+            "name": filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
+            "hashes": {"sha256": digest.lower()},
+        }
+        entry.update(file_metadata.get(digest.lower(), {}))
+        files.append(entry)
     return sorted(files, key=lambda item: item["name"])
 
 

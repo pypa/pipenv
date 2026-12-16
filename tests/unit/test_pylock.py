@@ -269,6 +269,68 @@ def test_from_lockfile(tmp_path):
     assert pylock.tool["pipenv"]["generated_from"] == "Pipfile.lock"
 
 
+def test_from_lockfile_omits_empty_environments_and_extras(tmp_path):
+    """An empty environments list is specified but can never match, so omit it."""
+    import json
+
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "hash": {"sha256": "abc123"},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {"requests": {"version": "==2.28.1"}},
+                "develop": {},
+            }
+        )
+    )
+    pylock_path = tmp_path / "pylock.toml"
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+    assert "environments" not in pylock.data
+    assert "extras" not in pylock.data
+
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+    loaded = PylockFile.from_path(pylock_path)
+    assert loaded.environments == []
+    assert loaded.extras == []
+    converted = loaded.convert_to_pipenv_lockfile()
+    assert converted["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_path_accepts_legacy_empty_environments(tmp_path):
+    """Older pylock files with environments = [] stay readable."""
+    pylock_path = tmp_path / "pylock.toml"
+    pylock_path.write_text(
+        "lock-version = '1.0'\n"
+        "environments = []\n"
+        "extras = []\n"
+        "created-by = 'old-tool'\n\n"
+        "[[packages]]\n"
+        "name = 'six'\n"
+        "version = '1.17.0'\n"
+    )
+
+    pylock = PylockFile.from_path(pylock_path)
+    assert pylock.environments == []
+    pylock.check_environment()
+    assert pylock.convert_to_pipenv_lockfile()["default"]["six"]["version"] == "==1.17.0"
+
+    # Rewriting drops the empty lists.
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+
 def test_wildcard_version_handling(tmp_path):
     """Test that wildcard versions are handled correctly.
 
