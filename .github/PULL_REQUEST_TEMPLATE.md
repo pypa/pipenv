@@ -4,6 +4,16 @@ Thank you for contributing to Pipenv!
 Fill in every section below. PRs that leave sections blank, or that omit
 the "Models used" section, may be closed without review.
 
+Before you push, run the lint hooks on your work:
+
+    pip install pre-commit
+    pre-commit install          # once per clone: runs the hooks on every commit
+    pre-commit run --all-files
+
+CI runs the same hooks in the "Check code linting" job. A PR that fails them
+fails its gates and will not be reviewed until it passes. Do not bypass the
+hooks with `--no-verify`.
+
 Significant changes to the user interface or intended behavior should start
 as an issue or discussion so we can agree on the approach first.
 See CONTRIBUTING.md and AGENTS.md.
@@ -54,7 +64,8 @@ Omitted or false disclosure is grounds for closing the PR without review.
       `trivial`, `removal` or `process` (not needed for silent internal refactors).
 - [ ] Tests cover the change (`python -m pytest tests/unit`, plus the integration
       tests for install/lock/resolver changes).
-- [ ] `pre-commit run --all-files` passes.
+- [ ] I ran `pre-commit run --all-files` and it passes. CI runs the same lint hooks,
+      and a PR that fails them fails its gates.
 - [ ] I did not hand-edit `pipenv/vendor/`, `pipenv/patched/`,
       `pipenv/__version__.py` or `CHANGELOG.md`.
 - [ ] The "Models used" section is filled in.
