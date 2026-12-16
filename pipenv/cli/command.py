@@ -614,6 +614,7 @@ def cmd_pylock(args, state):
             sys.exit(1)
         try:
             pylock_file = PylockFile.from_path(pylock_path)
+            pylock_file.validate()
             console.print(
                 f"[bold green]✓ Valid pylock.toml (version {pylock_file.lock_version})[/bold green]"
             )
@@ -631,7 +632,13 @@ def cmd_pylock(args, state):
             err.print(f"[bold red]Version error: {e}[/bold red]")
             sys.exit(1)
         except PylockFormatError as e:
-            err.print(f"[bold red]Format error: {e}[/bold red]")
+            problems = str(e).splitlines()
+            if len(problems) == 1:
+                err.print(f"[bold red]Format error: {problems[0]}[/bold red]")
+            else:
+                err.print("[bold red]Format error:[/bold red]")
+                for problem in problems:
+                    err.print(f"  [red]-[/red] {problem}")
             sys.exit(1)
         except Exception as e:
             err.print(f"[bold red]Error validating pylock.toml: {e}[/bold red]")

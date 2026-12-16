@@ -342,6 +342,161 @@ class PylockFile:
 
         return cls(path=path, data=data_dict)
 
+    def validation_errors(self) -> List[str]:
+        """Return all PEP 751 structural violations in this lock file."""
+        errors: List[str] = []
+
+        lock_version = self.data.get("lock-version")
+        if not isinstance(lock_version, str) or not re.fullmatch(r"1\.\d+", lock_version):
+            errors.append(
+                f"Unsupported or invalid lock-version {lock_version!r}; expected '1.0'"
+            )
+
+        if "created-by" not in self.data:
+            errors.append("Missing required field: created-by")
+        elif not isinstance(self.data.get("created-by"), str):
+            errors.append("created-by must be a string")
+
+        dependency_groups = self.data.get("dependency-groups", [])
+        default_groups = self.data.get("default-groups", [])
+        if not isinstance(dependency_groups, list):
+            errors.append("dependency-groups must be an array of strings")
+            dependency_groups = []
+        if not isinstance(default_groups, list):
+            errors.append("default-groups must be an array of strings")
+            default_groups = []
+        repeated_groups = []
+        for group in default_groups:
+            if (
+                isinstance(group, str)
+                and group in dependency_groups
+                and group not in repeated_groups
+            ):
+                repeated_groups.append(group)
+        if repeated_groups:
+            errors.append(
+                "default-groups must not repeat dependency-groups entries: "
+                + ", ".join(repr(group) for group in repeated_groups)
+            )
+
+        if "packages" not in self.data:
+            errors.append("Missing required field: packages")
+            packages = []
+        elif not isinstance(self.data.get("packages"), list):
+            errors.append("packages must be an array of tables")
+            packages = []
+        else:
+            packages = self.data["packages"]
+
+        for index, package in enumerate(packages):
+            if not isinstance(package, dict):
+                errors.append(f"packages[{index}]: package entry must be a table")
+                continue
+            errors.extend(self._package_validation_errors(index, package))
+
+        return errors
+
+    def _package_validation_errors(
+        self, index: int, package: Dict[str, Any]
+    ) -> List[str]:
+        errors: List[str] = []
+        location = f"packages[{index}]"
+        name = package.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"{location}: name is required")
+            label = location
+        else:
+            label = f"{location} ({name})"
+
+        direct_fields = [
+            field
+            for field in ("vcs", "directory", "archive")
+            if field in package and package[field] is not None
+        ]
+        has_wheels = bool(package.get("wheels"))
+        has_sdist = bool(package.get("sdist"))
+        has_distribution = has_wheels or has_sdist
+
+        if len(direct_fields) > 1:
+            errors.append(f"{label}: vcs, directory, and archive are mutually exclusive")
+        if direct_fields and has_distribution:
+            errors.append(
+                f"{label}: vcs, directory, and archive cannot be combined with "
+                "wheels or sdist"
+            )
+        if not direct_fields and not has_distribution:
+            if "index" in package:
+                errors.append(
+                    f"{label}: packages with an index must include wheels and/or sdist"
+                )
+            else:
+                errors.append(
+                    f"{label}: exactly one of vcs, directory, or archive must "
+                    "be set when sdist and wheels are not set"
+                )
+
+        if "vcs" in package and package["vcs"] is not None:
+            vcs = package["vcs"]
+            if not isinstance(vcs, dict):
+                errors.append(f"{label}: vcs must be a table")
+            elif (
+                "commit-id" not in vcs
+                or not isinstance(vcs["commit-id"], str)
+                or not vcs["commit-id"]
+            ):
+                errors.append(f"{label}: vcs.commit-id is required")
+
+        if "directory" in package and package["directory"] is not None:
+            directory = package["directory"]
+            if not isinstance(directory, dict):
+                errors.append(f"{label}: directory must be a table")
+            elif "version" in package:
+                errors.append(f"{label}: version must not be set for directory entries")
+
+        if "archive" in package and package["archive"] is not None:
+            archive = package["archive"]
+            if not isinstance(archive, dict):
+                errors.append(f"{label}: archive must be a table")
+            elif not self._has_at_least_one_hash(archive):
+                errors.append(f"{label}: archive must include at least one hash")
+
+        if "sdist" in package and package["sdist"] is not None:
+            sdist = package["sdist"]
+            if not isinstance(sdist, dict):
+                errors.append(f"{label}: sdist must be a table")
+            elif not self._has_at_least_one_hash(sdist):
+                errors.append(f"{label}: sdist must include at least one hash")
+
+        if "wheels" in package and package["wheels"] is not None:
+            wheels = package["wheels"]
+            if not isinstance(wheels, list):
+                errors.append(f"{label}: wheels must be an array of tables")
+            else:
+                for wheel_index, wheel in enumerate(wheels):
+                    wheel_label = f"{label}: wheels[{wheel_index}]"
+                    if not isinstance(wheel, dict):
+                        errors.append(f"{wheel_label} must be a table")
+                    elif not self._has_at_least_one_hash(wheel):
+                        errors.append(f"{wheel_label} must include at least one hash")
+
+        return errors
+
+    @staticmethod
+    def _has_at_least_one_hash(entry: Dict[str, Any]) -> bool:
+        hashes = entry.get("hashes")
+        return isinstance(hashes, dict) and bool(hashes)
+
+    def validate(self) -> None:
+        """Validate this lock file against PEP 751.
+
+        Raises:
+            PylockFormatError: If any structural violations are found, with
+                every violation listed in the exception message.
+        """
+        errors = self.validation_errors()
+        if errors:
+            raise PylockFormatError("\n".join(errors))
+
     @classmethod
     def from_pyproject(
         cls,

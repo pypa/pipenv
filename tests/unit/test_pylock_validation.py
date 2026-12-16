@@ -1,0 +1,282 @@
+import sys
+
+import pytest
+
+from pipenv.utils.pylock import PylockFile, PylockFormatError
+
+
+def _pylock(**overrides):
+    data = {
+        "lock-version": "1.0",
+        "created-by": "test-tool",
+        "packages": [],
+    }
+    data.update(overrides)
+    return data
+
+
+def _indexed_package(**overrides):
+    package = {
+        "name": "demo",
+        "version": "1.0",
+        "index": "https://pypi.org/simple/",
+        "wheels": [
+            {
+                "name": "demo-1.0-py3-none-any.whl",
+                "url": "https://example.org/demo-1.0-py3-none-any.whl",
+                "hashes": {"sha256": "abc"},
+            }
+        ],
+    }
+    package.update(overrides)
+    return package
+
+
+def _errors(tmp_path, data):
+    pylock = PylockFile(tmp_path / "pylock.toml", data)
+    return pylock.validation_errors()
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        _indexed_package(),
+        {
+            "name": "vcs-demo",
+            "vcs": {
+                "type": "git",
+                "url": "https://example.org/demo.git",
+                "commit-id": "abc123",
+            },
+        },
+        {"name": "directory-demo", "directory": {"path": "./demo"}},
+        {
+            "name": "archive-demo",
+            "archive": {
+                "url": "https://example.org/demo.tar.gz",
+                "hashes": {"sha256": "abc"},
+            },
+        },
+        {
+            "name": "sdist-demo",
+            "sdist": {
+                "url": "https://example.org/demo.tar.gz",
+                "hashes": {"sha256": "abc"},
+            },
+        },
+    ],
+)
+def test_validate_accepts_valid_packages(tmp_path, package):
+    PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package])).validate()
+
+
+def test_validate_rejects_mutually_exclusive_direct_sources(tmp_path):
+    package = {
+        "name": "demo",
+        "vcs": {
+            "type": "git",
+            "url": "https://example.org/demo.git",
+            "commit-id": "abc123",
+        },
+        "directory": {"path": "./demo"},
+    }
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [
+        "packages[0] (demo): vcs, directory, and archive are mutually exclusive"
+    ]
+
+
+@pytest.mark.parametrize(
+    "direct_field,direct_value,dist_field,dist_value",
+    [
+        (
+            "directory",
+            {"path": "./demo"},
+            "wheels",
+            [
+                {
+                    "name": "demo-1.0-py3-none-any.whl",
+                    "url": "https://example.org/demo-1.0-py3-none-any.whl",
+                    "hashes": {"sha256": "abc"},
+                }
+            ],
+        ),
+        (
+            "vcs",
+            {
+                "type": "git",
+                "url": "https://example.org/demo.git",
+                "commit-id": "abc123",
+            },
+            "sdist",
+            {
+                "url": "https://example.org/demo-1.0.tar.gz",
+                "hashes": {"sha256": "abc"},
+            },
+        ),
+    ],
+)
+def test_validate_rejects_direct_source_with_distributions(
+    tmp_path, direct_field, direct_value, dist_field, dist_value
+):
+    package = {"name": "demo", direct_field: direct_value, dist_field: dist_value}
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [
+        (
+            "packages[0] (demo): vcs, directory, and archive cannot be "
+            "combined with wheels or sdist"
+        )
+    ]
+
+
+def test_validate_rejects_indexed_package_without_distributions(tmp_path):
+    package = {
+        "name": "demo",
+        "version": "1.0",
+        "index": "https://pypi.org/simple/",
+    }
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [
+        "packages[0] (demo): packages with an index must include wheels and/or sdist"
+    ]
+
+
+@pytest.mark.parametrize(
+    "package,expected",
+    [
+        (
+            {
+                "name": "demo",
+                "vcs": {"type": "git", "url": "https://example.org/demo.git"},
+            },
+            "packages[0] (demo): vcs.commit-id is required",
+        ),
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "",
+                },
+            },
+            "packages[0] (demo): vcs.commit-id is required",
+        ),
+    ],
+)
+def test_validate_requires_vcs_commit_id(tmp_path, package, expected):
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [expected]
+
+
+@pytest.mark.parametrize(
+    "package,expected",
+    [
+        (
+            {
+                "name": "demo",
+                "version": "1.0",
+                "directory": {"path": "./demo"},
+            },
+            "packages[0] (demo): version must not be set for directory entries",
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {"url": "https://example.org/demo.tar.gz"},
+            },
+            "packages[0] (demo): archive must include at least one hash",
+        ),
+        (
+            {
+                "name": "demo",
+                "sdist": {"url": "https://example.org/demo.tar.gz", "hashes": {}},
+            },
+            "packages[0] (demo): sdist must include at least one hash",
+        ),
+        (
+            {
+                "name": "demo",
+                "wheels": [{"url": "https://example.org/demo-1.0.whl"}],
+            },
+            "packages[0] (demo): wheels[0] must include at least one hash",
+        ),
+    ],
+)
+def test_validate_requires_hashes_and_forbids_directory_version(
+    tmp_path, package, expected
+):
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [expected]
+
+
+def test_validate_rejects_default_groups_repeated_in_dependency_groups(tmp_path):
+    data = _pylock(
+        **{
+            "dependency-groups": ["dev", "docs"],
+            "default-groups": ["docs", "default"],
+        }
+    )
+    errors = _errors(tmp_path, data)
+    assert errors == ["default-groups must not repeat dependency-groups entries: 'docs'"]
+
+
+@pytest.mark.parametrize("lock_version", ["2.0", "1", "not-a-version"])
+def test_validate_rejects_invalid_lock_version(tmp_path, lock_version):
+    errors = _errors(tmp_path, _pylock(**{"lock-version": lock_version}))
+    assert errors == [
+        f"Unsupported or invalid lock-version {lock_version!r}; expected '1.0'"
+    ]
+
+
+def test_validate_reports_every_violation_with_package_index(tmp_path):
+    packages = [
+        {"name": "indexed", "version": "1.0", "index": "https://pypi.org/simple/"},
+        {
+            "name": "git-demo",
+            "vcs": {"type": "git", "url": "https://example.org/demo.git"},
+        },
+    ]
+    errors = _errors(tmp_path, _pylock(packages=packages))
+    assert len(errors) == 2
+    assert "packages[0]" in errors[0]
+    assert "packages[1]" in errors[1]
+    assert "must include wheels and/or sdist" in errors[0]
+    assert "vcs.commit-id is required" in errors[1]
+
+
+def test_validate_raises_format_error_listing_violations(tmp_path):
+    package = {"name": "demo", "index": "https://pypi.org/simple/"}
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError) as excinfo:
+        pylock.validate()
+    assert "packages[0] (demo): packages with an index" in str(excinfo.value)
+
+
+def test_cli_validate_exits_nonzero_and_lists_every_problem(
+    tmp_path, monkeypatch, capsys
+):
+    from pipenv.cli.command import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "pylock", "--validate"])
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    (tmp_path / "pylock.toml").write_text(
+        "lock-version = '1.0'\n"
+        "created-by = 'test-tool'\n"
+        "[[packages]]\n"
+        "name = 'indexed'\n"
+        "index = 'https://pypi.org/simple/'\n"
+        "[[packages]]\n"
+        "name = 'git-demo'\n"
+        "vcs = { type = 'git', url = 'https://example.org/demo.git' }\n"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli()
+
+    assert excinfo.value.code == 1
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "packages[0] (indexed): packages with an index" in output
+    assert "packages[1] (git-demo): vcs.commit-id is required" in output
