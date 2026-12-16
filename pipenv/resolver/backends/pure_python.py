@@ -1135,12 +1135,15 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
     marker clause (e.g. the Requires-Python contribution combined in
     :meth:`_translate_mapping`).
 
-    Empty / all-None ``information`` → returns ``None`` (no
-    contribution).  Single non-None marker → its string verbatim (no
-    parens — readability over uniformity, matches what pip emits).
-    Duplicates (same marker string from multiple parents) are
-    deduplicated, preserving insertion order so the output is
-    fixture-stable.
+    Empty ``information`` → returns ``None`` (no contribution).  A
+    requirement with no marker at all (an unconditional Pipfile entry or
+    an unmarked ``Requires-Dist`` line) makes the union always true, so
+    it also returns ``None``: the candidate is needed everywhere and the
+    conditional parents must not narrow it.  Single non-None marker →
+    its string verbatim (no parens — readability over uniformity,
+    matches what pip emits).  Duplicates (same marker string from
+    multiple parents) are deduplicated, preserving insertion order so
+    the output is fixture-stable.
     """
     markers_seen: list[str] = []
     for info in criterion_information or ():
@@ -1151,11 +1154,10 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
             # — the requirement's own marker IS the lockfile marker pip
             # records for them.
             intro = getattr(req, "marker", None)
-        if intro is None:
-            continue
-        text = str(intro).strip()
+        text = str(intro).strip() if intro is not None else ""
         if not text:
-            continue
+            # Unconditional requirement: ``x or True`` is ``True``.
+            return None
         if text in markers_seen:
             continue
         markers_seen.append(text)
@@ -1232,6 +1234,34 @@ def _simplify_marker_conjunction(marker: str) -> str:
     )
 
 
+def _is_wrapped(marker: str) -> bool:
+    """Return ``True`` when one pair of parentheses encloses all of
+    ``marker``.
+
+    ``(a) or (b)`` starts with ``(`` and ends with ``)`` but is *not*
+    wrapped: its first parenthesis closes before the ``or``.  Quoted
+    marker values are skipped so a ``)`` inside a literal is ignored.
+    """
+    if not (marker.startswith("(") and marker.endswith(")")):
+        return False
+    depth = 0
+    quote = None
+    for i, ch in enumerate(marker):
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and i != len(marker) - 1:
+                return False
+    return depth == 0
+
+
 def _combine_markers(parts: Sequence[str | None]) -> str | None:
 
     """AND-join non-None marker strings.  Returns ``None`` when every
@@ -1246,7 +1276,7 @@ def _combine_markers(parts: Sequence[str | None]) -> str | None:
     def _paren(part: str) -> str:
         # ``a or b`` must bind tighter than the ``and`` being added,
         # otherwise "a or b and c" silently changes meaning.
-        if " or " in part and not (part.startswith("(") and part.endswith(")")):
+        if " or " in part and not _is_wrapped(part):
             return f"({part})"
         return part
 
