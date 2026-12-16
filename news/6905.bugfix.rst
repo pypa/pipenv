@@ -1,3 +1,0 @@
-``pipenv pylock --validate`` now checks the structural rules from PEP 751
-instead of only parsing the file. Invalid lock files exit with status 1
-and list each violation with its package index.

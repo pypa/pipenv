@@ -1,4 +1,0 @@
-The pull request template now asks for a summary, user-visible changes,
-testing notes and a required ``Models used`` disclosure,
-tells authors to run the ``pre-commit`` lint hooks that CI enforces,
-and lists every valid news fragment type.

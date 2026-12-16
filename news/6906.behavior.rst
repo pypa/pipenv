@@ -1,4 +1,0 @@
-``pylock.toml`` output now omits empty ``environments`` and ``extras``
-lists, which strict installers could reject, and records ``size`` and
-``upload-time`` on wheel and sdist entries when the Simple API provides
-them.

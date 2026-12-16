@@ -1,3 +1,41 @@
+2026.14.1 (2026-12-16)
+======================
+pipenv 2026.14.1 (2026-12-16)
+=============================
+
+
+Behavior Changes
+----------------
+
+- ``pylock.toml`` output now omits empty ``environments`` and ``extras``
+  lists, which strict installers could reject, and records ``size`` and
+  ``upload-time`` on wheel and sdist entries when the Simple API provides
+  them.  `#6906 <https://github.com/pypa/pipenv/issues/6906>`_
+
+Bug Fixes
+---------
+
+- The pure-python resolver backend no longer narrows the markers of a
+  package that is required unconditionally by one parent and
+  conditionally by another.
+  Previously, a Pipfile entry such as ``cryptography`` could be locked
+  with ``python_version < '3.14'`` (taken from a transitive
+  ``Requires-Dist`` line), so it was skipped at install time on newer
+  interpreters.
+  OR-joined markers are now also parenthesised correctly when combined
+  with a ``Requires-Python`` marker.  `#6895 <https://github.com/pypa/pipenv/issues/6895>`_
+- ``pipenv pylock --validate`` now checks the structural rules from PEP 751
+  instead of only parsing the file. Invalid lock files exit with status 1
+  and list each violation with its package index.  `#6905 <https://github.com/pypa/pipenv/issues/6905>`_
+
+Relates to dev process changes
+------------------------------
+
+- The pull request template now asks for a summary, user-visible changes,
+  testing notes and a required ``Models used`` disclosure,
+  tells authors to run the ``pre-commit`` lint hooks that CI enforces,
+  and lists every valid news fragment type.
+
 2026.14.0 (2026-12-15)
 ======================
 pipenv 2026.14.0 (2026-12-15)
