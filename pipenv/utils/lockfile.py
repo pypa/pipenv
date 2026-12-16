@@ -56,7 +56,12 @@ from pipenv.utils import err
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.locking import atomic_open_for_write
-from pipenv.utils.pylock import PylockFile, find_pylock_file
+from pipenv.utils.pylock import (
+    PylockError,
+    PylockFile,
+    PylockGenerationError,
+    find_pylock_file,
+)
 from pipenv.utils.shell import expand_url_credentials
 from pipenv.vendor import plette
 
@@ -346,6 +351,9 @@ class Lockfile:
                 )
             except Exception as e:
                 err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+                if isinstance(e, PylockError):
+                    raise
+                raise PylockGenerationError(str(e)) from e
 
     # ---- derived accessors -----------------------------------------------
 

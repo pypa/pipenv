@@ -45,6 +45,12 @@ class PylockEnvironmentError(PylockError):
     pass
 
 
+class PylockGenerationError(PylockError):
+    """Raised when a pylock.toml file cannot be generated from Pipfile.lock."""
+
+    pass
+
+
 # pylock.toml is read several times per command; warn about a newer minor
 # lock-version once per file.
 _warned_newer_lock_versions: Set[Path] = set()
@@ -228,8 +234,12 @@ class PylockFile:
                     source_info = source_map.get(package_data.get("index"))
                     if source_info is None and sources:
                         source_info = sources[0]
-                    files = _files_for_lockfile_hashes(
-                        name, package["index"], hashes, source_info
+                    files = _require_pylock_files(
+                        _files_for_lockfile_hashes(
+                            name, package["index"], hashes, source_info
+                        ),
+                        name,
+                        package["index"],
                     )
                     wheels = [item for item in files if item["name"].endswith(".whl")]
                     sdists = [item for item in files if not item["name"].endswith(".whl")]
@@ -1246,6 +1256,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     private indexes. A hash with no matching index file cannot be represented
     as a PEP 751 wheel or sdist.
     """
+    from pipenv.environments import Setting
     from pipenv.patched.pip._internal.index.collector import IndexContent, parse_links
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
@@ -1257,13 +1268,23 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     if not wanted:
         return []
 
+    settings = Setting()
+    max_retries = settings.PIPENV_MAX_RETRIES
+    env_retries = os.environ.get("PIPENV_MAX_RETRIES")
+    if env_retries is not None:
+        try:
+            max_retries = int(env_retries)
+        except ValueError:
+            pass
+    timeout = settings.PIPENV_REQUESTS_TIMEOUT
+
     project_url = urljoin(
         expand_url_credentials(index_url.rstrip("/") + "/"),
         canonicalize_name(name) + "/",
     )
     try:
         with get_requests_session(
-            max_retries=0,
+            max_retries=max_retries,
             verify_ssl=source.get("verify_ssl", True) if source else True,
             source=expand_url_credentials(index_url),
         ) as session:
@@ -1273,7 +1294,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                     "Accept": "application/vnd.pypi.simple.v1+json, "
                     "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
                 },
-                timeout=5,
+                timeout=timeout,
             )
             response.raise_for_status()
             page = IndexContent(
@@ -1284,8 +1305,11 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                 cache_link_parsing=False,
             )
             links = list(parse_links(page))
-    except (RequestException, ValueError, OSError):
-        return []
+    except (RequestException, ValueError, OSError) as e:
+        raise PylockGenerationError(
+            f"Could not fetch distribution files for package {name!r} "
+            f"from index {index_url!r}: {e}"
+        ) from e
 
     files = []
     seen = set()
@@ -1307,6 +1331,15 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
             }
         )
     return sorted(files, key=lambda item: item["name"])
+
+
+def _require_pylock_files(files, name, index_url):
+    if not files:
+        raise PylockGenerationError(
+            f"Could not find distribution files for package {name!r} "
+            f"from index {index_url!r}"
+        )
+    return files
 
 
 VCS_TYPES = ("git", "hg", "svn", "bzr")

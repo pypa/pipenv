@@ -1,6 +1,16 @@
 import json
 
-from pipenv.utils.pylock import PylockFile, _files_for_lockfile_hashes
+import pytest
+
+from pipenv.patched.pip._vendor.requests.exceptions import (
+    RequestException,
+    Timeout,
+)
+from pipenv.utils.pylock import (
+    PylockFile,
+    PylockGenerationError,
+    _files_for_lockfile_hashes,
+)
 
 WHEEL_HASH = "a" * 64
 SDIST_HASH = "b" * 64
@@ -81,7 +91,7 @@ def test_from_lockfile_uses_real_simple_api_files(tmp_path, monkeypatch):
     }
 
 
-def test_unknown_hash_does_not_create_a_fake_wheel(tmp_path, monkeypatch):
+def test_unknown_hash_fails_pylock_generation(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "pipenv.utils.pylock._files_for_lockfile_hashes", lambda *args: []
     )
@@ -96,15 +106,11 @@ def test_unknown_hash_does_not_create_a_fake_wheel(tmp_path, monkeypatch):
         )
     )
 
-    pylock = PylockFile.from_lockfile(lockfile)
-    package = pylock.packages[0]
-    assert "wheels" not in package
-    assert "sdist" not in package
-    assert package["tool"]["pipenv"]["hashes"] == [f"sha256:{SDIST_HASH}"]
-
-    pylock.write()
-    converted = PylockFile.from_path(pylock.path).convert_to_pipenv_lockfile()
-    assert converted["default"]["six"]["hashes"] == [f"sha256:{SDIST_HASH}"]
+    with pytest.raises(
+        PylockGenerationError,
+        match=r"package 'six'.*https://pypi.org/simple/",
+    ):
+        PylockFile.from_lockfile(lockfile)
 
 
 def test_html_simple_index_matches_hash_and_strips_url_credentials(monkeypatch):
@@ -144,3 +150,79 @@ def test_html_simple_index_matches_hash_and_strips_url_credentials(monkeypatch):
             "hashes": {"sha256": SDIST_HASH},
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(RequestException("boom"), id="request-error"),
+        pytest.param(Timeout("timed out"), id="timeout"),
+    ],
+)
+def test_index_lookup_uses_retries_timeout_and_names_package(monkeypatch, exc):
+    captured = {}
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            captured["timeout"] = kwargs["timeout"]
+            raise exc
+
+    def fake_session(**kwargs):
+        captured.update(kwargs)
+        return Session()
+
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", fake_session
+    )
+    monkeypatch.setenv("PIPENV_MAX_RETRIES", "3")
+    monkeypatch.setenv("PIPENV_REQUESTS_TIMEOUT", "7")
+
+    with pytest.raises(
+        PylockGenerationError,
+        match=r"package 'six'.*https://index.example/simple",
+    ):
+        _files_for_lockfile_hashes(
+            "six", "https://index.example/simple", [f"sha256:{SDIST_HASH}"]
+        )
+
+    assert captured["max_retries"] == 3
+    assert captured["timeout"] == 7
+
+
+def test_lock_exits_nonzero_when_pylock_generation_fails(monkeypatch):
+    from unittest import mock
+
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.lock import do_lock
+
+    project = mock.MagicMock()
+    project.settings.get.side_effect = lambda key, default=None: {
+        "allow_prereleases": None,
+        "use_default_constraints": True,
+    }.get(key, default)
+    project.pipfile.get_package_categories.return_value = ["default"]
+    project.pipfile.exists = True
+    project.pipfile.parsed = {"packages": {}}
+    project.lockfile.as_dict.return_value = {"default": {}, "_meta": {}}
+    project.lockfile.meta.return_value = {}
+    project.lockfile.hash.return_value = "deadbeef"
+    project.lockfile.write.side_effect = PylockGenerationError("boom")
+
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.venv_resolve_deps", lambda *args, **kwargs: None
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        do_lock(project, RoutineContext.from_cli(write=True, quiet=True))
+
+    assert excinfo.value.code == 1

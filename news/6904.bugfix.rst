@@ -1,0 +1,5 @@
+``pipenv lock`` now retries Simple API requests used while generating
+``pylock.toml`` with the configured retry count and request timeout,
+fails with a message naming the package and index when its files cannot
+be found instead of writing a degraded entry, and exits non-zero when
+``pylock.toml`` generation fails while ``use_pylock`` is enabled.
