@@ -101,7 +101,7 @@ Create a pylock.toml skeleton from your pyproject.toml dependencies (PEP 621/735
 pipenv pylock --from-pyproject
 ```
 
-**Note:** This only writes an unresolved skeleton: dependency names and markers, with no versions or files. It is not a lock file you can install from. Resolve versions and hashes by running `pipenv lock`.
+**Note:** This only writes an unresolved skeleton: dependency names and markers, with no versions, artifacts, or hashes. It is not an installable lock file. Running `pipenv lock` does not complete this skeleton; it resolves dependencies from your `Pipfile` instead. To produce an installable `pylock.toml`, enable `use_pylock = true` under `[pipenv]` and run `pipenv lock`, or convert an existing `Pipfile.lock` with `pipenv pylock --generate`.
 
 ### Validate pylock.toml
 
