@@ -248,6 +248,8 @@ def test_simple_api_metadata_ignores_malformed_files():
         ["not", "an", "object"],
         {"files": 5},
         {"files": [{"filename": ["unhashable"], "size": 1}]},
+        {"files": [{"hashes": ["unhashable"], "size": 1}]},
+        {"files": [{"hashes": {"sha256": ["unhashable"]}, "size": 1}]},
     ]:
         assert _simple_api_file_metadata(Response(payload)) == {}
 
@@ -255,14 +257,21 @@ def test_simple_api_metadata_ignores_malformed_files():
 def test_simple_api_metadata_ignores_boolean_size():
     class Response:
         content = json.dumps(
-            {"files": [{"filename": "six-1.17.0.tar.gz", "size": True}]}
+            {
+                "files": [
+                    {
+                        "hashes": {"sha256": SDIST_HASH},
+                        "size": True,
+                    }
+                ]
+            }
         ).encode()
         headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
 
-    assert _simple_api_file_metadata(Response()) == {"six-1.17.0.tar.gz": {}}
+    assert _simple_api_file_metadata(Response()) == {SDIST_HASH: {}}
 
 
-def test_simple_api_metadata_matches_url_basename():
+def test_simple_api_metadata_keyed_by_normalized_sha256():
     class Response:
         content = json.dumps(
             {
@@ -270,6 +279,7 @@ def test_simple_api_metadata_matches_url_basename():
                     {
                         "filename": "six-1.17.0-py2.py3-none-any.whl",
                         "url": "https://files.pythonhosted.org/download/abc123",
+                        "hashes": {"sha256": WHEEL_HASH.upper()},
                         "size": 61000,
                     }
                 ]
@@ -278,5 +288,66 @@ def test_simple_api_metadata_matches_url_basename():
         headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
 
     metadata = _simple_api_file_metadata(Response())
-    assert metadata["six-1.17.0-py2.py3-none-any.whl"]["size"] == 61000
-    assert metadata["abc123"]["size"] == 61000
+    assert metadata == {WHEEL_HASH: {"size": 61000}}
+
+
+def test_files_for_lockfile_hashes_matches_metadata_by_digest(monkeypatch):
+    first_hash = "b" * 64
+    second_hash = "c" * 64
+    filename = "six-1.17.0-py2.py3-none-any.whl"
+    page_url = "https://index.example/simple/six/"
+
+    class Response:
+        content = json.dumps(
+            {
+                "files": [
+                    {
+                        "filename": filename,
+                        "url": "https://files.example/first/" + filename,
+                        "hashes": {"sha256": first_hash},
+                        "size": 123,
+                        "upload-time": "2022-01-01T00:00:00Z",
+                    },
+                    {
+                        "filename": filename,
+                        "url": "https://files.example/second/" + filename,
+                        "hashes": {"sha256": second_hash},
+                        "size": 456,
+                        "upload-time": "2022-01-02T00:00:00Z",
+                    },
+                ]
+            }
+        ).encode()
+        headers = {"Content-Type": "application/vnd.pypi.simple.v1+json"}
+        encoding = "utf-8"
+        url = page_url
+
+        def raise_for_status(self):
+            pass
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, request_url, **kwargs):
+            assert request_url == page_url
+            return Response()
+
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: Session()
+    )
+    files = _files_for_lockfile_hashes(
+        "six", "https://index.example/simple", [f"sha256:{first_hash}"]
+    )
+    assert files == [
+        {
+            "name": filename,
+            "url": "https://files.example/first/" + filename,
+            "hashes": {"sha256": first_hash},
+            "size": 123,
+            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
+        }
+    ]

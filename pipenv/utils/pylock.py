@@ -1248,7 +1248,8 @@ def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
     The JSON Simple API response carries ``size`` and ``upload-time`` for each
     file; PEP 751 says tools should record them when reasonably possible.
     ``Link`` carries ``upload_time`` but not ``size``, so the JSON body is
-    parsed again here.
+    parsed again here. Metadata is keyed by normalized SHA256 digest because
+    filenames are not unique across indexes.
     """
     if "json" not in response.headers.get("Content-Type", "").lower():
         return {}
@@ -1265,17 +1266,13 @@ def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
     for file in files:
         if not isinstance(file, dict):
             continue
-        filename = file.get("filename")
-        if not isinstance(filename, str) or not filename:
+        hashes = file.get("hashes")
+        if not isinstance(hashes, dict):
             continue
-        entry = metadata.setdefault(filename, {})
-        url = file.get("url")
-        if isinstance(url, str):
-            # Link.filename is the URL basename; an index may disagree with
-            # the JSON filename, so register the metadata under both.
-            url_filename = url.rsplit("/", 1)[-1]
-            if url_filename != filename:
-                metadata.setdefault(url_filename, entry)
+        digest = hashes.get("sha256")
+        if not isinstance(digest, str) or not digest:
+            continue
+        entry = metadata.setdefault(digest.lower(), {})
         size = file.get("size")
         if isinstance(size, int) and not isinstance(size, bool):
             entry["size"] = size
@@ -1365,7 +1362,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
             "url": remove_auth_from_url(link.url_without_fragment),
             "hashes": {"sha256": digest.lower()},
         }
-        entry.update(file_metadata.get(filename, {}))
+        entry.update(file_metadata.get(digest.lower(), {}))
         files.append(entry)
     return sorted(files, key=lambda item: item["name"])
 
