@@ -15,7 +15,7 @@ _SHARED_DEFAULT = argparse.SUPPRESS
 
 
 class State:
-    def __init__(self):
+    def __init__(self, chdir=True):
         self.index = None
         self.verbose = False
         self.quiet = False
@@ -29,7 +29,9 @@ class State:
         # in ``pipenv.resolver.core`` fall through to PIPENV_RESOLVER /
         # [pipenv] resolver / default.
         self.resolver = None
-        self.project = Project()
+        # ``run`` must execute in the caller's cwd, so it opts out of
+        # chdir'ing into the project directory. Every other command chdirs.
+        self.project = Project(chdir=chdir)
         self.installstate = InstallState()
         self.lockoptions = LockOptions()
 
@@ -964,7 +966,7 @@ def build_state(args):
     Performs the same validation and verbosity setup that the click callbacks
     formerly handled inline.
     """
-    state = State()
+    state = State(chdir=getattr(args, "command", None) != "run")
 
     # ── Global / common fields ───────────────────────────────────────────────
     state.index = getattr(args, "index", None)

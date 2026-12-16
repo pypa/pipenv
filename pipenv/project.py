@@ -195,8 +195,7 @@ class Project:
             default_sources_toml += f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_extra_index)}"
         plette.pipfiles.DEFAULT_SOURCE_TOML = default_sources_toml
 
-        # Hack to skip this during pipenv run, or -r.
-        if ("run" not in sys.argv) and chdir:
+        if chdir:
             with contextlib.suppress(TypeError, AttributeError):
                 os.chdir(self.pipfile.project_directory)
 

@@ -17,6 +17,7 @@ from pipenv.patched.pip._vendor.packaging.specifiers import (
 )
 from pipenv.patched.pip._vendor.packaging.version import Version as PipVersion
 from pipenv.utils.dependencies import (
+    HackedPythonVersion,
     _file_url_to_relative_path,
     clean_resolved_dep,
     file_path_from_pipfile,
@@ -1527,3 +1528,71 @@ def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
         lines = f.read().splitlines()
     assert '-e "./my pkg"' in lines
     assert "six==1.16.0" in lines
+
+
+class TestHackedPythonVersion:
+    """PIP_PYTHON_PATH must be scoped to the ``with`` block."""
+
+    def test_exit_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion("/path/to/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/path/to/python"
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_exit_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with HackedPythonVersion("/new/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/new/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with pytest.raises(ValueError, match="boom"):
+            with HackedPythonVersion("/new/python"):
+                raise ValueError("boom")
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with pytest.raises(ValueError, match="boom"):
+            with HackedPythonVersion("/new/python"):
+                raise ValueError("boom")
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_is_noop_and_preserves_existing_var(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with HackedPythonVersion(None):
+            assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_falsy_python_path_is_noop_and_stays_unset(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion(""):
+            assert "PIP_PYTHON_PATH" not in os.environ
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_exit_is_noop_even_with_exception(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with pytest.raises(ValueError, match="boom"):
+            with HackedPythonVersion(None):
+                raise ValueError("boom")
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_restore_same_value_case(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/same/python")
+        with HackedPythonVersion("/same/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+
+    def test_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        ctx = HackedPythonVersion("/path/to/python")
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+
+    def test_falsy_path_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        ctx = HackedPythonVersion(None)
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"

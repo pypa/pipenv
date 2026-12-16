@@ -114,7 +114,7 @@ from pipenv.utils.toml import (
 )
 from pipenv.vendor import plette, tomlkit
 from pipenv.vendor.plette import pipfiles
-from pipenv.vendor.tomlkit.items import SingleKey, Table
+from pipenv.vendor.tomlkit.items import SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
 
@@ -369,15 +369,22 @@ class PipfileLoader(pipfiles.Pipfile):
         _data = reorder_source_keys(_data)
         if should_reload:
             if "sources" in _data:
-                content = tomlkit.dumps(_data)
+                # reorder_source_keys folded a non-empty plural "sources"
+                # table into "source"; only a (degenerate) empty plural table
+                # reaches here, so round-trip the reworked document.
+                data = tomlkit.loads(tomlkit.dumps(_data))
             else:
-                # HACK: There is no good way to prepend a section to an existing
-                # TOML document, but there's no good way to copy non-structural
-                # content from one TOML document to another either. Modify the
-                # TOML content directly, and load the new in-memory document.
-                sep = "" if content.startswith("\n") else "\n"
-                content = pipfiles.DEFAULT_SOURCE_TOML + sep + content
-        data = tomlkit.loads(content)
+                # Start with the default sources and append the original
+                # nodes, including comments and whitespace, in file order.
+                doc = tomlkit.loads(pipfiles.DEFAULT_SOURCE_TOML)
+                original = tomlkit.loads(content)
+                if original.body and not isinstance(original.body[0][1], Whitespace):
+                    doc.add(tomlkit.nl())
+                for key, item in original.body:
+                    doc.append(key, item)
+                data = tomlkit.loads(tomlkit.dumps(doc))
+        else:
+            data = tomlkit.loads(content)
         data = cls.ensure_package_sections(data)
         instance = cls(data)
         instance._data = dict(instance._data)

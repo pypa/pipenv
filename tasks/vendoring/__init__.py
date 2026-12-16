@@ -464,8 +464,11 @@ def download_licenses(
     )
     log(requirements)
     tmp_dir = vendor_dir / "__tmp__"
-    # TODO: Fix this whenever it gets sorted out (see https://github.com/pypa/pip/issues/5739)
-
+    # As of 2026-12-14, blocked on pypa/pip#5739: `pip download --no-binary :all:`
+    # cannot build build dependencies with circular build-time requirements
+    # (requests_download ↔ flit), so allow a binary for requests_download.
+    # Issue was auto-closed (no response) on 2019-12-23 with no upstream fix;
+    # keep until a pip fix lands.
     cmd = "pip download --no-binary :all: --only-binary requests_download --no-deps"
     # Build backends needed by --no-build-isolation below; newer Pythons
     # (3.12+) no longer ship setuptools in a fresh environment.

@@ -160,8 +160,7 @@ def _get_specs(specset):
     return sorted(result, key=operator.itemgetter(1))
 
 
-# TODO: Rename this to something meaningful
-def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
+def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     specs = [_get_specs(x) for x in list(specs)]
     flattened = [
         ((op, len(version) > 2), version) for spec in specs for op, version in spec
@@ -171,8 +170,7 @@ def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     return grouping
 
 
-# TODO: rename this to something meaningful
-def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
+def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
     """Given a specifier set, a string, or an iterable, normalize the
     specifiers.
 
@@ -207,7 +205,7 @@ def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Spe
             spec = spec[:-2]
         spec = spec.rstrip("*")
         spec_list.append(spec)
-    return normalize_specifier_set(SpecifierSet(",".join(spec_list)))
+    return expand_and_normalize_specifiers(SpecifierSet(",".join(spec_list)))
 
 
 def _expand_major_wildcard(spec: str) -> List[str]:
@@ -225,9 +223,7 @@ def _expand_major_wildcard(spec: str) -> List[str]:
     return [f">={major}.0", f"<{major + 1}.0"]
 
 
-# TODO: Check if this is used by anything public otherwise make it private
-# And rename it to something meaningful
-def get_sorted_version_string(version_set: Set[Any]) -> str:
+def format_sorted_versions(version_set: Set[Any]) -> str:
     version_list = [
         _format_version(version)
         for version in sorted(version_set, key=_version_sort_key)
@@ -236,11 +232,8 @@ def get_sorted_version_string(version_set: Set[Any]) -> str:
     return version
 
 
-# TODO: Rename this to something meaningful
-# TODO: Add a deprecation decorator and deprecate this -- i'm sure it's used
-# in other libraries
-def cleanup_pyspecs(specs, joiner="or"):
-    specs = normalize_specifier_set(specs)
+def reduce_specifier_specs(specs, joiner="or"):
+    specs = expand_and_normalize_specifiers(specs)
     # for != operator we want to group by version
     # if all are consecutive, join as a list
     results = {}
@@ -260,8 +253,8 @@ def cleanup_pyspecs(specs, joiner="or"):
         },
         # leave these the same no matter what operator we use
         ("==", "~=", "==="): {
-            "or": get_sorted_version_string,
-            "and": get_sorted_version_string,
+            "or": format_sorted_versions,
+            "and": format_sorted_versions,
         },
     }
     # Alternative ``==`` versions become an ``in`` group, which
@@ -273,7 +266,7 @@ def cleanup_pyspecs(specs, joiner="or"):
         "==": lambda x: "in" if len(x) > 1 else "==",
     }
     translation_keys = list(translation_map.keys())
-    for op_and_version_type, versions in _group_by_op(tuple(specs or ())):
+    for op_and_version_type, versions in _group_specifier_sets_by_op(tuple(specs or ())):
         op = op_and_version_type[0]
         versions = [version[1] for version in versions]
         versions = sorted(dict.fromkeys(versions))  # remove duplicate entries
@@ -492,8 +485,6 @@ def get_specset(marker_list: List) -> Optional[SpecifierSet]:
     return specifiers
 
 
-# TODO: Refactor this (reduce complexity)
-
 def _marker_dict_to_str(node, top_level=False):
     """Serialize a distlib marker AST back to marker text.
 
@@ -512,45 +503,60 @@ def _marker_dict_to_str(node, top_level=False):
     return inner if top_level else f"({inner})"
 
 
+def _partition_marker_sides(marker_dict):
+    """Split a parsed marker dict into its per-side (specs, markers) pairs.
+
+    Mapping sides are parsed recursively; other sides are treated as raw
+    marker text.  Returns ``[(side_specs, side_markers), (side_specs,
+    side_markers)]`` for the ``lhs`` and ``rhs`` sides, in order.
+    ``side_markers`` is a list of residual marker strings.
+    """
+    sides = []
+    for side in (marker_dict["lhs"], marker_dict["rhs"]):
+        side_specs = set()
+        side_markers = []
+        if isinstance(side, Mapping):
+            merged_side_specs, merged_side_residual = parse_marker_dict(side)
+            side_specs.update(merged_side_specs)
+            if merged_side_residual:
+                residual = str(merged_side_residual)
+                # Keep "(a or b)" parenthesized when embedded in an
+                # "and" context so precedence is preserved.
+                if side.get("op") == "or":
+                    residual = f"({residual})"
+                side_markers.append(residual)
+        else:
+            marker = _ensure_marker(side)
+            marker_parts = getattr(marker, "_markers", [])
+            if marker_parts and marker_parts[0][0].value == "python_version":
+                side_specs |= set(get_specset(marker_parts))
+            else:
+                side_markers.append(str(marker))
+        sides.append((side_specs, side_markers))
+    return sides
+
+
+def _merge_side_specs(sides):
+    """Union the per-side specifier sets from ``_partition_marker_sides``."""
+    return set().union(*(specs for specs, _ in sides))
+
+
 def parse_marker_dict(marker_dict):
     op = marker_dict["op"]
     lhs = marker_dict["lhs"]
     rhs = marker_dict["rhs"]
-    # This is where the spec sets for each side land if we have an "or" operator
-    side_spec_list = []
-    side_markers_list = []
     finalized_marker = ""
     specset = SpecifierSet()
     # Essentially we will iterate over each side of the parsed marker if either one is
     # A mapping instance (i.e. a dictionary) and recursively parse and reduce the specset
     # Union the "and" specs, intersect the "or"s to find the most appropriate range
     if any(isinstance(side, Mapping) for side in (lhs, rhs)):
-        for side in (lhs, rhs):
-            side_specs = set()
-            side_markers = []
-            if isinstance(side, Mapping):
-                merged_side_specs, merged_side_residual = parse_marker_dict(side)
-                side_specs.update(merged_side_specs)
-                if merged_side_residual:
-                    residual = str(merged_side_residual)
-                    # Keep "(a or b)" parenthesized when embedded in an
-                    # "and" context so the precedence is preserved.
-                    if side.get("op") == "or":
-                        residual = f"({residual})"
-                    side_markers.append(residual)
-            else:
-                marker = _ensure_marker(side)
-                marker_parts = getattr(marker, "_markers", [])
-                if marker_parts and marker_parts[0][0].value == "python_version":
-                    side_specs |= set(get_specset(marker_parts))
-                else:
-                    side_markers.append(str(marker))
-            side_spec_list.append(side_specs)
-            side_markers_list.append(side_markers)
+        sides = _partition_marker_sides(marker_dict)
+        side_markers_list = [side_markers for _, side_markers in sides]
         if op == "and":
             # When we are "and"-ing things together, it probably makes the most sense
             # to reduce them here into a single PySpec instance
-            specs = reduce(lambda x, y: set(x) | set(y), side_spec_list)
+            specs = _merge_side_specs(sides)
             residuals = [m for markers in side_markers_list for m in markers]
             if not specs and not residuals:
                 return specset, finalized_marker
@@ -620,7 +626,7 @@ def normalize_marker_str(marker) -> Optional[str]:
     pyversion = get_contained_pyversions(marker)
     marker = get_without_pyversion(marker)
     if pyversion:
-        parts = cleanup_pyspecs(pyversion)
+        parts = reduce_specifier_specs(pyversion)
         marker_str = " and ".join([format_pyversion(pv) for pv in parts])
     if marker:
         if marker_str:
@@ -652,7 +658,7 @@ def marker_from_specifier(spec) -> Marker:
     # the same kind are reduced with "and" (the tightest one wins).
     marker_segments = [
         format_pyversion(marker_segment)
-        for marker_segment in cleanup_pyspecs(remaining_specs, joiner="and")
+        for marker_segment in reduce_specifier_specs(remaining_specs, joiner="and")
     ]
     marker_segments.extend(
         format_pyversion(("!=", Specifier(clause).version))
