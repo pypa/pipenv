@@ -69,6 +69,8 @@ def test_load_dot_env_warns_if_file_doesnt_exist(monkeypatch, capsys, project):
         load_dot_env(project)
         output, err = capsys.readouterr()
         assert "WARNING" in err.upper()
+        message = " ".join(err.split())
+        assert ".env does not exist! Not loading environment variables." in message
 
 
 @pytest.mark.core

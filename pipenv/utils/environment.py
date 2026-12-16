@@ -20,9 +20,9 @@ def load_dot_env(project, as_dict=False, quiet=False):
 
         if not dotenv_file.is_file() and project.s.PIPENV_DOTENV_LOCATION:
             err.print(
-                f"[bold][red]WARNING[/red]:"
-                f"file PIPENV_DOTENV_LOCATION={project.s.PIPENV_DOTENV_LOCATION}"
-                "does not exist!"
+                f"[bold][red]WARNING[/red]: "
+                f"file PIPENV_DOTENV_LOCATION={project.s.PIPENV_DOTENV_LOCATION} "
+                "does not exist! "
                 "[red]Not loading environment variables.[/red][/bold]"
             )
 
