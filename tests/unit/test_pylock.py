@@ -331,11 +331,12 @@ def test_from_path_accepts_legacy_empty_environments(tmp_path):
     assert "extras" not in content
 
 
-def test_wildcard_version_handling(tmp_path):
-    """Test that wildcard versions are handled correctly.
+def test_wildcard_version_handling(tmp_path, capsys):
+    """Wildcard versions have no pinned artifact and are omitted with a warning.
 
-    When converting from Pipfile.lock to pylock.toml, wildcard versions should be skipped.
-    When converting back, packages without versions should get wildcard version.
+    Pipfile.lock records platform-excluded packages with ``"version": "*"`` and
+    no hashes. Keeping them in pylock.toml produces an entry with no version,
+    wheels or sdist, which pip rejects as an invalid lock file.
     """
     # Create a Pipfile.lock with a wildcard version
     lockfile_content = """
@@ -367,10 +368,11 @@ def test_wildcard_version_handling(tmp_path):
     # Create a PylockFile from the Pipfile.lock
     pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
 
-    # Check that legacy-cgi has no version (wildcard was skipped)
-    legacy_cgi_pkg = next((p for p in pylock.packages if p["name"] == "legacy-cgi"), None)
-    assert legacy_cgi_pkg is not None
-    assert "version" not in legacy_cgi_pkg  # Wildcard version should not be stored
+    # The unpinned package is left out instead of writing an invalid entry.
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "legacy-cgi" in output
+    assert "pylock.toml" in output
 
     # Check that requests has a version
     requests_pkg = next((p for p in pylock.packages if p["name"] == "requests"), None)
@@ -384,13 +386,52 @@ def test_wildcard_version_handling(tmp_path):
     # Convert back to Pipfile.lock format
     converted_lockfile = loaded_pylock.convert_to_pipenv_lockfile()
 
-    # Check that legacy-cgi gets wildcard version back
-    assert "legacy-cgi" in converted_lockfile["default"]
-    assert converted_lockfile["default"]["legacy-cgi"]["version"] == "*"
+    # The omitted package cannot be restored from pylock.toml.
+    assert "legacy-cgi" not in converted_lockfile["default"]
 
     # Check that requests keeps its pinned version
     assert "requests" in converted_lockfile["default"]
     assert converted_lockfile["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
+    """Marker-excluded packages with a wildcard version must not break the lock."""
+    lockfile_content = """
+{
+    "_meta": {
+        "hash": {"sha256": "test"},
+        "pipfile-spec": 6,
+        "requires": {"python_version": "3.11"},
+        "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+    },
+    "default": {
+        "colorama": {
+            "markers": "sys_platform == 'win32'",
+            "version": "*"
+        },
+        "requests": {
+            "version": "==2.28.1"
+        }
+    },
+    "develop": {}
+}
+"""
+    lockfile_path = tmp_path / "Pipfile.lock"
+    pylock_path = tmp_path / "pylock.toml"
+    lockfile_path.write_text(lockfile_content)
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "colorama" in output
+    assert "sys_platform == 'win32'" in output
+
+    pylock.write()
+    reloaded = PylockFile.from_path(pylock_path)
+    assert [p["name"] for p in reloaded.packages] == ["requests"]
+    for package in reloaded.packages:
+        assert package.get("version") or package.get("wheels") or package.get("sdist")
 
 
 def test_write_method(tmp_path):

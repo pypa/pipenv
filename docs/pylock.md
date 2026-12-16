@@ -83,6 +83,14 @@ use_pylock = true
 pylock_name = "dev"  # This will generate pylock.dev.toml
 ```
 
+`Pipfile.lock` records packages whose markers exclude the platform it was locked
+on without a pinned version (for example `colorama` with a
+`sys_platform == 'win32'` marker on Linux). Such an entry has no version,
+wheels or sdist, which PEP 751 installers reject as an invalid lock file.
+Pipenv therefore omits these packages from `pylock.toml` and prints a warning
+naming each one. Lock on the target platform, or pin the package, to include
+it.
+
 ## CLI Commands
 
 Pipenv provides a `pylock` command for managing pylock.toml files:
@@ -162,7 +170,7 @@ Pipenv-generated pylock.toml files follow PEP 751, but other installers differ i
 | Tool | Command | Notes |
 | --- | --- | --- |
 | Pipenv | `pipenv sync` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, and markers. |
-| pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Marker-excluded (platform-excluded) packages can make the file invalid for pip. |
+| pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Unpinned marker-excluded packages are omitted when Pipenv generates `pylock.toml`. |
 | uv | `uv pip install -r pylock.toml` | Default packages are not installed by default ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
 
 A pylock.toml with a git dependency works with `pipenv sync` but not with `pip install -r pylock.toml`.
