@@ -381,7 +381,7 @@ class PylockFile:
 
         if "packages" not in self.data:
             errors.append("Missing required field: packages")
-            packages = []
+            packages: List[Any] = []
         elif not isinstance(self.data.get("packages"), list):
             errors.append("packages must be an array of tables")
             packages = []
