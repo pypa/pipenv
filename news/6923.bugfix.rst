@@ -1,0 +1,2 @@
+Restore the Pipfile and lockfiles when ``pipenv install <package>`` fails,
+removing any lockfiles created by the failed command.
