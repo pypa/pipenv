@@ -43,8 +43,10 @@ def url_to_path(url: str) -> Path:
     """
     assert is_file_url(url), "Only file: urls can be converted to local paths"
     _, netloc, path, _, _ = urllib_parse.urlsplit(url)
-    # Netlocs are UNC paths
-    if netloc:
+    # localhost denotes the local machine, just like an empty authority.
+    if netloc.lower() == "localhost":
+        netloc = ""
+    elif netloc:
         netloc = "\\\\" + netloc
 
     path_str = urllib_request.url2pathname(netloc + path)
