@@ -152,6 +152,9 @@ class DistributionFile:
     8601) are the PEP 700 values when the index supplied them.
     """
 
+    # ``name`` is the index's filename, kept in the payload for debugging;
+    # the pylock writer names the file after its URL, as the Simple API
+    # lookup does, so the two paths agree.
     name: str
     url: str
     index_url: str

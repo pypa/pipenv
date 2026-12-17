@@ -1555,7 +1555,12 @@ _DISTRIBUTION_SUFFIXES = (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tg
 
 
 def _index_identity(url):
-    """Compare index URLs the way the Simple API lookup would request them."""
+    """Compare index URLs the way the Simple API lookup would request them.
+
+    Default ports (``:443``) and scheme or host case are not normalized: such a
+    mismatch makes ``_files_from_resolver`` fall back to the lookup, which is
+    the safe direction.
+    """
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
     from pipenv.utils.shell import expand_url_credentials
 
@@ -1598,6 +1603,9 @@ def _files_from_resolver(supplied, index_url, hashes):
         link = Link(_ensure_quoted_url(item.url))
         if not link.filename.endswith(_DISTRIBUTION_SUFFIXES):
             continue
+        # Two files sharing one sha256 keep the first seen. That is resolver
+        # (manifest) order here and page order in the lookup, so in that rare
+        # case the recorded filename can differ.
         if digest in seen:
             continue
         seen.add(digest)
