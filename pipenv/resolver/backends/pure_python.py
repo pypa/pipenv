@@ -1091,6 +1091,7 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
 
         ">=3.10"     → "python_version >= '3.10'"
         ">=3.8,<4"   → "python_version >= '3.8' and python_version < '4'"
+        ">=3.8.1"    → "python_full_version >= '3.8.1'"
         None / ""    → None
         unparseable  → None  (defensive)
 
@@ -1114,7 +1115,12 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
         ver = ver.strip().strip("'").strip('"')
         if op in ("==", "!=") and ver.endswith(".*"):
             ver = ver[:-2]
-        parts.append(f"python_version {op} '{ver}'")
+        # ``python_version`` is only ``X.Y``, so a bound that names a micro
+        # version must compare against ``python_full_version`` (as the pip
+        # backend's ``format_pyversion`` does): ``python_version >= '3.8.1'``
+        # is false on every 3.8.x.
+        key = "python_full_version" if ver.count(".") >= 2 else "python_version"
+        parts.append(f"{key} {op} '{ver}'")
     if not parts:
         return None
     return " and ".join(parts)
