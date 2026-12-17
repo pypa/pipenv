@@ -105,6 +105,10 @@ def prepare_lockfile(
             continue
         if isinstance(dep, LockedRequirement):
             dep_dict = dep.to_lockfile_dict()
+            if dep.files:
+                # Keep the resolver's distribution files for the
+                # pylock.toml writer (GH-6909).
+                project.lockfile.remember_resolver_files(dep)
         else:
             dep_dict = dep
         dep_name = dep_dict["name"]

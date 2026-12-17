@@ -250,6 +250,11 @@ def _build_candidate(
     else:
         requires_python = None
 
+    # PEP 700 ``size``; a bool is an int subclass but never a size.
+    size = entry.get("size")
+    if not isinstance(size, int) or isinstance(size, bool):
+        size = None
+
     try:
         return Candidate.from_filename(
             filename,
@@ -267,6 +272,7 @@ def _build_candidate(
                     entry.get("dist-info-metadata", entry.get("data-dist-info-metadata")),
                 )
             ),
+            size=size,
         )
     except (ValueError, TypeError):
         # ``Candidate.from_filename`` raises ``ValueError`` on a wheel

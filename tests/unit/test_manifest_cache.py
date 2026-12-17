@@ -210,6 +210,20 @@ class TestRoundTripBasicAPI:
         cache.put("https://pypi.org/simple", "numpy", [cand], etag=None)
         assert cache.get("https://pypi.org/simple", "numpy") is not None
 
+    def test_clear_all_reaps_older_schema_versions_only(self, tmp_path):
+        """GH-6909: a schema bump leaves the old subtree behind; --clear reaps it."""
+        current = ParsedManifestCache.SCHEMA_VERSION
+        older = tmp_path / f"manifests-v{current - 1}"
+        newer = tmp_path / f"manifests-v{current + 1}"
+        for root in (older, newer):
+            root.mkdir()
+            (root / "stale-marker").write_text("x")
+
+        ParsedManifestCache(tmp_path).clear_all()
+
+        assert not older.exists()
+        assert (newer / "stale-marker").exists()
+
     def test_clear_all_on_empty_cache_is_a_noop(self, tmp_path):
         cache = ParsedManifestCache(tmp_path)
         cache.clear_all()  # must not raise even when nothing exists

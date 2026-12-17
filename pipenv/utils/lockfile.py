@@ -56,7 +56,7 @@ from pipenv.utils import err
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.locking import atomic_open_for_write
-from pipenv.utils.pylock import PylockFile, find_pylock_file
+from pipenv.utils.pylock import PylockFile, find_pylock_file, resolver_files_key
 from pipenv.utils.shell import expand_url_credentials
 from pipenv.vendor import plette
 
@@ -72,7 +72,9 @@ class Lockfile:
 
     Constructed with a back-reference to its owning ``Project``. Holds
     no cache state of its own — every read goes through the project's
-    on-disk lockfile, and writes are atomic.
+    on-disk lockfile, and writes are atomic. The one exception is the
+    distribution files the resolver reported in this process, which
+    :meth:`write` hands to the pylock.toml writer (GH-6909).
 
     The pylock.toml (PEP 751) detection seams in this class are tagged
     ``# TODO(pylock):`` per the T_D.1 §8.1 maintainer sign-off; the
@@ -81,6 +83,7 @@ class Lockfile:
 
     def __init__(self, project):
         self._project = project
+        self._resolver_files: dict = {}
 
     # ---- location / existence ---------------------------------------------
 
@@ -314,6 +317,17 @@ class Lockfile:
 
     # ---- writer -----------------------------------------------------------
 
+    def remember_resolver_files(self, locked) -> None:
+        """Keep a resolved package's distribution files for pylock.toml.
+
+        ``locked`` is a :class:`pipenv.resolver.schema.LockedRequirement`.
+        :meth:`write` passes the files to
+        :meth:`PylockFile.from_lockfile`, which then skips the Simple API
+        request for that package (GH-6909).
+        """
+        key = resolver_files_key(locked.name, locked.version, locked.index)
+        self._resolver_files[key] = tuple(locked.files)
+
     def write(self, content) -> None:
         """Write out the lockfile (atomic).
 
@@ -322,6 +336,9 @@ class Lockfile:
         ``[pipenv] use_pylock = true`` is set.
         """
         project = self._project
+        # Resolver files belong to the lock being written now; take them so a
+        # later write() in the same process cannot reuse them (GH-6909).
+        resolver_files, self._resolver_files = self._resolver_files, {}
         # Always write the Pipfile.lock first.
         s = project._lockfile_encoder.encode(content)
         open_kwargs = {"newline": project._lockfile_newlines, "encoding": "utf-8"}
@@ -339,6 +356,7 @@ class Lockfile:
                 pylock = PylockFile.from_lockfile(
                     lockfile_path=self.location,
                     pylock_path=self.pylock_output_path,
+                    resolver_files=resolver_files,
                 )
                 pylock.write()
                 err.print(
