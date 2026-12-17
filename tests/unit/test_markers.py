@@ -107,6 +107,23 @@ def test_requires_python_major_wildcard_exclusion_with_lower_bound():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "specifier,admitted,excluded",
+    [
+        (">3.8.1", "3.8.2", "3.8.1"),
+        ("<=3.10.4", "3.10.4", "3.10.5"),
+    ],
+)
+def test_requires_python_micro_bounds_are_not_widened(specifier, admitted, excluded):
+    # A bound with a micro version can't be rounded to a minor range:
+    # ">3.8.1" is not ">=3.9", and "<=3.10.4" is not "<3.11".
+    marker = marker_from_specifier(specifier)
+    for full_version, expected in ((admitted, True), (excluded, False)):
+        python_version = full_version.rsplit(".", 1)[0]
+        assert _evaluate(marker, python_version, full_version) is expected
+
+
+@pytest.mark.utils
 def test_normalize_legacy_not_in_marker():
     marker_str = normalize_marker_str(
         "python_version not in '3.0, 3.1' and python_version >= '2.7'"

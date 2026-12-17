@@ -1,0 +1,7 @@
+Lockfile markers built from a package's ``Requires-Python`` now keep a bound
+that names a micro version exact, as a ``python_full_version`` comparison.
+With the pip resolver, ``>3.8.1`` used to become ``python_version >= '3.9'``
+(skipping the package on Python 3.8.2 and later) and ``<=3.10.4`` used to
+become ``python_version < '3.11'`` (keeping it on 3.10.5 and later). With the
+pure-python resolver, ``>=3.8.1`` used to become
+``python_version >= '3.8.1'``, which is false on every Python 3.8.x.

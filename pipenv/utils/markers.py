@@ -115,6 +115,10 @@ def _format_pyspec(specifier: Union[str, Specifier]) -> Specifier:
     except KeyError:
         return specifier
     curr_tuple = _tuplize_version(version)
+    if len(curr_tuple) > 2:
+        # A micro-version bound can't be widened to a minor range: ">3.8.1"
+        # still admits 3.8.2 and "<=3.10.4" still excludes 3.10.5.
+        return specifier
     try:
         next_tuple = (curr_tuple[0], curr_tuple[1] + 1)
     except IndexError:
