@@ -174,6 +174,20 @@ class PylockFile:
                 marker = f"({group_marker}) and ({marker})" if marker else group_marker
                 # Pipfile.lock keys keep dots; PEP 751 names must be normalized.
                 normalized_name = canonicalize_name(name)
+                version = package_data.get("version")
+                source = _pylock_source_from_lockfile_entry(package_data)
+                # Pipfile.lock records marker-excluded packages with
+                # ``"version": "*"`` and no hashes. Without a version, wheel,
+                # sdist or source location there is nothing PEP 751 can record,
+                # and pip rejects the whole file. Leave the entry out and warn.
+                if not source and (not version or version == "*"):
+                    markers = package_data.get("markers") or "none"
+                    err.print(
+                        f"[yellow]Warning: Omitting {name!r} from pylock.toml "
+                        "because it has no pinned version or artifact "
+                        f"(markers: {markers}).[/yellow]"
+                    )
+                    continue
                 shared_entry = next(
                     (entry for original, entry in entries_by_name.get(normalized_name, [])
                      if _same_locked_package(original, package_data)),
@@ -189,12 +203,8 @@ class PylockFile:
                 )
 
                 # Add version if present and not a wildcard
-                if "version" in package_data:
-                    version = package_data["version"]
-                    if version == "*":
-                        # Skip wildcard versions - they don't belong in pylock.toml
-                        pass
-                    elif version.startswith("=="):
+                if version and version != "*":
+                    if version.startswith("=="):
                         package["version"] = version[2:]
                     else:
                         package["version"] = version
@@ -202,7 +212,6 @@ class PylockFile:
                 # Packages from a local path, a VCS or a URL don't come from the
                 # index: record where they come from (PEP 751 packages.directory,
                 # packages.vcs, packages.archive) instead of an index and wheels.
-                source = _pylock_source_from_lockfile_entry(package_data)
                 if source:
                     package.update(source)
                     pylock_data["packages"].append(package)
