@@ -90,12 +90,7 @@ def generate_requirements(
         )
         return
 
-    if project.lockfile.pylock_is_primary:
-        # Index URLs come from the Pipfile, unexpanded, as Pipfile.lock keeps
-        # them; the pylock reader expands credentials (GH-6910).
-        lockfile = {**project.lockfile.load_pylock(), "_meta": project.lockfile.meta()}
-    else:
-        lockfile = project.lockfile.load(expand_env_vars=False)
+    lockfile = project.lockfile.load_primary()
     pipfile_package_names = project.pipfile.package_names
 
     # Print index URLs first (unless excluded).

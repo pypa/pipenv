@@ -317,7 +317,9 @@ class Lockfile:
             j["develop"] = {}
             lockfile_modified = True
 
-        if lockfile_modified:
+        # With pylock.toml as the only lock file, repairing the in-memory
+        # data must not write a lock built from it (GH-6910).
+        if lockfile_modified and not project.settings.pylock_only:
             self.write(j)
 
         if expand_env_vars:
@@ -330,6 +332,18 @@ class Lockfile:
                 )
 
         return j
+
+    def load_primary(self) -> dict:
+        """Read the primary lock file in Pipfile.lock shape, env vars unexpanded.
+
+        For whole-lock readers (``requirements``, ``audit``). From
+        ``pylock.toml`` the index URLs are the Pipfile's, unexpanded, as
+        ``Pipfile.lock`` keeps them; the pylock reader expands credentials
+        (GH-6910).
+        """
+        if self.pylock_is_primary:
+            return {**self.load_pylock(), "_meta": self.meta()}
+        return self.load(expand_env_vars=False)
 
     # ---- writer -----------------------------------------------------------
 

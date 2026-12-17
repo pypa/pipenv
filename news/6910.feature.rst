@@ -1,4 +1,4 @@
 Add ``[pipenv] lock_format`` (``"pipfile"``, ``"both"`` or ``"pylock"``) to choose which lock files are written.
 With ``lock_format = "pylock"``, ``pylock.toml`` is the only lock file: ``Pipfile.lock`` is never written,
-and ``install``, ``sync``, ``update``, ``uninstall``, ``verify`` and ``requirements`` read ``pylock.toml``.
+and ``install``, ``sync``, ``update``, ``upgrade``, ``uninstall``, ``verify``, ``requirements``, ``check``, ``scan`` and ``audit --locked`` read ``pylock.toml``.
 ``use_pylock = true`` remains as the legacy spelling of ``"both"``.

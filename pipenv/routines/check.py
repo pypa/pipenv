@@ -334,7 +334,8 @@ def do_check(  # noqa: PLR0913
     results = run_pep508_check(project, system, python)
     check_pep508_requirements(project, results, quiet)
 
-    if not project.lockfile.exists:
+    # Either lock file: ``pipenv requirements`` reads whichever is primary.
+    if not project.lockfile.any_exists:
         return
 
     if not quiet and not project.s.is_quiet():
@@ -344,7 +345,7 @@ def do_check(  # noqa: PLR0913
             )
         else:
             console.print(
-                "[bold]Checking Pipfile.lock packages for vulnerabilities...[/bold]"
+                "[bold]Checking locked packages for vulnerabilities...[/bold]"
             )
 
     if ignore:

@@ -135,3 +135,29 @@ def test_both_writes_the_same_pylock_as_converting_pipfile_lock(tmp_path, monkey
     assert json.loads(Path(project.lockfile.location).read_text())["default"] == {
         "six": {"version": "==1.17.0", "index": "pypi"}
     }
+
+
+def test_reading_a_missing_lock_writes_nothing_in_pylock_mode(tmp_path, monkeypatch):
+    project = _project(tmp_path, monkeypatch, '[pipenv]\nlock_format = "pylock"\n')
+    assert project.lockfile.load()["default"] == {}
+    assert not (tmp_path / "pylock.toml").exists()
+    assert not Path(project.lockfile.location).exists()
+
+
+def test_load_primary_keeps_index_credentials_as_templates(tmp_path, monkeypatch):
+    project = _project(tmp_path, monkeypatch, '[pipenv]\nlock_format = "pylock"\n')
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        pipfile.read_text().replace(
+            "https://pypi.org/simple", "https://${PIPENV_TEST_TOKEN}@pypi.org/simple"
+        )
+    )
+    monkeypatch.setenv("PIPENV_TEST_TOKEN", "s3cret")
+    project = Project(chdir=False)
+    project.lockfile.write(_lock_data(project))
+
+    lock = project.lockfile.load_primary()
+    assert lock["default"]["six"]["version"] == "==1.17.0"
+    urls = [source["url"] for source in lock["_meta"]["sources"]]
+    assert urls == ["https://${PIPENV_TEST_TOKEN}@pypi.org/simple"]
+    assert "s3cret" not in json.dumps(lock)
