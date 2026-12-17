@@ -14,7 +14,7 @@ inside :mod:`pipenv.routines.lock`:
 * ``--verbose`` may emit the prefetch summary line but must NEVER
   log a URL, a package path, or any credential placeholder.
 * ``--clear`` invalidates pipenv's parsed-manifest cache at
-  ``<PIPENV_CACHE_DIR>/manifests-v1/`` — this is T17 wiring, but
+  ``<PIPENV_CACHE_DIR>/manifests-v<SCHEMA_VERSION>/`` — this is T17 wiring, but
   proven here from a user-visible vantage point.
 
 Subprocess-realm mocking note
@@ -359,7 +359,7 @@ def test_clear_invalidates_parsed_manifest_cache(
     pipenv_instance_file_pypi, monkeypatch, tmp_path
 ):
     """``pipenv lock --clear`` wipes the parsed-manifest cache at
-    ``<PIPENV_CACHE_DIR>/pipenv-manifests/manifests-v1/``.
+    ``<PIPENV_CACHE_DIR>/pipenv-manifests/manifests-v<SCHEMA_VERSION>/``.
 
     Seeds the cache directory directly (rather than relying on a real
     network prefetch to populate it) so the test stays hermetic — this
@@ -373,7 +373,7 @@ def test_clear_invalidates_parsed_manifest_cache(
     ``pipenv-manifests/`` to keep pipenv-owned cache files cleanly
     separated from anything pip stores in the same dir).
     ``ParsedManifestCache.SCHEMA_VERSION`` then adds the
-    ``manifests-v1/`` subdir.  T20 originally seeded the wrong path
+    ``manifests-v<SCHEMA_VERSION>/`` subdir.  T20 originally seeded the wrong path
     because T17 and T19 disagreed; the path bug was fixed in a
     follow-up commit and this test now exercises the correct path.
     """
@@ -383,8 +383,12 @@ def test_clear_invalidates_parsed_manifest_cache(
 
     # Seed the parsed-manifest cache at the canonical path: the
     # namespaced ``pipenv-manifests/`` subdir + the schema-versioned
-    # ``manifests-v1/`` subdir under it.
-    seeded_root = cache_dir / "pipenv-manifests" / "manifests-v1"
+    # ``manifests-v<SCHEMA_VERSION>/`` subdir under it.
+    seeded_root = (
+        cache_dir
+        / "pipenv-manifests"
+        / f"manifests-v{ParsedManifestCache.SCHEMA_VERSION}"
+    )
     seeded_root.mkdir(parents=True)
     (seeded_root / "stale-marker").write_text("seeded by T20")
     assert (seeded_root / "stale-marker").exists()
