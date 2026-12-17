@@ -336,6 +336,9 @@ class Lockfile:
         ``[pipenv] use_pylock = true`` is set.
         """
         project = self._project
+        # Resolver files belong to the lock being written now; take them so a
+        # later write() in the same process cannot reuse them (GH-6909).
+        resolver_files, self._resolver_files = self._resolver_files, {}
         # Always write the Pipfile.lock first.
         s = project._lockfile_encoder.encode(content)
         open_kwargs = {"newline": project._lockfile_newlines, "encoding": "utf-8"}
@@ -353,7 +356,7 @@ class Lockfile:
                 pylock = PylockFile.from_lockfile(
                     lockfile_path=self.location,
                     pylock_path=self.pylock_output_path,
-                    resolver_files=self._resolver_files,
+                    resolver_files=resolver_files,
                 )
                 pylock.write()
                 err.print(
