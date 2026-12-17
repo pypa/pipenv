@@ -387,3 +387,42 @@ def test_a_local_file_index_keeps_the_lookup(tmp_path, monkeypatch):
 
     assert len(calls) == 2  # the lookup ran for both, supplied files or not
     assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "size, upload_time",
+    [("61000", 1657720800), (True, ["2022-07-13"]), (None, {"t": 1})],
+)
+def test_wire_metadata_of_the_wrong_type_is_dropped(size, upload_time):
+    wire = _supplied()[0].to_json_dict()
+    wire.update(size=size, upload_time=upload_time)
+    parsed = DistributionFile.from_json_dict(wire)
+    assert (parsed.size, parsed.upload_time) == (None, None)
+    assert parsed.url == wire["url"]
+
+
+@pytest.mark.parametrize("upload_time", ["not a time", 1657720800])
+def test_an_unparsable_upload_time_still_writes_the_file(
+    tmp_path, monkeypatch, upload_time
+):
+    key = resolver_files_key("six", "==1.17.0", "pypi")
+    expected, _ = _packages(tmp_path, monkeypatch, {key: _supplied()})
+    bad = _supplied(upload_time=upload_time)
+    actual, requests = _packages(tmp_path, monkeypatch, {key: bad})
+    assert requests == []
+
+    def without_upload_time(packages):
+        def strip(item):
+            return {k: v for k, v in item.items() if k != "upload-time"}
+
+        return [
+            {
+                **package,
+                "wheels": [strip(w) for w in package.get("wheels", [])],
+                "sdist": strip(package.get("sdist", {})),
+            }
+            for package in packages
+        ]
+
+    assert "upload-time" not in str(actual)
+    assert without_upload_time(actual) == without_upload_time(expected)

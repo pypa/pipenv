@@ -175,13 +175,17 @@ class DistributionFile:
 
     @classmethod
     def from_json_dict(cls, data: Mapping[str, Any]) -> DistributionFile:
+        # Optional metadata of the wrong type is dropped rather than carried
+        # to the pylock writer, where it would abort pylock.toml.
+        size = data.get("size")
+        upload_time = data.get("upload_time")
         return cls(
             name=data["name"],
             url=data["url"],
             index_url=data["index_url"],
             hashes=tuple(data.get("hashes", ())),
-            size=data.get("size"),
-            upload_time=data.get("upload_time"),
+            size=size if isinstance(size, int) and not isinstance(size, bool) else None,
+            upload_time=upload_time if isinstance(upload_time, str) else None,
         )
 
 

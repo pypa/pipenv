@@ -1611,7 +1611,7 @@ def _files_from_resolver(supplied, index_url, hashes):
         if item.upload_time:
             try:
                 entry["upload-time"] = _utc_datetime(item.upload_time)
-            except ValueError:
+            except (ValueError, TypeError, AttributeError):
                 pass
         files.append(entry)
     if not wanted <= seen:
