@@ -528,12 +528,18 @@ def cmd_verify(args, state):
     if not state.project.pipfile.exists:
         err.print("No Pipfile present at project home.")
         sys.exit(1)
-    if state.project.lockfile.hash() != state.project.pipfile.calculate_hash():
+    lockfile = state.project.lockfile
+    lock_name = (
+        os.path.basename(lockfile.pylock_location)
+        if lockfile.pylock_is_primary
+        else "Pipfile.lock"
+    )
+    if lockfile.hash() != state.project.pipfile.calculate_hash():
         err.print(
-            "Pipfile.lock is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
+            f"{lock_name} is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
         )
         sys.exit(1)
-    console.print("Pipfile.lock is up-to-date.", style="green")
+    console.print(f"{lock_name} is up-to-date.", style="green")
     sys.exit(0)
 
 

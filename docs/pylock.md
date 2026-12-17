@@ -75,6 +75,27 @@ use_pylock = true
 
 With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when running `pipenv lock`), it will also generate a pylock.toml file in the same directory. Pipenv records the Pipfile hash in `[tool.pipenv]`. When `pipenv install --deploy` uses `pylock.toml`, it checks that hash for Pipfile changes. For older pylocks and files from other tools that lack the hash, Pipenv warns and installs from the existing lock.
 
+### Choosing the lock files
+
+`[pipenv] lock_format` picks which lock files `pipenv lock` (and every command that locks) writes:
+
+| `lock_format` | Writes |
+| --- | --- |
+| `"pipfile"` (default) | `Pipfile.lock` only |
+| `"both"` | `Pipfile.lock` and `pylock.toml` |
+| `"pylock"` | `pylock.toml` only |
+
+`use_pylock = true` is the older spelling of `lock_format = "both"` and keeps working. When both are set, `lock_format` wins. Any other value is an error.
+
+To make `pylock.toml` your project's only lock file:
+
+```toml
+[pipenv]
+lock_format = "pylock"
+```
+
+Pipenv then never writes `Pipfile.lock`. `pipenv install`, `sync`, `install --deploy`, `update`, `upgrade`, `uninstall`, `verify` and `requirements` read `pylock.toml` instead. If writing `pylock.toml` fails, the command fails, because there is no other lock file to fall back on. An existing `Pipfile.lock` is left on disk but no longer read or updated, so you can delete it. Pipenv versions without this setting ignore it and write `Pipfile.lock` again.
+
 You can also specify a custom name for the pylock.toml file:
 
 ```toml
