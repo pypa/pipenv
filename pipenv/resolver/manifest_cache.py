@@ -373,11 +373,13 @@ class ParsedManifestCache:
     def clear_all(self) -> None:
         """Remove the entire versioned cache subtree.
 
-        Used by ``pipenv lock --clear`` (T17 wires this in).  Does not
-        touch other schema-version subtrees if any happen to coexist
-        under the same root — only the one this instance manages.
+        Used by ``pipenv lock --clear`` (T17 wires this in).  Also reaps
+        subtrees of older schema versions, which nothing reads after a
+        bump (GH-6909); subtrees of newer versions are left alone.
         """
         shutil.rmtree(self._versioned_root, ignore_errors=True)
+        for version in range(1, self._schema_version):
+            shutil.rmtree(self._root / f"manifests-v{version}", ignore_errors=True)
         self._parsed.clear()
 
     # --- internals ------------------------------------------------------
