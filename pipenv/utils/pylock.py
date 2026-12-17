@@ -12,8 +12,8 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Union
-from urllib.parse import urljoin, urlsplit
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Union
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from pipenv.utils import err
 from pipenv.utils.fileutils import path_to_url
@@ -63,6 +63,7 @@ class PylockFile:
         lockfile_path: Union[str, Path],
         pylock_path: Optional[Union[str, Path]] = None,
         dev_groups: Optional[List[str]] = None,
+        resolver_files: Optional[Mapping[Any, Sequence[Any]]] = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -70,6 +71,9 @@ class PylockFile:
             lockfile_path: Path to the Pipfile.lock file
             pylock_path: Path to save the pylock.toml file, defaults to pylock.toml in the same directory
             dev_groups: List of dependency group names for develop packages (default: ['dev'])
+            resolver_files: Distribution files the resolver reported, keyed by
+                :func:`resolver_files_key`. Packages they cover need no
+                Simple API request; the rest are looked up as before.
 
         Returns:
             A PylockFile instance
@@ -232,9 +236,17 @@ class PylockFile:
                     source_info = source_map.get(package_data.get("index"))
                     if source_info is None and sources:
                         source_info = sources[0]
-                    files = _files_for_lockfile_hashes(
-                        name, package["index"], hashes, source_info
+                    files = _files_from_resolver(
+                        (resolver_files or {}).get(
+                            resolver_files_key(name, version, package_data.get("index"))
+                        ),
+                        package["index"],
+                        hashes,
                     )
+                    if files is None:
+                        files = _files_for_lockfile_hashes(
+                            name, package["index"], hashes, source_info
+                        )
                     wheels = [item for item in files if item["name"].endswith(".whl")]
                     sdists = [item for item in files if not item["name"].endswith(".whl")]
                     if wheels:
@@ -1528,6 +1540,76 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         }
         entry.update(file_metadata.get(digest.lower(), {}))
         files.append(entry)
+    return sorted(files, key=lambda item: item["name"])
+
+
+def resolver_files_key(name, version, index):
+    """Key for the resolver's distribution files of one locked package."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    return (canonicalize_name(name), version, index)
+
+
+# The file types ``_files_for_lockfile_hashes`` records.
+_DISTRIBUTION_SUFFIXES = (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz")
+
+
+def _index_identity(url):
+    """Compare index URLs the way the Simple API lookup would request them."""
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+    from pipenv.utils.shell import expand_url_credentials
+
+    return remove_auth_from_url(expand_url_credentials(url or "")).rstrip("/")
+
+
+def _files_from_resolver(supplied, index_url, hashes):
+    """Build pylock file entries from the files the resolver reported.
+
+    Produces what :func:`_files_for_lockfile_hashes` would read from the
+    index page, without a request (GH-6909): only files listed on
+    ``index_url``, matched by SHA256, one per digest, sorted by name, with
+    the URL quoted and stripped of credentials and fragment as pip's
+    ``Link`` does. Returns ``None`` (fall back to the Simple API lookup)
+    when nothing was supplied or the supplied files do not cover every
+    SHA256 hash in the Pipfile.lock entry.
+    """
+    if not supplied:
+        return None
+    from pipenv.patched.pip._internal.models.link import _ensure_quoted_url
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+
+    wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
+    expected_index = _index_identity(index_url)
+    files = []
+    seen = set()
+    for item in supplied:
+        if _index_identity(item.index_url) != expected_index:
+            continue
+        digest = next(
+            (value[7:].lower() for value in item.hashes if value.startswith("sha256:")),
+            None,
+        )
+        if not digest or digest not in wanted or digest in seen:
+            continue
+        if not item.name.endswith(_DISTRIBUTION_SUFFIXES):
+            continue
+        seen.add(digest)
+        url = urlunsplit(urlsplit(_ensure_quoted_url(item.url))._replace(fragment=""))
+        entry = {
+            "name": item.name,
+            "url": remove_auth_from_url(url),
+            "hashes": {"sha256": digest},
+        }
+        if isinstance(item.size, int) and not isinstance(item.size, bool):
+            entry["size"] = item.size
+        if item.upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(item.upload_time)
+            except ValueError:
+                pass
+        files.append(entry)
+    if not wanted <= seen:
+        return None
     return sorted(files, key=lambda item: item["name"])
 
 

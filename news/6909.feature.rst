@@ -1,0 +1,8 @@
+With the pure-python resolver and ``use_pylock = true``,
+``pipenv lock`` now writes ``pylock.toml`` from the distribution files
+the resolver already saw,
+instead of requesting every locked package's Simple API page again.
+The pip and uv resolvers keep the per-package lookup,
+which also remains the fallback for any package the resolver's files do not cover.
+The pure-python resolver's manifest cache format changes to record file sizes,
+so its cache is rebuilt once.
