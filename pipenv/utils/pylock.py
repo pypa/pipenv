@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Union
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 from pipenv.utils import err
 from pipenv.utils.fileutils import path_to_url
@@ -1568,18 +1568,22 @@ def _files_from_resolver(supplied, index_url, hashes):
     Produces what :func:`_files_for_lockfile_hashes` would read from the
     index page, without a request (GH-6909): only files listed on
     ``index_url``, matched by SHA256, one per digest, sorted by name, with
-    the URL quoted and stripped of credentials and fragment as pip's
-    ``Link`` does. Returns ``None`` (fall back to the Simple API lookup)
-    when nothing was supplied or the supplied files do not cover every
-    SHA256 hash in the Pipfile.lock entry.
+    the URL quoted and stripped of credentials and fragment, and the file
+    named after the URL's last path segment, as pip's ``Link`` does. Returns
+    ``None`` (fall back to the Simple API lookup) when nothing was supplied,
+    the index is a local ``file://`` one (the lookup records no files there),
+    or the supplied files do not cover every SHA256 hash in the Pipfile.lock
+    entry.
     """
     if not supplied:
         return None
-    from pipenv.patched.pip._internal.models.link import _ensure_quoted_url
+    from pipenv.patched.pip._internal.models.link import Link, _ensure_quoted_url
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
 
     wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
     expected_index = _index_identity(index_url)
+    if urlsplit(expected_index).scheme == "file":
+        return None
     files = []
     seen = set()
     for item in supplied:
@@ -1589,15 +1593,17 @@ def _files_from_resolver(supplied, index_url, hashes):
             (value[7:].lower() for value in item.hashes if value.startswith("sha256:")),
             None,
         )
-        if not digest or digest not in wanted or digest in seen:
+        if not digest or digest not in wanted:
             continue
-        if not item.name.endswith(_DISTRIBUTION_SUFFIXES):
+        link = Link(_ensure_quoted_url(item.url))
+        if not link.filename.endswith(_DISTRIBUTION_SUFFIXES):
+            continue
+        if digest in seen:
             continue
         seen.add(digest)
-        url = urlunsplit(urlsplit(_ensure_quoted_url(item.url))._replace(fragment=""))
         entry = {
-            "name": item.name,
-            "url": remove_auth_from_url(url),
+            "name": link.filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
             "hashes": {"sha256": digest},
         }
         if isinstance(item.size, int) and not isinstance(item.size, bool):

@@ -325,6 +325,19 @@ def test_supplied_files_match_simple_api_lookup(tmp_path, monkeypatch):
             {resolver_files_key("six", "==1.16.0", "pypi"): _supplied()},
             id="other-version",
         ),
+        pytest.param(
+            {
+                resolver_files_key("six", "==1.17.0", "pypi"): [
+                    _supplied()[0],
+                    dataclasses.replace(
+                        _supplied()[1], url="https://files.example.org/six/download"
+                    ),
+                ]
+            },
+            # The lookup names a file after its URL, as pip's Link does, so
+            # a URL that names no distribution is not one of its files.
+            id="url-names-no-distribution",
+        ),
     ],
 )
 def test_falls_back_to_simple_api_lookup(tmp_path, monkeypatch, resolver_files):
@@ -348,3 +361,29 @@ def test_distribution_files_round_trip_and_do_not_affect_equality():
     parsed = LockedRequirement.from_json_dict(wire)
     assert parsed.files == entry.files
     assert parsed == LockedRequirement(name="six", version="==1.17.0")
+
+
+def test_a_local_file_index_keeps_the_lookup(tmp_path, monkeypatch):
+    """The lookup records no files for a ``file://`` index (it cannot read a
+    directory as a page), so supplied files are not used there either."""
+    calls = []
+
+    def lookup(name, index_url, hashes, source=None):
+        calls.append(index_url)
+        return []
+
+    monkeypatch.setattr("pipenv.utils.pylock._files_for_lockfile_hashes", lookup)
+    index = (tmp_path / "simple").as_uri()
+    lockfile = _write_lockfile(tmp_path)
+    data = json.loads(lockfile.read_text())
+    data["_meta"]["sources"][0]["url"] = index
+    lockfile.write_text(json.dumps(data))
+    supplied = {
+        resolver_files_key("six", "==1.17.0", "pypi"): _supplied(index_url=index)
+    }
+
+    expected = PylockFile.from_lockfile(lockfile).packages
+    actual = PylockFile.from_lockfile(lockfile, resolver_files=supplied).packages
+
+    assert len(calls) == 2  # the lookup ran for both, supplied files or not
+    assert actual == expected
