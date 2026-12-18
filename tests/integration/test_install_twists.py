@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import sys
@@ -7,7 +8,7 @@ import pytest
 
 from pipenv.utils.shell import temp_environ
 from pipenv.vendor.packaging import version
-from tests.integration.package_fixtures import add_to_index
+from tests.integration.package_fixtures import add_to_index, write_wheel
 
 
 @pytest.mark.extras
@@ -417,6 +418,42 @@ def test_install_remote_wheel_file_with_extras(
         assert locked["wheelapp"]["extras"] == ["standard"]
         assert locked["wheelhelper"]["version"] == "==1.0"
         result = p.pipenv('run python -c "import wheelapp, wheelhelper"')
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.install
+def test_failed_package_addition_restores_lockfile(pipenv_instance_pypi, tmp_path):
+    index = tmp_path / "simple"
+    add_to_index(index, "okleaf", "1.0.0")
+    wheel = write_wheel(index / "badleaf", "badleaf", "1.0.0")
+    # Resolution can read the PEP 658 metadata, but installation needs the wheel.
+    corrupt_wheel = b"not a zip file"
+    wheel.write_bytes(corrupt_wheel)
+    wheel.with_suffix(".whl.metadata").write_bytes(
+        b"Metadata-Version: 2.1\nName: badleaf\nVersion: 1.0.0\n"
+    )
+    digest = hashlib.sha256(corrupt_wheel).hexdigest()
+    (wheel.parent / "index.html").write_text(
+        f'<a href="{wheel.name}#sha256={digest}" data-core-metadata="true">'
+        f"{wheel.name}</a>",
+        encoding="utf-8",
+    )
+
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("okleaf", "==1.0.0")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        pipfile_before = p.pipfile_path.read_bytes()
+        lock_before = p.lockfile_path.read_bytes()
+
+        result = p.pipenv("install badleaf==1.0.0")
+        assert result.returncode == 1, result.stderr
+        assert "Package installation failed" in result.stderr
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert "badleaf" not in p.lockfile["default"]
+        assert p.lockfile_path.read_bytes() == lock_before
+
+        result = p.pipenv("install --deploy")
         assert result.returncode == 0, result.stderr
 
 

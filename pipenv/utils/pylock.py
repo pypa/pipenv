@@ -12,7 +12,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Union
 from urllib.parse import urljoin, urlsplit
 
 from pipenv.utils import err
@@ -69,6 +69,8 @@ class PylockFile:
         lockfile_path: Union[str, Path],
         pylock_path: Optional[Union[str, Path]] = None,
         dev_groups: Optional[List[str]] = None,
+        resolver_files: Optional[Mapping[Any, Sequence[Any]]] = None,
+        lockfile_data: Optional[Mapping[str, Any]] = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -76,6 +78,11 @@ class PylockFile:
             lockfile_path: Path to the Pipfile.lock file
             pylock_path: Path to save the pylock.toml file, defaults to pylock.toml in the same directory
             dev_groups: List of dependency group names for develop packages (default: ['dev'])
+            resolver_files: Distribution files the resolver reported, keyed by
+                :func:`resolver_files_key`. Packages they cover need no
+                Simple API request; the rest are looked up as before.
+            lockfile_data: Pipfile.lock content to convert instead of reading
+                ``lockfile_path``, which then need not exist (GH-6910).
 
         Returns:
             A PylockFile instance
@@ -87,7 +94,7 @@ class PylockFile:
         if isinstance(lockfile_path, str):
             lockfile_path = Path(lockfile_path)
 
-        if not lockfile_path.exists():
+        if lockfile_data is None and not lockfile_path.exists():
             raise FileNotFoundError(f"Pipfile.lock not found: {lockfile_path}")
 
         if pylock_path is None:
@@ -99,11 +106,12 @@ class PylockFile:
         if dev_groups is None:
             dev_groups = ["dev"]
 
-        try:
-            with open(lockfile_path, encoding="utf-8-sig") as f:
-                lockfile_data = json.load(f)
-        except Exception as e:
-            raise ValueError(f"Invalid Pipfile.lock file: {e}")
+        if lockfile_data is None:
+            try:
+                with open(lockfile_path, encoding="utf-8-sig") as f:
+                    lockfile_data = json.load(f)
+            except Exception as e:
+                raise ValueError(f"Invalid Pipfile.lock file: {e}")
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -126,11 +134,12 @@ class PylockFile:
                     )
         del group_categories["default"]
 
-        # Create the basic pylock.toml structure
+        # Create the basic pylock.toml structure.  ``environments`` and
+        # ``extras`` are only written when they have content: an empty
+        # ``environments`` list is specified but can never match, and
+        # installers must reject that (PEP 751).
         pylock_data: Dict[str, Any] = {
             "lock-version": "1.0",
-            "environments": [],
-            "extras": [],
             "dependency-groups": list(dict.fromkeys(
                 group for section, groups in category_groups.items()
                 if section != "default" for group in groups
@@ -150,12 +159,6 @@ class PylockFile:
             # A pylock import can store an entire specifier in python_version.
             has_operator = version.lstrip().startswith(("<", ">", "=", "!", "~"))
             pylock_data["requires-python"] = version if has_operator else f">={version}"
-
-        # Ensure all values are properly formatted for TOML
-        # Convert None values to empty strings or arrays
-        for key in ["environments", "extras", "dependency-groups", "default-groups"]:
-            if key in pylock_data and pylock_data[key] is None:
-                pylock_data[key] = []
 
         # Extract sources and build index URL map
         sources = meta.get("sources", [])
@@ -185,6 +188,20 @@ class PylockFile:
                 marker = f"({group_marker}) and ({marker})" if marker else group_marker
                 # Pipfile.lock keys keep dots; PEP 751 names must be normalized.
                 normalized_name = canonicalize_name(name)
+                version = package_data.get("version")
+                source = _pylock_source_from_lockfile_entry(package_data)
+                # Pipfile.lock records marker-excluded packages with
+                # ``"version": "*"`` and no hashes. Without a version, wheel,
+                # sdist or source location there is nothing PEP 751 can record,
+                # and pip rejects the whole file. Leave the entry out and warn.
+                if not source and (not version or version == "*"):
+                    markers = package_data.get("markers") or "none"
+                    err.print(
+                        f"[yellow]Warning: Omitting {name!r} from pylock.toml "
+                        "because it has no pinned version or artifact "
+                        f"(markers: {markers}).[/yellow]"
+                    )
+                    continue
                 shared_entry = next(
                     (entry for original, entry in entries_by_name.get(normalized_name, [])
                      if _same_locked_package(original, package_data)),
@@ -200,12 +217,8 @@ class PylockFile:
                 )
 
                 # Add version if present and not a wildcard
-                if "version" in package_data:
-                    version = package_data["version"]
-                    if version == "*":
-                        # Skip wildcard versions - they don't belong in pylock.toml
-                        pass
-                    elif version.startswith("=="):
+                if version and version != "*":
+                    if version.startswith("=="):
                         package["version"] = version[2:]
                     else:
                         package["version"] = version
@@ -213,7 +226,6 @@ class PylockFile:
                 # Packages from a local path, a VCS or a URL don't come from the
                 # index: record where they come from (PEP 751 packages.directory,
                 # packages.vcs, packages.archive) instead of an index and wheels.
-                source = _pylock_source_from_lockfile_entry(package_data)
                 if source:
                     package.update(source)
                     pylock_data["packages"].append(package)
@@ -234,13 +246,18 @@ class PylockFile:
                     source_info = source_map.get(package_data.get("index"))
                     if source_info is None and sources:
                         source_info = sources[0]
-                    files = _require_pylock_files(
-                        _files_for_lockfile_hashes(
-                            name, package["index"], hashes, source_info
+                    files = _files_from_resolver(
+                        (resolver_files or {}).get(
+                            resolver_files_key(name, version, package_data.get("index"))
                         ),
-                        name,
                         package["index"],
+                        hashes,
                     )
+                    if files is None:
+                        files = _files_for_lockfile_hashes(
+                            name, package["index"], hashes, source_info
+                        )
+                    files = _require_pylock_files(files, name, package["index"])
                     wheels = [item for item in files if item["name"].endswith(".whl")]
                     sdists = [item for item in files if not item["name"].endswith(".whl")]
                     if wheels:
@@ -351,6 +368,161 @@ class PylockFile:
             )
 
         return cls(path=path, data=data_dict)
+
+    def validation_errors(self) -> List[str]:
+        """Return all PEP 751 structural violations in this lock file."""
+        errors: List[str] = []
+
+        lock_version = self.data.get("lock-version")
+        if not isinstance(lock_version, str) or not re.fullmatch(r"1\.\d+", lock_version):
+            errors.append(
+                f"Unsupported or invalid lock-version {lock_version!r}; expected '1.0'"
+            )
+
+        if "created-by" not in self.data:
+            errors.append("Missing required field: created-by")
+        elif not isinstance(self.data.get("created-by"), str):
+            errors.append("created-by must be a string")
+
+        dependency_groups = self.data.get("dependency-groups", [])
+        default_groups = self.data.get("default-groups", [])
+        if not isinstance(dependency_groups, list):
+            errors.append("dependency-groups must be an array of strings")
+            dependency_groups = []
+        if not isinstance(default_groups, list):
+            errors.append("default-groups must be an array of strings")
+            default_groups = []
+        repeated_groups = []
+        for group in default_groups:
+            if (
+                isinstance(group, str)
+                and group in dependency_groups
+                and group not in repeated_groups
+            ):
+                repeated_groups.append(group)
+        if repeated_groups:
+            errors.append(
+                "default-groups must not repeat dependency-groups entries: "
+                + ", ".join(repr(group) for group in repeated_groups)
+            )
+
+        if "packages" not in self.data:
+            errors.append("Missing required field: packages")
+            packages: List[Any] = []
+        elif not isinstance(self.data.get("packages"), list):
+            errors.append("packages must be an array of tables")
+            packages = []
+        else:
+            packages = self.data["packages"]
+
+        for index, package in enumerate(packages):
+            if not isinstance(package, dict):
+                errors.append(f"packages[{index}]: package entry must be a table")
+                continue
+            errors.extend(self._package_validation_errors(index, package))
+
+        return errors
+
+    def _package_validation_errors(
+        self, index: int, package: Dict[str, Any]
+    ) -> List[str]:
+        errors: List[str] = []
+        location = f"packages[{index}]"
+        name = package.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"{location}: name is required")
+            label = location
+        else:
+            label = f"{location} ({name})"
+
+        direct_fields = [
+            field
+            for field in ("vcs", "directory", "archive")
+            if field in package and package[field] is not None
+        ]
+        has_wheels = bool(package.get("wheels"))
+        has_sdist = bool(package.get("sdist"))
+        has_distribution = has_wheels or has_sdist
+
+        if len(direct_fields) > 1:
+            errors.append(f"{label}: vcs, directory, and archive are mutually exclusive")
+        if direct_fields and has_distribution:
+            errors.append(
+                f"{label}: vcs, directory, and archive cannot be combined with "
+                "wheels or sdist"
+            )
+        if not direct_fields and not has_distribution:
+            if "index" in package:
+                errors.append(
+                    f"{label}: packages with an index must include wheels and/or sdist"
+                )
+            else:
+                errors.append(
+                    f"{label}: exactly one of vcs, directory, or archive must "
+                    "be set when sdist and wheels are not set"
+                )
+
+        if "vcs" in package and package["vcs"] is not None:
+            vcs = package["vcs"]
+            if not isinstance(vcs, dict):
+                errors.append(f"{label}: vcs must be a table")
+            elif (
+                "commit-id" not in vcs
+                or not isinstance(vcs["commit-id"], str)
+                or not vcs["commit-id"]
+            ):
+                errors.append(f"{label}: vcs.commit-id is required")
+
+        if "directory" in package and package["directory"] is not None:
+            directory = package["directory"]
+            if not isinstance(directory, dict):
+                errors.append(f"{label}: directory must be a table")
+            elif "version" in package:
+                errors.append(f"{label}: version must not be set for directory entries")
+
+        if "archive" in package and package["archive"] is not None:
+            archive = package["archive"]
+            if not isinstance(archive, dict):
+                errors.append(f"{label}: archive must be a table")
+            elif not self._has_at_least_one_hash(archive):
+                errors.append(f"{label}: archive must include at least one hash")
+
+        if "sdist" in package and package["sdist"] is not None:
+            sdist = package["sdist"]
+            if not isinstance(sdist, dict):
+                errors.append(f"{label}: sdist must be a table")
+            elif not self._has_at_least_one_hash(sdist):
+                errors.append(f"{label}: sdist must include at least one hash")
+
+        if "wheels" in package and package["wheels"] is not None:
+            wheels = package["wheels"]
+            if not isinstance(wheels, list):
+                errors.append(f"{label}: wheels must be an array of tables")
+            else:
+                for wheel_index, wheel in enumerate(wheels):
+                    wheel_label = f"{label}: wheels[{wheel_index}]"
+                    if not isinstance(wheel, dict):
+                        errors.append(f"{wheel_label} must be a table")
+                    elif not self._has_at_least_one_hash(wheel):
+                        errors.append(f"{wheel_label} must include at least one hash")
+
+        return errors
+
+    @staticmethod
+    def _has_at_least_one_hash(entry: Dict[str, Any]) -> bool:
+        hashes = entry.get("hashes")
+        return isinstance(hashes, dict) and bool(hashes)
+
+    def validate(self) -> None:
+        """Validate this lock file against PEP 751.
+
+        Raises:
+            PylockFormatError: If any structural violations are found, with
+                every violation listed in the exception message.
+        """
+        errors = self.validation_errors()
+        if errors:
+            raise PylockFormatError("\n".join(errors))
 
     @classmethod
     def from_pyproject(
@@ -534,10 +706,18 @@ class PylockFile:
                     data_copy[key] = value
 
             # Convert None values to empty strings or arrays
-            for key in ["environments", "extras", "dependency-groups", "default-groups"]:
+            for key in ["dependency-groups", "default-groups"]:
                 if key in data_copy:
                     if data_copy[key] is None:
                         data_copy[key] = []
+
+            # An empty ``environments`` list is "specified" but can never
+            # match, so strict installers refuse the file; leave it out when
+            # there is nothing to put in it.  ``extras`` gets the same
+            # treatment.  Older files with empty lists are still readable.
+            for key in ["environments", "extras"]:
+                if key in data_copy and not data_copy[key]:
+                    del data_copy[key]
 
             # Convert the data to a TOML document
             doc = tomlkit.document()
@@ -1249,6 +1429,60 @@ def _same_locked_package(default_data, develop_data) -> bool:
     return without_markers(default_data) == without_markers(develop_data)
 
 
+def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
+    """Read the PEP 700 per-file metadata that pip's ``Link`` does not keep.
+
+    The JSON Simple API response carries ``size`` and ``upload-time`` for each
+    file; PEP 751 says tools should record them when reasonably possible.
+    ``Link`` carries ``upload_time`` but not ``size``, so the JSON body is
+    parsed again here. Metadata is keyed by normalized SHA256 digest because
+    filenames are not unique across indexes.
+    """
+    if "json" not in response.headers.get("Content-Type", "").lower():
+        return {}
+    try:
+        payload = json.loads(response.content)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    files = payload.get("files") or []
+    if not isinstance(files, list):
+        return {}
+    metadata: Dict[str, Dict[str, Any]] = {}
+    for file in files:
+        if not isinstance(file, dict):
+            continue
+        hashes = file.get("hashes")
+        if not isinstance(hashes, dict):
+            continue
+        digest = hashes.get("sha256")
+        if not isinstance(digest, str) or not digest:
+            continue
+        entry = metadata.setdefault(digest.lower(), {})
+        size = file.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            entry["size"] = size
+        upload_time = file.get("upload-time")
+        if isinstance(upload_time, str) and upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(upload_time)
+            except ValueError:
+                # A malformed timestamp should not break locking.
+                pass
+    return metadata
+
+
+def _utc_datetime(value: str) -> datetime.datetime:
+    """Parse an ISO 8601 timestamp and normalize it to UTC."""
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
 def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     """Find actual distribution files for hashes in a Pipfile.lock entry.
 
@@ -1266,22 +1500,21 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
 
     wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
     if not wanted:
-        return []
+        raise PylockGenerationError(
+            f"No SHA256 hashes recorded for package {name!r}. Re-run pipenv lock."
+        )
 
     settings = Setting()
     max_retries = settings.PIPENV_MAX_RETRIES
-    env_retries = os.environ.get("PIPENV_MAX_RETRIES")
-    if env_retries is not None:
-        try:
-            max_retries = int(env_retries)
-        except ValueError:
-            pass
     timeout = settings.PIPENV_REQUESTS_TIMEOUT
 
     project_url = urljoin(
         expand_url_credentials(index_url.rstrip("/") + "/"),
         canonicalize_name(name) + "/",
     )
+    if urlsplit(project_url).scheme == "file":
+        # Local Simple indexes have no web server to resolve directory URLs.
+        project_url = urljoin(project_url, "index.html")
     try:
         with get_requests_session(
             max_retries=max_retries,
@@ -1305,6 +1538,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                 cache_link_parsing=False,
             )
             links = list(parse_links(page))
+            file_metadata = _simple_api_file_metadata(response)
     except (RequestException, ValueError, OSError) as e:
         raise PylockGenerationError(
             f"Could not fetch distribution files for package {name!r} "
@@ -1323,13 +1557,97 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         if digest.lower() in seen:
             continue
         seen.add(digest.lower())
-        files.append(
-            {
-                "name": filename,
-                "url": remove_auth_from_url(link.url_without_fragment),
-                "hashes": {"sha256": digest.lower()},
-            }
+        entry = {
+            "name": filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
+            "hashes": {"sha256": digest.lower()},
+        }
+        entry.update(file_metadata.get(digest.lower(), {}))
+        files.append(entry)
+    return sorted(files, key=lambda item: item["name"])
+
+
+def resolver_files_key(name, version, index):
+    """Key for the resolver's distribution files of one locked package."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    return (canonicalize_name(name), version, index)
+
+
+# The file types ``_files_for_lockfile_hashes`` records.
+_DISTRIBUTION_SUFFIXES = (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz")
+
+
+def _index_identity(url):
+    """Compare index URLs the way the Simple API lookup would request them.
+
+    Default ports (``:443``) and scheme or host case are not normalized: such a
+    mismatch makes ``_files_from_resolver`` fall back to the lookup, which is
+    the safe direction.
+    """
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+    from pipenv.utils.shell import expand_url_credentials
+
+    return remove_auth_from_url(expand_url_credentials(url or "")).rstrip("/")
+
+
+def _files_from_resolver(supplied, index_url, hashes):
+    """Build pylock file entries from the files the resolver reported.
+
+    Produces what :func:`_files_for_lockfile_hashes` would read from the
+    index page, without a request (GH-6909): only files listed on
+    ``index_url``, matched by SHA256, one per digest, sorted by name, with
+    the URL quoted and stripped of credentials and fragment, and the file
+    named after the URL's last path segment, as pip's ``Link`` does. Returns
+    ``None`` (fall back to the Simple API lookup) when nothing was supplied,
+    the index is a local ``file://`` one (the lookup records no files there),
+    or the supplied files do not cover every SHA256 hash in the Pipfile.lock
+    entry.
+    """
+    if not supplied:
+        return None
+    from pipenv.patched.pip._internal.models.link import Link, _ensure_quoted_url
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+
+    wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
+    expected_index = _index_identity(index_url)
+    if urlsplit(expected_index).scheme == "file":
+        return None
+    files = []
+    seen = set()
+    for item in supplied:
+        if _index_identity(item.index_url) != expected_index:
+            continue
+        digest = next(
+            (value[7:].lower() for value in item.hashes if value.startswith("sha256:")),
+            None,
         )
+        if not digest or digest not in wanted:
+            continue
+        link = Link(_ensure_quoted_url(item.url))
+        if not link.filename.endswith(_DISTRIBUTION_SUFFIXES):
+            continue
+        # Two files sharing one sha256 keep the first seen. That is resolver
+        # (manifest) order here and page order in the lookup, so in that rare
+        # case the recorded filename can differ.
+        if digest in seen:
+            continue
+        seen.add(digest)
+        entry = {
+            "name": link.filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
+            "hashes": {"sha256": digest},
+        }
+        if isinstance(item.size, int) and not isinstance(item.size, bool):
+            entry["size"] = item.size
+        if item.upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(item.upload_time)
+            except (ValueError, TypeError, AttributeError):
+                pass
+        files.append(entry)
+    if not wanted <= seen:
+        return None
     return sorted(files, key=lambda item: item["name"])
 
 
@@ -1337,7 +1655,7 @@ def _require_pylock_files(files, name, index_url):
     if not files:
         raise PylockGenerationError(
             f"Could not find distribution files for package {name!r} "
-            f"from index {index_url!r}"
+            f"from index {index_url!r}. Re-run pipenv lock."
         )
     return files
 

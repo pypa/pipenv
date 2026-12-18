@@ -12,15 +12,19 @@ T_C.5 task description in ``docs/dev/modernization-plan.md``.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
+from pipenv.routines.install import do_init
 
 
 @pytest.fixture
-def project_stub():
+def project_stub(tmp_path):
     """Minimal project stub: only attributes ``do_install`` interrogates.
 
     The mocked helpers below absorb everything else, so all
@@ -30,6 +34,8 @@ def project_stub():
     proj = mock.MagicMock()
     proj.s.PIPENV_USE_SYSTEM = False
     proj.pipfile.exists = True
+    proj.lockfile.location = str(tmp_path / "Pipfile.lock")
+    proj.settings.use_pylock = False
     return proj
 
 
@@ -461,8 +467,9 @@ class TestDoInstallRestoresPipfileOnFailure:
 
         project_stub.pipfile.snapshot.return_value = b"original"
         patch_install_pipeline[failing].side_effect = failure
-        with pytest.raises(type(failure)):
+        with pytest.raises(type(failure)) as caught:
             do_install(project_stub, RoutineContext.from_cli(packages=("x",)))
+        assert caught.value is failure
         project_stub.pipfile.restore.assert_called_once_with(b"original")
 
     def test_success_leaves_pipfile_alone(self, project_stub, patch_install_pipeline):
@@ -470,3 +477,167 @@ class TestDoInstallRestoresPipfileOnFailure:
 
         do_install(project_stub, RoutineContext.from_cli(packages=("x",)))
         project_stub.pipfile.restore.assert_not_called()
+
+
+@pytest.fixture
+def install_project(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    return Project(chdir=False)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [{"packages": ("x",)}, {"editable_packages": ("./x",)}],
+    ids=["named", "editable"],
+)
+def test_failed_skip_lock_addition_restores_pipfile_without_reading_locks(
+    install_project, patch_install_pipeline, flags
+):
+    from pipenv.routines.install import do_install
+
+    pipfile = Path(install_project.pipfile.location)
+    original = b'[pipenv]\nuse_pylock = true\npylock_name = "ci"\n'
+    pipfile.write_bytes(original)
+
+    def add_packages(*args, **kwargs):
+        pipfile.write_bytes(original + b"\n[packages]\nx = '*'\n")
+
+    patch_install_pipeline["handle_new_packages"].side_effect = add_packages
+    patch_install_pipeline["do_install_dependencies"].side_effect = RuntimeError(
+        "installation failed"
+    )
+    ctx = RoutineContext.from_cli(skip_lock=True, **flags)
+    with mock.patch("pipenv.routines.install._read_lock_bytes") as read_lock_bytes:
+        with pytest.raises(RuntimeError, match="installation failed"):
+            do_install(install_project, ctx)
+
+    assert pipfile.read_bytes() == original
+    read_lock_bytes.assert_not_called()
+
+
+@pytest.mark.parametrize("lock_before", [b'{\r\n "default": {}\r\n}', None])
+@pytest.mark.parametrize("pylock_before", [b"", None])
+def test_failed_addition_restores_configured_locks(
+    install_project, tmp_path, patch_install_pipeline, lock_before, pylock_before
+):
+    from pipenv.routines.install import do_install
+
+    pipfile = Path(install_project.pipfile.location)
+    original = b'# Original\r\n[pipenv]\r\nuse_pylock = true\r\npylock_name = "ci"\r\n'
+    pipfile.write_bytes(original)
+    lock = tmp_path / "Pipfile.lock"
+    pylock = tmp_path / "pylock.ci.toml"
+    unrelated = tmp_path / "pylock.toml"
+    unrelated_lock_bytes = b"# Separate lock\r\n"
+    unrelated.write_bytes(unrelated_lock_bytes)
+    locks = {lock: lock_before, pylock: pylock_before}
+    for path, before in locks.items():
+        if before is not None:
+            path.write_bytes(before)
+
+    def add_packages(*args, **kwargs):
+        pipfile.write_bytes(original + b"\r\n[packages]\r\nx = '*'\r\n")
+        for path in locks:
+            path.write_bytes(b"new lock")
+
+    patch_install_pipeline["handle_new_packages"].side_effect = add_packages
+    patch_install_pipeline["do_install_dependencies"].side_effect = SystemExit(1)
+    with pytest.raises(SystemExit) as caught:
+        do_install(install_project, RoutineContext.from_cli(editable_packages=("./x",)))
+    assert caught.value.code == 1
+    assert pipfile.read_bytes() == original
+    for path, before in locks.items():
+        if before is None:
+            assert not path.exists()
+        else:
+            assert path.read_bytes() == before
+    assert unrelated.read_bytes() == unrelated_lock_bytes
+
+
+def test_failed_addition_removes_first_pipfile_and_lock(
+    install_project, monkeypatch, patch_install_pipeline
+):
+    from pipenv.routines.install import do_install
+
+    pipfile = Path(install_project.pipfile.location)
+    lock = Path(install_project.lockfile.location)
+    patch_install_pipeline["ensure_project"].side_effect = (
+        lambda *args, **kwargs: pipfile.write_bytes(b"[packages]\n")
+    )
+    patch_install_pipeline["do_init"].side_effect = do_init
+    monkeypatch.setattr("pipenv.routines.install.ensure_pipfile", mock.Mock())
+    monkeypatch.setattr(
+        "pipenv.routines.install.do_lock",
+        lambda project, ctx: lock.write_bytes(b"{}"),
+    )
+
+    def fail_install(*args, **kwargs):
+        assert pipfile.is_file()
+        assert lock.is_file()
+        raise RuntimeError("installation failed")
+
+    patch_install_pipeline["do_install_dependencies"].side_effect = fail_install
+    with pytest.raises(RuntimeError, match="installation failed"):
+        do_install(install_project, RoutineContext.from_cli(packages=("x",)))
+    assert not pipfile.exists()
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize("success", [None, SystemExit(0), SystemExit(None)])
+def test_successful_addition_keeps_files(
+    install_project, patch_install_pipeline, success
+):
+    from pipenv.routines.install import do_install
+
+    pipfile = Path(install_project.pipfile.location)
+    lock = Path(install_project.lockfile.location)
+    pipfile.write_bytes(b"[packages]\n")
+    lock.write_bytes(b"{}")
+    new_pipfile = b"[packages]\nx = '*'\n"
+    new_lock_bytes = b'{"default": {"x": {}}}'
+
+    def install_packages(*args, **kwargs):
+        pipfile.write_bytes(new_pipfile)
+        lock.write_bytes(new_lock_bytes)
+        if success is not None:
+            raise success
+
+    patch_install_pipeline["do_install_dependencies"].side_effect = install_packages
+    ctx = RoutineContext.from_cli(packages=("x",))
+    if success is None:
+        do_install(install_project, ctx)
+    else:
+        with pytest.raises(SystemExit) as caught:
+            do_install(install_project, ctx)
+        assert caught.value is success
+    assert pipfile.read_bytes() == new_pipfile
+    assert lock.read_bytes() == new_lock_bytes
+
+
+@pytest.mark.parametrize(
+    "flags, failing",
+    [
+        ({"packages": ("x",)}, "ensure_project"),
+        ({"packages": ("x",), "skip_lock": True}, "do_install_dependencies"),
+        ({"deploy": True}, "do_install_dependencies"),
+        ({}, "do_install_dependencies"),
+    ],
+)
+def test_failed_install_does_not_rewrite_untouched_locks(
+    install_project, tmp_path, patch_install_pipeline, flags, failing
+):
+    from pipenv.routines.install import do_install
+
+    Path(install_project.pipfile.location).write_bytes(b"[pipenv]\nuse_pylock = true\n")
+    locks = (Path(install_project.lockfile.location), tmp_path / "pylock.toml")
+    for path in locks:
+        path.write_bytes(b"original")
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    before = [path.stat().st_mtime_ns for path in locks]
+
+    patch_install_pipeline[failing].side_effect = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        do_install(install_project, RoutineContext.from_cli(**flags))
+    assert [path.stat().st_mtime_ns for path in locks] == before
+    assert [path.read_bytes() for path in locks] == [b"original", b"original"]

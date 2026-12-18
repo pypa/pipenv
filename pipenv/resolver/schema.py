@@ -140,6 +140,59 @@ class VCSPin:
 
 
 @dataclass(frozen=True)
+class DistributionFile:
+    """One distribution file the resolver saw for a locked version (GH-6909).
+
+    Lets the parent write ``pylock.toml`` without fetching each
+    package's Simple API page again after resolution.  ``index_url`` is
+    the source URL (credentials removed) whose page listed the file, so
+    the parent only uses files from the index ``pylock.toml`` records.
+    ``hashes`` uses the ``"<algo>:<digest>"`` form of
+    :attr:`LockedRequirement.hashes`.  ``size`` and ``upload_time`` (ISO
+    8601) are the PEP 700 values when the index supplied them.
+    """
+
+    # ``name`` is the index's filename, kept in the payload for debugging;
+    # the pylock writer names the file after its URL, as the Simple API
+    # lookup does, so the two paths agree.
+    name: str
+    url: str
+    index_url: str
+    hashes: Sequence[str] = ()
+    size: int | None = None
+    upload_time: str | None = None
+
+    def to_json_dict(self) -> dict:
+        out: dict = {
+            "name": self.name,
+            "url": self.url,
+            "index_url": self.index_url,
+        }
+        if self.hashes:
+            out["hashes"] = sorted(self.hashes)
+        if self.size is not None:
+            out["size"] = self.size
+        if self.upload_time is not None:
+            out["upload_time"] = self.upload_time
+        return out
+
+    @classmethod
+    def from_json_dict(cls, data: Mapping[str, Any]) -> DistributionFile:
+        # Optional metadata of the wrong type is dropped rather than carried
+        # to the pylock writer, where it would abort pylock.toml.
+        size = data.get("size")
+        upload_time = data.get("upload_time")
+        return cls(
+            name=data["name"],
+            url=data["url"],
+            index_url=data["index_url"],
+            hashes=tuple(data.get("hashes", ())),
+            size=size if isinstance(size, int) and not isinstance(size, bool) else None,
+            upload_time=upload_time if isinstance(upload_time, str) else None,
+        )
+
+
+@dataclass(frozen=True)
 class LockedRequirement:
     """The canonical lockfile-entry shape (design §3.3).
 
@@ -172,6 +225,11 @@ class LockedRequirement:
     editable: bool = False
     no_binary: bool = False
     subdirectory: str | None = None
+    # Distribution files of the locked version, for ``pylock.toml``
+    # (GH-6909).  Not part of the Pipfile.lock entry: dropped by
+    # :meth:`to_lockfile_dict` and ignored by equality.  Additive wire
+    # field with a safe default, so SCHEMA_VERSION stays at 1.
+    files: Sequence[DistributionFile] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         # Wire-shape invariant: every entry has at least one of {version,
@@ -468,6 +526,8 @@ class LockedRequirement:
             out["no_binary"] = True
         if self.subdirectory is not None:
             out["subdirectory"] = self.subdirectory
+        if self.files:
+            out["files"] = [f.to_json_dict() for f in self.files]
         return out
 
     @classmethod
@@ -487,6 +547,9 @@ class LockedRequirement:
             editable=bool(data.get("editable", False)),
             no_binary=bool(data.get("no_binary", False)),
             subdirectory=data.get("subdirectory"),
+            files=tuple(
+                DistributionFile.from_json_dict(f) for f in data.get("files", ())
+            ),
         )
 
     @classmethod
@@ -540,6 +603,9 @@ class LockedRequirement:
         with this method's output.
         """
         out = self.to_json_dict()
+        # Distribution files feed ``pylock.toml`` only; Pipfile.lock
+        # entries never carry them.
+        out.pop("files", None)
         # Lockfile-side flattening: VCSPin's three fields are flattened
         # to top-level keys (matches today's
         # ``Entry.get_cleaned_dict`` output where ``git`` / ``hg`` /
@@ -897,6 +963,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "ConflictRecord",
     "Diagnostics",
+    "DistributionFile",
     "InternalError",
     "LockedRequirement",
     "PackageSpecs",

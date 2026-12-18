@@ -116,6 +116,11 @@ class Candidate:
         PEP 658/714 sidecar advertisement from the simple index.  ``True``
         means the sidecar is available without a SHA-256 digest; a string
         is the digest.  ``None`` means use wheel-range metadata fetching.
+    size:
+        Artifact size in bytes from the PEP 700 ``size`` key of a PEP 691
+        JSON page, or ``None`` if the index didn't supply one (PEP 503
+        HTML pages never do).  Carried so ``pylock.toml`` can record it
+        without fetching the page again (GH-6909).
     """
 
     name: str
@@ -138,6 +143,8 @@ class Candidate:
     # means a sidecar exists without a usable hash; a string is its
     # advertised SHA-256 digest.  ``None`` means use the wheel fallback.
     core_metadata: str | bool | None = None
+    # PEP 700 per-file size, recorded in ``pylock.toml`` (GH-6909).
+    size: int | None = None
 
     @classmethod
     def from_filename(cls, __filename: str, /, **kwargs: Any) -> Candidate:

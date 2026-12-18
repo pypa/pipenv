@@ -501,8 +501,13 @@ def do_lock(project, ctx: RoutineContext):
         except PylockError:
             sys.exit(1)
         if not quiet:
+            lock_name = (
+                os.path.basename(project.lockfile.pylock_output_path)
+                if project.settings.pylock_only
+                else "Pipfile.lock"
+            )
             err.print(
-                f"Updated Pipfile.lock ({project.lockfile.hash()})!",
+                f"Updated {lock_name} ({project.lockfile.hash()})!",
                 style="bold",
             )
     else:

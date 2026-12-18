@@ -1,9 +1,0 @@
-The pure-python resolver backend no longer narrows the markers of a
-package that is required unconditionally by one parent and
-conditionally by another.
-Previously, a Pipfile entry such as ``cryptography`` could be locked
-with ``python_version < '3.14'`` (taken from a transitive
-``Requires-Dist`` line), so it was skipped at install time on newer
-interpreters.
-OR-joined markers are now also parenthesised correctly when combined
-with a ``Requires-Python`` marker.

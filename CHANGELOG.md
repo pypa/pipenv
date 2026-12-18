@@ -1,3 +1,87 @@
+2026.14.2 (2026-12-18)
+======================
+pipenv 2026.14.2 (2026-12-18)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- With the pure-python resolver and ``use_pylock = true``,
+  ``pipenv lock`` now writes ``pylock.toml`` from the distribution files
+  the resolver already saw,
+  instead of requesting every locked package's Simple API page again.
+  The pip and uv resolvers keep the per-package lookup,
+  which also remains the fallback for any package the resolver's files do not cover.
+  The pure-python resolver's manifest cache format changes to record file sizes,
+  so its cache is rebuilt once.  `#6909 <https://github.com/pypa/pipenv/issues/6909>`_
+- Add ``[pipenv] lock_format`` (``"pipfile"``, ``"both"`` or ``"pylock"``) to choose which lock files are written.
+  With ``lock_format = "pylock"``, ``pylock.toml`` is the only lock file: ``Pipfile.lock`` is never written,
+  and ``install``, ``sync``, ``update``, ``upgrade``, ``uninstall``, ``verify``, ``requirements``, ``check``, ``scan`` and ``audit --locked`` read ``pylock.toml``.
+  ``use_pylock = true`` remains as the legacy spelling of ``"both"``.  `#6910 <https://github.com/pypa/pipenv/issues/6910>`_
+
+Bug Fixes
+---------
+
+- Omit unpinned marker-excluded packages from ``pylock.toml`` and print a
+  warning naming each skipped package, instead of writing entries without a
+  version or artifact that pip rejects as an invalid lock file.  `#6903 <https://github.com/pypa/pipenv/issues/6903>`_
+- Lockfile markers built from a package's ``Requires-Python`` now keep a bound
+  that names a micro version exact, as a ``python_full_version`` comparison.
+  With the pip resolver, ``>3.8.1`` used to become ``python_version >= '3.9'``
+  (skipping the package on Python 3.8.2 and later) and ``<=3.10.4`` used to
+  become ``python_version < '3.11'`` (keeping it on 3.10.5 and later). With the
+  pure-python resolver, ``>=3.8.1`` used to become
+  ``python_version >= '3.8.1'``, which is false on every Python 3.8.x.  `#6920 <https://github.com/pypa/pipenv/issues/6920>`_
+- Restore the Pipfile and lockfiles when ``pipenv install <package>`` fails,
+  removing any lockfiles created by the failed command.  `#6923 <https://github.com/pypa/pipenv/issues/6923>`_
+- Treat file URLs with a localhost authority as local paths when opening files.  `#file-localhost <https://github.com/pypa/pipenv/issues/file-localhost>`_
+
+Removals and Deprecations
+-------------------------
+
+- Removed the unused ``merge_markers`` and ``normalize_marker_str`` helpers from ``pipenv.utils.markers``,
+  along with the private helpers only they used.
+  Nothing in pipenv has called them since the resolver ``Entry`` class was replaced in v2024.3.0.  `#6918 <https://github.com/pypa/pipenv/issues/6918>`_
+
+2026.14.1 (2026-12-16)
+======================
+pipenv 2026.14.1 (2026-12-16)
+=============================
+
+
+Behavior Changes
+----------------
+
+- ``pylock.toml`` output now omits empty ``environments`` and ``extras``
+  lists, which strict installers could reject, and records ``size`` and
+  ``upload-time`` on wheel and sdist entries when the Simple API provides
+  them.  `#6906 <https://github.com/pypa/pipenv/issues/6906>`_
+
+Bug Fixes
+---------
+
+- The pure-python resolver backend no longer narrows the markers of a
+  package that is required unconditionally by one parent and
+  conditionally by another.
+  Previously, a Pipfile entry such as ``cryptography`` could be locked
+  with ``python_version < '3.14'`` (taken from a transitive
+  ``Requires-Dist`` line), so it was skipped at install time on newer
+  interpreters.
+  OR-joined markers are now also parenthesised correctly when combined
+  with a ``Requires-Python`` marker.  `#6895 <https://github.com/pypa/pipenv/issues/6895>`_
+- ``pipenv pylock --validate`` now checks the structural rules from PEP 751
+  instead of only parsing the file. Invalid lock files exit with status 1
+  and list each violation with its package index.  `#6905 <https://github.com/pypa/pipenv/issues/6905>`_
+
+Relates to dev process changes
+------------------------------
+
+- The pull request template now asks for a summary, user-visible changes,
+  testing notes and a required ``Models used`` disclosure,
+  tells authors to run the ``pre-commit`` lint hooks that CI enforces,
+  and lists every valid news fragment type.
+
 2026.14.0 (2026-12-15)
 ======================
 pipenv 2026.14.0 (2026-12-15)

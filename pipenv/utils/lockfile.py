@@ -61,6 +61,7 @@ from pipenv.utils.pylock import (
     PylockFile,
     PylockGenerationError,
     find_pylock_file,
+    resolver_files_key,
 )
 from pipenv.utils.shell import expand_url_credentials
 from pipenv.vendor import plette
@@ -77,7 +78,9 @@ class Lockfile:
 
     Constructed with a back-reference to its owning ``Project``. Holds
     no cache state of its own — every read goes through the project's
-    on-disk lockfile, and writes are atomic.
+    on-disk lockfile, and writes are atomic. The one exception is the
+    distribution files the resolver reported in this process, which
+    :meth:`write` hands to the pylock.toml writer (GH-6909).
 
     The pylock.toml (PEP 751) detection seams in this class are tagged
     ``# TODO(pylock):`` per the T_D.1 §8.1 maintainer sign-off; the
@@ -86,6 +89,7 @@ class Lockfile:
 
     def __init__(self, project):
         self._project = project
+        self._resolver_files: dict = {}
 
     # ---- location / existence ---------------------------------------------
 
@@ -124,6 +128,17 @@ class Lockfile:
         # TODO(pylock): merge into a single ``exists`` once the format-
         # detection layer subsumes pylock.
         return self.exists or self.pylock_exists
+
+    @property
+    def pylock_is_primary(self) -> bool:
+        """Whether whole-lock readers should read ``pylock.toml``.
+
+        True when it is the configured only lock file (``lock_format =
+        "pylock"``) or the only lock file present (GH-6910).
+        """
+        return self.pylock_exists and (
+            self._project.settings.pylock_only or not self.exists
+        )
 
     @property
     def uses_pylock(self) -> bool:
@@ -219,7 +234,7 @@ class Lockfile:
         project = self._project
         lockfile_loaded = False
         lockfile = None
-        if self.exists:
+        if self.exists and not self.pylock_is_primary:
             try:
                 lockfile = self.load(expand_env_vars=False)
                 lockfile_loaded = True
@@ -303,7 +318,9 @@ class Lockfile:
             j["develop"] = {}
             lockfile_modified = True
 
-        if lockfile_modified:
+        # With pylock.toml as the only lock file, repairing the in-memory
+        # data must not write a lock built from it (GH-6910).
+        if lockfile_modified and not project.settings.pylock_only:
             self.write(j)
 
         if expand_env_vars:
@@ -317,43 +334,74 @@ class Lockfile:
 
         return j
 
+    def load_primary(self) -> dict:
+        """Read the primary lock file in Pipfile.lock shape, env vars unexpanded.
+
+        For whole-lock readers (``requirements``, ``audit``). From
+        ``pylock.toml`` the index URLs are the Pipfile's, unexpanded, as
+        ``Pipfile.lock`` keeps them; the pylock reader expands credentials
+        (GH-6910).
+        """
+        if self.pylock_is_primary:
+            return {**self.load_pylock(), "_meta": self.meta()}
+        return self.load(expand_env_vars=False)
+
     # ---- writer -----------------------------------------------------------
+
+    def remember_resolver_files(self, locked) -> None:
+        """Keep a resolved package's distribution files for pylock.toml.
+
+        ``locked`` is a :class:`pipenv.resolver.schema.LockedRequirement`.
+        :meth:`write` passes the files to
+        :meth:`PylockFile.from_lockfile`, which then skips the Simple API
+        request for that package (GH-6909).
+        """
+        key = resolver_files_key(locked.name, locked.version, locked.index)
+        self._resolver_files[key] = tuple(locked.files)
 
     def write(self, content) -> None:
         """Write out the lockfile (atomic).
 
-        Was ``Project.write_lockfile`` before T_D.5. Always writes the
-        legacy ``Pipfile.lock``; additionally writes a ``pylock.toml`` if
-        ``[pipenv] use_pylock = true`` is set.
+        Was ``Project.write_lockfile`` before T_D.5. ``[pipenv] lock_format``
+        picks the files: ``Pipfile.lock`` (the default), ``pylock.toml``
+        alone, or both (GH-6910).
         """
         project = self._project
-        # Always write the Pipfile.lock first.
+        lock_format = project.settings.lock_format
+        # Resolver files belong to the lock being written now; take them so a
+        # later write() in the same process cannot reuse them (GH-6909).
+        resolver_files, self._resolver_files = self._resolver_files, {}
         s = project._lockfile_encoder.encode(content)
-        open_kwargs = {"newline": project._lockfile_newlines, "encoding": "utf-8"}
-        with atomic_open_for_write(self.location, **open_kwargs) as f:
-            f.write(s)
-            # Write newline at end of document. GH-319.
-            if not s.endswith("\n"):
-                f.write("\n")
+        if lock_format != "pylock":
+            open_kwargs = {"newline": project._lockfile_newlines, "encoding": "utf-8"}
+            with atomic_open_for_write(self.location, **open_kwargs) as f:
+                f.write(s)
+                # Write newline at end of document. GH-319.
+                if not s.endswith("\n"):
+                    f.write("\n")
 
         # TODO(pylock): pylock side-write. Future redesign will move this
         # to the pylock subsystem and key it off explicit caller intent
-        # rather than the [pipenv] use_pylock flag.
-        if project.settings.use_pylock:
-            try:
-                pylock = PylockFile.from_lockfile(
-                    lockfile_path=self.location,
-                    pylock_path=self.pylock_output_path,
-                )
-                pylock.write()
-                err.print(
-                    f"[bold green]Generated pylock.toml at {self.pylock_output_path}[/bold green]"
-                )
-            except Exception as e:
-                err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
-                if isinstance(e, PylockError):
-                    raise
-                raise PylockGenerationError(str(e)) from e
+        # rather than the [pipenv] lock_format setting.
+        if lock_format == "pipfile":
+            return
+        try:
+            pylock = PylockFile.from_lockfile(
+                lockfile_path=self.location,
+                pylock_path=self.pylock_output_path,
+                resolver_files=resolver_files,
+                # The JSON just encoded, so the data matches Pipfile.lock.
+                lockfile_data=json.loads(s),
+            )
+            pylock.write()
+            err.print(
+                f"[bold green]Generated pylock.toml at {self.pylock_output_path}[/bold green]"
+            )
+        except Exception as e:
+            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            if isinstance(e, PylockError):
+                raise
+            raise PylockGenerationError(str(e)) from e
 
     # ---- derived accessors -----------------------------------------------
 
@@ -405,8 +453,14 @@ class Lockfile:
 
         Was ``Project.get_lockfile_hash`` before T_D.5. Returns ``None``
         when no lockfile exists; returns the empty string when the
-        lockfile is present but corrupted or has no hash.
+        lockfile is present but corrupted or has no hash. Reads the hash
+        recorded in ``pylock.toml`` when that is the primary lock file.
         """
+        if self.pylock_is_primary:
+            try:
+                return self.pylock_pipfile_hash or ""
+            except (OSError, PylockError):
+                return ""
         lockfile_path = Path(self.location)
         if not lockfile_path.exists():
             return None

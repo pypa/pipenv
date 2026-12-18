@@ -1179,8 +1179,13 @@ def _generate_resolution_cache_key(
     """
     # Get lockfile and pipfile modification times
     lockfile_mtime = "no-lock"
-    if project.lockfile.location:
-        lockfile_path = Path(project.lockfile.location)
+    lock_location = (
+        project.lockfile.pylock_location
+        if project.lockfile.pylock_is_primary
+        else project.lockfile.location
+    )
+    if lock_location:
+        lockfile_path = Path(lock_location)
         if lockfile_path.exists():
             lockfile_mtime = str(lockfile_path.stat().st_mtime)
 

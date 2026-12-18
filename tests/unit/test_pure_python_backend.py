@@ -2420,6 +2420,31 @@ class TestTranslateMappingT_M5Edges:
 
         assert _requires_python_to_marker(">= 3.10") == "python_version >= '3.10'"
 
+    @pytest.mark.parametrize(
+        "requires_python, expected",
+        [
+            (">=3.8.1", "python_full_version >= '3.8.1'"),
+            (
+                ">=3.8.1,<4.0",
+                "python_full_version >= '3.8.1' and python_version < '4.0'",
+            ),
+            ("!=3.9.1", "python_full_version != '3.9.1'"),
+            ("==3.8.*", "python_version == '3.8'"),
+        ],
+    )
+    def test_requires_python_micro_version_uses_full_version(
+        self, requires_python, expected
+    ):
+        """A bound naming a micro version must use ``python_full_version``:
+        ``python_version`` is only ``X.Y``, so ``python_version >= '3.8.1'``
+        would be false on every 3.8.x.  Matches the pip backend's markers.
+        """
+        from pipenv.resolver.backends.pure_python import (
+            _requires_python_to_marker,
+        )
+
+        assert _requires_python_to_marker(requires_python) == expected
+
     def test_multiple_candidates_with_same_requires_python_no_cross_pollination(
         self,
     ):

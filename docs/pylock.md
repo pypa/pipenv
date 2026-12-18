@@ -75,6 +75,27 @@ use_pylock = true
 
 With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when running `pipenv lock`), it will also generate a pylock.toml file in the same directory. Pipenv records the Pipfile hash in `[tool.pipenv]`. When `pipenv install --deploy` uses `pylock.toml`, it checks that hash for Pipfile changes. For older pylocks and files from other tools that lack the hash, Pipenv warns and installs from the existing lock.
 
+### Choosing the lock files
+
+`[pipenv] lock_format` picks which lock files `pipenv lock` (and every command that locks) writes:
+
+| `lock_format` | Writes |
+| --- | --- |
+| `"pipfile"` (default) | `Pipfile.lock` only |
+| `"both"` | `Pipfile.lock` and `pylock.toml` |
+| `"pylock"` | `pylock.toml` only |
+
+`use_pylock = true` is the older spelling of `lock_format = "both"` and keeps working. When both are set, `lock_format` wins. Any other value is an error.
+
+To make `pylock.toml` your project's only lock file:
+
+```toml
+[pipenv]
+lock_format = "pylock"
+```
+
+Pipenv then never writes `Pipfile.lock`. `pipenv install`, `sync`, `install --deploy`, `update`, `upgrade`, `uninstall`, `verify`, `requirements`, `check`, `scan` and `audit --locked` read `pylock.toml` instead. If writing `pylock.toml` fails, the command fails, because there is no other lock file to fall back on. An existing `Pipfile.lock` is left on disk but no longer read or updated, so you can delete it. Pipenv versions without this setting ignore it and write `Pipfile.lock` again.
+
 You can also specify a custom name for the pylock.toml file:
 
 ```toml
@@ -82,6 +103,14 @@ You can also specify a custom name for the pylock.toml file:
 use_pylock = true
 pylock_name = "dev"  # This will generate pylock.dev.toml
 ```
+
+`Pipfile.lock` records packages whose markers exclude the platform it was locked
+on without a pinned version (for example `colorama` with a
+`sys_platform == 'win32'` marker on Linux). Such an entry has no version,
+wheels or sdist, which PEP 751 installers reject as an invalid lock file.
+Pipenv therefore omits these packages from `pylock.toml` and prints a warning
+naming each one. Lock on the target platform, or pin the package, to include
+it.
 
 ## CLI Commands
 
@@ -101,7 +130,7 @@ Create a pylock.toml skeleton from your pyproject.toml dependencies (PEP 621/735
 pipenv pylock --from-pyproject
 ```
 
-**Note:** This creates a skeleton file with declared dependencies. Package versions and hashes need to be resolved by running `pipenv lock`.
+**Note:** This only writes an unresolved skeleton: dependency names and markers, with no versions, artifacts, or hashes. It is not an installable lock file. Running `pipenv lock` does not complete this skeleton; it resolves dependencies from your `Pipfile` instead. To produce an installable `pylock.toml`, enable `use_pylock = true` under `[pipenv]` and run `pipenv lock`, or convert an existing `Pipfile.lock` with `pipenv pylock --generate`.
 
 ### Validate pylock.toml
 
@@ -153,7 +182,19 @@ Pipenv can read dependencies from `pyproject.toml` files following PEP 621 and P
 - `[project.optional-dependencies]` - Optional dependencies (extras)
 - `[dependency-groups]` - Dependency groups (PEP 735)
 
-This allows you to use `pyproject.toml` as your primary dependency specification while generating standardized pylock.toml files.
+This allows you to use `pyproject.toml` as your primary dependency specification while generating standardized pylock.toml files. `pipenv pylock --from-pyproject` writes only an unresolved skeleton (names and markers, with no versions or files); run `pipenv lock` to produce an installable lock.
+
+## Installing a pipenv pylock.toml with other tools
+
+Pipenv-generated pylock.toml files follow PEP 751, but other installers differ in what they support:
+
+| Tool | Command | Notes |
+| --- | --- | --- |
+| Pipenv | `pipenv sync` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, and markers. |
+| pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Unpinned marker-excluded packages are omitted when Pipenv generates `pylock.toml`. |
+| uv | `uv pip install -r pylock.toml` | Default packages are not installed by default ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
+
+A pylock.toml with a git dependency works with `pipenv sync` but not with `pip install -r pylock.toml`.
 
 ## Marker Evaluation
 
@@ -182,10 +223,10 @@ marker = "'dev' in dependency_groups"
 - ✅ Marker evaluation for filtering packages
 - ✅ CLI commands for generation and validation
 - ✅ pyproject.toml dependency reading
+- ✅ VCS package support (`packages.vcs`)
+- ✅ Local directory support (`packages.directory`)
+- ✅ Direct archive support (`packages.archive`)
 
 ### Future Enhancements
 
-- VCS package support (`packages.vcs`)
-- Local directory support (`packages.directory`)
-- Direct archive support (`packages.archive`)
 - Attestation identities support
