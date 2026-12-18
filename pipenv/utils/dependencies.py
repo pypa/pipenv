@@ -2225,6 +2225,12 @@ def requirement_from_lockfile(
             )
             if markers:
                 line.append(markers)
+            # The lock records a hash for archive files (local or remote) so
+            # that ``install --deploy`` can verify them like index packages.
+            # pip can't hash a directory or an editable install, and the lock
+            # has no hashes for those.
+            if include_hashes and package_info.get("hashes") and line[0] != "-e":
+                line.extend(f"--hash={h}" for h in package_info["hashes"])
             pip_line = " ".join(line)
             return pip_line
 
