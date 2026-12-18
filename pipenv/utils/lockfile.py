@@ -59,6 +59,7 @@ from pipenv.utils.locking import atomic_open_for_write
 from pipenv.utils.pylock import (
     PylockError,
     PylockFile,
+    PylockGenerationError,
     find_pylock_file,
     resolver_files_key,
 )
@@ -397,11 +398,10 @@ class Lockfile:
                 f"[bold green]Generated pylock.toml at {self.pylock_output_path}[/bold green]"
             )
         except Exception as e:
-            if lock_format == "pylock":
-                # pylock.toml is the only lock file: failing to write it
-                # must fail the command.
-                raise
             err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            if isinstance(e, PylockError):
+                raise
+            raise PylockGenerationError(str(e)) from e
 
     # ---- derived accessors -----------------------------------------------
 

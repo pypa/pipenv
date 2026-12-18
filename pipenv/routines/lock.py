@@ -494,7 +494,12 @@ def do_lock(project, ctx: RoutineContext):
                 )
     if write:
         lockfile.update({"_meta": project.lockfile.meta()})
-        project.lockfile.write(lockfile)
+        from pipenv.utils.pylock import PylockError
+
+        try:
+            project.lockfile.write(lockfile)
+        except PylockError:
+            sys.exit(1)
         if not quiet:
             lock_name = (
                 os.path.basename(project.lockfile.pylock_output_path)

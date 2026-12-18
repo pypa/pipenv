@@ -1,0 +1,8 @@
+``pipenv lock`` now retries Simple API requests used while generating
+``pylock.toml`` with the configured retry count and request timeout,
+fails with a message naming the package and index when its files cannot
+be found instead of writing a degraded entry, and exits non-zero when
+``pylock.toml`` generation fails and the selected lock format includes pylock. Commands
+that lock before installation stop on this failure. In dual-output mode
+``Pipfile.lock`` may already have been updated. Re-run ``pipenv lock``
+before relying on the generated files.

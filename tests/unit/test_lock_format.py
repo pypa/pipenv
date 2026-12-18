@@ -9,7 +9,7 @@ import pytest
 
 from pipenv.exceptions import PipenvUsageError
 from pipenv.project import Project
-from pipenv.utils.pylock import PylockFile
+from pipenv.utils.pylock import PylockFile, PylockGenerationError
 
 PIPFILE = """\
 [[source]]
@@ -98,7 +98,7 @@ def test_pylock_only_ignores_a_stale_pipfile_lock(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("lock_format", ["pylock", "both"])
-def test_a_failed_pylock_write_fails_only_when_it_is_the_only_lock(
+def test_a_failed_pylock_write_fails_when_pylock_is_requested(
     tmp_path, monkeypatch, lock_format
 ):
     project = _project(
@@ -109,13 +109,10 @@ def test_a_failed_pylock_write_fails_only_when_it_is_the_only_lock(
         raise ValueError("cannot convert")
 
     monkeypatch.setattr(PylockFile, "from_lockfile", broken)
-    if lock_format == "pylock":
-        with pytest.raises(ValueError, match="cannot convert"):
-            project.lockfile.write(_lock_data(project))
-        assert not Path(project.lockfile.location).exists()
-    else:
+    with pytest.raises(PylockGenerationError, match="cannot convert") as exc:
         project.lockfile.write(_lock_data(project))
-        assert Path(project.lockfile.location).exists()
+    assert isinstance(exc.value.__cause__, ValueError)
+    assert Path(project.lockfile.location).exists() == (lock_format == "both")
     assert not (tmp_path / "pylock.toml").exists()
 
 

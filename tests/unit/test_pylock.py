@@ -227,18 +227,12 @@ def test_from_lockfile(tmp_path):
     },
     "default": {
         "requests": {
-            "hashes": [
-                "sha256:b8aa58f8cf793ffd8782d3d8cb19e66ef36f7aba4353eec859e74678b01b07a7"
-            ],
             "index": "pypi",
             "version": "==2.28.1"
         }
     },
     "develop": {
         "pytest": {
-            "hashes": [
-                "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
-            ],
             "version": "==7.0.0"
         }
     }
@@ -625,10 +619,10 @@ def test_from_lockfile_with_custom_dev_groups(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {
-            "pytest": {"version": "==7.0.0", "hashes": ["sha256:def456"]},
+            "pytest": {"version": "==7.0.0"},
         },
     }
 
@@ -717,7 +711,7 @@ def test_from_lockfile_adds_package_index(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {},
     }

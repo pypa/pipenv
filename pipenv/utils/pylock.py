@@ -45,6 +45,12 @@ class PylockEnvironmentError(PylockError):
     pass
 
 
+class PylockGenerationError(PylockError):
+    """Raised when a pylock.toml file cannot be generated from Pipfile.lock."""
+
+    pass
+
+
 # pylock.toml is read several times per command; warn about a newer minor
 # lock-version once per file.
 _warned_newer_lock_versions: Set[Path] = set()
@@ -251,6 +257,7 @@ class PylockFile:
                         files = _files_for_lockfile_hashes(
                             name, package["index"], hashes, source_info
                         )
+                    files = _require_pylock_files(files, name, package["index"])
                     wheels = [item for item in files if item["name"].endswith(".whl")]
                     sdists = [item for item in files if not item["name"].endswith(".whl")]
                     if wheels:
@@ -1483,6 +1490,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     private indexes. A hash with no matching index file cannot be represented
     as a PEP 751 wheel or sdist.
     """
+    from pipenv.environments import Setting
     from pipenv.patched.pip._internal.index.collector import IndexContent, parse_links
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
@@ -1492,15 +1500,24 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
 
     wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
     if not wanted:
-        return []
+        raise PylockGenerationError(
+            f"No SHA256 hashes recorded for package {name!r}. Re-run pipenv lock."
+        )
+
+    settings = Setting()
+    max_retries = settings.PIPENV_MAX_RETRIES
+    timeout = settings.PIPENV_REQUESTS_TIMEOUT
 
     project_url = urljoin(
         expand_url_credentials(index_url.rstrip("/") + "/"),
         canonicalize_name(name) + "/",
     )
+    if urlsplit(project_url).scheme == "file":
+        # Local Simple indexes have no web server to resolve directory URLs.
+        project_url = urljoin(project_url, "index.html")
     try:
         with get_requests_session(
-            max_retries=0,
+            max_retries=max_retries,
             verify_ssl=source.get("verify_ssl", True) if source else True,
             source=expand_url_credentials(index_url),
         ) as session:
@@ -1510,7 +1527,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                     "Accept": "application/vnd.pypi.simple.v1+json, "
                     "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
                 },
-                timeout=5,
+                timeout=timeout,
             )
             response.raise_for_status()
             page = IndexContent(
@@ -1522,8 +1539,11 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
             )
             links = list(parse_links(page))
             file_metadata = _simple_api_file_metadata(response)
-    except (RequestException, ValueError, OSError):
-        return []
+    except (RequestException, ValueError, OSError) as e:
+        raise PylockGenerationError(
+            f"Could not fetch distribution files for package {name!r} "
+            f"from index {index_url!r}: {e}"
+        ) from e
 
     files = []
     seen = set()
@@ -1629,6 +1649,15 @@ def _files_from_resolver(supplied, index_url, hashes):
     if not wanted <= seen:
         return None
     return sorted(files, key=lambda item: item["name"])
+
+
+def _require_pylock_files(files, name, index_url):
+    if not files:
+        raise PylockGenerationError(
+            f"Could not find distribution files for package {name!r} "
+            f"from index {index_url!r}. Re-run pipenv lock."
+        )
+    return files
 
 
 VCS_TYPES = ("git", "hg", "svn", "bzr")

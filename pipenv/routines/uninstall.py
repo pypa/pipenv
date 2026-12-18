@@ -18,6 +18,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
+from pipenv.utils.pylock import PylockError
 from pipenv.utils.resolver import venv_resolve_deps
 from pipenv.utils.shell import cmd_list_to_shell, project_python
 
@@ -109,7 +110,10 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         # Finalize changes to lockfile
         lockfile_content["develop"] = {}
         lockfile_content.update({"_meta": project.lockfile.meta()})
-        project.lockfile.write(lockfile_content)
+        try:
+            project.lockfile.write(lockfile_content)
+        except PylockError:
+            sys.exit(1)
 
     if all:
         console.print(
@@ -189,7 +193,10 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     # Finalize changes to lockfile
     lockfile_content.update({"_meta": project.lockfile.meta()})
-    project.lockfile.write(lockfile_content)
+    try:
+        project.lockfile.write(lockfile_content)
+    except PylockError:
+        sys.exit(1)
 
     # Perform uninstallation of packages and dependencies
     for package in package_names.values():

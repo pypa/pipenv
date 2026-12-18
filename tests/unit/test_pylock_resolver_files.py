@@ -31,7 +31,7 @@ from pipenv.resolver.schema import (
 )
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
-from pipenv.utils.pylock import PylockFile, resolver_files_key
+from pipenv.utils.pylock import PylockFile, PylockGenerationError, resolver_files_key
 
 INDEX = "https://pypi.org/simple"
 PAGE_URL = "https://pypi.org/simple/six/"
@@ -364,8 +364,7 @@ def test_distribution_files_round_trip_and_do_not_affect_equality():
 
 
 def test_a_local_file_index_keeps_the_lookup(tmp_path, monkeypatch):
-    """The lookup records no files for a ``file://`` index (it cannot read a
-    directory as a page), so supplied files are not used there either."""
+    """A failed local lookup must not silently fall back to supplied files."""
     calls = []
 
     def lookup(name, index_url, hashes, source=None):
@@ -382,11 +381,11 @@ def test_a_local_file_index_keeps_the_lookup(tmp_path, monkeypatch):
         resolver_files_key("six", "==1.17.0", "pypi"): _supplied(index_url=index)
     }
 
-    expected = PylockFile.from_lockfile(lockfile).packages
-    actual = PylockFile.from_lockfile(lockfile, resolver_files=supplied).packages
-
-    assert len(calls) == 2  # the lookup ran for both, supplied files or not
-    assert actual == expected
+    for files in (None, supplied):
+        with pytest.raises(PylockGenerationError, match="six") as exc:
+            PylockFile.from_lockfile(lockfile, resolver_files=files)
+        assert index in str(exc.value)
+    assert calls == [f"{index}/", f"{index}/"]
 
 
 @pytest.mark.parametrize(

@@ -882,4 +882,9 @@ def upgrade(
 
     # Update and write lockfile
     lockfile.update({"_meta": project.lockfile.meta()})
-    project.lockfile.write(lockfile)
+    from pipenv.utils.pylock import PylockError
+
+    try:
+        project.lockfile.write(lockfile)
+    except PylockError:
+        sys.exit(1)
