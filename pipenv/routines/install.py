@@ -6,6 +6,7 @@ import sys
 import warnings
 from collections import defaultdict
 from dataclasses import replace
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
@@ -28,6 +29,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.indexes import get_source_list
 from pipenv.utils.internet import download_file, is_valid_url
+from pipenv.utils.locking import atomic_open_for_write
 from pipenv.utils.pip import (
     get_trusted_hosts,
     pip_install_deps,
@@ -531,6 +533,13 @@ def handle_missing_lockfile(project, ctx: RoutineContext):
         do_lock(project, lock_ctx)
 
 
+def _read_lock_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def do_install(project, ctx: RoutineContext) -> None:
     """Install user-requested packages and/or apply the Pipfile.
 
@@ -574,29 +583,41 @@ def do_install(project, ctx: RoutineContext) -> None:
 
     pipfile_categories = list(sel.categories)
 
-    ensure_project(
-        project,
-        python=target.python,
-        system=target.system,
-        warn=True,
-        deploy=policy.deploy,
-        skip_requirements=False,
-        pypi_mirror=target.pypi_mirror,
-        site_packages=target.site_packages,
-        pipfile_categories=pipfile_categories,
-        lockfile_only=policy.ignore_pipfile,
-    )
+    adding_packages = bool(sel.package_args) and not policy.deploy
+    lock_snapshots = {}
+    pipfile_snapshot = None
+    restore_pipfile = adding_packages
+    if adding_packages:
+        # Setup can create the Pipfile and the first lock before the upgrade.
+        pipfile_snapshot = project.pipfile.snapshot()
+    if adding_packages and not policy.skip_lock:
+        lock_paths = [Path(project.lockfile.location)]
+        if project.settings.use_pylock:
+            lock_paths.append(Path(project.lockfile.pylock_output_path))
+        lock_snapshots = {path: _read_lock_bytes(path) for path in lock_paths}
 
-    do_install_validations(project, ctx, requirements_directory)
-
-    do_init(project, ctx)
-
-    # If anything below fails, put the Pipfile back exactly as it was.
-    # Removing just the "new" entries isn't enough: a failed upgrade of an
-    # existing package would delete it, and lock failures exit through
-    # SystemExit rather than an Exception.
-    pipfile_snapshot = project.pipfile.snapshot()
     try:
+        ensure_project(
+            project,
+            python=target.python,
+            system=target.system,
+            warn=True,
+            deploy=policy.deploy,
+            skip_requirements=False,
+            pypi_mirror=target.pypi_mirror,
+            site_packages=target.site_packages,
+            pipfile_categories=pipfile_categories,
+            lockfile_only=policy.ignore_pipfile,
+        )
+
+        do_install_validations(project, ctx, requirements_directory)
+        do_init(project, ctx)
+
+        if not adding_packages:
+            # Keep the existing Pipfile rollback boundary for plain installs.
+            pipfile_snapshot = project.pipfile.snapshot()
+            restore_pipfile = True
+
         if not policy.deploy:
             handle_new_packages(
                 project,
@@ -615,12 +636,25 @@ def do_install(project, ctx: RoutineContext) -> None:
             ),
         )
         do_install_dependencies(project, deps_ctx, requirements_directory)
-    except SystemExit as exc:
-        if exc.code not in (None, 0):
-            project.pipfile.restore(pipfile_snapshot)
-        raise
-    except BaseException:
-        project.pipfile.restore(pipfile_snapshot)
+    except BaseException as exc:
+        if isinstance(exc, SystemExit) and exc.code in (None, 0):
+            raise
+        if restore_pipfile:
+            try:
+                project.pipfile.restore(pipfile_snapshot)
+            except OSError as error:
+                _LOGGER.warning("Could not restore the Pipfile: %s", error)
+        for path, content in lock_snapshots.items():
+            try:
+                if _read_lock_bytes(path) == content:
+                    continue
+                if content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    with atomic_open_for_write(path, binary=True) as f:
+                        f.write(content)
+            except OSError as error:
+                _LOGGER.warning("Could not restore %s: %s", path, error)
         raise
 
     sys.exit(0)
