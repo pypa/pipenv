@@ -4,8 +4,8 @@ Pipenv resolves your `Pipfile` into a `Pipfile.lock` using a pluggable resolver 
 
 | Backend | Description |
 |---------|-------------|
-| `pip` | The default. Pipenv's vendored, patched copy of pip's resolver. |
-| `pure-python` | An in-tree resolver that reads index metadata directly. |
+| `pure-python` | The default as of Pipenv 2027. An in-tree resolver that reads index metadata directly. |
+| `pip` | Pipenv's vendored, patched copy of pip's resolver. |
 | `uv` | Delegates resolution to [uv](https://docs.astral.sh/uv/), a fast resolver written in Rust. Requires `uv` on your `$PATH`. |
 
 ## Selecting a Backend
@@ -32,7 +32,10 @@ In order of precedence:
    resolver_backend = "uv"
    ```
 
-If none of these is set, the `pip` backend is used.
+If none of these is set, Pipenv uses `pure-python`. To use the previous
+default for one lock, run `pipenv lock --backend pip`. To keep using it for
+a project, set `resolver_backend = "pip"` in the `[pipenv]` section of its
+`Pipfile`.
 
 ## The pure-python Backend
 
