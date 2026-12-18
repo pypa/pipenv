@@ -1,3 +1,0 @@
-Removed the unused ``merge_markers`` and ``normalize_marker_str`` helpers from ``pipenv.utils.markers``,
-along with the private helpers only they used.
-Nothing in pipenv has called them since the resolver ``Entry`` class was replaced in v2024.3.0.

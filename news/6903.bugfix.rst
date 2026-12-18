@@ -1,3 +1,0 @@
-Omit unpinned marker-excluded packages from ``pylock.toml`` and print a
-warning naming each skipped package, instead of writing entries without a
-version or artifact that pip rejects as an invalid lock file.
