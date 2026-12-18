@@ -64,6 +64,7 @@ class PylockFile:
         pylock_path: Optional[Union[str, Path]] = None,
         dev_groups: Optional[List[str]] = None,
         resolver_files: Optional[Mapping[Any, Sequence[Any]]] = None,
+        lockfile_data: Optional[Mapping[str, Any]] = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -74,6 +75,8 @@ class PylockFile:
             resolver_files: Distribution files the resolver reported, keyed by
                 :func:`resolver_files_key`. Packages they cover need no
                 Simple API request; the rest are looked up as before.
+            lockfile_data: Pipfile.lock content to convert instead of reading
+                ``lockfile_path``, which then need not exist (GH-6910).
 
         Returns:
             A PylockFile instance
@@ -85,7 +88,7 @@ class PylockFile:
         if isinstance(lockfile_path, str):
             lockfile_path = Path(lockfile_path)
 
-        if not lockfile_path.exists():
+        if lockfile_data is None and not lockfile_path.exists():
             raise FileNotFoundError(f"Pipfile.lock not found: {lockfile_path}")
 
         if pylock_path is None:
@@ -97,11 +100,12 @@ class PylockFile:
         if dev_groups is None:
             dev_groups = ["dev"]
 
-        try:
-            with open(lockfile_path, encoding="utf-8-sig") as f:
-                lockfile_data = json.load(f)
-        except Exception as e:
-            raise ValueError(f"Invalid Pipfile.lock file: {e}")
+        if lockfile_data is None:
+            try:
+                with open(lockfile_path, encoding="utf-8-sig") as f:
+                    lockfile_data = json.load(f)
+            except Exception as e:
+                raise ValueError(f"Invalid Pipfile.lock file: {e}")
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 

@@ -128,6 +128,49 @@ def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pyp
         assert not project.lockfile_path.exists()
 
 
+def test_lock_format_pylock_never_writes_pipfile_lock(pipenv_instance_file_pypi):
+    """GH-6910: with ``lock_format = "pylock"`` pylock.toml is the only lock."""
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "pypi"\nurl = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n[pipenv]\nlock_format = "pylock"\n',
+            encoding="utf-8",
+        )
+        pylock_path = Path(project.path) / "pylock.toml"
+        outputs = {}
+        for command in (
+            "lock",
+            "lock --clear",
+            "sync",
+            f"install --deploy --pypi-mirror {project.index_url}",
+            "update",
+            "verify",
+            "requirements",
+        ):
+            result = project.pipenv(command)
+            assert result.returncode == 0, (command, result.stdout + result.stderr)
+            assert not project.lockfile_path.exists(), command
+            outputs[command] = result.stdout + result.stderr
+        assert "Updated pylock.toml" in outputs["lock"]
+        assert "pylock.toml is up-to-date" in outputs["verify"]
+        assert "six==1.16.0" in outputs["requirements"]
+        assert pylock_path.is_file()
+        installed = project.pipenv("run python -m pip show six")
+        assert installed.returncode == 0, installed.stderr
+        assert "Version: 1.16.0" in installed.stdout
+
+        result = project.pipenv("upgrade six")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        upgraded = PylockFile.from_path(pylock_path).packages
+        assert [(p["name"], p["version"]) for p in upgraded] == [("six", "1.17.0")]
+
+        result = project.pipenv("uninstall six")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        assert PylockFile.from_path(pylock_path).packages == []
+
+
 @pytest.fixture
 def pylock_project(tmp_path):
     """Create a temporary project with a pylock.toml file."""

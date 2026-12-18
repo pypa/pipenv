@@ -90,7 +90,7 @@ def generate_requirements(
         )
         return
 
-    lockfile = project.lockfile.load(expand_env_vars=False)
+    lockfile = project.lockfile.load_primary()
     pipfile_package_names = project.pipfile.package_names
 
     # Print index URLs first (unless excluded).

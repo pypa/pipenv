@@ -792,7 +792,7 @@ def upgrade(
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
 
         # Get modified entries if no explicit packages specified
-        if not package_args and project.lockfile.exists:
+        if not package_args and project.lockfile.any_exists:
             modified_entries = get_modified_pipfile_entries(project, [pipfile_category])
             for name, entry in modified_entries[category].items():
                 requested_packages[pipfile_category][name] = entry
