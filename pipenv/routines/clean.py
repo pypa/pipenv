@@ -1,5 +1,6 @@
 import sys
 
+from pipenv.exceptions import PipenvException
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
@@ -7,6 +8,7 @@ from pipenv.utils import console, err
 from pipenv.utils.dependencies import BAD_PACKAGES
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
+from pipenv.utils.pylock import PylockError
 from pipenv.utils.shell import project_python
 
 
@@ -34,6 +36,20 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     """
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
+    # Read sync's chosen lock before inspecting the environment. Looking up
+    # installed packages reads sources, which can fall back to an empty
+    # Pipfile.lock and create it on disk if the pylock is unreadable.
+    lockfile = project.lockfile
+    if lockfile.uses_pylock:
+        try:
+            locked = lockfile.load_pylock()
+        except (OSError, PylockError) as exc:
+            raise PipenvException(
+                f"Cannot clean using {lockfile.pylock_location}: {exc}"
+            ) from exc
+    else:
+        locked = lockfile.load(expand_env_vars=False)
+
     # Make sure that the virtualenv's site packages are configured correctly
     # otherwise we may end up removing from the global site packages directory
     installed_package_names = project.installed_package_names.copy()
@@ -48,7 +64,7 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     # section may not (or no longer) be declared there.
     locked_packages = {
         canonicalize_name(pkg)
-        for section, packages in project.lockfile.content.items()
+        for section, packages in locked.items()
         if section != "_meta" and isinstance(packages, dict)
         for pkg in packages
     }
