@@ -1,0 +1,2 @@
+Verify the locked hash of a local or remote archive file on ``pipenv install --deploy``,
+and include it in ``pipenv requirements --hash``.
