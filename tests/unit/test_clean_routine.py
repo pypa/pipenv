@@ -13,7 +13,8 @@ def clean_project():
     proj.s.is_verbose.return_value = False
     proj.installed_package_names = ["six", "requests", "sphinx", "stale"]
     # A lockfile-only section ("docs") that the Pipfile does not declare.
-    proj.lockfile.content = {
+    proj.lockfile.uses_pylock = False
+    proj.lockfile.load.return_value = {
         "_meta": {"hash": {"sha256": "abc"}},
         "default": {"requests": {"version": "==2.32.0"}},
         "develop": {"six": {"version": "==1.16.0"}},
@@ -66,7 +67,7 @@ def test_failed_uninstall_reports_stderr_and_continues(
     from pipenv.routines.clean import remove_extraneous_packages
 
     clean_project.installed_package_names = ["stale-a", "stale-b"]
-    clean_project.lockfile.content = {"default": {}, "develop": {}}
+    clean_project.lockfile.load.return_value = {"default": {}, "develop": {}}
     attempted = []
 
     def fake_subprocess_run(command, *args, **kwargs):
@@ -100,6 +101,54 @@ def _project(tmp_path, monkeypatch, pipfile, pylock=None, lockfile=None):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / "Pipfile"))
     return Project(chdir=False)
+
+
+@pytest.mark.parametrize(
+    "settings, removed",
+    [("", "jdcal"), ('[pipenv]\nlock_format = "both"', "six")],
+)
+def test_clean_uses_the_same_lock_as_sync(
+    tmp_path, monkeypatch, run_command, settings, removed
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+    from pipenv.utils.pylock import PylockFile
+
+    project = _project(
+        tmp_path,
+        monkeypatch,
+        f'[packages]\nsix = "*"\n{settings}\n',
+        lockfile='{"_meta": {"sources": []}, "default": {"six": {}}, "develop": {}}',
+        pylock=PylockFile(
+            tmp_path / "pylock.toml",
+            {
+                "lock-version": "1.0",
+                "created-by": "test",
+                "packages": [{"name": "jdcal", "version": "1.4"}],
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        type(project), "installed_package_names", property(lambda self: ["six", "jdcal"])
+    )
+
+    remove_extraneous_packages(project)
+    assert _uninstalled(run_command) == [removed]
+
+
+def test_clean_stops_on_unreadable_pylock(tmp_path, monkeypatch, run_command):
+    from pipenv.exceptions import PipenvException
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    project = _project(tmp_path, monkeypatch, '[packages]\nsix = "*"\n')
+    (tmp_path / "pylock.toml").write_text("lock-version = [")
+    monkeypatch.setattr(
+        type(project), "installed_package_names", property(lambda self: ["six"])
+    )
+
+    with pytest.raises(PipenvException, match="pylock.toml"):
+        remove_extraneous_packages(project)
+    run_command.assert_not_called()
+    assert not (tmp_path / "Pipfile.lock").exists()
 
 
 def test_ensure_lockfile_keeps_existing_pylock(tmp_path, monkeypatch):

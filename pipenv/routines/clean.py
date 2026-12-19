@@ -1,5 +1,6 @@
 import sys
 
+from pipenv.exceptions import PipenvException
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
@@ -7,6 +8,7 @@ from pipenv.utils import console, err
 from pipenv.utils.dependencies import BAD_PACKAGES
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
+from pipenv.utils.pylock import PylockError
 from pipenv.utils.shell import project_python
 
 
@@ -43,12 +45,25 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
             if project.s.is_verbose():
                 err.print(f"Ignoring {bad_package}.")
             installed_package_names.remove(canonicalize_name(bad_package))
+    # Follow sync's choice of lock. Falling back to a different (or empty)
+    # lock on a read error can uninstall the packages we just installed.
+    lockfile = project.lockfile
+    if lockfile.uses_pylock:
+        try:
+            locked = lockfile.load_pylock()
+        except (OSError, PylockError) as exc:
+            raise PipenvException(
+                f"Cannot clean using {lockfile.pylock_location}: {exc}"
+            ) from exc
+    else:
+        locked = lockfile.load(expand_env_vars=False)
+
     # Keep everything in every section of the lockfile itself. The Pipfile's
     # categories aren't enough: sync works without a Pipfile, and a lock
     # section may not (or no longer) be declared there.
     locked_packages = {
         canonicalize_name(pkg)
-        for section, packages in project.lockfile.content.items()
+        for section, packages in locked.items()
         if section != "_meta" and isinstance(packages, dict)
         for pkg in packages
     }
