@@ -141,9 +141,6 @@ def test_clean_stops_on_unreadable_pylock(tmp_path, monkeypatch, run_command):
 
     project = _project(tmp_path, monkeypatch, '[packages]\nsix = "*"\n')
     (tmp_path / "pylock.toml").write_text("lock-version = [")
-    monkeypatch.setattr(
-        type(project), "installed_package_names", property(lambda self: ["six"])
-    )
 
     with pytest.raises(PipenvException, match="pylock.toml"):
         remove_extraneous_packages(project)

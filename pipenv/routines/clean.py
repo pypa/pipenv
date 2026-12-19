@@ -36,17 +36,9 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     """
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
-    # Make sure that the virtualenv's site packages are configured correctly
-    # otherwise we may end up removing from the global site packages directory
-    installed_package_names = project.installed_package_names.copy()
-    # Remove known "bad packages" from the list.
-    for bad_package in BAD_PACKAGES:
-        if canonicalize_name(bad_package) in installed_package_names:
-            if project.s.is_verbose():
-                err.print(f"Ignoring {bad_package}.")
-            installed_package_names.remove(canonicalize_name(bad_package))
-    # Follow sync's choice of lock. Falling back to a different (or empty)
-    # lock on a read error can uninstall the packages we just installed.
+    # Read sync's chosen lock before inspecting the environment. Looking up
+    # installed packages reads sources, which can fall back to an empty
+    # Pipfile.lock and create it on disk if the pylock is unreadable.
     lockfile = project.lockfile
     if lockfile.uses_pylock:
         try:
@@ -58,6 +50,15 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     else:
         locked = lockfile.load(expand_env_vars=False)
 
+    # Make sure that the virtualenv's site packages are configured correctly
+    # otherwise we may end up removing from the global site packages directory
+    installed_package_names = project.installed_package_names.copy()
+    # Remove known "bad packages" from the list.
+    for bad_package in BAD_PACKAGES:
+        if canonicalize_name(bad_package) in installed_package_names:
+            if project.s.is_verbose():
+                err.print(f"Ignoring {bad_package}.")
+            installed_package_names.remove(canonicalize_name(bad_package))
     # Keep everything in every section of the lockfile itself. The Pipfile's
     # categories aren't enough: sync works without a Pipfile, and a lock
     # section may not (or no longer) be declared there.
