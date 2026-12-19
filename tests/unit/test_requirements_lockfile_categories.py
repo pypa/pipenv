@@ -78,3 +78,28 @@ six = {version = "==1.12.0", markers = "sys_platform == 'linux'"}
         "develop": {"six": {"version": "==1.12.0", "markers": "sys_platform == 'linux'"}},
     }
     assert _requirements(tmp_path, pipfile, lock, "--exclude-index", *options) == expected
+
+
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        (["--dev"], "zope.interface==7.2"),
+        (["--dev", "--no-lock"], "Zope.Interface==7.2"),
+        (["--categories", "default,develop", "--no-lock"], "zope_interface==7.1"),
+    ],
+)
+def test_requirements_merge_equivalent_project_names(tmp_path, options, expected):
+    pipfile = """
+[packages]
+"Zope.Interface" = "==7.2"
+
+[dev-packages]
+zope_interface = "==7.1"
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"zope.interface": {"version": "==7.2"}},
+        "develop": {"zope-interface": {"version": "==7.1"}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--exclude-index", *options)
+    assert lines == [expected]

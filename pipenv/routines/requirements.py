@@ -53,12 +53,13 @@ def _requirements_lines(sections, render, *, include_markers, **kwargs):
             line = render(name, spec, include_markers=include_markers, **kwargs)
             # Without markers (including editable lines), two pins can conflict.
             marked = spec if include_markers and not line.startswith("-e ") else None
-            by_name[name] = [
+            key = canonicalize_name(name)
+            by_name[key] = [
                 (prior, text)
-                for prior, text in by_name.get(name, ())
+                for prior, text in by_name.get(key, ())
                 if disjoint_platforms(prior, marked)
             ]
-            by_name[name].append((marked, line))
+            by_name[key].append((marked, line))
 
     for entries in by_name.values():
         for _, line in entries:
