@@ -1,3 +1,0 @@
-``pipenv clean`` now rejects a selected ``pylock.toml`` that has no ``packages``
-array, naming the file and the field, instead of reading it as a lock that holds
-nothing and uninstalling every package in the environment.
