@@ -42,7 +42,9 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     lockfile = project.lockfile
     if lockfile.uses_pylock:
         try:
-            locked = lockfile.load_pylock()
+            # a pylock that lost its ``packages`` array parses but locks nothing,
+            # and every installed package would look extraneous to this routine
+            locked = lockfile.load_pylock(validate=True)
         except (OSError, PylockError) as exc:
             raise PipenvException(
                 f"Cannot clean using {lockfile.pylock_location}: {exc}"
