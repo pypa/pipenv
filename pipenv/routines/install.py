@@ -210,13 +210,18 @@ def _pip_args_for_dependency(dependency, lockfile_section, pip_line=None):
         )
         matches_requirement = False
         if not matches_name and pip_line and isinstance(entry, dict):
-            generated_line = requirement_from_lockfile(
-                package_name,
-                entry,
-                include_hashes=False,
-                include_markers=False,
+            # The install line is built with hashes and markers (see
+            # ``Lockfile.get_requirements``), so match either form.
+            matches_requirement = any(
+                requirement_from_lockfile(
+                    package_name,
+                    entry,
+                    include_hashes=specified,
+                    include_markers=specified,
+                )
+                == pip_line
+                for specified in (False, True)
             )
-            matches_requirement = generated_line == pip_line
         if not (matches_name or matches_requirement):
             continue
         if not isinstance(entry, dict):

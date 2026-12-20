@@ -1596,3 +1596,35 @@ class TestHackedPythonVersion:
         ctx.__enter__()
         assert not ctx.__exit__(None, None, None)
         assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+
+@pytest.mark.parametrize("markers", [None, "python_version >= '3.8'"])
+def test_pip_args_survive_hashed_archive_install_line(markers):
+    """An unnamed archive is matched to its lock entry by its install line.
+
+    That line carries the locked hashes (and markers), so the match must still
+    find the entry's package-specific ``pip_args``.
+    """
+    from pipenv.routines.install import _pip_args_for_dependency
+    from pipenv.utils.locking import Lockfile
+
+    entry = {
+        "file": "https://example.com/demo-1.0.tar.gz",
+        "hashes": ["sha256:" + "0" * 64],
+        "pip_args": ["--config-settings", "demo=1"],
+    }
+    if markers:
+        entry["markers"] = markers
+    section = {"demo": entry}
+    lockfile = Lockfile(
+        lockfile={"default": section, "develop": {}, "_meta": {}},
+        projectfile=MagicMock(),
+    )
+
+    ((dependency, pip_line),) = lockfile.get_requirements(categories=["default"])
+
+    assert "--hash=sha256:" in pip_line
+    assert _pip_args_for_dependency(dependency, section, pip_line) == (
+        "--config-settings",
+        "demo=1",
+    )
