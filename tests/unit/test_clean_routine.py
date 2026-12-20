@@ -148,6 +148,51 @@ def test_clean_stops_on_unreadable_pylock(tmp_path, monkeypatch, run_command):
     assert not (tmp_path / "Pipfile.lock").exists()
 
 
+def test_clean_rejects_a_pylock_without_packages(tmp_path, monkeypatch, run_command):
+    from pipenv.exceptions import PipenvException
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    project = _project(tmp_path, monkeypatch, '[packages]\nsix = "*"\n')
+    # parseable, but the packages array is gone: cleanup would read it as a lock
+    # that holds nothing and uninstall every package in the environment
+    (tmp_path / "pylock.toml").write_text('lock-version = "1.0"\ncreated-by = "test"\n')
+    monkeypatch.setattr(
+        type(project), "installed_package_names", property(lambda self: ["six"])
+    )
+
+    with pytest.raises(PipenvException, match="packages"):
+        remove_extraneous_packages(project)
+    run_command.assert_not_called()
+    assert not (tmp_path / "Pipfile.lock").exists()
+
+
+def test_clean_keeps_the_behavior_of_an_explicitly_empty_packages(
+    tmp_path, monkeypatch, run_command
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+    from pipenv.utils.pylock import PylockFile
+
+    project = _project(
+        tmp_path,
+        monkeypatch,
+        '[packages]\nsix = "*"\n',
+        pylock=PylockFile(
+            tmp_path / "pylock.toml",
+            {
+                "lock-version": "1.0",
+                "created-by": "test",
+                "packages": [],
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        type(project), "installed_package_names", property(lambda self: ["six"])
+    )
+
+    remove_extraneous_packages(project)
+    assert _uninstalled(run_command) == ["six"]
+
+
 def test_ensure_lockfile_keeps_existing_pylock(tmp_path, monkeypatch):
     """clean must not resolve when the only lockfile is pylock.toml.
 
