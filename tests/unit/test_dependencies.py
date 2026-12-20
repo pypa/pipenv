@@ -954,6 +954,64 @@ class TestDependencyAsPipInstallLineEditable:
         assert url.startswith("git+file:///repo")
 
 
+class TestRequirementFromLockfileEditable:
+    """Editable local-path handling for the lockfile -> pip line readers.
+
+    ``requirement_from_lockfile`` and ``requirement_from_pipfile`` must
+    prepend ``-e`` whenever ``editable=True`` regardless of whether the
+    directory exists on the current filesystem, matching
+    ``dependency_as_pip_install_line`` (issue #5925).  On a CI or
+    cross-machine run the directory is often absent, and a bare path with
+    no ``-e`` would install the package non-editable or fail outright.
+    """
+
+    def _lockfile(self, path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        return requirement_from_lockfile(
+            "mylib", {"path": path, "editable": True}, include_hashes=False
+        )
+
+    def test_editable_absent_path_keeps_dash_e(self, tmp_path):
+        """Editable local path that does not exist keeps '-e'."""
+        missing = tmp_path / "does-not-exist"
+        assert not missing.exists()
+        result = self._lockfile(str(missing))
+        assert result.startswith("-e ")
+
+    def test_editable_existing_dir_keeps_dash_e(self, tmp_path):
+        result = self._lockfile(str(tmp_path))
+        assert result.startswith("-e ")
+
+    def test_pipfile_variant_matches(self, tmp_path):
+        """requirement_from_pipfile agrees on the absent-dir case."""
+        from pipenv.utils.dependencies import requirement_from_pipfile
+
+        missing = tmp_path / "does-not-exist"
+        result = requirement_from_pipfile(
+            "mylib", {"path": str(missing), "editable": True}, include_markers=True
+        )
+        assert result.startswith("-e ")
+
+    def test_non_editable_path_no_dash_e(self, tmp_path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib", {"path": str(tmp_path)}, include_hashes=False
+        )
+        assert not result.startswith("-e ")
+
+    def test_editable_remote_url_no_dash_e(self):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib",
+            {"file": "https://example.com/mylib-1.0.tar.gz", "editable": True},
+            include_hashes=False,
+        )
+        assert "-e" not in result
+
+
 
 class TestPep423Name:
     """Tests for pep423_name (lowercase + underscore-to-hyphen normalisation).
