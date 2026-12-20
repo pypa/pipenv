@@ -46,23 +46,23 @@ def _filter_pipfile_dependencies(locked_deps, pipfile_names):
 
 
 def _requirements_lines(sections, render, *, include_markers, **kwargs):
-    """Keep the last entry for each name unless pip can select disjoint platforms."""
+    """Apply project name precedence across categories, not within a category."""
     by_name = {}
-    for section in sections:
+    for index, section in enumerate(sections):
         for name, spec in section.items():
             line = render(name, spec, include_markers=include_markers, **kwargs)
             # Without markers (including editable lines), two pins can conflict.
             marked = spec if include_markers and not line.startswith("-e ") else None
             key = canonicalize_name(name)
             by_name[key] = [
-                (prior, text)
-                for prior, text in by_name.get(key, ())
-                if disjoint_platforms(prior, marked)
+                (origin, prior, text)
+                for origin, prior, text in by_name.get(key, ())
+                if origin == index or disjoint_platforms(prior, marked)
             ]
-            by_name[key].append((marked, line))
+            by_name[key].append((index, marked, line))
 
     for entries in by_name.values():
-        for _, line in entries:
+        for _, _, line in entries:
             yield line
 
 

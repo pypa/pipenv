@@ -103,3 +103,35 @@ zope_interface = "==7.1"
     }
     lines = _requirements(tmp_path, pipfile, lock, "--exclude-index", *options)
     assert lines == [expected]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--no-lock"],
+        ["--dev", "--no-lock"],
+        ["--dev"],
+    ],
+)
+def test_requirements_keep_marker_alternatives_in_one_category(tmp_path, options):
+    pipfile = """
+[packages]
+SiX = {version = "==1.12.0", markers = "python_version < '3.12'"}
+six = {version = "==1.17.0", markers = "python_version >= '3.12'"}
+
+[dev-packages]
+SIX = "==1.11.0"
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {
+            "SiX": {"version": "==1.12.0", "markers": "python_version < '3.12'"},
+            "six": {"version": "==1.17.0", "markers": "python_version >= '3.12'"},
+        },
+        "develop": {"SIX": {"version": "==1.11.0"}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--exclude-index", *options)
+    assert lines == [
+        "SiX==1.12.0; python_version < '3.12'",
+        "six==1.17.0; python_version >= '3.12'",
+    ]
