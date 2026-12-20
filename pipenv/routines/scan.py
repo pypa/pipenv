@@ -6,7 +6,6 @@ import tempfile
 from pathlib import Path
 
 from pipenv import pep508checker
-from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
@@ -153,8 +152,9 @@ def run_pep508_check(project, system, python):
             return json.loads(c.stdout.strip())
         except json.JSONDecodeError:
             err.print(
-                "Failed parsing pep508 results:\n"
-                f"{rich_escape(c.stdout.strip())}\n{rich_escape(c.stderr.strip())}"
+                f"Failed parsing pep508 results:\n{c.stdout.strip()}\n{c.stderr.strip()}",
+                markup=False,
+                emoji=False,
             )
             sys.exit(1)
     return {}
