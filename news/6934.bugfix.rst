@@ -1,0 +1,1 @@
+Escape Rich markup in the subprocess output printed when ``pipenv check`` or ``pipenv scan`` fails to parse the PEP 508 checker results, so the real error is shown instead of a ``MarkupError``.
