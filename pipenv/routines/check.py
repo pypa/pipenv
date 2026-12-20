@@ -67,7 +67,9 @@ def run_pep508_check(project, system, python):
             return json.loads(c.stdout.strip())
         except json.JSONDecodeError:
             err.print(
-                f"Failed parsing pep508 results:\n{c.stdout.strip()}\n{c.stderr.strip()}"
+                f"Failed parsing pep508 results:\n{c.stdout.strip()}\n{c.stderr.strip()}",
+                markup=False,
+                emoji=False,
             )
             sys.exit(1)
     return {}

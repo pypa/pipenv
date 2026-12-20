@@ -1,0 +1,1 @@
+Print the subprocess output literally when ``pipenv check`` or ``pipenv scan`` fails to parse the PEP 508 checker results, so Rich markup no longer raises ``MarkupError`` or alters the real error.
