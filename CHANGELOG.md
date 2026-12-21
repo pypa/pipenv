@@ -1,3 +1,29 @@
+2026.14.3 (2026-12-20)
+======================
+pipenv 2026.14.3 (2026-12-20)
+=============================
+
+
+Bug Fixes
+---------
+
+- ``pipenv lock`` now retries Simple API requests used while generating
+  ``pylock.toml`` with the configured retry count and request timeout,
+  fails with a message naming the package and index when its files cannot
+  be found instead of writing a degraded entry, and exits non-zero when
+  ``pylock.toml`` generation fails and the selected lock format includes pylock. Commands
+  that lock before installation stop on this failure. In dual-output mode
+  ``Pipfile.lock`` may already have been updated. Re-run ``pipenv lock``
+  before relying on the generated files.  `#6904 <https://github.com/pypa/pipenv/issues/6904>`_
+- ``pipenv clean`` now rejects a selected ``pylock.toml`` that has no ``packages``
+  array, naming the file and the field, instead of reading it as a lock that holds
+  nothing and uninstalling every package in the environment.  `#6930 <https://github.com/pypa/pipenv/issues/6930>`_
+- Print the subprocess output literally when ``pipenv check`` or ``pipenv scan`` fails to parse the PEP 508 checker results, so Rich markup no longer raises ``MarkupError`` or alters the real error.  `#6934 <https://github.com/pypa/pipenv/issues/6934>`_
+- ``pipenv clean`` and ``pipenv sync --clean`` now use the same lock file as
+  installation when both ``Pipfile.lock`` and ``pylock.toml`` exist.
+  If the selected pylock cannot be read, cleanup stops before uninstalling
+  any packages.  `#clean-install-lock <https://github.com/pypa/pipenv/issues/clean-install-lock>`_
+
 2026.14.2 (2026-12-18)
 ======================
 pipenv 2026.14.2 (2026-12-18)

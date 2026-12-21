@@ -7,6 +7,7 @@ from pipenv.utils.dependencies import (
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
     parse_categories,
+    quote_editable_line_for_requirements_file,
     requirement_from_lockfile,
     requirement_from_pipfile,
 )
@@ -63,7 +64,7 @@ def _requirements_lines(sections, render, *, include_markers, **kwargs):
 
     for entries in by_name.values():
         for _, _, line in entries:
-            yield line
+            yield quote_editable_line_for_requirements_file(line)
 
 
 def generate_requirements(

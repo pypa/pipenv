@@ -80,6 +80,21 @@ six = {version = "==1.12.0", markers = "sys_platform == 'linux'"}
     assert _requirements(tmp_path, pipfile, lock, "--exclude-index", *options) == expected
 
 
+@pytest.mark.parametrize("options", [[], ["--from-pipfile"], ["--no-lock"]])
+def test_requirements_quote_editable_path_in_category(tmp_path, options):
+    (tmp_path / "local widget").mkdir()
+    pipfile = """
+[tools]
+widget = {path = "./local widget", editable = true, extras = ["cli"]}
+"""
+    entry = {"path": "./local widget", "editable": True, "extras": ["cli"]}
+    lock = {**LOCK, "tools": {"widget": entry}}
+    lines = _requirements(
+        tmp_path, pipfile, lock, "--exclude-index", "--categories", "tools", *options
+    )
+    assert lines == ['-e "./local widget[cli]"']
+
+
 @pytest.mark.parametrize(
     "options,expected",
     [
