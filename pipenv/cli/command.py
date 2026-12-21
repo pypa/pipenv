@@ -53,11 +53,15 @@ def do_py(project, system=False, bare=False):
 
 
 def _open_editor(filename):
-    """Open filename in the user's editor (replaces click.edit)."""
+    """Open filename in the user's editor (replaces click.edit).
+
+    As in click.edit, the editor command runs through the shell, so an
+    editor set with arguments, such as ``code --wait``, works.
+    """
     import subprocess
 
     editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
-    subprocess.call([editor, str(filename)])
+    subprocess.call(f'{editor} "{filename}"', shell=True)
 
 
 def cmd_install(args, state):

@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -28,3 +29,20 @@ def test_open_uses_the_module_filename(monkeypatch, tmp_path, module_path, edito
 
     assert command.cmd_open(SimpleNamespace(module="module"), state) == 0
     assert str(editor.call_args.args[0]) == str(tmp_path / editor_path)
+
+
+def test_open_editor_accepts_an_editor_command_with_arguments(monkeypatch, tmp_path):
+    record = tmp_path / "args.txt"
+    editor = tmp_path / "editor.py"
+    editor.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).write_text('\\n'.join(sys.argv[2:]))\n"
+    )
+    module_dir = tmp_path / "site packages" / "pkg"
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.setenv("EDITOR", f'"{sys.executable}" "{editor}" "{record}" --wait')
+
+    command._open_editor(module_dir)
+
+    assert record.read_text().splitlines() == ["--wait", str(module_dir)]
