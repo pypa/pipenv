@@ -1,0 +1,8 @@
+``pipenv clean`` and ``pipenv sync --clean`` no longer uninstall
+packages whose ``pylock.toml`` marker requires several dependency
+groups together, such as ``lint`` and ``docs``.
+Cleanup now also protects every locked package that some
+dependency-group combination could select,
+while packages with unsatisfiable group conditions
+are still removed.
+Fixes #6931.

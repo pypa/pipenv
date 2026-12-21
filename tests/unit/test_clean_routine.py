@@ -251,6 +251,234 @@ def test_ensure_lockfile_locks_when_nothing_is_locked(tmp_path, monkeypatch):
     )
 
 
+def _group_marker_project(tmp_path, monkeypatch, installed):
+    from pipenv.utils.pylock import PylockFile
+
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "dependency-groups": ["lint", "docs"],
+            "default-groups": ["default"],
+            "packages": [
+                {
+                    "name": "six",
+                    "version": "1.16.0",
+                    "marker": (
+                        "'lint' in dependency_groups and 'docs' in dependency_groups"
+                    ),
+                },
+                {
+                    "name": "negpkg",
+                    "version": "1.0",
+                    "marker": (
+                        "'lint' in dependency_groups "
+                        "and 'docs' not in dependency_groups"
+                    ),
+                },
+                {
+                    "name": "sphinx",
+                    "version": "8.0.0",
+                    "marker": "'docs' in dependency_groups",
+                },
+                {
+                    "name": "badpkg",
+                    "version": "1.0",
+                    "marker": (
+                        "'lint' in dependency_groups "
+                        "and 'lint' not in dependency_groups"
+                    ),
+                },
+            ],
+        },
+    )
+    project = _project(tmp_path, monkeypatch, "[packages]\n", pylock=pylock)
+    monkeypatch.setattr(
+        type(project),
+        "installed_package_names",
+        property(lambda self: list(installed)),
+    )
+    return project
+
+
+def test_clean_protects_conjunctive_group_marker_package(
+    tmp_path, monkeypatch, run_command
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    project = _group_marker_project(tmp_path, monkeypatch, ["six"])
+    # ``sync --categories="lint,docs"`` selects six by evaluating the
+    # marker against both groups together; a later standalone clean has
+    # no selected categories but must still protect it.
+    selected = project.lockfile.load_pylock(categories=["lint", "docs"])
+    assert "six" in {
+        pkg
+        for section, packages in selected.items()
+        if section != "_meta" and isinstance(packages, dict)
+        for pkg in packages
+    }
+
+    remove_extraneous_packages(project)
+    run_command.assert_not_called()
+
+
+def test_clean_protects_negative_group_marker_package(tmp_path, monkeypatch, run_command):
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    # ``lint and not docs`` is satisfiable by the {lint} subset. It was
+    # already protected before the fix via the single-group lint
+    # partition; this guards the satisfiability check against treating
+    # every marker mentioning docs as requiring docs.
+    project = _group_marker_project(tmp_path, monkeypatch, ["negpkg"])
+
+    remove_extraneous_packages(project)
+    run_command.assert_not_called()
+
+
+def test_clean_protects_lock_only_group_package(tmp_path, monkeypatch, run_command):
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    # A docs-only package stays protected even though no category
+    # selection covers it: standalone clean has no selected groups.
+    project = _group_marker_project(tmp_path, monkeypatch, ["sphinx"])
+
+    remove_extraneous_packages(project)
+    run_command.assert_not_called()
+
+
+def test_clean_still_removes_truly_extraneous_package(tmp_path, monkeypatch, run_command):
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    project = _group_marker_project(tmp_path, monkeypatch, ["six", "stale"])
+
+    remove_extraneous_packages(project)
+    assert _uninstalled(run_command) == ["stale"]
+
+
+def test_clean_removes_unsatisfiable_group_marker_package(
+    tmp_path, monkeypatch, run_command
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    # ``lint and not lint`` is satisfied by no group subset, so the
+    # package is not selectable from the lock and remains extraneous.
+    project = _group_marker_project(tmp_path, monkeypatch, ["badpkg"])
+
+    remove_extraneous_packages(project)
+    assert _uninstalled(run_command) == ["badpkg"]
+
+
+def _many_group_marker(groups, extra=""):
+    marker = " and ".join(f"'{group}' in dependency_groups" for group in groups)
+    return f"{marker} and {extra}" if extra else marker
+
+
+def test_clean_protects_package_with_many_group_conjunction(
+    tmp_path, monkeypatch, run_command
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+    from pipenv.utils.pylock import PylockFile
+
+    # A 25-group conjunction has 33 million group subsets; deciding
+    # selectability must not enumerate them. The all-groups selection
+    # satisfies the marker, so the package is protected.
+    groups = [f"g{index}" for index in range(25)]
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "dependency-groups": groups,
+            "default-groups": ["default"],
+            "packages": [
+                {
+                    "name": "manypkg",
+                    "version": "1.0",
+                    "marker": _many_group_marker(groups),
+                }
+            ],
+        },
+    )
+    assert pylock.group_selectable_package_names() == {"manypkg"}
+
+    project = _project(tmp_path, monkeypatch, "[packages]\n", pylock=pylock)
+    monkeypatch.setattr(
+        type(project),
+        "installed_package_names",
+        property(lambda self: ["manypkg"]),
+    )
+    remove_extraneous_packages(project)
+    run_command.assert_not_called()
+
+
+def test_clean_removes_package_with_many_group_unsatisfiable_marker(
+    tmp_path, monkeypatch, run_command
+):
+    from pipenv.routines.clean import remove_extraneous_packages
+    from pipenv.utils.pylock import PylockFile
+
+    # The same 25-group conjunction plus a negation of one member is
+    # satisfied by no selection, so the package remains extraneous.
+    groups = [f"g{index}" for index in range(25)]
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "dependency-groups": groups,
+            "default-groups": ["default"],
+            "packages": [
+                {
+                    "name": "manypkg",
+                    "version": "1.0",
+                    "marker": _many_group_marker(
+                        groups, extra="'g0' not in dependency_groups"
+                    ),
+                }
+            ],
+        },
+    )
+    assert pylock.group_selectable_package_names() == set()
+
+    project = _project(tmp_path, monkeypatch, "[packages]\n", pylock=pylock)
+    monkeypatch.setattr(
+        type(project),
+        "installed_package_names",
+        property(lambda self: ["manypkg"]),
+    )
+    remove_extraneous_packages(project)
+    assert _uninstalled(run_command) == ["manypkg"]
+
+
+def test_group_selectable_budget_exceeded_protects_package(tmp_path, monkeypatch):
+    from pipenv.utils.pylock import PylockFile
+
+    # When the satisfiability budget runs out, the package is treated
+    # as selectable: cleanup must not remove it on a guess.
+    monkeypatch.setattr("pipenv.utils.pylock._GROUP_SATISFIABILITY_BUDGET", 1)
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "dependency-groups": ["lint", "docs"],
+            "default-groups": ["default"],
+            "packages": [
+                {
+                    "name": "badpkg",
+                    "version": "1.0",
+                    "marker": (
+                        "'lint' in dependency_groups "
+                        "and 'lint' not in dependency_groups"
+                    ),
+                }
+            ],
+        },
+    )
+    assert pylock.group_selectable_package_names() == {"badpkg"}
+
+
 def test_ensure_lockfile_does_not_relock_pipfile_lock(tmp_path, monkeypatch):
     from pipenv.routines.clean import ensure_lockfile
 
