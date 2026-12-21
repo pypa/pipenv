@@ -301,6 +301,25 @@ def test_inline_env_var_not_extracted_from_args():
     assert new_script.args == ["script.py", "FOO=bar"]
 
 
+@pytest.mark.run
+@pytest.mark.script
+def test_inline_env_var_in_first_sequence_step_keeps_sequence():
+    """A sequence keeps every step when its first step starts with KEY=value.
+
+    Each step's inline variables are extracted when that step runs, so the
+    first step's variables must not apply to the following steps.
+    """
+    script = Script.parse(["FOO=1 python -c pass", "python --version"])
+    new_script, env = script.with_extracted_env_vars()
+    assert new_script is script
+    assert env == {}
+    assert new_script.is_sequence
+    assert [step.cmd_args for step in new_script._sequence] == [
+        ["FOO=1", "python", "-c", "pass"],
+        ["python", "--version"],
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Windows paths in [scripts]
 # ---------------------------------------------------------------------------
