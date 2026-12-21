@@ -405,7 +405,7 @@ class Sources:
             raise PipenvUsageError(
                 f"Index '{index}' was not found in Pipfile sources and is not a valid URL.\n"
                 f"Available sources: {available_sources or 'none'}\n"
-                f"Hint: Use a valid URL or add the index to your Pipfile [\\[source]] section."
+                f"Hint: Use a valid URL or add the index to your Pipfile [[source]] section."
             )
 
         # Create and add the new source
