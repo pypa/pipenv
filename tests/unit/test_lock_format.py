@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 from pipenv.exceptions import PipenvUsageError
+from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.project import Project
+from pipenv.utils import lockfile as lockfile_module
 from pipenv.utils.pylock import PylockFile, PylockGenerationError
 
 PIPFILE = """\
@@ -81,6 +84,49 @@ def test_pylock_only_writes_no_pipfile_lock(tmp_path, monkeypatch):
     assert project.lockfile.pylock_is_primary
     assert project.lockfile.hash() == project.pipfile.calculate_hash()
     assert project.lockfile.as_dict()["default"]["six"]["version"] == "==1.17.0"
+
+
+@pytest.mark.parametrize(
+    "dirname",
+    [
+        "proj[dev]",
+        "proj[/]",
+        pytest.param(
+            ":smile:",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="colons are not valid in Windows paths",
+            ),
+        ),
+    ],
+)
+def test_pylock_write_prints_bracketed_output_path_literally(
+    tmp_path, monkeypatch, capsys, dirname
+):
+    monkeypatch.setattr(lockfile_module, "err", Console(width=240, stderr=True))
+    directory = tmp_path.joinpath(*dirname.split("/"))
+    directory.mkdir(parents=True)
+    project = _project(directory, monkeypatch, '[pipenv]\nlock_format = "pylock"\n')
+
+    project.lockfile.write(_lock_data(project))
+
+    assert Path(project.lockfile.pylock_output_path).exists()
+    assert str(project.lockfile.pylock_output_path) in capsys.readouterr().err
+
+
+def test_pylock_write_error_prints_bracketed_message_and_reraises(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(lockfile_module, "err", Console(width=240, stderr=True))
+    project = _project(tmp_path, monkeypatch, '[pipenv]\nlock_format = "pylock"\n')
+
+    def broken(*args, **kwargs):
+        raise ValueError("cannot convert [/] [red]bad[/red] :smile:")
+
+    monkeypatch.setattr(PylockFile, "from_lockfile", broken)
+    with pytest.raises(PylockGenerationError, match="cannot convert"):
+        project.lockfile.write(_lock_data(project))
+    assert "cannot convert [/] [red]bad[/red] :smile:" in capsys.readouterr().err
 
 
 def test_pylock_only_ignores_a_stale_pipfile_lock(tmp_path, monkeypatch):

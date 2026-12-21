@@ -197,9 +197,12 @@ class PylockFile:
                 if not source and (not version or version == "*"):
                     markers = package_data.get("markers") or "none"
                     err.print(
-                        f"[yellow]Warning: Omitting {name!r} from pylock.toml "
+                        f"Warning: Omitting {name!r} from pylock.toml "
                         "because it has no pinned version or artifact "
-                        f"(markers: {markers}).[/yellow]"
+                        f"(markers: {markers}).",
+                        style="yellow",
+                        markup=False,
+                        emoji=False,
                     )
                     continue
                 shared_entry = next(
@@ -362,9 +365,12 @@ class PylockFile:
         if int(minor) > 0 and path.resolve() not in _warned_newer_lock_versions:
             _warned_newer_lock_versions.add(path.resolve())
             err.print(
-                f"[bold yellow]Warning: {path} has lock-version {lock_version}, "
+                f"Warning: {path} has lock-version {lock_version}, "
                 "newer than the 1.0 pipenv supports; keys added after 1.0 are "
-                "ignored.[/bold yellow]"
+                "ignored.",
+                style="bold yellow",
+                markup=False,
+                emoji=False,
             )
 
         return cls(path=path, data=data_dict)
@@ -822,7 +828,12 @@ class PylockFile:
                 f.write(content)
 
         except Exception as e:
-            err.print(f"[bold red]Error writing pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error writing pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             raise OSError(f"Error writing pylock.toml: {e}")
 
     @property
