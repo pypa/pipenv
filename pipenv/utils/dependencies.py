@@ -2216,7 +2216,14 @@ def requirement_from_lockfile(
         line = []
         if k in package_info:
             path = package_info[k]
-            if package_info.get("editable") and is_editable_path(path):
+            # The editable flag is the authoritative source of truth, as in
+            # dependency_as_pip_install_line: an editable local path must keep
+            # -e even when the directory does not exist on this machine (CI or
+            # cross-machine lockfile consumption). Only remote URLs are never
+            # editable.
+            if package_info.get("editable") and not path.startswith(
+                ("http:", "https:", "ftp:")
+            ):
                 line.append("-e")
             line.append(
                 _location_with_extras(
@@ -2355,7 +2362,9 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
         if key in package_spec:
             path = package_spec[key]
             parts = []
-            if package_spec.get("editable") and is_editable_path(path):
+            if package_spec.get("editable") and not path.startswith(
+                ("http:", "https:", "ftp:")
+            ):
                 parts.append("-e")
             parts.append(
                 _location_with_extras(package_name, path, package_spec.get("extras"))
