@@ -1,6 +1,9 @@
 import re
 import sys
+from collections.abc import Mapping
 
+from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils.dependencies import (
     disjoint_platforms,
@@ -10,6 +13,7 @@ from pipenv.utils.dependencies import (
     quote_editable_line_for_requirements_file,
     requirement_from_lockfile,
     requirement_from_pipfile,
+    translate_markers,
 )
 from pipenv.utils.indexes import get_insecure_source_host
 from pipenv.utils.internet import create_mirror_source, replace_pypi_sources
@@ -46,23 +50,43 @@ def _filter_pipfile_dependencies(locked_deps, pipfile_names):
     }
 
 
+def _disjoint_python_versions(left, right):
+    """Only compare simple python_version clauses on the same interpreter field."""
+    bounds = []
+    for entry in (left, right):
+        if not isinstance(entry, Mapping):
+            return False
+        try:
+            marker = translate_markers(entry).get("markers", "")
+        except (InvalidMarker, TypeError):
+            return False
+        match = re.fullmatch(r"python_version (<=?|>=?|==|!=) '([0-9]+\.[0-9]+)'", marker)
+        if not match:
+            return False
+        bounds.append("".join(match.groups()))
+    return SpecifierSet(",".join(bounds)).is_unsatisfiable()
+
+
 def _requirements_lines(sections, render, *, include_markers, **kwargs):
-    """Keep the last entry for each name unless pip can select disjoint platforms."""
+    """Apply project name precedence across categories, not within a category."""
     by_name = {}
-    for section in sections:
+    for index, section in enumerate(sections):
         for name, spec in section.items():
             line = render(name, spec, include_markers=include_markers, **kwargs)
             # Without markers (including editable lines), two pins can conflict.
             marked = spec if include_markers and not line.startswith("-e ") else None
-            by_name[name] = [
-                (prior, text)
-                for prior, text in by_name.get(name, ())
-                if disjoint_platforms(prior, marked)
+            key = canonicalize_name(name)
+            by_name[key] = [
+                (origin, prior, text)
+                for origin, prior, text in by_name.get(key, ())
+                if origin == index
+                or disjoint_platforms(prior, marked)
+                or _disjoint_python_versions(prior, marked)
             ]
-            by_name[name].append((marked, line))
+            by_name[key].append((index, marked, line))
 
     for entries in by_name.values():
-        for _, line in entries:
+        for _, _, line in entries:
             yield quote_editable_line_for_requirements_file(line)
 
 

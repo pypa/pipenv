@@ -93,3 +93,95 @@ widget = {path = "./local widget", editable = true, extras = ["cli"]}
         tmp_path, pipfile, lock, "--exclude-index", "--categories", "tools", *options
     )
     assert lines == ['-e "./local widget[cli]"']
+
+
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        (["--dev"], "zope.interface==7.2"),
+        (["--dev", "--no-lock"], "Zope.Interface==7.2"),
+        (["--categories", "default,develop", "--no-lock"], "zope_interface==7.1"),
+    ],
+)
+def test_requirements_merge_equivalent_project_names(tmp_path, options, expected):
+    pipfile = """
+[packages]
+"Zope.Interface" = "==7.2"
+
+[dev-packages]
+zope_interface = "==7.1"
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"zope.interface": {"version": "==7.2"}},
+        "develop": {"zope-interface": {"version": "==7.1"}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--exclude-index", *options)
+    assert lines == [expected]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--no-lock"],
+        ["--dev", "--no-lock"],
+        ["--dev"],
+    ],
+)
+def test_requirements_keep_marker_alternatives_in_one_category(tmp_path, options):
+    pipfile = """
+[packages]
+SiX = {version = "==1.12.0", markers = "python_version < '3.12'"}
+six = {version = "==1.17.0", markers = "python_version >= '3.12'"}
+
+[dev-packages]
+SIX = "==1.11.0"
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {
+            "SiX": {"version": "==1.12.0", "markers": "python_version < '3.12'"},
+            "six": {"version": "==1.17.0", "markers": "python_version >= '3.12'"},
+        },
+        "develop": {"SIX": {"version": "==1.11.0"}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--exclude-index", *options)
+    assert lines == [
+        "SiX==1.12.0; python_version < '3.12'",
+        "six==1.17.0; python_version >= '3.12'",
+    ]
+
+
+@pytest.mark.parametrize("mode", [[], ["--no-lock"]])
+@pytest.mark.parametrize(
+    "dev_bound,options,keep_dev",
+    [
+        ("< '3.12'", [], True),
+        ("<= '3.12'", [], False),
+        ("< '3.12'", ["--exclude-markers"], False),
+    ],
+)
+def test_requirements_python_version_across_categories(
+    tmp_path, mode, dev_bound, options, keep_dev
+):
+    default_marker = "python_version >= '3.12'"
+    dev_marker = f"python_version {dev_bound}"
+    pipfile = f"""
+[packages]
+six = {{version = "==1.17.0", markers = "{default_marker}"}}
+
+[dev-packages]
+SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": default_marker}},
+        "develop": {"SiX": {"version": "==1.12.0", "markers": dev_marker}},
+    }
+    lines = _requirements(
+        tmp_path, pipfile, lock, "--dev", "--exclude-index", *mode, *options
+    )
+    expected = ["six==1.17.0" if options else f"six==1.17.0; {default_marker}"]
+    if keep_dev:
+        expected.insert(0, f"SiX==1.12.0; {dev_marker}")
+    assert lines == expected
