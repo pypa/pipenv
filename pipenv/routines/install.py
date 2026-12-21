@@ -29,7 +29,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.indexes import get_source_list
 from pipenv.utils.internet import download_file, is_valid_url
-from pipenv.utils.locking import atomic_open_for_write
+from pipenv.utils.locking import Lockfile, atomic_open_for_write
 from pipenv.utils.pip import (
     get_trusted_hosts,
     pip_install_deps,
@@ -215,7 +215,7 @@ def _pip_args_for_dependency(dependency, lockfile_section, pip_line=None):
             matches_requirement = any(
                 requirement_from_lockfile(
                     package_name,
-                    entry,
+                    Lockfile.pip_entry(entry) if specified else entry,
                     include_hashes=specified,
                     include_markers=specified,
                 )

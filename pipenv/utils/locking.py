@@ -493,6 +493,21 @@ class Lockfile:
             return None
         return str(Marker._from_markers(simplified))
 
+    @classmethod
+    def pip_entry(cls, entry):
+        """Remove pylock dependency group conditions before rendering a pip line."""
+        if not isinstance(entry, dict) or not entry.get("markers"):
+            return entry
+        marker = cls._pip_marker(entry["markers"])
+        if marker == entry["markers"]:
+            return entry
+        result = dict(entry)
+        if marker:
+            result["markers"] = marker
+        else:
+            result.pop("markers")
+        return result
+
     def get_requirements(
         self, dev: bool = True, only: bool = False, categories: Optional[List[str]] = None
     ) -> Iterator[InstallRequirement]:
@@ -517,25 +532,11 @@ class Lockfile:
             pip_line = requirement_from_lockfile(
                 package_name, package_info, include_hashes=False, include_markers=False
             )
-            # Strip pylock.toml-specific dependency_groups conditions before
-            # passing to pip — pip only understands standard PEP 508 markers.
-            raw_marker = (
-                package_info.get("markers") if isinstance(package_info, dict) else None
+            pip_info = self.pip_entry(package_info)
+            pip_marker = pip_info.get("markers") if isinstance(pip_info, dict) else None
+            pip_line_specified = requirement_from_lockfile(
+                package_name, pip_info, include_hashes=True, include_markers=True
             )
-            pip_marker = self._pip_marker(raw_marker) if raw_marker else raw_marker
-            if pip_marker != raw_marker:
-                pip_info = dict(package_info)
-                if pip_marker:
-                    pip_info["markers"] = pip_marker
-                else:
-                    pip_info.pop("markers", None)
-                pip_line_specified = requirement_from_lockfile(
-                    package_name, pip_info, include_hashes=True, include_markers=True
-                )
-            else:
-                pip_line_specified = requirement_from_lockfile(
-                    package_name, package_info, include_hashes=True, include_markers=True
-                )
             install_req, _ = expansive_install_req_from_line(pip_line)
             # Set markers from the lockfile entry onto install_req so that
             # environment marker evaluation (e.g. python_version < '3.11') can

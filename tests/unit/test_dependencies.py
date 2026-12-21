@@ -1598,7 +1598,15 @@ class TestHackedPythonVersion:
         assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
 
 
-@pytest.mark.parametrize("markers", [None, "python_version >= '3.8'"])
+@pytest.mark.parametrize(
+    "markers",
+    [
+        None,
+        "python_version >= '3.8'",
+        "'dev' in dependency_groups",
+        "('dev' in dependency_groups) and (python_version >= '3.8')",
+    ],
+)
 def test_pip_args_survive_hashed_archive_install_line(markers):
     """An unnamed archive is matched to its lock entry by its install line.
 
