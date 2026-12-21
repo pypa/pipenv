@@ -8,7 +8,7 @@ from pipenv.utils import console, err
 from pipenv.utils.dependencies import BAD_PACKAGES
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
-from pipenv.utils.pylock import PylockError
+from pipenv.utils.pylock import PylockError, PylockFile
 from pipenv.utils.shell import project_python
 
 
@@ -40,11 +40,16 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     # installed packages reads sources, which can fall back to an empty
     # Pipfile.lock and create it on disk if the pylock is unreadable.
     lockfile = project.lockfile
+    group_selectable = set()
     if lockfile.uses_pylock:
         try:
+            # Parse once: the conversion below and the group-selectable
+            # set both read this pylock.
+            pylock_file = PylockFile.from_path(lockfile.pylock_location)
             # a pylock that lost its ``packages`` array parses but locks nothing,
             # and every installed package would look extraneous to this routine
-            locked = lockfile.load_pylock(validate=True)
+            locked = lockfile.load_pylock(validate=True, pylock_file=pylock_file)
+            group_selectable = pylock_file.group_selectable_package_names()
         except (OSError, PylockError) as exc:
             raise PipenvException(
                 f"Cannot clean using {lockfile.pylock_location}: {exc}"
@@ -64,12 +69,17 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     # Keep everything in every section of the lockfile itself. The Pipfile's
     # categories aren't enough: sync works without a Pipfile, and a lock
     # section may not (or no longer) be declared there.
+    # The per-category pylock conversion above drops packages whose
+    # marker needs several groups at once, which a combined sync
+    # selection installs. Standalone clean has no selected categories,
+    # so also keep every pylock package some group combination could
+    # select; the conversion itself stays unchanged for lock write-back.
     locked_packages = {
         canonicalize_name(pkg)
         for section, packages in locked.items()
         if section != "_meta" and isinstance(packages, dict)
         for pkg in packages
-    }
+    } | group_selectable
     for used_package in locked_packages:
         if used_package in installed_package_names:
             installed_package_names.remove(used_package)

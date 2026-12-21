@@ -1134,6 +1134,31 @@ class PylockFile:
             for category in categories
         ))
 
+    def group_selectable_package_names(self) -> Set[str]:
+        """Return names selectable under some dependency-group combination.
+
+        Converting each category independently drops a package whose
+        marker requires several groups together (``lint and docs``):
+        no single category satisfies it. ``pipenv clean`` has no
+        selected categories, so it protects every package some group
+        combination could select. Markers without a group condition
+        keep the ordinary per-category judgment and are excluded.
+        """
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+        names = set()
+        satisfiable = {}
+        for package in self.packages:
+            name = package.get("name")
+            marker = package.get("marker")
+            if not name or not _marker_dependency_groups(marker):
+                continue
+            if marker not in satisfiable:
+                satisfiable[marker] = _group_condition_satisfiable(marker, self.extras)
+            if satisfiable[marker]:
+                names.add(canonicalize_name(name))
+        return names
+
     def _packages_for_category(self, category, groups, selected_groups=None):
         """Resolve group conditions while retaining ordinary environment markers."""
         result = []
@@ -1356,6 +1381,118 @@ def _project_marker(marker, groups, extras):
     if projected == parsed._markers:
         return marker
     return str(Marker._from_markers(projected))
+
+
+# Evaluation budget for _group_condition_satisfiable. Past it the
+# condition is treated as satisfiable, so cleanup protects the
+# package instead of guessing that no group combination selects it.
+_GROUP_SATISFIABILITY_BUDGET = 512
+
+
+def _atom_dependency_groups(atom):
+    """Group names one marker comparison mentions, if it is a group atom."""
+    from pipenv.patched.pip._vendor.packaging.markers import Value, Variable
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    if not any(
+        isinstance(term, Variable) and term.value == "dependency_groups" for term in atom
+    ):
+        return None
+    return {canonicalize_name(term.value) for term in atom if isinstance(term, Value)}
+
+
+def _group_condition_satisfiable(marker, extras):
+    """Whether some dependency-group selection satisfies the marker.
+
+    Group atoms are assigned one at a time and the marker is
+    re-evaluated under the partial assignment, pruning branches that
+    are already false under every completion. Conjunctions,
+    disjunctions and negations therefore resolve in a handful of
+    evaluations instead of enumerating all 2**n group subsets.
+    Environment atoms count as satisfiable, matching
+    ``_project_marker(...) is not False``: the projection keeps them,
+    so a branch carrying only environment terms survives. If the
+    evaluation budget runs out, the condition counts as satisfiable.
+    """
+    from pipenv.patched.pip._vendor.packaging.markers import (
+        InvalidMarker,
+        Marker,
+        Variable,
+    )
+
+    try:
+        parsed = Marker(marker)
+    except InvalidMarker:
+        return False
+    groups = sorted(_marker_dependency_groups(marker))
+    extras = frozenset(extras)
+    if not groups:
+        return _project_marker(marker, set(), extras) is not False
+    evaluations = 0
+
+    def evaluate_atom(atom, assigned):
+        atom_groups = _atom_dependency_groups(atom)
+        if atom_groups is None:
+            if any(
+                isinstance(term, Variable) and term.value == "extras" for term in atom
+            ):
+                environment = {"dependency_groups": frozenset(), "extras": extras}
+                return Marker._from_markers([atom]).evaluate(
+                    environment, context="lock_file"
+                )
+            return True
+        if not atom_groups <= assigned.keys():
+            return None
+        operator = getattr(atom[1], "value", None) if len(atom) == 3 else None
+        if operator not in ("in", "not in"):
+            # Leave exotic group comparisons to the exact projection
+            # once every group is assigned.
+            return None
+        selected = frozenset(group for group, value in assigned.items() if value)
+        environment = {"dependency_groups": selected, "extras": extras}
+        return Marker._from_markers([atom]).evaluate(environment, context="lock_file")
+
+    def evaluate(nodes, assigned):
+        branches, terms = [], []
+        for node in nodes + ["or"]:
+            if node == "or":
+                if any(term is False for term in terms):
+                    branches.append(False)
+                elif all(term is True for term in terms):
+                    branches.append(True)
+                else:
+                    branches.append(None)
+                terms = []
+            elif node != "and":
+                terms.append(
+                    evaluate(node, assigned)
+                    if isinstance(node, list)
+                    else evaluate_atom(node, assigned)
+                )
+        if any(branch is True for branch in branches):
+            return True
+        if all(branch is False for branch in branches):
+            return False
+        return None
+
+    def search(assigned):
+        nonlocal evaluations
+        evaluations += 1
+        if evaluations > _GROUP_SATISFIABILITY_BUDGET:
+            return True
+        result = evaluate(parsed._markers, assigned)
+        if result is not None:
+            return result
+        unassigned = [group for group in groups if group not in assigned]
+        if not unassigned:
+            selected = {group for group, value in assigned.items() if value}
+            return _project_marker(marker, selected, extras) is not False
+        group = unassigned[0]
+        return search({**assigned, group: True}) or search(
+            {**assigned, group: False}
+        )
+
+    return search({})
 
 
 def _pipfile_package(package, lock_directory):

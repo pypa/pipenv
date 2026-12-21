@@ -193,17 +193,18 @@ class Lockfile:
             self._project, allow_global=bool(self._project.s.PIPENV_USE_SYSTEM)
         )
 
-    def load_pylock(self, categories=None, validate=False):
+    def load_pylock(self, categories=None, validate=False, pylock_file=None):
         """Read pylock entries for the target interpreter and category selection.
 
         With ``validate``, a structurally broken pylock raises instead of being read
         with its missing fields defaulted: cleanup must not treat a lock it cannot
-        read as one that locks nothing.
+        read as one that locks nothing. A caller that already parsed the
+        pylock passes it as ``pylock_file`` so the file is read only once.
         """
         path = self.pylock_location
         if path is None:
             raise FileNotFoundError("No pylock.toml found")
-        pylock = PylockFile.from_path(path)
+        pylock = pylock_file if pylock_file is not None else PylockFile.from_path(path)
         if validate and "packages" not in pylock.data:
             raise PylockError(f"{path}: missing required field: packages")
         sources = self._project.sources
