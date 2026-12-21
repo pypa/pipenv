@@ -89,6 +89,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console, err
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
@@ -1137,8 +1138,9 @@ class Pipfile:
             parsed_pipfile[category] = {}
 
         section = parsed_pipfile.get(category, {})
+        canonical_name = canonicalize_name(normalized_name)
         for entry_name in section.copy().keys():
-            if entry_name.lower() == normalized_name.lower():
+            if canonicalize_name(entry_name) == canonical_name:
                 del parsed_pipfile[category][entry_name]
 
         # Add the package to the group.
@@ -1201,10 +1203,11 @@ class Pipfile:
                 for category in categories:
                     newly_added = False
 
-                    # Remove any existing entries with different casing
+                    # Remove existing entries under another spelling of the name
                     section = parsed_pipfile.get(category, {})
+                    canonical_name = canonicalize_name(normalized_name)
                     for entry_name in section.copy().keys():
-                        if entry_name.lower() == normalized_name.lower():
+                        if canonicalize_name(entry_name) == canonical_name:
                             del parsed_pipfile[category][entry_name]
 
                     # Check if this is a new package
@@ -1225,10 +1228,11 @@ class Pipfile:
                     for category in categories:
                         newly_added = False
 
-                        # Remove any existing entries with different casing
+                        # Remove existing entries under another spelling of the name
                         section = parsed_pipfile.get(category, {})
+                        canonical_name = canonicalize_name(normalized_name)
                         for entry_name in section.copy().keys():
-                            if entry_name.lower() == normalized_name.lower():
+                            if canonicalize_name(entry_name) == canonical_name:
                                 del parsed_pipfile[category][entry_name]
 
                         # Check if this is a new package
