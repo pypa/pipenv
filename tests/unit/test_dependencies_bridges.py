@@ -178,6 +178,38 @@ def test_requirement_from_lockfile_joins_os_markers_and_markers_with_and():
     ) == (f"pipenv==1.0{joined}")
 
 
+def test_requirement_from_lockfile_file_entry_keeps_hashes():
+    """A locked archive file carries its hash, so pip verifies it on install."""
+    from pipenv.utils.dependencies import requirement_from_lockfile
+
+    entry = {"file": "./loc_pkg-1.0.0-py3-none-any.whl", "hashes": ["sha256:abc"]}
+    assert requirement_from_lockfile("loc-pkg", entry) == (
+        "./loc_pkg-1.0.0-py3-none-any.whl --hash=sha256:abc"
+    )
+    assert requirement_from_lockfile("loc-pkg", entry, include_hashes=False) == (
+        "./loc_pkg-1.0.0-py3-none-any.whl"
+    )
+
+    remote = {
+        "file": "https://example.com/loc_pkg-1.0.0-py3-none-any.whl",
+        "extras": ["cli"],
+        "markers": "python_version >= '3.8'",
+        "hashes": ["sha256:abc", "sha256:def"],
+    }
+    assert requirement_from_lockfile("loc-pkg", remote) == (
+        "loc-pkg[cli] @ https://example.com/loc_pkg-1.0.0-py3-none-any.whl"
+        " ; python_version >= '3.8' --hash=sha256:abc --hash=sha256:def"
+    )
+
+
+def test_requirement_from_lockfile_editable_path_has_no_hashes(tmp_path):
+    """pip can't verify a hash for an editable install, so none is written."""
+    from pipenv.utils.dependencies import requirement_from_lockfile
+
+    entry = {"path": str(tmp_path), "editable": True, "hashes": ["sha256:abc"]}
+    assert requirement_from_lockfile("local-pkg", entry) == f"-e {tmp_path}"
+
+
 def test_requirement_from_lockfile_dict_with_version():
     from pipenv.utils.dependencies import requirement_from_lockfile
 
