@@ -2,8 +2,17 @@ import re
 import sys
 from collections.abc import Mapping
 
-from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker
-from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+from pipenv.patched.pip._vendor.packaging.markers import (
+    InvalidMarker,
+    Marker,
+    Op,
+    Value,
+    Variable,
+)
+from pipenv.patched.pip._vendor.packaging.specifiers import (
+    InvalidSpecifier,
+    SpecifierSet,
+)
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils.dependencies import (
     disjoint_platforms,
@@ -50,21 +59,90 @@ def _filter_pipfile_dependencies(locked_deps, pipfile_names):
     }
 
 
+_PYTHON_MARKER_FIELDS = {"python_version", "python_full_version"}
+_FLIPPED_OPS = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!=", "~=": "~="}
+
+
+def _python_marker_specifiers(entry):
+    """Collect python_version specifiers from an AND-only marker.
+
+    Returns a ``{field: [specifier, ...]}`` mapping, or ``None`` when the
+    marker cannot be reasoned about safely (an ``or`` branch anywhere, an
+    unsupported operator, or an unparseable marker). In an AND-only marker
+    every clause must hold, so mutually exclusive bounds on one field make
+    two markers disjoint regardless of their other clauses.
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    try:
+        marker = translate_markers(entry).get("markers", "")
+    except (InvalidMarker, TypeError):
+        return None
+    if not marker:
+        return None
+    try:
+        parsed = Marker(marker)
+    except InvalidMarker:
+        return None
+
+    specifiers = {}
+
+    def walk(nodes):
+        for node in nodes:
+            if node == "or":
+                return False
+            if node == "and":
+                continue
+            if isinstance(node, list):
+                if not walk(node):
+                    return False
+                continue
+            lhs, op, rhs = node
+            if not isinstance(op, Op) or op.value not in _FLIPPED_OPS:
+                # ``in``/``not in``/``===`` clauses cannot be folded into a
+                # specifier set; stay conservative.
+                if any(
+                    isinstance(term, Variable) and term.value in _PYTHON_MARKER_FIELDS
+                    for term in (lhs, rhs)
+                ):
+                    return False
+                continue
+            if isinstance(lhs, Variable) and lhs.value in _PYTHON_MARKER_FIELDS:
+                if not isinstance(rhs, Value):
+                    return False
+                specifiers.setdefault(lhs.value, []).append(f"{op.value}{rhs.value}")
+            elif isinstance(rhs, Variable) and rhs.value in _PYTHON_MARKER_FIELDS:
+                if not isinstance(lhs, Value):
+                    return False
+                flipped = _FLIPPED_OPS[op.value]
+                specifiers.setdefault(rhs.value, []).append(f"{flipped}{lhs.value}")
+        return True
+
+    if not walk(parsed._markers) or not specifiers:
+        return None
+    return specifiers
+
+
 def _disjoint_python_versions(left, right):
-    """Only compare simple python_version clauses on the same interpreter field."""
-    bounds = []
-    for entry in (left, right):
-        if not isinstance(entry, Mapping):
-            return False
+    """Whether two markers' Python bounds cannot hold at the same time.
+
+    Only same-field bounds are compared (``python_version`` against
+    ``python_version``, ``python_full_version`` against itself), and only
+    for AND-only markers; anything else stays conservative and keeps the
+    existing category precedence.
+    """
+    left_specs = _python_marker_specifiers(left)
+    right_specs = _python_marker_specifiers(right)
+    if left_specs is None or right_specs is None:
+        return False
+    for field in _PYTHON_MARKER_FIELDS & left_specs.keys() & right_specs.keys():
         try:
-            marker = translate_markers(entry).get("markers", "")
-        except (InvalidMarker, TypeError):
+            combined = SpecifierSet(",".join(left_specs[field] + right_specs[field]))
+        except InvalidSpecifier:
             return False
-        match = re.fullmatch(r"python_version (<=?|>=?|==|!=) '([0-9]+\.[0-9]+)'", marker)
-        if not match:
-            return False
-        bounds.append("".join(match.groups()))
-    return SpecifierSet(",".join(bounds)).is_unsatisfiable()
+        if combined.is_unsatisfiable():
+            return True
+    return False
 
 
 def _requirements_lines(sections, render, *, include_markers, **kwargs):
