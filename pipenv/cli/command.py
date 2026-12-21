@@ -10,6 +10,7 @@ from pipenv.cli.options import (
     build_parser,
     build_state,
 )
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
 from pipenv.utils.environment import load_dot_env
 from pipenv.utils.processes import subprocess_run
@@ -584,10 +585,18 @@ def cmd_pylock(args, state):
             )
             pylock_file.write()
             console.print(
-                f"[bold green]Generated pylock.toml at {output_path}[/bold green]"
+                f"Generated pylock.toml at {output_path}",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
         except Exception as e:
-            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error generating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     elif args.from_pyproject:
@@ -603,14 +612,22 @@ def cmd_pylock(args, state):
             )
             pylock_file.write()
             console.print(
-                f"[bold green]Generated pylock.toml skeleton at {output_path}[/bold green]"
+                f"Generated pylock.toml skeleton at {output_path}",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
             console.print(
                 "[yellow]Note: This is a skeleton file. Package versions and hashes "
                 "need to be resolved by running 'pipenv lock'.[/yellow]"
             )
         except Exception as e:
-            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error generating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     elif args.validate:
@@ -622,32 +639,63 @@ def cmd_pylock(args, state):
             pylock_file = PylockFile.from_path(pylock_path)
             pylock_file.validate()
             console.print(
-                f"[bold green]✓ Valid pylock.toml (version {pylock_file.lock_version})[/bold green]"
+                f"✓ Valid pylock.toml (version {pylock_file.lock_version})",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
-            console.print(f"  Created by: {pylock_file.created_by}")
+            console.print(f"  Created by: {pylock_file.created_by}", markup=False, emoji=False)
             console.print(f"  Packages: {len(pylock_file.packages)}")
             if pylock_file.requires_python:
-                console.print(f"  Requires Python: {pylock_file.requires_python}")
+                console.print(
+                    f"  Requires Python: {pylock_file.requires_python}",
+                    markup=False,
+                    emoji=False,
+                )
             if pylock_file.extras:
-                console.print(f"  Extras: {', '.join(pylock_file.extras)}")
+                console.print(
+                    f"  Extras: {', '.join(pylock_file.extras)}",
+                    markup=False,
+                    emoji=False,
+                )
             if pylock_file.dependency_groups:
                 console.print(
-                    f"  Dependency Groups: {', '.join(pylock_file.dependency_groups)}"
+                    f"  Dependency Groups: {', '.join(pylock_file.dependency_groups)}",
+                    markup=False,
+                    emoji=False,
                 )
         except PylockVersionError as e:
-            err.print(f"[bold red]Version error: {e}[/bold red]")
+            err.print(
+                f"Version error: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
         except PylockFormatError as e:
             problems = str(e).splitlines()
             if len(problems) == 1:
-                err.print(f"[bold red]Format error: {problems[0]}[/bold red]")
+                err.print(
+                    f"Format error: {problems[0]}",
+                    style="bold red",
+                    markup=False,
+                    emoji=False,
+                )
             else:
                 err.print("[bold red]Format error:[/bold red]")
                 for problem in problems:
-                    err.print(f"  [red]-[/red] {problem}")
+                    err.print(
+                        Text.assemble("  ", ("-", "red"), " ", problem),
+                        emoji=False,
+                    )
             sys.exit(1)
         except Exception as e:
-            err.print(f"[bold red]Error validating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error validating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     else:
@@ -655,12 +703,28 @@ def cmd_pylock(args, state):
         if pylock_path:
             try:
                 pylock_file = PylockFile.from_path(pylock_path)
-                console.print(f"[bold]pylock.toml[/bold]: {pylock_path}")
-                console.print(f"  Version: {pylock_file.lock_version}")
-                console.print(f"  Created by: {pylock_file.created_by}")
+                console.print(
+                    Text.assemble(("pylock.toml", "bold"), ": ", str(pylock_path)),
+                    emoji=False,
+                )
+                console.print(
+                    f"  Version: {pylock_file.lock_version}",
+                    markup=False,
+                    emoji=False,
+                )
+                console.print(
+                    f"  Created by: {pylock_file.created_by}",
+                    markup=False,
+                    emoji=False,
+                )
                 console.print(f"  Packages: {len(pylock_file.packages)}")
             except Exception as e:
-                err.print(f"[yellow]Found pylock.toml but could not parse: {e}[/yellow]")
+                err.print(
+                    f"Found pylock.toml but could not parse: {e}",
+                    style="yellow",
+                    markup=False,
+                    emoji=False,
+                )
         else:
             console.print("[dim]No pylock.toml found.[/dim]")
             console.print(
