@@ -185,3 +185,63 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
     if keep_dev:
         expected.insert(0, f"SiX==1.12.0; {dev_marker}")
     assert lines == expected
+
+
+@pytest.mark.parametrize("mode", [[], ["--no-lock"]])
+@pytest.mark.parametrize(
+    "default_marker,dev_marker,keep_both",
+    [
+        (
+            "python_version >= '3.12' and sys_platform == 'win32'",
+            "python_version < '3.12' and sys_platform == 'win32'",
+            True,
+        ),
+        (
+            "python_full_version >= '3.12'",
+            "python_full_version < '3.12'",
+            True,
+        ),
+        (
+            "python_version >= '3.12' and python_version < '3.14'",
+            "python_version < '3.12'",
+            True,
+        ),
+        (
+            "python_version >= '3.12'",
+            "python_version < '3.12' or sys_platform == 'win32'",
+            False,
+        ),
+        (
+            "python_version >= '3.12' and sys_platform == 'win32'",
+            "python_version <= '3.12' and sys_platform == 'win32'",
+            False,
+        ),
+        (
+            # Flipped ~= is not semantics-preserving; unanalyzable, so
+            # category precedence applies instead of a disjointness claim.
+            "python_version >= '3.13'",
+            "'3.12' ~= python_version",
+            False,
+        ),
+    ],
+)
+def test_requirements_compound_python_markers_across_categories(
+    tmp_path, mode, default_marker, dev_marker, keep_both
+):
+    pipfile = f"""
+[packages]
+six = {{version = "==1.17.0", markers = "{default_marker}"}}
+
+[dev-packages]
+SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": default_marker}},
+        "develop": {"SiX": {"version": "==1.12.0", "markers": dev_marker}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--dev", "--exclude-index", *mode)
+    expected = [f"six==1.17.0; {default_marker}"]
+    if keep_both:
+        expected.insert(0, f"SiX==1.12.0; {dev_marker}")
+    assert lines == expected
