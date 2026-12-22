@@ -15,6 +15,15 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
     from pipenv.vendor import pipdeptree
 
     pipdeptree_path = Path(pipdeptree.__file__).parent
+    # Looking up the interpreter of a missing virtualenv fails, so check first.
+    if not project.venv_locator.exists:
+        err.print(
+            "[bold][red]Warning: No virtualenv has been created for this project yet! Consider "
+            "running `pipenv install` first to automatically generate one for you or see "
+            "`pipenv install --help` for further instructions.[/red][/bold]",
+        )
+        sys.exit(1)
+
     try:
         python_path = project.venv_locator.python()
     except (AttributeError, RuntimeError):
@@ -42,14 +51,6 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
         cmd_args.append("--json-tree")
     if reverse:
         cmd_args.append("--reverse")
-
-    if not project.venv_locator.exists:
-        err.print(
-            "[bold][red]Warning: No virtualenv has been created for this project yet! Consider "
-            "running `pipenv install` first to automatically generate one for you or see "
-            "`pipenv install --help` for further instructions.[/red][/bold]",
-        )
-        sys.exit(1)
 
     c = run_command(cmd_args, is_verbose=project.s.is_verbose())
 
