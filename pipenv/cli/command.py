@@ -55,13 +55,18 @@ def do_py(project, system=False, bare=False):
 def _open_editor(filename):
     """Open filename in the user's editor (replaces click.edit).
 
-    As in click.edit, the editor command runs through the shell, so an
-    editor set with arguments, such as ``code --wait``, works.
+    The editor may hold arguments, such as ``code --wait``. No shell runs, so
+    a quote or ``$(...)`` in filename reaches the editor unchanged.
     """
+    import shutil
     import subprocess
 
+    from pipenv.cmdparse import _split_script
+
     editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
-    subprocess.call(f'{editor} "{filename}"', shell=True)
+    # An unquoted path with a space is one program, not a program and arguments.
+    command = [editor] if shutil.which(editor) else _split_script(editor)
+    subprocess.call([*command, str(filename)])
 
 
 def cmd_install(args, state):

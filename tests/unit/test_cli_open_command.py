@@ -31,7 +31,12 @@ def test_open_uses_the_module_filename(monkeypatch, tmp_path, module_path, edito
     assert str(editor.call_args.args[0]) == str(tmp_path / editor_path)
 
 
-def test_open_editor_accepts_an_editor_command_with_arguments(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "name", ["site packages", 'a"b', "$(echo x)", "`echo x`", "a'b;c"]
+)
+def test_open_editor_accepts_an_editor_command_with_arguments(
+    monkeypatch, tmp_path, name
+):
     record = tmp_path / "args.txt"
     editor = tmp_path / "editor.py"
     editor.write_text(
@@ -39,10 +44,23 @@ def test_open_editor_accepts_an_editor_command_with_arguments(monkeypatch, tmp_p
         "from pathlib import Path\n"
         "Path(sys.argv[1]).write_text('\\n'.join(sys.argv[2:]))\n"
     )
-    module_dir = tmp_path / "site packages" / "pkg"
+    module_dir = tmp_path / name / "pkg"
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.setenv("EDITOR", f'"{sys.executable}" "{editor}" "{record}" --wait')
 
     command._open_editor(module_dir)
 
     assert record.read_text().splitlines() == ["--wait", str(module_dir)]
+
+
+def test_open_editor_accepts_an_unquoted_editor_path_with_a_space(monkeypatch, tmp_path):
+    editor = tmp_path / "my editor" / "edit.exe"
+    editor.parent.mkdir()
+    editor.touch(mode=0o755)
+    call = Mock()
+    monkeypatch.setattr("subprocess.call", call)
+    monkeypatch.setenv("EDITOR", str(editor))
+
+    command._open_editor(tmp_path)
+
+    call.assert_called_once_with([str(editor), str(tmp_path)])
