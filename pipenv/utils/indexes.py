@@ -66,7 +66,7 @@ def prepare_pip_source_args(sources, pip_args=None):
         # Add the source to pip.
         package_url = sources[0].get("url")
         if not package_url:
-            raise PipenvUsageError("[\\[source]] section does not contain a URL.")
+            raise PipenvUsageError("[[source]] section does not contain a URL.")
         sanitized_url, _ = _strip_credentials_from_url(package_url)
         pip_args.extend(["-i", sanitized_url])
         _add_trusted_host_if_needed(sanitized_url, sources[0].get("verify_ssl", True))
@@ -107,7 +107,7 @@ def get_project_index(
             raise PipenvUsageError(
                 f"Index '{index}' was not found in Pipfile sources and is not a valid URL.\n"
                 f"Available sources: {available_sources or 'none'}\n"
-                f"Hint: Use a valid URL or add the index to your Pipfile [\\[source]] section."
+                f"Hint: Use a valid URL or add the index to your Pipfile [[source]] section."
             )
         index_url = parse_url(index)
         src_name = project.sources.src_name_from_url(index)
