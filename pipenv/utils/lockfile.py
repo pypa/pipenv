@@ -230,7 +230,12 @@ class Lockfile:
                 if self.pylock_exists:
                     return self.load_pylock()
             except Exception as e:
-                err.print(f"[bold yellow]Error loading pylock.toml: {e}[/bold yellow]")
+                err.print(
+                    f"Error loading pylock.toml: {e}",
+                    style="bold yellow",
+                    markup=False,
+                    emoji=False,
+                )
         return self.load()
 
     def as_dict(self, categories=None):
@@ -404,10 +409,18 @@ class Lockfile:
             )
             pylock.write()
             err.print(
-                f"[bold green]Generated pylock.toml at {self.pylock_output_path}[/bold green]"
+                f"Generated pylock.toml at {self.pylock_output_path}",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
         except Exception as e:
-            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error generating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             if isinstance(e, PylockError):
                 raise
             raise PylockGenerationError(str(e)) from e

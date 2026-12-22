@@ -1,5 +1,8 @@
+import sys
+
 import pytest
 
+from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.utils import pylock as pylock_module
 from pipenv.utils.pylock import PylockFile, PylockVersionError
 
@@ -28,6 +31,32 @@ def test_newer_minor_lock_version_loads_with_a_warning(tmp_path, monkeypatch):
     assert [p["name"] for p in pylock.packages] == ["click"]
     assert len(warnings) == 1
     assert "lock-version 1.1" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "dirname",
+    [
+        "proj[dev]",
+        "proj[/]",
+        pytest.param(
+            ":smile:",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="colons are not valid in Windows paths",
+            ),
+        ),
+    ],
+)
+def test_newer_minor_warning_prints_bracketed_path_literally(tmp_path, monkeypatch, capsys, dirname):
+    monkeypatch.setattr(pylock_module, "err", Console(width=240, stderr=True))
+
+    directory = tmp_path.joinpath(*dirname.split("/"))
+    directory.mkdir(parents=True)
+    path = _write(directory, "1.1")
+    pylock = PylockFile.from_path(path)
+
+    assert pylock.lock_version == "1.1"
+    assert str(path) in capsys.readouterr().err
 
 
 def test_supported_lock_version_loads_without_a_warning(tmp_path, monkeypatch):
