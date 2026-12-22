@@ -44,6 +44,21 @@ def test_lockfile_load_returns_recovered_lockfile(capsys, tmp_path):
     assert "Your lockfile is corrupt" in capsys.readouterr().err
 
 
+def test_lockfile_load_replaces_existing_backup(capsys, tmp_path):
+    pipfile_path = tmp_path / "Pipfile"
+    lockfile_path = tmp_path / "Pipfile.lock"
+    backup_path = tmp_path / "Pipfile.lock.bak"
+    pipfile_path.write_text("[packages]\n")
+    backup_path.write_text("{old corrupted}")
+    lockfile_path.write_text("{new corrupted}")
+
+    recovered = Lockfile.load(str(lockfile_path))
+
+    assert recovered.path == lockfile_path
+    assert backup_path.read_text() == "{new corrupted}"
+    assert "Your lockfile is corrupt" in capsys.readouterr().err
+
+
 def test_pipenv_cmd_error_show_does_not_interpret_rich_markup(capsys):
     error = PipenvCmdError(
         "pip install requests[socks]==99",
