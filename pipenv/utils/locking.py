@@ -410,7 +410,9 @@ class Lockfile:
 
             # Show error and create backup
             LockfileCorruptException(formatted_path, backup_path=backup_path).show()
-            path_obj.rename(backup_path)
+            # replace(), not rename(): on Windows rename() fails when an
+            # older backup from an earlier corrupt lockfile is still there.
+            path_obj.replace(backup_path)
 
             # Try loading again after backing up corrupted file
             return cls.load(formatted_path, create=True)
