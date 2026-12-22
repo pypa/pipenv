@@ -28,12 +28,12 @@ def _uninstall_from_environment(project: Project, package, system=False):
     with project.environment.activated() as is_active:
         if not is_active:
             console.print(
-                f"No virtualenv found; {package} was removed from the Pipfile but not uninstalled.",
+                f"No virtualenv found; {rich_escape(str(package))} was removed from the Pipfile but not uninstalled.",
                 style="yellow",
             )
             return False
 
-        console.print(f"Uninstalling {package}...", style="bold green")
+        console.print(f"Uninstalling {rich_escape(str(package))}...", style="bold green")
         cmd = [
             project_python(project, system=system),
             get_runnable_pip(),
@@ -48,7 +48,7 @@ def _uninstall_from_environment(project: Project, package, system=False):
         if c.returncode != 0:
             if c.stderr:
                 console.print(rich_escape(c.stderr), style="yellow")
-            console.print(f"Error occurred while uninstalling package {package}.")
+            console.print(f"Error occurred while uninstalling package {rich_escape(str(package))}.")
             return False
     return True
 

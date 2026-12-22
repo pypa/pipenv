@@ -239,3 +239,47 @@ def test_invalid_requirement_message_preserves_brackets(capsys):
         environment.get_package_requirements()
 
     assert "[/x]" in _plain(capsys.readouterr().out)
+
+
+def test_cmd_remove_preserves_brackets_in_virtualenv_path(capsys):
+    from pipenv.cli import command
+
+    state = mock.Mock()
+    state.project.s.PIPENV_USE_SYSTEM = False
+    state.project.venv_locator.exists = True
+    state.project.venv_locator.location = "/tmp/[/x]/venv"
+    with (
+        mock.patch.object(command.environments, "is_in_virtualenv", return_value=False),
+        mock.patch("pipenv.utils.virtualenv.cleanup_virtualenv"),
+    ):
+        assert command.cmd_remove(mock.Mock(), state) == 0
+
+    assert "/tmp/[/x]/venv" in _plain(capsys.readouterr().out)
+
+
+def test_uninstall_preserves_brackets_in_package_name(capsys):
+    project = mock.MagicMock()
+    project.environment.activated.return_value.__enter__.return_value = True
+    completed = SimpleNamespace(returncode=0, stdout="", stderr="")
+    with (
+        mock.patch.object(uninstall, "run_command", return_value=completed),
+        mock.patch.object(uninstall, "project_python", return_value="python"),
+        mock.patch.object(uninstall, "get_runnable_pip", return_value="pip"),
+    ):
+        assert uninstall._uninstall_from_environment(project, "requests[socks]")
+
+    assert "Uninstalling requests[socks]..." in _plain(capsys.readouterr().out)
+
+
+def test_project_init_preserves_brackets_in_pipfile_path(capsys):
+    from pipenv.routines import init
+
+    project = mock.Mock()
+    project.s.PIPENV_PIPFILE = "/tmp/[/x]/Pipfile"
+    project.pipfile.location = "/tmp/[/x]/Pipfile"
+    project.pipfile.parsed = {"source": [{"url": "https://pypi.org/simple"}]}
+    ctx = SimpleNamespace(target_env=SimpleNamespace(python=None))
+
+    init.do_project_init(project, ctx, yes=True, install=False)
+
+    assert "Created /tmp/[/x]/Pipfile" in _plain(capsys.readouterr().out)
