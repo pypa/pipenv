@@ -82,13 +82,13 @@ def create_mirror_source(url, name):
 
 def download_file(url, filename, max_retries=1):
     """Downloads file from url to a path with filename"""
-    r = get_requests_session(max_retries).get(url, stream=True)
-    r.close()
-    if not r.ok:
-        raise OSError("Unable to download file")
+    with get_requests_session(max_retries).get(url, stream=True) as r:
+        if not r.ok:
+            raise OSError("Unable to download file")
 
-    with open(filename, "wb") as f:
-        f.write(r.content)
+        with open(filename, "wb") as f:
+            for chunk in r.iter_content(chunk_size=8192):
+                f.write(chunk)
 
 
 def get_host_and_port(url):
