@@ -518,6 +518,57 @@ def test_add_package_records_per_package_pip_args(project_bare):
     assert entry["pip_args"] == ["--config-settings", "editable_mode=strict"]
 
 
+@pytest.fixture
+def project_with_separator_keys(tmp_path, monkeypatch):
+    """Project whose Pipfile keys use ``_`` and ``.`` instead of ``-``."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace(
+            "[packages]\n",
+            '[packages]\nmy_pkg = "==1.0"\n"zope.interface" = "==5.0"\n',
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    return Project(chdir=False)
+
+
+@pytest.mark.utils
+def test_add_entry_replaces_key_spelled_with_other_separators(
+    project_with_separator_keys,
+):
+    pipfile = project_with_separator_keys.pipfile
+    pipfile.add_entry("my_pkg", "my-pkg", "==2.0", category="packages")
+    pipfile.add_entry("zope-interface", "zope-interface", "==6.0", category="packages")
+
+    assert dict(pipfile.parsed["packages"]) == {
+        "my-pkg": "==2.0",
+        "zope-interface": "==6.0",
+    }
+
+
+@pytest.mark.utils
+def test_add_packages_batch_replaces_key_spelled_with_other_separators(
+    project_with_separator_keys,
+):
+    pipfile = project_with_separator_keys.pipfile
+    pipfile.add_packages_batch(
+        [
+            ("my_pkg==2.0", "my_pkg==2.0"),
+            {
+                "name": "zope-interface",
+                "normalized_name": "zope-interface",
+                "entry": "==6.0",
+            },
+        ]
+    )
+
+    assert dict(pipfile.parsed["packages"]) == {
+        "my-pkg": "==2.0",
+        "zope-interface": "==6.0",
+    }
+
+
 # ---- hash ----------------------------------------------------------------
 
 
