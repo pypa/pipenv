@@ -275,7 +275,12 @@ def handle_new_packages(
         ]
 
         for pkg_line in pkg_list:
-            console.print(f"Installing {pkg_line}...", style="bold green")
+            console.print(
+                f"Installing {pkg_line}...",
+                style="bold green",
+                markup=False,
+                emoji=False,
+            )
             with temp_environ():
                 if not target.system:
                     os.environ["PIP_USER"] = "0"
@@ -296,7 +301,9 @@ def handle_new_packages(
                         elif source["name"] != default_index:
                             pkg_requirement.index = source["name"]
                 except ValueError as e:
-                    err.print(f"[red]WARNING[/red]: {e}")
+                    err.print(
+                        f"WARNING: {e}", style="red", markup=False, emoji=False
+                    )
                     err.print(
                         environments.PIPENV_SPINNER_FAIL_TEXT.format(
                             "Installation Failed"
@@ -334,7 +341,12 @@ def handle_new_packages(
                 except ValueError:
                     import traceback
 
-                    err.print(f"[bold][red]Error:[/red][/bold] {traceback.format_exc()}")
+                    err.print(
+                        f"Error: {traceback.format_exc()}",
+                        style="bold red",
+                        markup=False,
+                        emoji=False,
+                    )
                     err.print(
                         environments.PIPENV_SPINNER_FAIL_TEXT.format(
                             "Failed adding package to Pipfile"

@@ -125,10 +125,12 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     try:
         script = project.pipfile.build_script(command, args)
     except ScriptEmptyError:
-        err.print(f"Can't run script {command!r}-it's empty?")
+        err.print(
+            f"Can't run script {command!r}-it's empty?", markup=False, emoji=False
+        )
         sys.exit(1)
     except ScriptParseError as e:
-        err.print(f"Can't run script {command!r}: {e}")
+        err.print(f"Can't run script {command!r}: {e}", markup=False, emoji=False)
         sys.exit(1)
 
     # Extract any inline env var assignments that prefix the real command,
@@ -143,7 +145,7 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
 
     cmd_string = cmd_list_to_shell([script.command] + script.args)
     if project.s.is_verbose():
-        err.print(f"$ {cmd_string}", style="cyan")
+        err.print(f"$ {cmd_string}", style="cyan", markup=False, emoji=False)
 
     run_args = [project, script]
     run_kwargs = {"env": env}
@@ -177,7 +179,12 @@ def _run_script_sequence(script, env, verbose=False):
         expanded_args = [safe_expandvars(arg, env=sub_string_env) for arg in sub.args]
         cmd_args = [sub.command] + expanded_args
         if verbose:
-            err.print(f"$ {cmd_list_to_shell(cmd_args)}", style="cyan")
+            err.print(
+                f"$ {cmd_list_to_shell(cmd_args)}",
+                style="cyan",
+                markup=False,
+                emoji=False,
+            )
 
         if os.name == "nt":
             # On Windows mirror _launch_windows_subprocess: try direct
