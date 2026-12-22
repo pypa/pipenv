@@ -230,7 +230,12 @@ class Script:
         env-var tokens removed and *env_dict* maps each extracted name to its
         value string.  If no inline env vars are present the original script
         object and an empty dict are returned unchanged.
+
+        A sequence is also returned unchanged: each of its steps extracts its
+        own inline env vars when it runs.
         """
+        if self._sequence is not None:
+            return self, {}
         parts = list(self._parts)  # [command, *args]
         inline_env = {}
         i = 0
