@@ -52,7 +52,9 @@ def warn_in_virtualenv(project):
 def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv."""
     err.print("[bold]Creating a virtualenv for this project[/bold]")
-    err.print(f"Pipfile: [bold][yellow]{project.pipfile.location}[/yellow][/bold]")
+    err.print(
+        f"Pipfile: [bold][yellow]{rich_escape(str(project.pipfile.location))}[/yellow][/bold]"
+    )
 
     # Default to using sys.executable, if Python wasn't provided.
     using_string = "Using"
@@ -287,9 +289,10 @@ def cleanup_virtualenv(project, bare=True):
         shutil.rmtree(project.venv_locator.location)
     except OSError as e:
         err.print(
-            f"[bold][red]Error:[/red][/bold] An error occurred while removing [green]{project.venv_locator.location}[/green]!"
+            "[bold][red]Error:[/red][/bold] An error occurred while removing "
+            f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
         )
-        err.print(f"[cyan]{e}[/cyan]")
+        err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
 
 
 def ensure_python(project, python=None):
