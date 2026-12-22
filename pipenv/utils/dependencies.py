@@ -37,7 +37,13 @@ from pipenv.exceptions import PipenvUsageError
 # pip-internal chain.
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
-from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
+from pipenv.patched.pip._vendor.packaging.markers import (
+    InvalidMarker,
+    Marker,
+    Op,
+    Value,
+    Variable,
+)
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import parse
@@ -286,21 +292,84 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
     return new_pipfile
 
 
+def _sys_platform_constraints(entry):
+    """Collect ``sys_platform`` equality constraints from an AND-only marker.
+
+    Returns an ``(allowed, excluded)`` pair of value sets, or ``None`` when
+    the marker cannot be reasoned about safely (an ``or`` branch anywhere, an
+    unsupported operator on ``sys_platform``, or an unparseable marker). In
+    an AND-only marker every clause must hold, so ``sys_platform`` bounds
+    stay decisive regardless of the other clauses.
+    """
+    try:
+        markers = translate_markers(entry).get("markers", "")
+    except (InvalidMarker, TypeError):
+        return None
+    if not markers:
+        return None
+    try:
+        parsed = Marker(markers)
+    except InvalidMarker:
+        return None
+
+    allowed, excluded = set(), set()
+
+    def walk(nodes):
+        for node in nodes:
+            if node == "or":
+                return False
+            if node == "and":
+                continue
+            if isinstance(node, list):
+                if not walk(node):
+                    return False
+                continue
+            lhs, op, rhs = node
+            if isinstance(lhs, Variable) and lhs.value == "sys_platform":
+                value = rhs.value if isinstance(rhs, Value) else None
+            elif isinstance(rhs, Variable) and rhs.value == "sys_platform":
+                value = lhs.value if isinstance(lhs, Value) else None
+            elif any(
+                isinstance(term, Variable) and term.value == "sys_platform"
+                for term in (lhs, rhs)
+            ):
+                return False
+            else:
+                continue
+            if value is None or not isinstance(op, Op):
+                return False
+            if op.value == "==" and not value.endswith(".*"):
+                allowed.add(value)
+            elif op.value == "!=" and not value.endswith(".*"):
+                excluded.add(value)
+            else:
+                # ``in``/``not in``/``===``/relational and prefix clauses
+                # cannot be folded into value sets; stay conservative.
+                return False
+        return True
+
+    # Marker._markers is a private attribute of the vendored packaging;
+    # re-check this walk on vendor bumps.
+    if not walk(parsed._markers) or not (allowed or excluded):
+        return None
+    return allowed, excluded
+
+
 def disjoint_platforms(default, other):
-    """Check for distinct sys_platform equality markers."""
+    """Check whether two entries' ``sys_platform`` markers cannot both hold."""
     if not isinstance(default, Mapping) or not isinstance(other, Mapping):
         return False
 
-    def platform(entry):
-        try:
-            markers = translate_markers(entry).get("markers", "")
-        except (InvalidMarker, TypeError):
-            return None
-        match = re.fullmatch(r"sys_platform == '([a-zA-Z_][\w.-]*)'", markers)
-        return match[1] if match else None
-
-    left, right = platform(default), platform(other)
-    return left is not None and right is not None and left != right
+    left = _sys_platform_constraints(default)
+    right = _sys_platform_constraints(other)
+    if left is None or right is None:
+        return False
+    (left_allowed, left_excluded), (right_allowed, right_excluded) = left, right
+    if left_allowed and right_allowed and left_allowed.isdisjoint(right_allowed):
+        return True
+    if left_allowed and left_allowed <= right_excluded:
+        return True
+    return bool(right_allowed and right_allowed <= left_excluded)
 
 
 def filter_disjoint_platform_constraints(default_deps, category_deps):
