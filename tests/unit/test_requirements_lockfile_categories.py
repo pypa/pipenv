@@ -216,6 +216,13 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
             "python_version <= '3.12' and sys_platform == 'win32'",
             False,
         ),
+        (
+            # Flipped ~= is not semantics-preserving; unanalyzable, so
+            # category precedence applies instead of a disjointness claim.
+            "python_version >= '3.13'",
+            "'3.12' ~= python_version",
+            False,
+        ),
     ],
 )
 def test_requirements_compound_python_markers_across_categories(

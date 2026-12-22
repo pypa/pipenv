@@ -60,7 +60,10 @@ def _filter_pipfile_dependencies(locked_deps, pipfile_names):
 
 
 _PYTHON_MARKER_FIELDS = {"python_version", "python_full_version"}
-_FLIPPED_OPS = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!=", "~=": "~="}
+# "~=" is deliberately absent: flipping it is not semantics-preserving
+# ('3.12' ~= python_version is not python_version ~= '3.12'), so such
+# clauses stay unanalyzable and category precedence applies.
+_FLIPPED_OPS = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
 
 
 def _python_marker_specifiers(entry):
@@ -118,6 +121,8 @@ def _python_marker_specifiers(entry):
                 specifiers.setdefault(rhs.value, []).append(f"{flipped}{lhs.value}")
         return True
 
+    # Marker._markers is a private attribute of the vendored packaging;
+    # re-check this walk on vendor bumps.
     if not walk(parsed._markers) or not specifiers:
         return None
     return specifiers
