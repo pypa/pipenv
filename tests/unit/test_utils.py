@@ -363,7 +363,8 @@ class TestUtils:
         # Mock the requests session to avoid external network calls
         mock_response = mock.MagicMock()
         mock_response.ok = True
-        mock_response.content = expected_content
+        mock_response.iter_content.return_value = iter([expected_content])
+        mock_response.__enter__.return_value = mock_response
 
         mock_session = mock.MagicMock()
         mock_session.get.return_value = mock_response
