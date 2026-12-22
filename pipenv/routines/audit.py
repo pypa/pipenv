@@ -255,7 +255,7 @@ def do_audit(  # noqa: PLR0913
         cmd.extend(["-r", tmp_requirements.name])
 
     if not quiet and not project.s.is_quiet() and verbose:
-        console.print(f"[dim]Running: {' '.join(cmd)}[/dim]")
+        console.print(f"Running: {' '.join(cmd)}", style="dim", markup=False, emoji=False)
 
     # Run pip-audit
     try:
@@ -266,7 +266,7 @@ def do_audit(  # noqa: PLR0913
         )
         sys.exit(result.returncode)
     except Exception as e:
-        err.print(f"[red]Error running pip-audit: {str(e)}[/red]")
+        err.print(f"Error running pip-audit: {e}", style="red", markup=False, emoji=False)
         sys.exit(1)
     finally:
         if tmp_requirements is not None:
