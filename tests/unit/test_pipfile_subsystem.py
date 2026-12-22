@@ -399,6 +399,37 @@ def test_remove_package_matches_underscore_key_holding_vcs_name(tmp_path, monkey
 
 
 @pytest.mark.utils
+def test_remove_package_matches_key_spelled_with_dots(tmp_path, monkeypatch):
+    """Names that differ only in ``.``, ``_`` or ``-`` are the same project."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\n"zope.interface" = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    name = project.pipfile.get_package_name("zope-interface", "packages")
+    assert name == "zope.interface"
+    assert project.pipfile.remove_package("zope-interface", category="packages") is True
+    assert "zope" not in pipfile.read_text()
+
+
+@pytest.mark.utils
+def test_remove_packages_matches_key_spelled_with_dots(tmp_path, monkeypatch):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\n"zope.interface" = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    project.pipfile.remove_packages(["zope_interface"])
+    assert "zope" not in pipfile.read_text()
+
+
+@pytest.mark.utils
 def test_reset_category_clears_entries(project_with_packages, tmp_path):
     project_with_packages.pipfile.reset_category("packages")
     parsed = project_with_packages.pipfile.parsed
