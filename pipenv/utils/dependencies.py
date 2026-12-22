@@ -292,19 +292,43 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
     return new_pipfile
 
 
-def _sys_platform_constraints(entry):
-    """Collect ``sys_platform`` equality constraints from an AND-only marker.
+# Single-valued platform identity markers: equality clauses on the same
+# field with disjoint values can never hold at the same time, exactly like
+# ``sys_platform``. ``extra`` is deliberately absent (several extras can be
+# active at once) and the Python version fields keep their specifier logic
+# in ``pipenv.routines.requirements``.
+_EQUALITY_MARKER_FIELDS = frozenset(
+    {
+        "sys_platform",
+        "os_name",
+        "platform_system",
+        "platform_machine",
+        "implementation_name",
+        "platform_python_implementation",
+    }
+)
 
-    Returns an ``(allowed, excluded)`` pair of value sets, or ``None`` when
-    the marker cannot be reasoned about safely (an ``or`` branch anywhere, an
-    unsupported operator on ``sys_platform``, or an unparseable marker). In
-    an AND-only marker every clause must hold, so ``sys_platform`` bounds
-    stay decisive regardless of the other clauses.
+
+def _equality_marker_constraints(entry):
+    """Collect platform equality constraints from an AND-only marker.
+
+    Returns a ``{field: (allowed, excluded)}`` mapping of value sets, or
+    ``None`` when the marker cannot be reasoned about safely (an ``or``
+    branch anywhere, an unsupported operator on a tracked field, or an
+    unparseable marker). In an AND-only marker every clause must hold, so
+    these bounds stay decisive regardless of the other clauses.
     """
     try:
         markers = translate_markers(entry).get("markers", "")
     except (InvalidMarker, TypeError):
         return None
+    # translate_markers drops the ``os_name`` shorthand key on the pip path,
+    # so fold it back in here; every other shorthand key is translated.
+    os_name = entry.get("os_name")
+    if os_name:
+        markers = (
+            f"({markers}) and os_name {os_name}" if markers else f"os_name {os_name}"
+        )
     if not markers:
         return None
     try:
@@ -312,7 +336,7 @@ def _sys_platform_constraints(entry):
     except InvalidMarker:
         return None
 
-    allowed, excluded = set(), set()
+    constraints = {}
 
     def walk(nodes):
         for node in nodes:
@@ -325,19 +349,21 @@ def _sys_platform_constraints(entry):
                     return False
                 continue
             lhs, op, rhs = node
-            if isinstance(lhs, Variable) and lhs.value == "sys_platform":
-                value = rhs.value if isinstance(rhs, Value) else None
-            elif isinstance(rhs, Variable) and rhs.value == "sys_platform":
-                value = lhs.value if isinstance(lhs, Value) else None
-            elif any(
-                isinstance(term, Variable) and term.value == "sys_platform"
-                for term in (lhs, rhs)
-            ):
-                return False
-            else:
+            field = None
+            value = None
+            for variable, other in ((lhs, rhs), (rhs, lhs)):
+                if (
+                    isinstance(variable, Variable)
+                    and variable.value in _EQUALITY_MARKER_FIELDS
+                ):
+                    field = variable.value
+                    value = other.value if isinstance(other, Value) else None
+                    break
+            if field is None:
                 continue
             if value is None or not isinstance(op, Op):
                 return False
+            allowed, excluded = constraints.setdefault(field, (set(), set()))
             if op.value == "==" and not value.endswith(".*"):
                 allowed.add(value)
             elif op.value == "!=" and not value.endswith(".*"):
@@ -350,26 +376,30 @@ def _sys_platform_constraints(entry):
 
     # Marker._markers is a private attribute of the vendored packaging;
     # re-check this walk on vendor bumps.
-    if not walk(parsed._markers) or not (allowed or excluded):
+    if not walk(parsed._markers) or not constraints:
         return None
-    return allowed, excluded
+    return constraints
 
 
 def disjoint_platforms(default, other):
-    """Check whether two entries' ``sys_platform`` markers cannot both hold."""
+    """Check whether two entries' platform markers cannot both hold."""
     if not isinstance(default, Mapping) or not isinstance(other, Mapping):
         return False
 
-    left = _sys_platform_constraints(default)
-    right = _sys_platform_constraints(other)
+    left = _equality_marker_constraints(default)
+    right = _equality_marker_constraints(other)
     if left is None or right is None:
         return False
-    (left_allowed, left_excluded), (right_allowed, right_excluded) = left, right
-    if left_allowed and right_allowed and left_allowed.isdisjoint(right_allowed):
-        return True
-    if left_allowed and left_allowed <= right_excluded:
-        return True
-    return bool(right_allowed and right_allowed <= left_excluded)
+    for field in left.keys() & right.keys():
+        left_allowed, left_excluded = left[field]
+        right_allowed, right_excluded = right[field]
+        if left_allowed and right_allowed and left_allowed.isdisjoint(right_allowed):
+            return True
+        if left_allowed and left_allowed <= right_excluded:
+            return True
+        if right_allowed and right_allowed <= left_excluded:
+            return True
+    return False
 
 
 def filter_disjoint_platform_constraints(default_deps, category_deps):

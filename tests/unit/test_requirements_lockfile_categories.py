@@ -290,3 +290,49 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
     if keep_both:
         expected.insert(0, f"SiX==1.12.0; {dev_marker}")
     assert lines == expected
+
+
+@pytest.mark.parametrize("mode", [[], ["--no-lock"]])
+@pytest.mark.parametrize(
+    "default_marker,dev_marker,keep_both",
+    [
+        ("platform_machine == 'arm64'", "platform_machine == 'x86_64'", True),
+        ("os_name == 'nt'", "os_name == 'posix'", True),
+        (
+            "platform_system == 'Windows' and python_version < '3.12'",
+            "platform_system == 'Linux'",
+            True,
+        ),
+        ("implementation_name != 'cpython'", "implementation_name == 'cpython'", True),
+        # Same value on both sides is not disjoint; precedence applies.
+        ("platform_machine == 'arm64'", "platform_machine == 'arm64'", False),
+        # Different fields can hold at the same time; precedence applies.
+        ("platform_machine == 'arm64'", "os_name == 'nt'", False),
+        # An ``or`` branch can hold on the other machine too.
+        (
+            "platform_machine == 'arm64' or python_version < '3.12'",
+            "platform_machine == 'x86_64'",
+            False,
+        ),
+    ],
+)
+def test_requirements_disjoint_equality_markers_across_categories(
+    tmp_path, mode, default_marker, dev_marker, keep_both
+):
+    pipfile = f"""
+[packages]
+six = {{version = "==1.17.0", markers = "{default_marker}"}}
+
+[dev-packages]
+SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": default_marker}},
+        "develop": {"SiX": {"version": "==1.12.0", "markers": dev_marker}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--dev", "--exclude-index", *mode)
+    expected = [f"six==1.17.0; {default_marker}"]
+    if keep_both:
+        expected.insert(0, f"SiX==1.12.0; {dev_marker}")
+    assert lines == expected
