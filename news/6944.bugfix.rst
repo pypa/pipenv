@@ -1,0 +1,4 @@
+When selecting a Python interpreter for a new virtualenv, prefer CPython
+over PyPy when both satisfy the requested version. PATH-discovered
+interpreters carry no implementation metadata, so a version tie could pick
+PyPy over CPython; ties now break in CPython's favor.
