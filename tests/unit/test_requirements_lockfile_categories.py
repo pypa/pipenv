@@ -245,3 +245,48 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
     if keep_both:
         expected.insert(0, f"SiX==1.12.0; {dev_marker}")
     assert lines == expected
+
+
+@pytest.mark.parametrize("mode", [[], ["--no-lock"]])
+@pytest.mark.parametrize(
+    "default_marker,dev_marker,keep_both",
+    [
+        (
+            "sys_platform == 'win32' and python_version < '3.12'",
+            "sys_platform == 'linux'",
+            True,
+        ),
+        (
+            "sys_platform != 'win32'",
+            "sys_platform == 'win32' and python_version >= '3.9'",
+            True,
+        ),
+        (
+            # An ``or`` branch can hold on the other platform too, so the
+            # markers are not provably disjoint and precedence applies.
+            "sys_platform == 'win32' or python_version < '3.12'",
+            "sys_platform == 'linux'",
+            False,
+        ),
+    ],
+)
+def test_requirements_compound_platform_markers_across_categories(
+    tmp_path, mode, default_marker, dev_marker, keep_both
+):
+    pipfile = f"""
+[packages]
+six = {{version = "==1.17.0", markers = "{default_marker}"}}
+
+[dev-packages]
+SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": default_marker}},
+        "develop": {"SiX": {"version": "==1.12.0", "markers": dev_marker}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--dev", "--exclude-index", *mode)
+    expected = [f"six==1.17.0; {default_marker}"]
+    if keep_both:
+        expected.insert(0, f"SiX==1.12.0; {dev_marker}")
+    assert lines == expected
