@@ -1,6 +1,5 @@
 import io
 import re
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -275,13 +274,38 @@ def test_uninstall_preserves_brackets_in_package_name(capsys):
 def test_project_init_preserves_brackets_in_pipfile_path(capsys):
     from pipenv.routines import init
 
+    # No separators: Windows normalises "/" to "\", which would change the
+    # brackets' position relative to the markup escape and break the match.
     project = mock.Mock()
-    project.s.PIPENV_PIPFILE = "/tmp/[/x]/Pipfile"
-    project.pipfile.location = "/tmp/[/x]/Pipfile"
+    project.s.PIPENV_PIPFILE = "pipenv-[x]-pipfile"
+    project.pipfile.location = "pipenv-[x]-pipfile"
     project.pipfile.parsed = {"source": [{"url": "https://pypi.org/simple"}]}
     ctx = SimpleNamespace(target_env=SimpleNamespace(python=None))
 
     init.do_project_init(project, ctx, yes=True, install=False)
 
-    # Path() normalises separators on Windows (\tmp\[\x]\Pipfile).
-    assert f"Created {Path('/tmp/[/x]/Pipfile')}" in _plain(capsys.readouterr().out)
+    assert "Created pipenv-[x]-pipfile" in _plain(capsys.readouterr().out)
+
+
+def test_do_py_no_virtualenv_preserves_brackets_in_project_directory(capsys):
+    from pipenv.cli import command
+
+    project = mock.Mock()
+    project.venv_locator.exists = False
+    project.pipfile.project_directory = "pipenv-[x]-project"
+
+    with pytest.raises(SystemExit) as exc:
+        command.do_py(project)
+
+    assert exc.value.code == 1
+    assert "pipenv-[x]-project" in _plain(capsys.readouterr().err)
+
+
+def test_discard_pipfile_preserves_brackets_in_path(capsys):
+    from pathlib import Path
+
+    from pipenv.routines import init
+
+    init._discard_pipfile(Path("pipenv-[x]-Pipfile"))
+
+    assert "pipenv-[x]-Pipfile" in _plain(capsys.readouterr().err)

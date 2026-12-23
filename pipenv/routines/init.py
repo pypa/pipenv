@@ -107,7 +107,7 @@ def _install_or_discard(project, ctx, pipfile_path, do_install):
 def _discard_pipfile(pipfile_path):
     pipfile_path.unlink(missing_ok=True)
     err.print(
-        f"[bold red]Installation failed, so {pipfile_path} was removed.[/bold red] "
+        f"[bold red]Installation failed, so {rich_escape(str(pipfile_path))} was removed.[/bold red] "
         "Fix the problem above and run [bold]pipenv init[/bold] again."
     )
 

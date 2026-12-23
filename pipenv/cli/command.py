@@ -41,7 +41,7 @@ def do_py(project, system=False, bare=False):
     if not project.venv_locator.exists:
         err.print(
             "[red]No virtualenv has been created for this project[/red] "
-            f"[yellow bold]{project.pipfile.project_directory}[/yellow bold] "
+            f"[yellow bold]{rich_escape(str(project.pipfile.project_directory))}[/yellow bold] "
             "[red] yet![/red]"
         )
         sys.exit(1)
@@ -898,7 +898,7 @@ def cli():
             if not state.project.venv_locator.exists:
                 err.print(
                     "[red]No virtualenv has been created for this project[/red]"
-                    f"[bold]{state.project.pipfile.project_directory}[/bold]"
+                    f"[bold]{rich_escape(str(state.project.pipfile.project_directory))}[/bold]"
                     " [red]yet![/red]"
                 )
                 sys.exit(1)
