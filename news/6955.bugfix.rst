@@ -1,1 +1,0 @@
-Fixed ``pipenv requirements`` dropping a pin split by ``platform_machine``, ``os_name``, ``platform_system``, ``implementation_name`` or ``platform_python_implementation`` markers across categories, the same way disjoint ``sys_platform`` pins are already kept.

@@ -1,3 +1,29 @@
+2026.14.5 (2026-12-23)
+======================
+pipenv 2026.14.5 (2026-12-23)
+=============================
+
+
+Bug Fixes
+---------
+
+- Keep a package whose marker joins an ``extra`` clause with ``or``, such as
+  ``python_version < '3.8' or extra == 'socks'``. Only the other half of the marker
+  was kept, so the package could be missing after ``pipenv sync``.  `#6810 <https://github.com/pypa/pipenv/issues/6810>`_
+- Installing Pipenv no longer requires or upgrades ``setuptools``,
+  avoiding conflicts with packages such as PyTorch and vLLM.  `#6954 <https://github.com/pypa/pipenv/issues/6954>`_
+- Fixed ``pipenv requirements`` dropping a pin split by ``platform_machine``, ``os_name``, ``platform_system``, ``implementation_name`` or ``platform_python_implementation`` markers across categories, the same way disjoint ``sys_platform`` pins are already kept.  `#6955 <https://github.com/pypa/pipenv/issues/6955>`_
+- Fixed the ``os_name`` shorthand marker being dropped when a Pipfile entry
+  is converted to a pip install line, so an ``os_name``-gated dependency is
+  no longer treated as unconditional.  `#os-name-shorthand-marker <https://github.com/pypa/pipenv/issues/os-name-shorthand-marker>`_
+- Escape bracketed paths, errors, and vulnerability details when printing
+  ``pipenv audit``, ``pipenv check``, and ``pipenv scan`` output, so they
+  are no longer parsed as Rich markup.  `#rich-markup <https://github.com/pypa/pipenv/issues/rich-markup>`_
+- Fixed bracketed paths and package names being parsed as Rich markup in
+  ``pipenv --rm``, ``pipenv --py``, ``pipenv --venv``, ``pipenv open``,
+  ``pipenv verify``, ``pipenv init`` and ``pipenv uninstall`` output, which
+  could swallow text or raise ``MarkupError``.  `#rich-markup-cli-paths <https://github.com/pypa/pipenv/issues/rich-markup-cli-paths>`_
+
 2026.14.4 (2026-12-22)
 ======================
 pipenv 2026.14.4 (2026-12-22)
