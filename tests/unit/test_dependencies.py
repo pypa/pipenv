@@ -1627,6 +1627,9 @@ def test_quote_editable_line_for_requirements_file(line, expected):
         ("C:\\Users\\First Last\\pkg\\", ""),
         ("\\\\server\\my share\\pkg\\", ""),
         ('./my "pkg"', ""),
+        ("./O'Brien", ""),
+        ('./my"pkg"', " ; python_version >= '3.8'"),
+        (r"C:\Users\Dev\pkg", ""),
     ],
 )
 def test_quoted_editable_line_preserves_target_for_pip(target, marker_suffix):

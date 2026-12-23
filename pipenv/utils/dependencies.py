@@ -1582,8 +1582,9 @@ def quote_editable_line_for_requirements_file(line):
 
     pip tokenizes the option part of a requirements-file line with
     ``shlex.split()``, so ``-e ./my pkg`` is read as ``-e ./my`` plus a stray
-    ``pkg`` and pip rejects it as "not a valid editable requirement".  Wrapping
-    a target that contains whitespace in double quotes keeps it one token.
+    ``pkg`` and pip rejects it as "not a valid editable requirement".  Quote
+    targets containing whitespace, quotes, or backslashes so shlex preserves
+    them as a single, literal argument.
     Keep any environment marker separate and preserve semicolons in the target.
     Already quoted targets are returned unchanged.
     """
@@ -1597,7 +1598,7 @@ def quote_editable_line_for_requirements_file(line):
         return line
 
     target, marker = _split_editable_target_and_marker(target)
-    if re.search(r"\s", target):
+    if re.search(r"""[\s'"\\]""", target):
         escaped = target.replace("\\", "\\\\").replace('"', '\\"')
         target = f'"{escaped}"'
     elif not marker:
