@@ -1040,6 +1040,38 @@ def test_python_flag_defaults_to_none_when_absent():
 
 
 @pytest.mark.core
+@pytest.mark.parametrize(
+    "argv, value, expected",
+    [
+        (["install"], None, None),
+        (["install"], "0", False),
+        (["install"], "false", False),
+        (["install"], "off", False),
+        (["install"], "1", True),
+        (["install"], "invalid", None),
+        (["--site-packages", "install"], "0", True),
+        (["--no-site-packages", "install"], "1", False),
+        (["install", "--site-packages"], "0", True),
+        (["install", "--no-site-packages"], "1", False),
+    ],
+)
+def test_install_site_packages(monkeypatch, tmp_path, argv, value, expected):
+    """Explicit flags on either side of install override PIPENV_SITE_PACKAGES."""
+    from pipenv.cli.command import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["pipenv", *argv])
+    if value is None:
+        monkeypatch.delenv("PIPENV_SITE_PACKAGES", raising=False)
+    else:
+        monkeypatch.setenv("PIPENV_SITE_PACKAGES", value)
+
+    with patch("pipenv.routines.install.do_install") as install:
+        assert cli() == 0
+    assert install.call_args.args[1].target_env.site_packages is expected
+
+
+@pytest.mark.core
 def test_install_accepts_repeatable_config_settings():
     """Build backend settings should be parsed as package install options."""
     from pipenv.cli.options import build_parser

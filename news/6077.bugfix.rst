@@ -1,0 +1,3 @@
+Respect false values such as ``PIPENV_SITE_PACKAGES=0`` when creating a virtual environment.
+Keep ``--site-packages`` and ``--no-site-packages`` in effect when passed before
+``install``, ``sync`` or ``upgrade``.
