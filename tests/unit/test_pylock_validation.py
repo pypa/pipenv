@@ -210,6 +210,33 @@ def test_validate_requires_hashes_and_forbids_directory_version(
     assert errors == [expected]
 
 
+@pytest.mark.parametrize(
+    "key", ["environments", "extras", "dependency-groups", "default-groups"]
+)
+@pytest.mark.parametrize(
+    "value, problem",
+    [
+        ("docs", " must be an array of strings"),
+        (["docs", 42], "[1] must be a string"),
+    ],
+    ids=["scalar", "non-string-item"],
+)
+def test_validate_rejects_invalid_string_arrays(tmp_path, key, value, problem):
+    assert _errors(tmp_path, _pylock(**{key: value})) == [f"{key}{problem}"]
+
+
+def test_validate_accepts_string_arrays(tmp_path):
+    data = _pylock(
+        **{
+            "environments": ["sys_platform == 'linux'"],
+            "extras": [],
+            "dependency-groups": ["dev", "docs"],
+            "default-groups": ["default"],
+        }
+    )
+    assert _errors(tmp_path, data) == []
+
+
 def test_validate_rejects_default_groups_repeated_in_dependency_groups(tmp_path):
     data = _pylock(
         **{
@@ -251,6 +278,32 @@ def test_validate_raises_format_error_listing_violations(tmp_path):
     with pytest.raises(PylockFormatError) as excinfo:
         pylock.validate()
     assert "packages[0] (demo): packages with an index" in str(excinfo.value)
+
+
+def test_cli_validate_rejects_invalid_groups_before_printing_success(
+    tmp_path, monkeypatch, capsys
+):
+    from pipenv.cli.command import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "pylock", "--validate"])
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    (tmp_path / "pylock.toml").write_text(
+        "lock-version = '1.0'\n"
+        "created-by = 'test-tool'\n"
+        "dependency-groups = ['dev', 42]\n"
+        "default-groups = [false, 'default']\n"
+        "packages = []\n"
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli()
+
+    assert excinfo.value.code == 1
+    captured = capsys.readouterr()
+    assert "Valid pylock.toml" not in captured.out
+    assert "dependency-groups[1] must be a string" in captured.err
+    assert "default-groups[0] must be a string" in captured.err
 
 
 def test_cli_validate_exits_nonzero_and_lists_every_problem(
