@@ -10,6 +10,7 @@ from pipenv.cli.options import (
     build_parser,
     build_state,
 )
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
 from pipenv.utils.environment import load_dot_env
@@ -40,7 +41,7 @@ def do_py(project, system=False, bare=False):
     if not project.venv_locator.exists:
         err.print(
             "[red]No virtualenv has been created for this project[/red] "
-            f"[yellow bold]{project.pipfile.project_directory}[/yellow bold] "
+            f"[yellow bold]{rich_escape(str(project.pipfile.project_directory))}[/yellow bold] "
             "[red] yet![/red]"
         )
         sys.exit(1)
@@ -133,7 +134,7 @@ def cmd_remove(args, state):
         sys.exit(1)
     if state.project.venv_locator.exists:
         loc = state.project.venv_locator.location
-        console.print(f"[bold]Removing virtualenv[/bold] ([green]{loc}[/green])...")
+        console.print(f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])...")
         with console.status("Running..."):
             cleanup_virtualenv(state.project, bare=True)
         return 0
@@ -460,7 +461,7 @@ def cmd_open(args, state):
         p = p.with_suffix(".py")
     if p.name == "__init__.py":
         p = p.parent
-    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold")
+    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold", markup=False, emoji=False)
     inline_activate_virtual_environment(state.project)
     _open_editor(p)
     return 0
@@ -520,7 +521,7 @@ def cmd_scripts(args, state):
         try:
             Script.parse(value)
         except (ScriptEmptyError, ScriptParseError) as e:
-            err.print(f"Can't list script {name!r}: {e}")
+            err.print(f"Can't list script {name!r}: {e}", markup=False, emoji=False)
             sys.exit(1)
     first_column_width = max(len(word) for word in ["Command"] + list(scripts_dict))
     second_column_width = max(
@@ -546,10 +547,10 @@ def cmd_verify(args, state):
     )
     if lockfile.hash() != state.project.pipfile.calculate_hash():
         err.print(
-            f"{lock_name} is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
+            f"{rich_escape(lock_name)} is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
         )
         sys.exit(1)
-    console.print(f"{lock_name} is up-to-date.", style="green")
+    console.print(f"{rich_escape(lock_name)} is up-to-date.", style="green")
     sys.exit(0)
 
 
@@ -897,7 +898,7 @@ def cli():
             if not state.project.venv_locator.exists:
                 err.print(
                     "[red]No virtualenv has been created for this project[/red]"
-                    f"[bold]{state.project.pipfile.project_directory}[/bold]"
+                    f"[bold]{rich_escape(str(state.project.pipfile.project_directory))}[/bold]"
                     " [red]yet![/red]"
                 )
                 sys.exit(1)

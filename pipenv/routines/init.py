@@ -16,6 +16,7 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
     Requirement,
 )
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
 
@@ -106,7 +107,7 @@ def _install_or_discard(project, ctx, pipfile_path, do_install):
 def _discard_pipfile(pipfile_path):
     pipfile_path.unlink(missing_ok=True)
     err.print(
-        f"[bold red]Installation failed, so {pipfile_path} was removed.[/bold red] "
+        f"[bold red]Installation failed, so {rich_escape(str(pipfile_path))} was removed.[/bold red] "
         "Fix the problem above and run [bold]pipenv init[/bold] again."
     )
 
@@ -133,7 +134,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     pipfile_path = Path(project.pipfile.location)
     if pipfile_path.exists():
         err.print(
-            f"[bold red]A Pipfile already exists at {pipfile_path}.[/bold red] "
+            f"[bold red]A Pipfile already exists at {rich_escape(str(pipfile_path))}.[/bold red] "
             "Use [bold]pipenv install[/bold] to add packages to it."
         )
         sys.exit(1)
@@ -177,7 +178,7 @@ def do_project_init(project, ctx, yes=False, install=None):
         data.setdefault(category, {}).update(entries)
 
     project.pipfile.write_toml(data)
-    console.print(f"[bold green]Created {pipfile_path}[/bold green]")
+    console.print(f"[bold green]Created {rich_escape(str(pipfile_path))}[/bold green]")
 
     if install is None:
         install = interactive and _confirm(
