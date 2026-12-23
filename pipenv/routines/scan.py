@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from pipenv import pep508checker
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
@@ -64,7 +65,12 @@ def build_safety_check_options(
     # Make sure we're using the absolute path to the requirements file
     if temp_requirements_path:
         options.extend(["--file", temp_requirements_path])
-        console.print(f"[dim]Using requirements file: {temp_requirements_path}[/dim]")
+        console.print(
+            f"Using requirements file: {temp_requirements_path}",
+            style="dim",
+            markup=False,
+            emoji=False,
+        )
 
     # Add database options
     if db:
@@ -172,8 +178,8 @@ def check_pep508_requirements(project, results, quiet):
             if results[marker] != specifier:
                 failed = True
                 err.print(
-                    f"Specifier [green]{marker}[/green] does not match [cyan]{specifier}[/cyan] "
-                    f"([yellow]{results[marker]}[/yellow])."
+                    f"Specifier [green]{rich_escape(str(marker))}[/green] does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
+                    f"([yellow]{rich_escape(str(results[marker]))}[/yellow])."
                 )
 
     if failed:
@@ -215,10 +221,20 @@ def create_temp_requirements_file(requirements_content):
         with os.fdopen(fd, "w") as temp_file:
             temp_file.write(requirements_content)
 
-        console.print(f"[dim]Created temporary requirements file: {temp_path}[/dim]")
+        console.print(
+            f"Created temporary requirements file: {temp_path}",
+            style="dim",
+            markup=False,
+            emoji=False,
+        )
         return temp_path
     except Exception as e:
-        err.print(f"[red]Failed to create temporary requirements file: {e}[/red]")
+        err.print(
+            f"Failed to create temporary requirements file: {e}",
+            style="red",
+            markup=False,
+            emoji=False,
+        )
         os.unlink(temp_path)
         sys.exit(1)
 
@@ -296,7 +312,7 @@ def run_safety_scan(cmd, quiet):
         )
         return result.stdout, result.stderr, result.returncode
     except Exception as e:
-        err.print(f"[red]Error running safety: {str(e)}[/red]")
+        err.print(f"Error running safety: {e}", style="red", markup=False, emoji=False)
         sys.exit(1)
 
 
@@ -311,27 +327,27 @@ def parse_safety_output(output, quiet):
         if quiet:
             color = "red" if vulnerabilities_found else "green"
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
         else:
             color = "red" if vulnerabilities_found else "green"
             message = f"Scan complete using Safety's {db_type} vulnerability database."
             console.print()
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
             console.print()
 
             for vuln in json_report.get("vulnerabilities", []):
                 console.print(
-                    f"[bold red]{vuln['vulnerability_id']}[/bold red]: "
-                    f"[green]{vuln['package_name']}[/green] "
-                    f"[yellow bold]{vuln['analyzed_version']}[/yellow bold] "
-                    f"open to vulnerability [bold]{vuln['vulnerability_id']}[/bold] "
-                    f"([yellow]{vuln['vulnerable_spec']}[/yellow]). "
-                    f"More info: [bold]{vuln['more_info_url']}[/bold]"
+                    f"[bold red]{rich_escape(str(vuln['vulnerability_id']))}[/bold red]: "
+                    f"[green]{rich_escape(str(vuln['package_name']))}[/green] "
+                    f"[yellow bold]{rich_escape(str(vuln['analyzed_version']))}[/yellow bold] "
+                    f"open to vulnerability [bold]{rich_escape(str(vuln['vulnerability_id']))}[/bold] "
+                    f"([yellow]{rich_escape(str(vuln['vulnerable_spec']))}[/yellow]). "
+                    f"More info: [bold]{rich_escape(str(vuln['more_info_url']))}[/bold]"
                 )
-                console.print(f"{vuln['advisory']}")
+                console.print(vuln["advisory"], markup=False, emoji=False)
                 console.print()
 
             console.print(f"[white bold]{message}[/white bold]")
@@ -403,7 +419,7 @@ def do_scan(  # noqa: PLR0913
             err.print(
                 "Notice: Ignoring Vulnerabilit{} {}".format(
                     "ies" if len(ignore) > 1 else "y",
-                    f"[yellow]{', '.join(ignore)}[/yellow]",
+                    f"[yellow]{rich_escape(', '.join(ignore))}[/yellow]",
                 )
             )
 
@@ -510,5 +526,8 @@ def do_scan(  # noqa: PLR0913
             os.unlink(temp_requirements_path)
         except Exception as e:
             err.print(
-                f"[yellow]Warning: Failed to delete temporary file {temp_requirements_path}: {e}[/yellow]"
+                f"Warning: Failed to delete temporary file {temp_requirements_path}: {e}",
+                style="yellow",
+                markup=False,
+                emoji=False,
             )
