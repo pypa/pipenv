@@ -215,8 +215,11 @@ def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
 
     Extra gates are resolved by the time a dependency is locked or converted
     to an install line, but the remaining platform and Python constraints are
-    still meaningful.  Removing textually would also remove values such as
-    ``"5.15-extra"``, so filter the parsed marker tree instead.
+    still meaningful.  Which extras were asked for is not known here, so a gate
+    counts as true: an ``or`` that holds one no longer limits the install, as
+    one package too many is better than a missing one.  Removing textually would
+    also remove values such as ``"5.15-extra"``, so filter the parsed marker
+    tree instead.
     """
     from pipenv.patched.pip._vendor.packaging.markers import _format_marker
 
@@ -224,35 +227,29 @@ def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
         if not isinstance(node, tuple) or len(node) != 3:
             return False
         lhs, _op, rhs = node
-        return getattr(lhs, "value", None) == "extra" or getattr(rhs, "value", None) == "extra"
+        return any(isinstance(n, Variable) and n.value == "extra" for n in (lhs, rhs))
 
     def walk(markers):
-        nodes = []
+        # Each "or" alternative is a list of nodes joined by "and".
+        alternatives = [[]]
         for node in markers:
-            if isinstance(node, list):
-                subnodes = walk(node)
-                if subnodes:
-                    nodes.append(subnodes)
-            elif isinstance(node, tuple):
-                if not is_extra_clause(node):
-                    nodes.append(node)
-            else:
-                nodes.append(node)
-
-        while nodes and isinstance(nodes[0], str):
-            nodes.pop(0)
-        while nodes and isinstance(nodes[-1], str):
-            nodes.pop()
-
-        cleaned = []
-        previous_was_joiner = False
-        for node in nodes:
-            is_joiner = isinstance(node, str)
-            if is_joiner and previous_was_joiner:
+            if node == "or":
+                alternatives.append([])
                 continue
-            cleaned.append(node)
-            previous_was_joiner = is_joiner
-        return cleaned
+            if isinstance(node, list):
+                node = walk(node)
+            if node and node != "and" and not is_extra_clause(node):
+                alternatives[-1].append(node)
+
+        # An alternative that only asked for an extra is met, and so is the "or".
+        if not all(alternatives):
+            return []
+        cleaned = []
+        for alternative in alternatives:
+            for node in alternative:
+                cleaned += [node, "and"]
+            cleaned[-1] = "or"
+        return cleaned[:-1]
 
     stripped = walk(list(marker._markers))
     if not stripped:
