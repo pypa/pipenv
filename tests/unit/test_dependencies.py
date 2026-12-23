@@ -1514,6 +1514,43 @@ def test_translate_markers_omits_bare_extra_clause():
     assert translate_markers(entry) == {"version": "==1.0.0"}
 
 
+def test_translate_markers_keeps_os_name_shorthand():
+    entry = {"version": "==1.0.0", "os_name": "== 'nt'"}
+
+    assert translate_markers(entry) == {
+        "version": "==1.0.0",
+        "markers": "os_name == 'nt'",
+    }
+
+
+def test_translate_markers_merges_os_name_shorthand_with_markers():
+    entry = {
+        "version": "==1.0.0",
+        "markers": "python_version >= '3.10'",
+        "os_name": "== 'nt'",
+    }
+
+    marker = Marker(translate_markers(entry)["markers"])
+    assert marker.evaluate({"os_name": "nt", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "posix", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "nt", "python_version": "3.9"})
+
+
+def test_dependency_as_pip_install_line_keeps_os_name_shorthand_marker():
+    from pipenv.utils.dependencies import dependency_as_pip_install_line
+
+    line = dependency_as_pip_install_line(
+        "six",
+        {"version": "==1.17.0", "os_name": "== 'nt'"},
+        include_hashes=False,
+        include_markers=True,
+        include_index=False,
+        indexes=[],
+    )
+
+    assert line == "six==1.17.0; os_name == 'nt'"
+
+
 @pytest.mark.parametrize(
     "entry",
     [

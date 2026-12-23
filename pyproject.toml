@@ -32,7 +32,6 @@ dependencies = [
   "certifi",
   "filelock>=4.2.1",
   "packaging>=22",
-  "setuptools>=84.1.0",
   "virtualenv>=21.14.9",
 ]
 optional-dependencies.completion = [

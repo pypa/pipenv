@@ -280,8 +280,7 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
     for m in pipfile_markers:
         entry = f"{pipfile_entry[m]}"
         if m != "markers":
-            if m != "os_name":
-                marker_set.add(str(Marker(f"{m} {entry}")))
+            marker_set.add(str(Marker(f"{m} {entry}")))
             new_pipfile.pop(m)
     if marker_set:
         # "and" binds tighter than "or", so group alternatives before joining.
@@ -593,8 +592,7 @@ def clean_resolved_dep(  # noqa: PLR0912
 
     # Top-level Pipfile entries carrying the ``os_name`` shorthand get
     # their marker AND-merged into whatever markers the resolver produced
-    # (or none, when the resolver didn't emit any).  Dropping the raw
-    # os_name here mirrors translate_markers' behaviour on the pip path.
+    # (or none, when the resolver didn't emit any).
     if is_top_level:
         os_name = dep.pop("os_name", None)
         if os_name:
