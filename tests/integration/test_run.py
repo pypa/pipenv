@@ -95,6 +95,7 @@ def arg_func(s, i):
 [scripts]
 pkgfunc = {call = "pkg.mod:test_func"}
 argfunc = {call = "pkg.mod:arg_func('abc', 123)"}
+quotedfunc = {call = 'pkg.mod:arg_func("hello world", "1+2")'}
             """
             )
 
@@ -103,6 +104,10 @@ argfunc = {call = "pkg.mod:arg_func('abc', 123)"}
 
         c = p.pipenv("run argfunc")
         assert c.stdout.strip() == "ABC. Easy as 123"
+
+        c = p.pipenv("run quotedfunc")
+        assert c.returncode == 0, c.stderr
+        assert c.stdout.strip() == "HELLO WORLD. Easy as 1+2"
 
 
 @pytest.mark.run

@@ -1,0 +1,3 @@
+Preserve quotes and backslashes in arguments to Pipfile ``call`` scripts.
+Previously, ``pipenv run`` could split a string at spaces or pass a different
+value to the Python function.

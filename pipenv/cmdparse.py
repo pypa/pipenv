@@ -74,8 +74,8 @@ def _quote_if_contains(value, pattern):
     return value
 
 
-def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
-    """parses the [scripts] in pipfile and converts: `{call = "package.module:func('arg')"}` into an executable command"""
+def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> list[str]:
+    """Build the argument list for a callable Pipfile script."""
     keys_list = list(value.keys())
     if not keys_list:
         raise ScriptEmptyError(value)
@@ -93,7 +93,8 @@ def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
         )
     if re.search(r"\(.*?\)", func) is None:
         func += "()"
-    return f'python -c "import {module} as _m; _m.{func}"'
+    # Shell splitting would strip quotes and backslashes from Python literals.
+    return ["python", "-c", f"import {module} as _m; _m.{func}"]
 
 
 class Script:
@@ -136,8 +137,7 @@ class Script:
         if isinstance(value, list):
             return cls._parse_sequence(value)
         if isinstance(value, tomlkit.items.InlineTable):
-            cmd_string = _parse_toml_inline_table(value)
-            value = _split_script(cmd_string)
+            value = _parse_toml_inline_table(value)
         elif isinstance(value, str):
             value = _split_script(value)
         else:
