@@ -354,8 +354,8 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
 
 @pytest.mark.parametrize("mode", [[], ["--no-lock"]])
 def test_requirements_os_name_shorthand_split_keeps_both_pins(tmp_path, mode):
-    # The os_name shorthand key is dropped by translate_markers on the pip
-    # path, so the disjoint collector folds it back in; guard that path.
+    # The os_name shorthand flows into the markers via translate_markers;
+    # guard the disjoint check on that path.
     pipfile = """
 [packages]
 six = {version = "==1.17.0", os_name = "== 'nt'"}

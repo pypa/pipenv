@@ -340,13 +340,6 @@ def _equality_marker_constraints(entry):
         markers = translate_markers(entry).get("markers", "")
     except (InvalidMarker, TypeError):
         return None
-    # translate_markers drops the ``os_name`` shorthand key on the pip path,
-    # so fold it back in here; every other shorthand key is translated.
-    os_name = entry.get("os_name")
-    if os_name:
-        markers = (
-            f"({markers}) and os_name {os_name}" if markers else f"os_name {os_name}"
-        )
     if not markers:
         return None
     try:
