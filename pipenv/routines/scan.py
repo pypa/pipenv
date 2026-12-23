@@ -327,14 +327,14 @@ def parse_safety_output(output, quiet):
         if quiet:
             color = "red" if vulnerabilities_found else "green"
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
         else:
             color = "red" if vulnerabilities_found else "green"
             message = f"Scan complete using Safety's {db_type} vulnerability database."
             console.print()
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
             console.print()
 

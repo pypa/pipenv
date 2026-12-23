@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -14,8 +15,11 @@ from pipenv.routines import audit, check, scan
 
 
 def test_build_safety_options_escapes_requirements_path(capsys):
-    check.build_safety_options(temp_requirements_name="[/dir]/reqs.txt", quiet=False)
-    assert "[/dir]/reqs.txt" in capsys.readouterr().out
+    name = "[/dir]/reqs.txt"
+    # The routine absolutises the path, so the printed line contains the
+    # absolute form; on Windows that uses backslash separators.
+    check.build_safety_options(temp_requirements_name=name, quiet=False)
+    assert str(Path(name).absolute()) in capsys.readouterr().out
 
 
 def test_build_safety_check_options_escapes_requirements_path(capsys):
@@ -102,3 +106,15 @@ def test_scan_create_temp_requirements_file_escapes_exception(monkeypatch, capsy
     finally:
         if os.path.exists(real_path):
             os.unlink(real_path)
+
+
+@pytest.mark.parametrize("routine", [check, scan], ids=["check", "scan"])
+def test_parse_safety_output_escapes_vulnerabilities_found(routine, capsys):
+    payload = json.dumps(
+        {
+            "report_meta": {"vulnerabilities_found": "[/x]", "api_key": False},
+            "vulnerabilities": [],
+        }
+    )
+    routine.parse_safety_output(payload, quiet=False)
+    assert "[/x]" in capsys.readouterr().out
