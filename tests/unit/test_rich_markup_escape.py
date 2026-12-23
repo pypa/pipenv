@@ -1,5 +1,6 @@
 import io
 import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -282,4 +283,5 @@ def test_project_init_preserves_brackets_in_pipfile_path(capsys):
 
     init.do_project_init(project, ctx, yes=True, install=False)
 
-    assert "Created /tmp/[/x]/Pipfile" in _plain(capsys.readouterr().out)
+    # Path() normalises separators on Windows (\tmp\[\x]\Pipfile).
+    assert f"Created {Path('/tmp/[/x]/Pipfile')}" in _plain(capsys.readouterr().out)
