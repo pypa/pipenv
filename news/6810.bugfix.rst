@@ -1,0 +1,3 @@
+Keep a package whose marker joins an ``extra`` clause with ``or``, such as
+``python_version < '3.8' or extra == 'socks'``. Only the other half of the marker
+was kept, so the package could be missing after ``pipenv sync``.

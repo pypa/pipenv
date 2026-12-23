@@ -1508,6 +1508,28 @@ def test_translate_markers_preserves_non_extra_marker_literal_containing_extra()
     }
 
 
+@pytest.mark.parametrize(
+    "marker, expected",
+    [
+        ("python_version < '3.8' or extra == 'socks'", None),
+        ("extra == 'socks' or python_version < '3.8'", None),
+        (
+            "sys_platform == 'win32' and (python_version < '3.8' or extra == 'socks')",
+            "sys_platform == 'win32'",
+        ),
+        (
+            "python_version < '3.8' or sys_platform == 'win32' and extra == 'socks'",
+            "python_version < '3.8' or sys_platform == 'win32'",
+        ),
+        ("platform_release == 'extra'", "platform_release == 'extra'"),
+    ],
+)
+def test_translate_markers_treats_extra_clause_as_met(marker, expected):
+    entry = {"version": "==1.0.0", "markers": marker}
+
+    assert translate_markers(entry).get("markers") == expected
+
+
 def test_translate_markers_omits_bare_extra_clause():
     entry = {"version": "==1.0.0", "markers": "extra == 'socks'"}
 
