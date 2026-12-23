@@ -314,10 +314,29 @@ def _equality_marker_constraints(entry):
 
     Returns a ``{field: (allowed, excluded)}`` mapping of value sets, or
     ``None`` when the marker cannot be reasoned about safely (an ``or``
-    branch anywhere, an unsupported operator on a tracked field, or an
-    unparseable marker). In an AND-only marker every clause must hold, so
-    these bounds stay decisive regardless of the other clauses.
+    branch anywhere or an unparseable marker). In an AND-only marker every
+    clause must hold, so an equality clause stays decisive regardless of
+    the other clauses: a clause this collector cannot fold into value sets
+    (``in``, ``===``, relational, ``.*`` prefix) is skipped, never allowed
+    to discard the decisive clauses beside it.
     """
+    # Check the original marker for ``or`` before translate_markers strips
+    # ``extra`` clauses: stripping ``platform_machine == 'arm64' or
+    # extra != 'fast'`` would leave a bare equality that also holds on
+    # x86_64, and the OR branch must stay unanalyzable instead.
+    original = entry.get("markers")
+    if original:
+        try:
+            tree = Marker(original)._markers
+        except (InvalidMarker, TypeError):
+            return None
+        stack = [tree]
+        while stack:
+            for node in stack.pop():
+                if node == "or":
+                    return None
+                if isinstance(node, list):
+                    stack.append(node)
     try:
         markers = translate_markers(entry).get("markers", "")
     except (InvalidMarker, TypeError):
@@ -359,19 +378,15 @@ def _equality_marker_constraints(entry):
                     field = variable.value
                     value = other.value if isinstance(other, Value) else None
                     break
-            if field is None:
+            if field is None or value is None or not isinstance(op, Op):
                 continue
-            if value is None or not isinstance(op, Op):
-                return False
-            allowed, excluded = constraints.setdefault(field, (set(), set()))
             if op.value == "==" and not value.endswith(".*"):
-                allowed.add(value)
+                constraints.setdefault(field, (set(), set()))[0].add(value)
             elif op.value == "!=" and not value.endswith(".*"):
-                excluded.add(value)
-            else:
-                # ``in``/``not in``/``===``/relational and prefix clauses
-                # cannot be folded into value sets; stay conservative.
-                return False
+                constraints.setdefault(field, (set(), set()))[1].add(value)
+            # Any other operator on a tracked field is skipped: in an
+            # AND-only marker it can only narrow where the entry applies,
+            # so the equality clauses beside it remain decisive.
         return True
 
     # Marker._markers is a private attribute of the vendored packaging;

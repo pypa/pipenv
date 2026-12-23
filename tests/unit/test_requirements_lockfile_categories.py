@@ -314,6 +314,20 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
             "platform_machine == 'x86_64'",
             False,
         ),
+        # An unsupported comparison beside a decisive equality must not
+        # discard the pin: the sys_platform clauses alone are disjoint.
+        (
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux' and platform_machine in 'x86_64,aarch64'",
+            True,
+        ),
+        # Stripping the extra clause must not turn an OR branch into a
+        # bare equality: both markers hold on x86_64 with no extra.
+        (
+            "platform_machine == 'arm64' or extra != 'fast'",
+            "platform_machine == 'x86_64'",
+            False,
+        ),
     ],
 )
 def test_requirements_disjoint_equality_markers_across_categories(
@@ -336,3 +350,23 @@ SiX = {{version = "==1.12.0", markers = "{dev_marker}"}}
     if keep_both:
         expected.insert(0, f"SiX==1.12.0; {dev_marker}")
     assert lines == expected
+
+
+@pytest.mark.parametrize("mode", [[], ["--no-lock"]])
+def test_requirements_os_name_shorthand_split_keeps_both_pins(tmp_path, mode):
+    # The os_name shorthand key is dropped by translate_markers on the pip
+    # path, so the disjoint collector folds it back in; guard that path.
+    pipfile = """
+[packages]
+six = {version = "==1.17.0", os_name = "== 'nt'"}
+
+[dev-packages]
+SiX = {version = "==1.12.0", os_name = "== 'posix'"}
+"""
+    lock = {
+        "_meta": LOCK["_meta"],
+        "default": {"six": {"version": "==1.17.0", "markers": "os_name == 'nt'"}},
+        "develop": {"SiX": {"version": "==1.12.0", "markers": "os_name == 'posix'"}},
+    }
+    lines = _requirements(tmp_path, pipfile, lock, "--dev", "--exclude-index", *mode)
+    assert lines == ["SiX==1.12.0; os_name == 'posix'", "six==1.17.0; os_name == 'nt'"]
