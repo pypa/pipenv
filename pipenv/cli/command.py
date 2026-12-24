@@ -821,7 +821,15 @@ def cli():
     # defaults never overwrite values already parsed by the root parser
     # (e.g. ``pipenv --python 3.11 sync``).  Ensure the attributes exist
     # before env-var overlay and state building.
-    for _attr in ("python", "pypi_mirror", "verbose", "quiet", "clear", "system"):
+    for _attr in (
+        "python",
+        "pypi_mirror",
+        "verbose",
+        "quiet",
+        "clear",
+        "system",
+        "site_packages",
+    ):
         if not hasattr(args, _attr):
             setattr(args, _attr, None)
 

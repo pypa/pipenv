@@ -231,18 +231,19 @@ def _add_quiet_option(p):
 
 
 def _add_site_packages_option(p):
-    p.set_defaults(site_packages=None)
     grp = p.add_mutually_exclusive_group()
     grp.add_argument(
         "--site-packages",
         dest="site_packages",
         action="store_true",
+        default=_SHARED_DEFAULT,
         help="Enable site-packages for the virtualenv.",
     )
     grp.add_argument(
         "--no-site-packages",
         dest="site_packages",
         action="store_false",
+        default=_SHARED_DEFAULT,
         help="Disable site-packages for the virtualenv.",
     )
 
@@ -446,6 +447,7 @@ _BOOL_DESTS = frozenset(
         "quiet",
         "clear",
         "system",
+        "site_packages",
         "dev",
         "pre",
         "ignore_pipfile",
