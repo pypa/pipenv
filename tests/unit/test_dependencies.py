@@ -12,6 +12,7 @@ from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
     SpecifierRequirement,
 )
 from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import (
     SpecifierSet as PipSpecifierSet,
 )
@@ -20,6 +21,7 @@ from pipenv.utils.dependencies import (
     HackedPythonVersion,
     _file_url_to_relative_path,
     clean_resolved_dep,
+    expansive_install_req_from_line,
     file_path_from_pipfile,
     install_req_from_pipfile,
     parse_metadata_file,
@@ -1756,3 +1758,39 @@ def test_pip_args_survive_hashed_archive_install_line(markers):
         "--config-settings",
         "demo=1",
     )
+
+
+@pytest.mark.parametrize(
+    "line, requirement, marker",
+    [
+        ("torch==2.1.0+cu118", "torch==2.1.0+cu118", None),
+        ("torch===2.1.0+cu118", "torch===2.1.0+cu118", None),
+        ("torch[opt]!=2.0.0+cpu,>=2", "torch[opt]!=2.0.0+cpu,>=2", None),
+        (
+            "torch==2.1.0+cu118 ; sys_platform == 'linux'",
+            "torch==2.1.0+cu118",
+            'sys_platform == "linux"',
+        ),
+        (
+            "torch==2.1.0+cu118 -i https://example.com/a+b/simple",
+            "torch==2.1.0+cu118",
+            None,
+        ),
+    ],
+)
+def test_expansive_install_req_keeps_local_version_and_marker(line, requirement, marker):
+    """Everything after a "+" used to be cut off, the marker included."""
+    install_req, _ = expansive_install_req_from_line(line)
+
+    assert install_req.req == Requirement(requirement)
+    assert (str(install_req.markers) if install_req.markers else None) == marker
+
+
+def test_expansive_install_req_keeps_vcs_link_without_spaces():
+    """"name@git+https://..." used to be cut to "name@git"."""
+    install_req, _ = expansive_install_req_from_line(
+        "six@git+https://github.com/benjaminp/six.git@1.16.0"
+    )
+
+    assert install_req.name == "six"
+    assert install_req.link.url == "git+https://github.com/benjaminp/six.git@1.16.0"

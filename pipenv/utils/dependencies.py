@@ -1538,9 +1538,6 @@ def expansive_install_req_from_line(
             pip_line = pip_line.split("--index")[0]
         if " -i " in pip_line:
             pip_line = pip_line.split(" -i ")[0]
-        # handle local version identifiers (like the ones torch uses in their public index)
-        if "+" in pip_line:
-            pip_line = pip_line.split("+")[0]
         parts = parse_req_from_line(pip_line, line_source)
 
     install_req = InstallRequirement(

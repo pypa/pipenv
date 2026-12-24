@@ -65,3 +65,23 @@ def test_skipped_update_message_names_the_required_version():
     message = err.print.call_args.args[0]
     assert ">=1.0,<3 required" in message
     assert "{rdeps" not in message
+
+
+def test_package_with_local_version_is_up_to_date():
+    project = mock.MagicMock()
+    project.environment.get_installed_packages.return_value = [
+        SimpleNamespace(name="torch", version="2.1.0+cu118")
+    ]
+    project.environment.get_outdated_packages.return_value = []
+    project.environment.reverse_dependencies.return_value = {}
+    project.pipfile.get_package_categories.return_value = ["default"]
+    lockfile = {"default": {"torch": {"version": "==2.1.0+cu118"}}}
+
+    with mock.patch(
+        "pipenv.routines.outdated.do_lock", return_value=lockfile
+    ), mock.patch("pipenv.routines.outdated.console") as console:
+        with pytest.raises(SystemExit) as exc_info:
+            do_outdated(project)
+
+    assert not exc_info.value.code
+    assert "up to date" in console.print.call_args.args[0]
