@@ -791,11 +791,12 @@ def test_sort_pipfile_sorts_package_tables(project_sorted):
     """Packages with their own table are sorted together with the others."""
     path = project_sorted.pipfile.location
     with open(path, "a", encoding="utf-8") as f:
-        f.write('\n[packages.black]\nversion = "*"\nextras = ["d"]\n')
+        f.write('\n# formatter\n[packages.black]\nversion = "*"\nextras = ["d"]\n')
 
     project_sorted.pipfile.add_package("django", "django")
 
     assert _package_lines(project_sorted) == [
+        "# formatter",
         'black = {version = "*", extras = ["d"]}',
         'django = "*"',
         "# web",
@@ -804,3 +805,48 @@ def test_sort_pipfile_sorts_package_tables(project_sorted):
         "# pinned for the old API",
         'requests = "==2.0"',
     ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_comments_on_replaced_pin(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    line = "requests==2.1"
+    if batch:
+        pipfile.add_packages_batch([(line, line)])
+    else:
+        pipfile.add_package(line, line)
+
+    assert _package_lines(project_sorted) == [
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.1"',
+    ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_footer_after_all_packages(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write("# End of dependencies\n")
+
+    if batch:
+        pipfile.add_packages_batch([("django", "django"), ("zipp", "zipp")])
+    else:
+        pipfile.add_package("django", "django")
+
+    lines = _package_lines(project_sorted)
+    assert lines[0] == 'django = "*"'
+    assert lines[-1] == "# End of dependencies"
+
+
+def test_sort_pipfile_keeps_comment_when_key_is_normalized(project_sorted):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write('# build tool\nMy_Tool = "*"\n')
+
+    pipfile.add_package("my-tool==1", "my-tool==1")
+
+    lines = _package_lines(project_sorted)
+    assert lines[lines.index("# build tool") + 1] == 'my-tool = "==1"'

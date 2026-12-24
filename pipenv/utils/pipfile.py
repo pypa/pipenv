@@ -909,35 +909,52 @@ class Pipfile:
         name = self.get_package_name(package_name, category)
         return self.parsed.get(category, {}).get(name)
 
-    def _sort_category(self, category) -> Table:
-        """Internal: produce a sorted copy of a category table.
+    @staticmethod
+    def _category_comments(category):
+        """Group standalone comments by the following package, or None for the footer.
 
-        Comments on their own lines stay in front of the next package.
+        Capture these before tomlkit inserts a new key ahead of a subtable or
+        moves a replaced package to the end of the section.
         """
-        # copy table or create table from dict-like object
+        package_comments: dict[Any, list] = {}
+        comments: list = []
+        if isinstance(category, Table):
+            for key, item in category.value.body:
+                if key is not None:
+                    if comments:
+                        package_comments[key.key] = comments
+                        comments = []
+                elif isinstance(item, Comment):
+                    comments.append((None, item))
+        package_comments[None] = comments
+        return package_comments
+
+    def _sort_category(self, category, package_comments=None) -> Table:
+        """Produce a sorted copy with each package's original comments."""
+        if package_comments is None:
+            package_comments = self._category_comments(category)
+
         table = tomlkit.table()
         if isinstance(category, Table):
             table.update(category.value)
         else:
             table.update(category)
 
-        # update() copies only the packages, so collect the comments here
-        package_comments: dict[Any, list] = {}
-        comments: list = []
-        if isinstance(category, Table):
-            for key, item in category.value.body:
-                if key is not None:
-                    package_comments[key] = comments
-                    comments = []
-                elif isinstance(item, Comment):
-                    comments.append((None, item))
+        # A replacement can also change the spelling of the package key.
+        replacements = {canonicalize_name(name): name for name in table}
+        for name in list(package_comments):
+            if name is not None and name not in table:
+                replacement = replacements[canonicalize_name(name)]
+                package_comments.setdefault(replacement, []).extend(
+                    package_comments.pop(name)
+                )
 
         # sort the table internally
         body: list = []
         for key, item in sorted(table._value._body, key=lambda t: t[0].key):
-            body.extend(package_comments.get(key, ()))
+            body.extend(package_comments.get(key.key, ()))
             body.append((key, item))
-        table._value._body[:] = body + comments
+        table._value._body[:] = body + package_comments[None]
         for index, (key, _) in enumerate(table._value._body):
             if key is None:
                 continue
@@ -1158,6 +1175,8 @@ class Pipfile:
             parsed_pipfile[category] = {}
 
         section = parsed_pipfile.get(category, {})
+        sort = self._project.settings.get("sort_pipfile")
+        comments = self._category_comments(section) if sort else None
         canonical_name = canonicalize_name(normalized_name)
         for entry_name in section.copy().keys():
             if canonicalize_name(entry_name) == canonical_name:
@@ -1169,8 +1188,8 @@ class Pipfile:
 
         parsed_pipfile[category][normalized_name] = entry
 
-        if self._project.settings.get("sort_pipfile"):
-            parsed_pipfile[category] = self._sort_category(parsed_pipfile[category])
+        if sort:
+            parsed_pipfile[category] = self._sort_category(section, comments)
 
         # Write Pipfile.
         self.write_toml(parsed_pipfile)
@@ -1208,6 +1227,13 @@ class Pipfile:
         for category in categories:
             if category not in parsed_pipfile:
                 parsed_pipfile[category] = {}
+
+        comments = {}
+        if self._project.settings.get("sort_pipfile"):
+            comments = {
+                category: self._category_comments(parsed_pipfile[category])
+                for category in categories
+            }
 
         # Process all packages
         for package_data in packages_data:
@@ -1263,13 +1289,10 @@ class Pipfile:
                         parsed_pipfile[category][normalized_name] = entry
                         results.append((newly_added, category, normalized_name))
 
-        # Sort categories if requested
-        if self._project.settings.get("sort_pipfile"):
-            for category in categories:
-                if category in parsed_pipfile:
-                    parsed_pipfile[category] = self._sort_category(
-                        parsed_pipfile[category]
-                    )
+        for category, package_comments in comments.items():
+            parsed_pipfile[category] = self._sort_category(
+                parsed_pipfile[category], package_comments
+            )
 
         # Write Pipfile once at the end
         self.write_toml(parsed_pipfile)
