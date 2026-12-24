@@ -494,3 +494,150 @@ def test_check_environment_rejects_non_string_fields(tmp_path, overrides, match)
     pylock = PylockFile(tmp_path / "pylock.toml", _pylock(**overrides))
     with pytest.raises(PylockFormatError, match=match):
         pylock.check_environment()
+
+
+@pytest.mark.parametrize(
+    "package,expected",
+    [
+        (
+            {"name": "demo", "vcs": {"commit-id": "abc"}},
+            [
+                "packages[0] (demo): vcs.type is required",
+                "packages[0] (demo): vcs.url or vcs.path is required",
+            ],
+        ),
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "abc",
+                },
+            },
+            ["packages[0] (demo): vcs.type is required"],
+        ),
+        (
+            {"name": "demo", "directory": {}},
+            ["packages[0] (demo): directory.path is required"],
+        ),
+        (
+            {"name": "demo", "directory": {"path": "./demo", "editable": "false"}},
+            ["packages[0] (demo): directory.editable must be a boolean"],
+        ),
+        (
+            {"name": "demo", "archive": {"hashes": {"sha256": "abc"}}},
+            ["packages[0] (demo): archive.url or archive.path is required"],
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {"url": "https://example.org/demo.tar.gz", "hashes": 1},
+            },
+            ["packages[0] (demo): archive.hashes must be a table"],
+        ),
+        (
+            _indexed_package(
+                wheels=[
+                    {
+                        "name": "demo-1.0-py3-none-any.whl",
+                        "url": "https://example.org/demo-1.0-py3-none-any.whl",
+                        "hashes": "sha256:abc",
+                    }
+                ]
+            ),
+            ["packages[0] (demo): wheels[0].hashes must be a table"],
+        ),
+    ],
+)
+def test_validate_requires_source_location_fields(tmp_path, package, expected):
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == expected
+
+
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        ({"name": "demo", "vcs": {"commit-id": "abc"}}, "vcs.type is required"),
+        (
+            {"name": "demo", "vcs": {"type": "git", "commit-id": "abc"}},
+            r"vcs\.url or vcs\.path is required",
+        ),
+        ({"name": "demo", "directory": {}}, r"directory\.path is required"),
+        (
+            {"name": "demo", "directory": {"path": "./demo", "editable": "false"}},
+            r"directory\.editable must be a boolean",
+        ),
+        (
+            {"name": "demo", "archive": {"hashes": {"sha256": "abc"}}},
+            r"archive\.url or archive\.path is required",
+        ),
+    ],
+)
+def test_convert_rejects_missing_source_location_fields(tmp_path, package, match):
+    # Install/sync convert without validating first, so a missing source
+    # location must raise PylockFormatError there, not KeyError.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        (
+            _indexed_package(
+                wheels=[],
+                sdist={
+                    "name": "demo-1.0.tar.gz",
+                    "url": "https://example.org/demo-1.0.tar.gz",
+                    "hashes": 1,
+                },
+            ),
+            r"sdist\.hashes must be a table",
+        ),
+        (
+            _indexed_package(
+                wheels=[
+                    {
+                        "name": "demo-1.0-py3-none-any.whl",
+                        "url": "https://example.org/demo-1.0-py3-none-any.whl",
+                        "hashes": "sha256:abc",
+                    }
+                ]
+            ),
+            r"wheels\[0\]\.hashes must be a table",
+        ),
+        (
+            _indexed_package(
+                wheels=[
+                    {
+                        "name": "demo-1.0-py3-none-any.whl",
+                        "url": "https://example.org/demo-1.0-py3-none-any.whl",
+                        "hashes": [],
+                    }
+                ]
+            ),
+            r"wheels\[0\]\.hashes must be a table",
+        ),
+    ],
+)
+def test_convert_rejects_non_table_wheel_and_sdist_hashes(tmp_path, package, match):
+    # Direct conversion (no prior validation) must not crash with
+    # TypeError or silently drop a malformed hashes value.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+def test_convert_archive_empty_url_falls_back_to_path(tmp_path):
+    package = {
+        "name": "demo",
+        "archive": {"url": "", "path": "demo.zip", "hashes": {"sha256": "abc"}},
+    }
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    lockfile = pylock.convert_to_pipenv_lockfile()
+    assert lockfile["default"]["demo"] == {
+        "path": "./demo.zip",
+        "hashes": ["sha256:abc"],
+    }

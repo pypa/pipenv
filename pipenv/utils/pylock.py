@@ -496,12 +496,32 @@ class PylockFile:
                 and not isinstance(entry[field_name], str)
             )
             hashes = entry.get("hashes")
+            if hashes is not None and not isinstance(hashes, dict):
+                errors.append(f"{entry_label}.hashes must be a table")
             if isinstance(hashes, dict):
                 errors.extend(
                     f"{entry_label}.hashes.{algorithm} must be a string"
                     for algorithm, value in hashes.items()
                     if not isinstance(value, str)
                 )
+
+        def check_required_location(
+            entry: Dict[str, Any], entry_label: str, fields: Any
+        ) -> None:
+            # A present-but-non-string value is already reported by
+            # check_string_fields; only report a location that is absent,
+            # None, or empty, which conversion cannot use at all.
+            if not any(
+                isinstance(entry.get(field_name), str) and entry[field_name]
+                for field_name in fields
+            ) and not any(
+                entry.get(field_name) is not None
+                and not isinstance(entry.get(field_name), str)
+                for field_name in fields
+            ):
+                prefix, _, short_label = entry_label.rpartition(": ")
+                joined = " or ".join(f"{short_label}.{f}" for f in fields)
+                errors.append(f"{prefix}: {joined} is required")
 
         if "vcs" in package and package["vcs"] is not None:
             vcs = package["vcs"]
@@ -514,6 +534,10 @@ class PylockFile:
                     or not vcs["commit-id"]
                 ):
                     errors.append(f"{label}: vcs.commit-id is required")
+                if not isinstance(vcs.get("type"), str) or not vcs["type"]:
+                    if vcs.get("type") is None or isinstance(vcs.get("type"), str):
+                        errors.append(f"{label}: vcs.type is required")
+                check_required_location(vcs, f"{label}: vcs", ("url", "path"))
                 check_string_fields(
                     vcs,
                     f"{label}: vcs",
@@ -529,6 +553,10 @@ class PylockFile:
                     errors.append(
                         f"{label}: version must not be set for directory entries"
                     )
+                check_required_location(directory, f"{label}: directory", ("path",))
+                editable = directory.get("editable")
+                if editable is not None and not isinstance(editable, bool):
+                    errors.append(f"{label}: directory.editable must be a boolean")
                 check_string_fields(
                     directory, f"{label}: directory", ("path", "subdirectory")
                 )
@@ -538,8 +566,12 @@ class PylockFile:
             if not isinstance(archive, dict):
                 errors.append(f"{label}: archive must be a table")
             else:
-                if not self._has_at_least_one_hash(archive):
+                if not self._has_at_least_one_hash(archive) and not (
+                    archive.get("hashes") is not None
+                    and not isinstance(archive.get("hashes"), dict)
+                ):
                     errors.append(f"{label}: archive must include at least one hash")
+                check_required_location(archive, f"{label}: archive", ("url", "path"))
                 check_string_fields(
                     archive, f"{label}: archive", ("name", "url", "path", "subdirectory")
                 )
@@ -549,7 +581,10 @@ class PylockFile:
             if not isinstance(sdist, dict):
                 errors.append(f"{label}: sdist must be a table")
             else:
-                if not self._has_at_least_one_hash(sdist):
+                if not self._has_at_least_one_hash(sdist) and not (
+                    sdist.get("hashes") is not None
+                    and not isinstance(sdist.get("hashes"), dict)
+                ):
                     errors.append(f"{label}: sdist must include at least one hash")
                 check_string_fields(sdist, f"{label}: sdist", ("name", "url", "path"))
 
@@ -563,7 +598,10 @@ class PylockFile:
                     if not isinstance(wheel, dict):
                         errors.append(f"{wheel_label} must be a table")
                     else:
-                        if not self._has_at_least_one_hash(wheel):
+                        if not self._has_at_least_one_hash(wheel) and not (
+                            wheel.get("hashes") is not None
+                            and not isinstance(wheel.get("hashes"), dict)
+                        ):
                             errors.append(f"{wheel_label} must include at least one hash")
                         check_string_fields(wheel, wheel_label, ("name", "url", "path"))
 
@@ -1591,6 +1629,22 @@ def _group_condition_satisfiable(marker, extras):
     return search({})
 
 
+def _checked_hashes(package, entry, field_label):
+    """Return an entry's hashes table, rejecting a non-table value.
+
+    Conversion runs without prior validation on the install/sync path,
+    so a malformed ``hashes`` (an int, a ``"sha256:..."`` string, a
+    list) must raise ``PylockFormatError`` here instead of crashing
+    with ``TypeError`` or silently dropping the hashes.
+    """
+    hashes = entry.get("hashes") if isinstance(entry, dict) else None
+    if hashes is not None and not isinstance(hashes, dict):
+        raise PylockFormatError(
+            f"Package {package.get('name')!r}: " f"{field_label}.hashes must be a table"
+        )
+    return hashes or {}
+
+
 def _pipfile_package(package, lock_directory):
     """Convert an already selected package, including its remaining marker."""
     # Create the package entry
@@ -1609,17 +1663,14 @@ def _pipfile_package(package, lock_directory):
     # Add hashes if present
     hashes: List[str] = []
     if "wheels" in package:
-        hashes.extend(
-            f"sha256:{wheel['hashes']['sha256']}"
-            for wheel in package["wheels"]
-            if "hashes" in wheel and "sha256" in wheel["hashes"]
-        )
-    if (
-        "sdist" in package
-        and "hashes" in package["sdist"]
-        and "sha256" in package["sdist"]["hashes"]
-    ):
-        hashes.append(f"sha256:{package['sdist']['hashes']['sha256']}")
+        for wheel_index, wheel in enumerate(package["wheels"]):
+            wheel_hashes = _checked_hashes(package, wheel, f"wheels[{wheel_index}]")
+            if "sha256" in wheel_hashes:
+                hashes.append(f"sha256:{wheel_hashes['sha256']}")
+    if "sdist" in package:
+        sdist_hashes = _checked_hashes(package, package["sdist"], "sdist")
+        if "sha256" in sdist_hashes:
+            hashes.append(f"sha256:{sdist_hashes['sha256']}")
     hashes.extend(package.get("tool", {}).get("pipenv", {}).get("hashes", []))
     if hashes:
         package_entry["hashes"] = sorted(set(hashes))
@@ -1952,6 +2003,28 @@ def _lockfile_source_from_pylock_package(
     """Map PEP 751 directory, VCS and archive fields to a Pipfile.lock entry."""
     if "vcs" in package:
         vcs = package["vcs"]
+        if (
+            not isinstance(vcs, dict)
+            or not isinstance(vcs.get("type"), str)
+            or not vcs["type"]
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: vcs.type is required"
+            )
+        if not any(
+            isinstance(vcs.get(field_name), str) and vcs[field_name]
+            for field_name in ("url", "path")
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: vcs.url or vcs.path is required"
+            )
+        for field_name in ("url", "path"):
+            value = vcs.get(field_name)
+            if value is not None and not isinstance(value, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    f"vcs.{field_name} must be a string"
+                )
         url = vcs.get("url")
         if not url and vcs.get("path"):
             url = path_to_url(lock_directory / vcs["path"])
@@ -1965,6 +2038,20 @@ def _lockfile_source_from_pylock_package(
 
     if "directory" in package:
         directory = package["directory"]
+        if (
+            not isinstance(directory, dict)
+            or not isinstance(directory.get("path"), str)
+            or not directory["path"]
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: directory.path is required"
+            )
+        editable = directory.get("editable")
+        if editable is not None and not isinstance(editable, bool):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                "directory.editable must be a boolean"
+            )
         entry = {"path": _lockfile_path(directory["path"])}
         if directory.get("editable"):
             entry = {"editable": True, **entry}
@@ -1974,9 +2061,26 @@ def _lockfile_source_from_pylock_package(
 
     if "archive" in package:
         archive = package["archive"]
+        if not isinstance(archive, dict) or not any(
+            isinstance(archive.get(field_name), str) and archive[field_name]
+            for field_name in ("url", "path")
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                "archive.url or archive.path is required"
+            )
+        for field_name in ("url", "path"):
+            value = archive.get(field_name)
+            if value is not None and not isinstance(value, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    f"archive.{field_name} must be a string"
+                )
+        _checked_hashes(package, archive, "archive")
+        # An empty url must not shadow a usable path, as in the vcs branch.
         entry = (
             {"file": archive["url"]}
-            if "url" in archive
+            if archive.get("url")
             else {"path": _lockfile_path(archive["path"])}
         )
         if archive.get("subdirectory"):
