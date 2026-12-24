@@ -7,8 +7,9 @@ from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
+from pipenv.routines.install import restore_project_files, snapshot_locks
 from pipenv.routines.lock import do_lock
-from pipenv.utils import console
+from pipenv.utils import console, err
 from pipenv.utils.dependencies import (
     BAD_PACKAGES,
     expansive_install_req_from_line,
@@ -92,76 +93,87 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     if not categories:
         categories = ["default"]
 
-    lockfile_content = project.lockfile.content
+    # Reading a missing Pipfile.lock creates it, so take the snapshots first.
+    pipfile_snapshot = project.pipfile.snapshot()
+    lock_snapshots = snapshot_locks(project)
     failure = False
 
-    if all_dev:
-        console.print(
-            "Un-installing all [yellow]\\[dev-packages][/yellow]...",
-            style="bold",
-        )
-        # Uninstall all dev-packages from environment
-        for package in project.pipfile.get_section("dev-packages"):
-            if not _uninstall_from_environment(project, package, system=system):
-                failure = True
-        # Remove the package from the Pipfile
-        if project.pipfile.reset_category(category="dev-packages"):
-            console.print("Removed \\[dev-packages] from Pipfile.")
-        # Finalize changes to lockfile
-        lockfile_content["develop"] = {}
-        lockfile_content.update({"_meta": project.lockfile.meta()})
-        try:
-            project.lockfile.write(lockfile_content)
-        except PylockError:
-            sys.exit(1)
+    try:
+        lockfile_content = project.lockfile.content
 
-    if all:
-        console.print(
-            "Un-installing all packages...",
-            style="bold",
-        )
-        # Purge all packages from the virtualenv without touching Pipfile or
-        # Pipfile.lock.  The --all flag is documented as "Purge all package(s)
-        # from virtualenv. Does not edit Pipfile." — the lockfile must also be
-        # left intact so that a subsequent `pipenv install` (or `pipenv sync`)
-        # can restore exactly the same environment from the existing lock data.
-        do_purge(project, bare=False, downloads=False, allow_global=system)
-        return
-
-    package_args = list(packages) + [f"-e {pkg}" for pkg in editable_packages]
-    package_names = {}
-
-    if package_args:
-        # The resolution below runs in the project's interpreter.
-        ensure_project(
-            project, python=target.python, system=system, pypi_mirror=pypi_mirror
-        )
-
-    # Determine packages and their dependencies for removal
-    for category in categories:
-        category = get_lockfile_section_using_pipfile_category(
-            category
-        )  # In case they passed pipfile category
-        pipfile_category = get_pipfile_category_using_lockfile_section(category)
-
-        for package in package_args[:]:
-            install_req, _ = expansive_install_req_from_line(package, expand_env=True)
-            name, normalized_name, _ = project.pipfile.generate_entry(
-                install_req, package, category=pipfile_category
+        if all_dev:
+            console.print(
+                "Un-installing all [yellow]\\[dev-packages][/yellow]...",
+                style="bold",
             )
-            # pip uninstall accepts distribution names, not editable install arguments.
-            package_names[package] = normalized_name
-
+            # Uninstall all dev-packages from environment
+            for package in project.pipfile.get_section("dev-packages"):
+                if not _uninstall_from_environment(project, package, system=system):
+                    failure = True
             # Remove the package from the Pipfile
-            if project.pipfile.remove_package(
-                normalized_name, category=pipfile_category
-            ):
-                console.print(f"Removed {normalized_name} from Pipfile.")
+            if project.pipfile.reset_category(category="dev-packages"):
+                console.print("Removed \\[dev-packages] from Pipfile.")
+            # Finalize changes to lockfile
+            lockfile_content["develop"] = {}
+            lockfile_content.update({"_meta": project.lockfile.meta()})
+            try:
+                project.lockfile.write(lockfile_content)
+            except PylockError:
+                sys.exit(1)
+            # The dev packages are now gone from the environment and from both files,
+            # so a later failure must not bring them back.
+            pipfile_snapshot = project.pipfile.snapshot()
+            lock_snapshots = snapshot_locks(project)
 
-            # Rebuild the dependencies for resolution from the updated Pipfile
+        if all:
+            console.print(
+                "Un-installing all packages...",
+                style="bold",
+            )
+            # Purge all packages from the virtualenv without touching Pipfile or
+            # Pipfile.lock.  The --all flag is documented as "Purge all package(s)
+            # from virtualenv. Does not edit Pipfile." — the lockfile must also be
+            # left intact so that a subsequent `pipenv install` (or `pipenv sync`)
+            # can restore exactly the same environment from the existing lock data.
+            do_purge(project, bare=False, downloads=False, allow_global=system)
+            return
+
+        package_args = list(packages) + [f"-e {pkg}" for pkg in editable_packages]
+        package_names = {}
+
+        if package_args:
+            # The resolution below runs in the project's interpreter.
+            ensure_project(
+                project, python=target.python, system=system, pypi_mirror=pypi_mirror
+            )
+
+        # Determine packages and their dependencies for removal
+        for category in categories:
+            category = get_lockfile_section_using_pipfile_category(
+                category
+            )  # In case they passed pipfile category
+            pipfile_category = get_pipfile_category_using_lockfile_section(category)
+
+            for package in package_args[:]:
+                install_req, _ = expansive_install_req_from_line(package, expand_env=True)
+                name, normalized_name, _ = project.pipfile.generate_entry(
+                    install_req, package, category=pipfile_category
+                )
+                # pip uninstall accepts distribution names, not editable install arguments.
+                package_names[package] = normalized_name
+
+                # Remove the package from the Pipfile
+                if project.pipfile.remove_package(
+                    normalized_name, category=pipfile_category
+                ):
+                    console.print(f"Removed {normalized_name} from Pipfile.")
+
+            if not package_args:
+                continue
+
+            # Resolve once, after every named package is gone from the Pipfile: one of
+            # them may be the reason why the others do not resolve.
             updated_packages = project.pipfile.get_section(pipfile_category)
-
-            # Resolve dependencies with the package removed
             resolved_lock_data = venv_resolve_deps(
                 updated_packages,
                 which=project.venv_locator._which,
@@ -191,12 +203,17 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             except KeyError:
                 pass  # No lockfile data for this category
 
-    # Finalize changes to lockfile
-    lockfile_content.update({"_meta": project.lockfile.meta()})
-    try:
-        project.lockfile.write(lockfile_content)
-    except PylockError:
-        sys.exit(1)
+        # Finalize changes to lockfile
+        lockfile_content.update({"_meta": project.lockfile.meta()})
+        try:
+            project.lockfile.write(lockfile_content)
+        except PylockError:
+            sys.exit(1)
+    except BaseException:
+        if project.pipfile.snapshot() != pipfile_snapshot:
+            err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+        restore_project_files(project, pipfile_snapshot, lock_snapshots)
+        raise
 
     # Perform uninstallation of packages and dependencies
     for package in package_names.values():
