@@ -105,13 +105,16 @@ wheels = [{name = "six-1.11.0-py3-none-any.whl", hashes = {sha256 = "abc"}}]
     assert json.loads(result.stdout)["dependencies"][0]["name"] == "six"
 
 
-@pytest.mark.parametrize("mode", ["apply", "dry-run", "blocked", "failure"])
+@pytest.mark.parametrize(
+    "mode", ["apply", "dry-run", "blocked", "failure", "write-error"]
+)
 def test_locked_fix_only_writes_clean_candidate(audit_project, mode):
     project = audit_project
     constraint = "==1.11.0" if mode == "blocked" else ">=1.11"
+    settings = '[pipenv]\nlock_format = "both"\n' if mode == "write-error" else ""
     project.pipfile_path.write_text(
         f'[[source]]\nurl = "{project.index_url}"\nverify_ssl = true\nname = "test"\n'
-        f'[packages]\nsix = "{constraint}"\n',
+        f'[packages]\nsix = "{constraint}"\n{settings}',
         encoding="utf-8",
     )
     result = project.pipenv("lock")
@@ -123,6 +126,11 @@ def test_locked_fix_only_writes_clean_candidate(audit_project, mode):
     manifest = project.pipfile_path.read_bytes()
     if mode == "failure":
         Path(project.path, "fail-candidate").touch()
+    if mode == "write-error":
+        # Force the second atomic replacement to fail, even when running as root.
+        path = Path(project.path, "pylock.toml")
+        path.unlink()
+        path.mkdir()
     cmd = "audit --system --locked --fix -f json"
     result = project.pipenv(cmd + (" --dry-run" if mode == "dry-run" else ""))
     assert project.pipfile_path.read_bytes() == manifest
@@ -141,6 +149,8 @@ def test_locked_fix_only_writes_clean_candidate(audit_project, mode):
         assert project.lockfile_path.read_bytes() == original
         if mode == "failure":
             assert result.returncode == 2
+        elif mode == "write-error":
+            assert "Error generating pylock.toml" in result.stderr
         elif mode == "dry-run":
             assert "Dry run" in result.stderr
             assert "six ==1.11.0 -> ==" in result.stderr

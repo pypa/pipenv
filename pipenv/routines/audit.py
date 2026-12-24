@@ -287,23 +287,31 @@ def do_audit(  # noqa: PLR0913
             candidate = None
             scan = cmd
             if use_lockfile:
+                from pipenv import pep508checker
                 from pipenv.routines.audit_lock import (
                     locked_command,
                     resolve_candidate,
                     show_pin_changes,
+                    write_candidate,
                 )
-                from pipenv.routines.install import _target_marker_environment
+
+                # --system can select a different Python from the one running Pipenv.
+                probe = subprocess.run(
+                    [cmd[0], "-I", pep508checker.__file__],
+                    capture_output=True,
+                    check=True,
+                )
+                environment = json.loads(probe.stdout)
+                read_options = {"repair": False, "environment": environment}
 
                 lock_options = {
                     "categories": categories,
-                    "environment": _target_marker_environment(
-                        project, allow_global=system
-                    ),
+                    "environment": environment,
                     "skip_editable": skip_editable,
                     "require_hashes": require_hashes,
                 }
                 path = Path(directory) / "requirements.txt"
-                lock = project.lockfile.load_primary(repair=False)
+                lock = project.lockfile.load_primary(**read_options)
                 scan = locked_command(cmd, path, lock, **lock_options)
 
             if locked_fix or (ignore and not dry_run):
@@ -341,12 +349,12 @@ def do_audit(  # noqa: PLR0913
                     if (
                         project.pipfile.calculate_hash()
                         != candidate["_meta"]["hash"]["sha256"]
-                        or project.lockfile.load_primary(repair=False) != lock
+                        or project.lockfile.load_primary(**read_options) != lock
                     ):
                         raise ValueError(
                             "Project changed during the audit. Retry the fix."
                         )
-                    project.lockfile.write(candidate)
+                    write_candidate(project, candidate)
                     err.print(
                         "Updated lock. Run pipenv sync to install the audited versions."
                     )
