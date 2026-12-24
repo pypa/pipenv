@@ -272,3 +272,31 @@ sphinx = "*"
     assert "packages" in captured["categories"]
     assert "dev-packages" in captured["categories"]
     assert "docs" in captured["categories"]
+
+
+@pytest.mark.upgrade
+@pytest.mark.parametrize("command", ["upgrade", "update", "upgrade --lock-only"])
+def test_upgrade_by_name_keeps_the_pipfile_entry(pipenv_instance_file_pypi, command):
+    """`pipenv upgrade requests` stays within the Pipfile's specifier and keeps it."""
+    with pipenv_instance_file_pypi() as p:
+        contents = f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+# keep below 2.19
+requests = {{version = "<2.19", extras = ["socks"]}}
+six = "*"
+        """.strip()
+        with open(p.pipfile_path, "w") as f:
+            f.write(contents)
+
+        c = p.pipenv(f"{command} requests")
+        assert c.returncode == 0, c.stderr
+
+        with open(p.pipfile_path) as f:
+            assert f.read().strip() == contents
+        assert p.lockfile["default"]["requests"]["version"] == "==2.18.4"
+        assert p.lockfile["default"]["requests"]["extras"] == ["socks"]

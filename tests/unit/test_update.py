@@ -2,6 +2,8 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.update import (
     _clean_unused_dependencies,
@@ -343,6 +345,7 @@ def _make_project_with_pipfile(packages_section=None, dev_packages_section=None)
 
     project.pipfile.get_entry.side_effect = fake_get_pipfile_entry
     project.pipfile.get_package_categories.return_value = ["packages", "dev-packages"]
+    project.settings = {}
     return project
 
 
@@ -420,6 +423,76 @@ def test_process_package_args_writes_to_pipfile_when_package_in_correct_category
     assert "requests" in requested_packages["packages"]
     project.pipfile.add_entry.assert_called_once_with(
         "requests", "requests", "==2.31.0", category="packages"
+    )
+
+
+@pytest.mark.parametrize("lock_only", [False, True])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "<2.32",
+        {"version": "<2.32", "extras": ["socks"]},
+        {"version": "*", "index": "private"},
+        {"version": "*", "markers": "sys_platform == 'win32'"},
+        {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0"},
+    ],
+)
+@pytest.mark.parametrize("package", ["requests", "Requests"])
+def test_process_package_args_keeps_pipfile_entry_for_bare_name(
+    package, entry, lock_only
+):
+    """`pipenv upgrade requests` names no version, so the Pipfile entry is used as is."""
+    project = _make_project_with_pipfile(packages_section={"requests": entry})
+    project.pipfile.generate_entry.return_value = ("requests", "requests", "*")
+    requested_packages = {"packages": {}}
+
+    _process_package_args(
+        project,
+        RoutineContext.from_cli(lock_only=lock_only),
+        package_args=[package],
+        pipfile_category="packages",
+        index_name=None,
+        reverse_deps={},
+        explicitly_requested={"requests": ["default"]},
+        category="default",
+        has_package_args=True,
+        requested_packages=requested_packages,
+    )
+
+    assert requested_packages["packages"] == {"requests": entry}
+    project.pipfile.add_entry.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("package", "index_name", "entry"),
+    [
+        ("requests>=2.32", None, ">=2.32"),
+        ("requests[socks]", None, {"version": "*", "extras": ["socks"]}),
+        ("requests", "private", {"version": "*", "index": "private"}),
+    ],
+)
+def test_process_package_args_writes_an_explicit_request(package, index_name, entry):
+    """A specifier, extras or an index in the command replaces the Pipfile entry."""
+    project = _make_project_with_pipfile(packages_section={"requests": "<2.32"})
+    project.pipfile.generate_entry.return_value = ("requests", "requests", entry)
+    requested_packages = {"packages": {}}
+
+    _process_package_args(
+        project,
+        RoutineContext.from_cli(lock_only=False),
+        package_args=[package],
+        pipfile_category="packages",
+        index_name=index_name,
+        reverse_deps={},
+        explicitly_requested={"requests": ["default"]},
+        category="default",
+        has_package_args=True,
+        requested_packages=requested_packages,
+    )
+
+    assert requested_packages["packages"] == {"requests": entry}
+    project.pipfile.add_entry.assert_called_once_with(
+        "requests", "requests", entry, category="packages"
     )
 
 

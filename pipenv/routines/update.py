@@ -3,12 +3,14 @@ import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Dict, Set, Tuple
 
 from pipenv.exceptions import JSONParseError, PipenvCmdError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock, overwrite_with_default
@@ -474,10 +476,26 @@ def _process_package_args(
             install_req, package, category=pipfile_category, index_name=index_name
         )
 
+        # A bare package name asks for a newer version of what the Pipfile already
+        # describes, so keep its specifier, extras, markers, index or VCS source.
+        existing_entry = None
+        if not index_name and canonicalize_name(package.strip()) == canonicalize_name(
+            normalized_name
+        ):
+            existing_entry = project.pipfile.get_entry(normalized_name, pipfile_category)
+            # Leave out invalid entries such as the number in ``six = 1.11``.
+            if not isinstance(existing_entry, (str, Mapping)):
+                existing_entry = None
+        if existing_entry:
+            pipfile_entry = existing_entry
+        # The section is still rewritten when the Pipfile has to be kept sorted.
+        pipfile_up_to_date = existing_entry and not project.settings.get("sort_pipfile")
+
         # Only add to Pipfile if this category was explicitly requested for this package
         # and lock_only is not set
         if (
-            not lock_only
+            not pipfile_up_to_date
+            and not lock_only
             and has_package_args
             and (
                 normalized_name not in explicitly_requested
