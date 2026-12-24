@@ -421,6 +421,12 @@ class PylockFile:
                 + ", ".join(repr(group) for group in repeated_groups)
             )
 
+        # ``sources`` is a pipenv extension conversion consumes, so a
+        # malformed value must be reported here instead of being split
+        # into characters or keys during conversion.
+        if "sources" in self.data:
+            errors.extend(_sources_validation_errors(self.data["sources"]))
+
         if "packages" not in self.data:
             errors.append("Missing required field: packages")
             packages: List[Any] = []
@@ -457,6 +463,11 @@ class PylockFile:
             and package[field_name] is not None
             and not isinstance(package[field_name], str)
         )
+
+        index_url = package.get("index")
+        if isinstance(index_url, str) and index_url and _is_malformed_url(index_url):
+            # Do not echo the URL: it may carry credentials.
+            errors.append(f"{label}: index is not a valid URL")
 
         direct_fields = [
             field
@@ -1391,26 +1402,79 @@ def _index_url_key(url):
     return parsed._replace(path=parsed.path.rstrip("/")).geturl()
 
 
+def _is_malformed_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        # Accessing hostname surfaces invalid bracketed hosts that
+        # urlsplit itself defers raising on. The port is left alone:
+        # it may hold an unexpanded ``${VAR}`` placeholder.
+        _ = parsed.hostname
+    except ValueError:
+        return True
+    return False
+
+
+def _sources_validation_errors(sources: Any) -> List[str]:
+    """Shared ``sources`` check for validation and direct conversion.
+
+    Every entry needs a non-empty ``name`` and ``url``: downstream source
+    handling reads both keys unconditionally, so a missing one otherwise
+    surfaces as a ``KeyError`` long after conversion. An omitted or empty
+    ``sources`` value stays valid. Malformed URLs are reported by
+    position only, never echoed, as they may carry credentials.
+    """
+    if not isinstance(sources, list):
+        return ["sources must be an array of tables"]
+    errors: List[str] = []
+    for source_index, source in enumerate(sources):
+        if not isinstance(source, dict):
+            errors.append(f"sources[{source_index}] must be a table")
+            continue
+        for field_name in ("name", "url"):
+            value = source.get(field_name)
+            if field_name in source and not isinstance(value, str):
+                errors.append(f"sources[{source_index}].{field_name} must be a string")
+            elif not value:
+                errors.append(f"sources[{source_index}].{field_name} is required")
+        url = source.get("url")
+        if isinstance(url, str) and url and _is_malformed_url(url):
+            errors.append(f"sources[{source_index}].url is not a valid URL")
+    return errors
+
+
 def _pipenv_index_sources(configured_sources, packages):
     from pipenv.utils.internet import _strip_credentials_from_url
     from pipenv.utils.shell import expand_url_credentials
+
+    # Conversion runs without prior validation on the install/sync path,
+    # so reject a malformed ``sources`` value here instead of iterating a
+    # string into per-character sources or a table into its keys.
+    source_errors = _sources_validation_errors(configured_sources)
+    if source_errors:
+        raise PylockFormatError("\n".join(source_errors))
 
     # Expand source credentials at read time, as Lockfile.load does (gh-6670).
     sources = []
     names_by_url = {}
     names_by_endpoint: Dict[str, List[str]] = {}
     source_names = set()
-    for source in configured_sources:
-        if isinstance(source, dict) and "url" in source:
-            url = expand_url_credentials(source["url"])
-            source = {**source, "url": url}
-            if source.get("name") and url:
-                name = source["name"]
+    for source_index, source in enumerate(configured_sources):
+        url = expand_url_credentials(source["url"])
+        source = {**source, "url": url}
+        if url:
+            name = source["name"]
+            try:
                 names_by_url.setdefault(_index_url_key(url), name)
                 endpoint, _ = _strip_credentials_from_url(url)
                 if endpoint:
                     names_by_endpoint.setdefault(_index_url_key(endpoint), []).append(name)
-                source_names.add(name)
+            except ValueError:
+                # Credential expansion can produce a malformed URL the
+                # raw value did not show; report it without echoing it.
+                raise PylockFormatError(
+                    f"sources[{source_index}].url is not a valid URL"
+                ) from None
+            source_names.add(name)
         sources.append(source)
 
     # Allocate names from the full package list so category selection does not change them.
@@ -1419,10 +1483,24 @@ def _pipenv_index_sources(configured_sources, packages):
     next_index = len(sources)
     for package in packages:
         index = package.get("index")
+        if index is not None and not isinstance(index, str):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index must be a string"
+            )
         if not index or index in index_names:
             continue
+        if _is_malformed_url(index):
+            # Do not echo the URL: it may carry credentials.
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index is not a valid URL"
+            )
         url = expand_url_credentials(index)
-        key = _index_url_key(url)
+        try:
+            key = _index_url_key(url)
+        except ValueError:
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index is not a valid URL"
+            ) from None
         source_name = names_by_url.get(key)
         if source_name is None:
             # An index URL without credentials can identify a single configured source.

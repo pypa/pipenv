@@ -656,3 +656,126 @@ def test_convert_archive_empty_url_falls_back_to_path(tmp_path):
         "path": "./demo.zip",
         "hashes": ["sha256:abc"],
     }
+
+
+@pytest.mark.parametrize(
+    "sources,expected",
+    [
+        (
+            "https://pypi.org/simple",
+            ["sources must be an array of tables"],
+        ),
+        (
+            {"name": "pypi", "url": "https://pypi.org/simple"},
+            ["sources must be an array of tables"],
+        ),
+        (
+            ["https://pypi.org/simple"],
+            ["sources[0] must be a table"],
+        ),
+        (
+            [{"name": 1, "url": "https://pypi.org/simple"}],
+            ["sources[0].name must be a string"],
+        ),
+        (
+            [{"name": "pypi", "url": 123}],
+            ["sources[0].url must be a string"],
+        ),
+        (
+            [{"name": "demo"}],
+            ["sources[0].url is required"],
+        ),
+        (
+            [{"url": "https://pypi.org/simple"}],
+            ["sources[0].name is required"],
+        ),
+        (
+            [{"name": "", "url": "https://pypi.org/simple"}],
+            ["sources[0].name is required"],
+        ),
+        (
+            [{"name": "demo", "url": ""}],
+            ["sources[0].url is required"],
+        ),
+        (
+            [{"name": "demo", "url": "https://[bad/simple"}],
+            ["sources[0].url is not a valid URL"],
+        ),
+    ],
+)
+def test_validate_rejects_malformed_sources(tmp_path, sources, expected):
+    errors = _errors(tmp_path, _pylock(sources=sources, packages=[_indexed_package()]))
+    assert errors == expected
+
+
+@pytest.mark.parametrize(
+    "sources,match",
+    [
+        ("https://pypi.org/simple", "sources must be an array of tables"),
+        (
+            {"name": "pypi", "url": "https://pypi.org/simple"},
+            "sources must be an array of tables",
+        ),
+        (["https://pypi.org/simple"], r"sources\[0\] must be a table"),
+        (
+            [{"name": ["pypi"], "url": "https://pypi.org/simple"}],
+            r"sources\[0\]\.name must be a string",
+        ),
+        (
+            [{"name": "pypi", "url": 123}],
+            r"sources\[0\]\.url must be a string",
+        ),
+        ([{"name": "demo"}], r"sources\[0\]\.url is required"),
+        ([{"url": "https://pypi.org/simple"}], r"sources\[0\]\.name is required"),
+        (
+            [{"name": "", "url": "https://pypi.org/simple"}],
+            r"sources\[0\]\.name is required",
+        ),
+        ([{"name": "demo", "url": ""}], r"sources\[0\]\.url is required"),
+        (
+            [{"name": "demo", "url": "https://[bad/simple"}],
+            r"sources\[0\]\.url is not a valid URL",
+        ),
+    ],
+)
+def test_convert_rejects_malformed_sources(tmp_path, sources, match):
+    # Direct conversion must not split a string ``sources`` value into
+    # per-character sources, a table into its keys, or crash on a
+    # non-string name/url.
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        _pylock(sources=sources, packages=[_indexed_package()]),
+    )
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+@pytest.mark.parametrize("index", [123, ["https://pypi.org/simple/"]])
+def test_convert_rejects_non_string_package_index(tmp_path, index):
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        _pylock(packages=[_indexed_package(index=index)]),
+    )
+    with pytest.raises(PylockFormatError, match="index must be a string"):
+        pylock.convert_to_pipenv_lockfile()
+
+
+def test_validate_and_convert_reject_malformed_package_index_url(tmp_path):
+    # The URL may carry credentials, so neither path may echo it.
+    index = "https://user:secret@[bad/simple"
+    data = _pylock(packages=[_indexed_package(index=index)])
+    errors = _errors(tmp_path, data)
+    assert errors == ["packages[0] (demo): index is not a valid URL"]
+    assert "secret" not in errors[0]
+
+    pylock = PylockFile(tmp_path / "pylock.toml", data)
+    with pytest.raises(PylockFormatError, match="index is not a valid URL") as excinfo:
+        pylock.convert_to_pipenv_lockfile()
+    assert "secret" not in str(excinfo.value)
+
+
+def test_omitted_and_empty_sources_stay_valid(tmp_path):
+    assert _errors(tmp_path, _pylock(packages=[_indexed_package()])) == []
+    assert _errors(tmp_path, _pylock(sources=[], packages=[_indexed_package()])) == []
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(sources=[], packages=[]))
+    assert pylock.convert_to_pipenv_lockfile()["_meta"]["sources"] == []
