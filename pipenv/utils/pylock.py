@@ -485,37 +485,73 @@ class PylockFile:
                     "be set when sdist and wheels are not set"
                 )
 
+        def check_string_fields(
+            entry: Dict[str, Any], entry_label: str, fields: Any
+        ) -> None:
+            errors.extend(
+                f"{entry_label}.{field_name} must be a string"
+                for field_name in fields
+                if field_name in entry
+                and entry[field_name] is not None
+                and not isinstance(entry[field_name], str)
+            )
+            hashes = entry.get("hashes")
+            if isinstance(hashes, dict):
+                errors.extend(
+                    f"{entry_label}.hashes.{algorithm} must be a string"
+                    for algorithm, value in hashes.items()
+                    if not isinstance(value, str)
+                )
+
         if "vcs" in package and package["vcs"] is not None:
             vcs = package["vcs"]
             if not isinstance(vcs, dict):
                 errors.append(f"{label}: vcs must be a table")
-            elif (
-                "commit-id" not in vcs
-                or not isinstance(vcs["commit-id"], str)
-                or not vcs["commit-id"]
-            ):
-                errors.append(f"{label}: vcs.commit-id is required")
+            else:
+                if (
+                    "commit-id" not in vcs
+                    or not isinstance(vcs["commit-id"], str)
+                    or not vcs["commit-id"]
+                ):
+                    errors.append(f"{label}: vcs.commit-id is required")
+                check_string_fields(
+                    vcs,
+                    f"{label}: vcs",
+                    ("type", "url", "requested-revision", "subdirectory"),
+                )
 
         if "directory" in package and package["directory"] is not None:
             directory = package["directory"]
             if not isinstance(directory, dict):
                 errors.append(f"{label}: directory must be a table")
-            elif "version" in package:
-                errors.append(f"{label}: version must not be set for directory entries")
+            else:
+                if "version" in package:
+                    errors.append(
+                        f"{label}: version must not be set for directory entries"
+                    )
+                check_string_fields(
+                    directory, f"{label}: directory", ("path", "subdirectory")
+                )
 
         if "archive" in package and package["archive"] is not None:
             archive = package["archive"]
             if not isinstance(archive, dict):
                 errors.append(f"{label}: archive must be a table")
-            elif not self._has_at_least_one_hash(archive):
-                errors.append(f"{label}: archive must include at least one hash")
+            else:
+                if not self._has_at_least_one_hash(archive):
+                    errors.append(f"{label}: archive must include at least one hash")
+                check_string_fields(
+                    archive, f"{label}: archive", ("name", "url", "subdirectory")
+                )
 
         if "sdist" in package and package["sdist"] is not None:
             sdist = package["sdist"]
             if not isinstance(sdist, dict):
                 errors.append(f"{label}: sdist must be a table")
-            elif not self._has_at_least_one_hash(sdist):
-                errors.append(f"{label}: sdist must include at least one hash")
+            else:
+                if not self._has_at_least_one_hash(sdist):
+                    errors.append(f"{label}: sdist must include at least one hash")
+                check_string_fields(sdist, f"{label}: sdist", ("name", "url"))
 
         if "wheels" in package and package["wheels"] is not None:
             wheels = package["wheels"]
@@ -526,8 +562,10 @@ class PylockFile:
                     wheel_label = f"{label}: wheels[{wheel_index}]"
                     if not isinstance(wheel, dict):
                         errors.append(f"{wheel_label} must be a table")
-                    elif not self._has_at_least_one_hash(wheel):
-                        errors.append(f"{wheel_label} must include at least one hash")
+                    else:
+                        if not self._has_at_least_one_hash(wheel):
+                            errors.append(f"{wheel_label} must include at least one hash")
+                        check_string_fields(wheel, wheel_label, ("name", "url"))
 
         return errors
 
@@ -951,11 +989,20 @@ class PylockFile:
             else frozenset(self.default_groups)
         )
 
+        if not isinstance(self.packages, list):
+            raise PylockFormatError("packages must be an array of tables")
+
         result = []
 
         for package in self.packages:
+            if not isinstance(package, dict):
+                raise PylockFormatError("package entry must be a table")
             # Check if the package has a marker
             marker_str = package.get("marker")
+            if marker_str is not None and not isinstance(marker_str, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: marker must be a string"
+                )
             if marker_str:
                 try:
                     marker = Marker(marker_str)
@@ -1024,12 +1071,21 @@ class PylockFile:
                 raise PylockFormatError(f"Invalid requires-python: {requires_python!r}")
             return specifier.contains(python_version, prereleases=True)
 
+        if self.requires_python is not None and not isinstance(
+            self.requires_python, str
+        ):
+            raise PylockFormatError("requires-python must be a string")
         if self.requires_python and not satisfies(self.requires_python):
             raise PylockEnvironmentError(
                 f"Python {python_version} does not satisfy the lock file's "
                 f"requires-python {self.requires_python!r}"
             )
 
+        if self.environments is not None and not isinstance(self.environments, list):
+            raise PylockFormatError("environments must be an array of strings")
+        for index, marker in enumerate(self.environments or []):
+            if not isinstance(marker, str):
+                raise PylockFormatError(f"environments[{index}] must be a string")
         if self.environments:
             try:
                 markers = [Marker(marker) for marker in self.environments]
@@ -1049,7 +1105,10 @@ class PylockFile:
             dependency_groups=dependency_groups,
             environment=environment,
         ):
-            name = package.get("name", "").lower()
+            raw_name = package.get("name", "")
+            if not isinstance(raw_name, str):
+                raise PylockFormatError("package name must be a string")
+            name = raw_name.lower()
             if name in seen:
                 raise PylockFormatError(
                     f"Package {name!r} has multiple entries that match the selected "
@@ -1057,6 +1116,11 @@ class PylockFile:
                 )
             seen.add(name)
             requires_python = package.get("requires-python")
+            if requires_python is not None and not isinstance(requires_python, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    "requires-python must be a string"
+                )
             if requires_python and not satisfies(requires_python):
                 raise PylockEnvironmentError(
                     f"Python {python_version} does not satisfy the requires-python "
