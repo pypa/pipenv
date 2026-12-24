@@ -31,6 +31,11 @@ from urllib.parse import urljoin
 from pipenv.patched.pip._internal.exceptions import PipError
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.utils.hashes import FAVORITE_HASH
+from pipenv.patched.pip._vendor.packaging.utils import (
+    parse_sdist_filename,
+    parse_wheel_filename,
+)
+from pipenv.patched.pip._vendor.packaging.version import Version
 from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.utils import err
 from pipenv.utils.dependencies import clean_pkg_version, pep423_name
@@ -138,6 +143,26 @@ class Sources:
         except (ValueError, KeyError, RequestException, PipError):
             return None
 
+    @staticmethod
+    def _is_link_of_version(url, specifier, version):
+        """Check whether an index link belongs to the pinned version.
+
+        ``url`` links to a file or, with a trailing slash, to the page of a
+        version.  Names that can't be parsed only have to contain ``version``.
+        """
+        path = parse.unquote(parse.urlparse(url).path)
+        name = path.rstrip("/").rpartition("/")[2]
+        try:
+            if path.endswith("/"):
+                link_version = Version(name)
+            elif name.endswith(".whl"):
+                link_version = parse_wheel_filename(name)[1]
+            else:
+                link_version = parse_sdist_filename(name)[1]
+        except ValueError:
+            return version in parse.unquote(url)
+        return specifier.contains(link_version, prereleases=True)
+
     def get_hashes_from_remote_index_urls(self, ireq, source):
         project = self._project
         normalized_name = pep423_name(ireq.name)
@@ -160,8 +185,9 @@ class Sources:
 
             # We'll check if the href looks like a version-specific page (i.e., ends with '/')
             for package_url in hrefs:
-                parsed_url = parse.urlparse(package_url)
-                if version in parsed_url.path and parsed_url.path.endswith("/"):
+                if not self._is_link_of_version(package_url, ireq.specifier, version):
+                    continue
+                if parse.urlparse(package_url).path.endswith("/"):
                     # This might be a version-specific page. Fetch and parse it
                     version_url = urljoin(pkg_url, package_url)
                     version_response = session.get(
@@ -183,7 +209,7 @@ class Sources:
                             file_hash = self._get_file_hash(session, link)
                             if file_hash:
                                 collected_hashes.add(file_hash)
-                elif version in parse.unquote(package_url):
+                else:
                     # Process the current href as a potential wheel from the main page
                     url_params = parse.urlparse(package_url).fragment
                     params_dict = parse.parse_qs(url_params)
