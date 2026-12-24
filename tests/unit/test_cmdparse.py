@@ -117,6 +117,7 @@ def test_parse_sequence_non_string_element_raises():
 @pytest.mark.parametrize(
     "call",
     [
+        "func(\n  42\n)",
         'func("hello world")',
         'func("1+2")',
         'func("")',
