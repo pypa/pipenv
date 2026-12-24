@@ -1781,3 +1781,13 @@ def test_expansive_install_req_keeps_local_version_and_marker(line, requirement,
 
     assert install_req.req == Requirement(requirement)
     assert (str(install_req.markers) if install_req.markers else None) == marker
+
+
+def test_expansive_install_req_keeps_vcs_link_without_spaces():
+    """"name@git+https://..." used to be cut to "name@git"."""
+    install_req, _ = expansive_install_req_from_line(
+        "six@git+https://github.com/benjaminp/six.git@1.16.0"
+    )
+
+    assert install_req.name == "six"
+    assert install_req.link.url == "git+https://github.com/benjaminp/six.git@1.16.0"
