@@ -1,3 +1,0 @@
-Fix ``pipenv pylock --validate`` reporting success for malformed
-``environments``, ``extras``, ``dependency-groups``, and ``default-groups``.
-The validator now identifies each non-string entry by its position in the array.

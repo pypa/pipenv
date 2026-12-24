@@ -1,4 +1,0 @@
-Preserve quotes, backslashes, and environment-variable-like text in arguments
-to Pipfile ``call`` scripts. Previously, ``pipenv run`` could split a string
-at spaces, expand ``$VAR`` or ``%VAR%`` inside a Python literal, or pass a
-different value to the Python function.

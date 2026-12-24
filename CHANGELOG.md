@@ -1,3 +1,94 @@
+2026.15.0 (2026-12-24)
+======================
+pipenv 2026.15.0 (2026-12-24)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- Audit every lock category by default or select groups with ``--categories``.
+  Locked scans use exact pins without pip resolution and retain hashes by default for fully hashed inputs.
+  ``--no-deps`` (alias ``--disable-pip``) sends only pins unless ``--require-hashes`` is also set.
+  Installed audits now reject ``--no-deps`` with exit status 2.
+  ``--dry-run`` requires ``--fix`` so an empty scan cannot appear to pass.
+  Use ``--require-hashes`` to reject incomplete coverage.
+  ``pipenv audit --locked --fix`` now resolves and audits a candidate before writing it,
+  so a reported fix survives the command.
+  Use ``--dry-run`` to preview the result without changing the lock.
+  Set temporary exceptions with reasons and expiry dates in ``[pipenv.audit_ignore]``.
+  Expired or unmatched IDs produce warnings on stderr, keeping stdout usable for reports.
+  Locked audits evaluate markers with the scanner's Python interpreter.
+  If writing the second lock fails with ``lock_format = "both"``,
+  Pipenv restores the previous ``Pipfile.lock`` (#6975).
+
+Bug Fixes
+---------
+
+- Keep comments in the ``Pipfile`` when ``sort_pipfile`` is on.
+  Installing or uninstalling a package deleted all comments on their own lines in that section.
+  Updating a pin keeps its leading comments, and adding packages leaves section footers in place (#6970).
+- Keep the local version and the marker
+  when a package such as ``torch==2.1.0+cu118`` is given on the command line.
+  Pipenv cut the requirement at the ``+``,
+  so it could lock and install another build of the same release.
+- Only lock the hashes of the pinned version for packages from private indexes.
+  For ``==1.0``, ``Pipfile.lock`` also got the hashes of versions such as 1.0.1 and 11.0,
+  and these files were downloaded if the index had no hashes in its links.
+  This also applies to legacy archives and files on version-specific index pages (#6969).
+- Pass the credentials of all package indexes on to pip.
+  An index URL with only a token, such as ``https://token@host/simple``,
+  could make pip ignore the credentials of every index.
+  Whitespace, backslashes and leading double quotes in passwords were misread, too.
+- Preserve quotes and backslashes in editable paths such as ``./O'Brien``
+  when running ``pipenv lock`` and ``pipenv sync``.
+  ``pipenv requirements`` now quotes these paths for ``pip install -r``.
+- Write ``name @ url`` packages to the Pipfile without a trailing space in the name.
+  ``pipenv uninstall`` did not find such an entry and left it in the Pipfile.
+- Preserve quotes, backslashes, and environment-variable-like text in arguments
+  to Pipfile ``call`` scripts. Previously, ``pipenv run`` could split a string
+  at spaces, expand ``$VAR`` or ``%VAR%`` inside a Python literal, or pass a
+  different value to the Python function.  `#5294 <https://github.com/pypa/pipenv/issues/5294>`_
+- Respect false values such as ``PIPENV_SITE_PACKAGES=0`` when creating a virtual environment.
+  Keep ``--site-packages`` and ``--no-site-packages`` in effect when passed before
+  ``install``, ``sync`` or ``upgrade``.  `#6077 <https://github.com/pypa/pipenv/issues/6077>`_
+- Fix ``pipenv pylock --validate`` reporting success for malformed
+  ``environments``, ``extras``, ``dependency-groups``, and ``default-groups``.
+  The validator now identifies each non-string entry by its position in the array.  `#6905 <https://github.com/pypa/pipenv/issues/6905>`_
+- Converting a ``pylock.toml`` package that carries both
+  ``archive.hashes`` and ``tool.pipenv.hashes`` now keeps both hash
+  sets in the Pipfile.lock entry, deduplicated, instead of silently
+  dropping the archive hashes.  `#pylock-archive-tool-hashes <https://github.com/pypa/pipenv/issues/pylock-archive-tool-hashes>`_
+- Converting a malformed ``pylock.toml`` on the install/sync path now
+  rejects non-string package names, versions, markers, hash values and
+  nested ``vcs.commit-id``/``subdirectory`` values, a non-array
+  ``wheels`` or ``packages``, and malformed top-level
+  ``requires-python``, ``extras`` and group lists with a format error
+  naming the field, instead of crashing or writing values such as
+  ``==1`` and ``sha256:1`` into the Pipfile.lock entry. The structural
+  check runs before extras or dependency groups are read, and later
+  conversion errors surface as a CLI error rather than a traceback.
+  A ``None`` package field counts as absent, as it does in validation.  `#pylock-malformed-convert-fields <https://github.com/pypa/pipenv/issues/pylock-malformed-convert-fields>`_
+- ``pylock --validate`` now reports a malformed ``sources`` value, and
+  conversion raises ``PylockFormatError`` for it instead of splitting a
+  string into per-character sources or a table into its keys. Each source
+  must carry a non-empty ``name`` and a parseable ``url``, and a malformed
+  package ``index`` URL is likewise rejected in both paths instead of
+  crashing or surfacing later as a ``KeyError``.  `#pylock-malformed-sources <https://github.com/pypa/pipenv/issues/pylock-malformed-sources>`_
+- ``pylock --validate`` now reports a malformed package
+  ``tool.pipenv.hashes`` value, and conversion raises
+  ``PylockFormatError`` for it instead of splitting a string into
+  per-character hashes or crashing on a non-table ``tool`` value.  `#pylock-malformed-tool-hashes <https://github.com/pypa/pipenv/issues/pylock-malformed-tool-hashes>`_
+- ``pylock --validate`` now rejects non-string nested package fields
+  (``vcs``/``directory``/``archive``/``sdist``/``wheels`` names, URLs,
+  subdirectories, and hash values), and ``check_environment()`` raises a
+  format error instead of crashing on non-string ``requires-python``,
+  ``environments``, ``marker``, or package ``name`` values.  `#pylock-nested-nonstring-fields <https://github.com/pypa/pipenv/issues/pylock-nested-nonstring-fields>`_
+- Reject non-string ``requires-python``, ``version``, ``marker``,
+  ``requires-python`` and ``index`` values in ``pipenv pylock --validate``
+  instead of reporting such lock files as valid.  `#pylock-nonstring-fields <https://github.com/pypa/pipenv/issues/pylock-nonstring-fields>`_
+- Reject pylock packages whose vcs, directory, or archive source is missing its required location fields, instead of passing validation and crashing during conversion.  `#pylock-required-source-fields <https://github.com/pypa/pipenv/issues/pylock-required-source-fields>`_
+
 2026.14.5 (2026-12-23)
 ======================
 pipenv 2026.14.5 (2026-12-23)
