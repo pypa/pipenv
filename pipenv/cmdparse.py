@@ -124,13 +124,14 @@ class Script:
 
     script_types = ["call"]
 
-    def __init__(self, command, args=None):
+    def __init__(self, command, args=None, *, is_callable=False):
         self._parts = [command]
         if args:
             self._parts.extend(args)
         # When the script was parsed from a TOML array, _sequence holds an
         # ordered list of Script objects to execute one after the other.
         self._sequence = None  # type: list[Script] | None
+        self._is_callable = is_callable
 
     @classmethod
     def parse(cls, value):
@@ -138,8 +139,10 @@ class Script:
             return cls._parse_sequence(value)
         if isinstance(value, tomlkit.items.InlineTable):
             value = _parse_toml_inline_table(value)
+            is_callable = True
         elif isinstance(value, str):
             value = _split_script(value)
+            is_callable = False
         else:
             raise ScriptParseError(
                 "Script must be a string, a list of strings, or an inline "
@@ -147,7 +150,7 @@ class Script:
             )
         if not value:
             raise ScriptEmptyError(value)
-        return cls(value[0], value[1:])
+        return cls(value[0], value[1:], is_callable=is_callable)
 
     @classmethod
     def _parse_sequence(cls, items):
@@ -183,6 +186,11 @@ class Script:
     def is_sequence(self):
         """True when this script represents multiple sequential commands."""
         return self._sequence is not None
+
+    @property
+    def is_callable(self):
+        """True when this script was parsed from an inline ``call`` table."""
+        return self._is_callable
 
     def __repr__(self):
         if self._sequence is not None:
@@ -248,7 +256,7 @@ class Script:
             i += 1
         if not inline_env:
             return self, {}
-        new_script = Script(parts[i], parts[i + 1 :])
+        new_script = Script(parts[i], parts[i + 1 :], is_callable=self._is_callable)
         return new_script, inline_env
 
     def cmdify(self):

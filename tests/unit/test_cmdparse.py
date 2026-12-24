@@ -130,7 +130,15 @@ def test_parse_callable_preserves_python_arguments(call):
 
     script = Script.parse(table)
 
+    assert script.is_callable
     assert script.cmd_args == ["python", "-c", f"import pkg.mod as _m; _m.{call}"]
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_parse_string_and_sequence_are_not_callable():
+    assert not Script.parse("python -c 'print(1)'").is_callable
+    assert not Script.parse(["pytest -x"]).is_callable
 
 
 @pytest.mark.run

@@ -96,6 +96,9 @@ def arg_func(s, i):
 pkgfunc = {call = "pkg.mod:test_func"}
 argfunc = {call = "pkg.mod:arg_func('abc', 123)"}
 quotedfunc = {call = 'pkg.mod:arg_func("hello world", "1+2")'}
+escapedfunc = {call = 'pkg.mod:arg_func("say \"hi\"", "\\")'}
+dollarfunc = {call = 'pkg.mod:arg_func("$PIPENV_ACTIVE", 3)'}
+percentfunc = {call = 'pkg.mod:arg_func("%PIPENV_ACTIVE%", 4)'}
             """
             )
 
@@ -108,6 +111,18 @@ quotedfunc = {call = 'pkg.mod:arg_func("hello world", "1+2")'}
         c = p.pipenv("run quotedfunc")
         assert c.returncode == 0, c.stderr
         assert c.stdout.strip() == "HELLO WORLD. Easy as 1+2"
+
+        c = p.pipenv("run escapedfunc")
+        assert c.returncode == 0, c.stderr
+        assert c.stdout.strip() == 'SAY "HI". Easy as \\'
+
+        c = p.pipenv("run dollarfunc")
+        assert c.returncode == 0, c.stderr
+        assert c.stdout.strip() == "$PIPENV_ACTIVE. Easy as 3"
+
+        c = p.pipenv("run percentfunc")
+        assert c.returncode == 0, c.stderr
+        assert c.stdout.strip() == "%PIPENV_ACTIVE%. Easy as 4"
 
 
 @pytest.mark.run
