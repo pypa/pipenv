@@ -397,6 +397,31 @@ def test_validate_rejects_non_string_package_fields(tmp_path, field, value):
         (
             {
                 "name": "demo",
+                "vcs": {"type": "git", "path": 42, "commit-id": "abc"},
+            },
+            "packages[0] (demo): vcs.path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {"path": 42, "hashes": {"sha256": "abc"}},
+            },
+            "packages[0] (demo): archive.path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "sdist": {"path": 42, "hashes": {"sha256": "abc"}},
+            },
+            "packages[0] (demo): sdist.path must be a string",
+        ),
+        (
+            _indexed_package(wheels=[{"path": 42, "hashes": {"sha256": "abc"}}]),
+            "packages[0] (demo): wheels[0].path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
                 "archive": {"url": 1, "hashes": {"sha256": "abc"}},
             },
             "packages[0] (demo): archive.url must be a string",
@@ -447,6 +472,8 @@ def test_validate_rejects_non_string_nested_package_fields(tmp_path, package, ex
         ({"requires-python": 3.11}, "requires-python must be a string"),
         ({"environments": [312]}, r"environments\[0\] must be a string"),
         ({"environments": "python_version > '3'"}, "environments must be an array"),
+        ({"default-groups": 1}, "default-groups must be an array of strings"),
+        ({"default-groups": [{}]}, r"default-groups\[0\] must be a string"),
         (
             {"packages": [_indexed_package(**{"requires-python": 3.11})]},
             "requires-python must be a string",

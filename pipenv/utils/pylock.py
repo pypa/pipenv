@@ -517,7 +517,7 @@ class PylockFile:
                 check_string_fields(
                     vcs,
                     f"{label}: vcs",
-                    ("type", "url", "requested-revision", "subdirectory"),
+                    ("type", "url", "path", "requested-revision", "subdirectory"),
                 )
 
         if "directory" in package and package["directory"] is not None:
@@ -541,7 +541,7 @@ class PylockFile:
                 if not self._has_at_least_one_hash(archive):
                     errors.append(f"{label}: archive must include at least one hash")
                 check_string_fields(
-                    archive, f"{label}: archive", ("name", "url", "subdirectory")
+                    archive, f"{label}: archive", ("name", "url", "path", "subdirectory")
                 )
 
         if "sdist" in package and package["sdist"] is not None:
@@ -551,7 +551,7 @@ class PylockFile:
             else:
                 if not self._has_at_least_one_hash(sdist):
                     errors.append(f"{label}: sdist must include at least one hash")
-                check_string_fields(sdist, f"{label}: sdist", ("name", "url"))
+                check_string_fields(sdist, f"{label}: sdist", ("name", "url", "path"))
 
         if "wheels" in package and package["wheels"] is not None:
             wheels = package["wheels"]
@@ -565,7 +565,7 @@ class PylockFile:
                     else:
                         if not self._has_at_least_one_hash(wheel):
                             errors.append(f"{wheel_label} must include at least one hash")
-                        check_string_fields(wheel, wheel_label, ("name", "url"))
+                        check_string_fields(wheel, wheel_label, ("name", "url", "path"))
 
         return errors
 
@@ -983,11 +983,15 @@ class PylockFile:
 
         # Set up extras and dependency_groups for marker evaluation
         _extras = frozenset(extras) if extras is not None else frozenset()
-        _dependency_groups = (
-            frozenset(dependency_groups)
-            if dependency_groups is not None
-            else frozenset(self.default_groups)
-        )
+        if dependency_groups is not None:
+            _dependency_groups = frozenset(dependency_groups)
+        else:
+            if not isinstance(self.default_groups, list):
+                raise PylockFormatError("default-groups must be an array of strings")
+            for index, group in enumerate(self.default_groups):
+                if not isinstance(group, str):
+                    raise PylockFormatError(f"default-groups[{index}] must be a string")
+            _dependency_groups = frozenset(self.default_groups)
 
         if not isinstance(self.packages, list):
             raise PylockFormatError("packages must be an array of tables")
