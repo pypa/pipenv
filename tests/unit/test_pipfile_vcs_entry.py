@@ -146,6 +146,7 @@ WHEEL = "https://example.com/pkg-1.0-py3-none-any.whl"
 GIT = "git+https://example.com/org/repo.git@v1"
 
 
+@pytest.mark.utils
 @pytest.mark.parametrize(
     "line, name, expected",
     [
@@ -154,6 +155,7 @@ GIT = "git+https://example.com/org/repo.git@v1"
         (f"pkg@{WHEEL}", "pkg", {"file": WHEEL}),
         (f"My_Pkg @ {WHEEL}", "my-pkg", {"file": WHEEL}),
         (f"pkg[extra] @ {WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (f"pkg[extra]@{WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
         (
             f"pkg[extra] @ {WHEEL} ; python_version > '3'",
             "pkg",
@@ -194,3 +196,11 @@ def test_direct_reference_uses_the_bare_name_as_key(project_bare, line, name, ex
 
     assert pipfile.remove_package(name, category="packages")
     assert not pipfile.get_section("packages")
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("url", [WHEEL, GIT])
+def test_direct_reference_keeps_extras_on_the_requirement(url):
+    install_req, _ = expansive_install_req_from_line(f"pkg[b, a] @ {url}")
+
+    assert set(install_req.extras) == {"a", "b"}

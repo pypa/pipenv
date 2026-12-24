@@ -1529,6 +1529,7 @@ def expansive_install_req_from_line(
                 isolated=isolated,
                 hash_options=hash_options,
                 constraint=constraint,
+                extras=name_extras,
                 user_supplied=user_supplied,
             )
             return install_req, name
