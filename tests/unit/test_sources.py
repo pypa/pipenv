@@ -301,6 +301,10 @@ def _hashes_from_index(project, pages, requirement):
             [
                 "pkg-1.0.1-py3-none-any.whl",
                 "pkg-1.0.1.tar.gz",
+                "pkg-1.0.1.tar.bz2",
+                "pkg-1.0.1",
+                "pkg-11.0.tar.bz2",
+                "pkg-1.0rc1.tar.bz2",
                 "pkg-1.0rc1.tar.gz",
                 "pkg-11.0-py3-none-any.whl",
                 "pkg-2.0-py3-none-any.whl",
@@ -329,7 +333,7 @@ def test_get_hashes_from_remote_index_urls_with_version_pages(project_single):
     """Only the page of the pinned version is requested."""
     pages = {
         "": ["../", "1.0/", "1.0.1/", "11.0/"],
-        "1.0/": ["pkg-1.0.tar.gz"],
+        "1.0/": ["pkg-1.0.tar.gz", "pkg-1.0.1.tar.gz", "1.0/"],
         "1.0.1/": ["pkg-1.0.1.tar.gz"],
         "11.0/": ["pkg-11.0.tar.gz"],
     }
@@ -338,3 +342,43 @@ def test_get_hashes_from_remote_index_urls_with_version_pages(project_single):
 
     assert hashes == ["pkg-1.0.tar.gz"]
     assert requested == ["", "1.0/"]
+
+
+@pytest.mark.utils
+def test_legacy_version_ignores_directory_query_and_hash():
+    specifier = SpecifierSet("==7")
+    assert not Sources._is_link_of_version("pkg-8.tar.bz2#sha256=abc7", specifier)
+    assert not Sources._is_link_of_version("7/pkg-8.tar.bz2?build=7", specifier)
+
+
+@pytest.mark.utils
+def test_version_page_downloads_only_matching_files(project_single):
+    sources = project_single.sources
+    session = mock.Mock()
+    session.get.side_effect = [
+        mock.Mock(text='<a href="1/">1</a>'),
+        mock.Mock(
+            text='<a href="../">parent</a><a href="1.0/">directory</a>'
+            '<a href="pkg-1.tar.gz">matching</a><a href="pkg-2.tar.gz">other</a>'
+        ),
+    ]
+    ireq = mock.Mock(specifier=SpecifierSet("==1.0"))
+    ireq.name = "pkg"
+    with (
+        mock.patch.object(
+            sources, "get_requests_session_for_source", return_value=session
+        ),
+        mock.patch.object(
+            sources, "_get_file_hash", return_value="sha256:abc"
+        ) as download,
+    ):
+        hashes = sources.get_hashes_from_remote_index_urls(
+            ireq, {"name": "private", "url": "https://idx.example.com/simple"}
+        )
+
+    assert hashes == ["sha256:abc"]
+    download.assert_called_once_with(session, mock.ANY)
+    assert (
+        download.call_args.args[1].url
+        == "https://idx.example.com/simple/pkg/1/pkg-1.tar.gz"
+    )

@@ -24,18 +24,21 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import re
 from random import randint
 from urllib import parse
 from urllib.parse import urljoin
 
 from pipenv.patched.pip._internal.exceptions import PipError
 from pipenv.patched.pip._internal.models.link import Link
+from pipenv.patched.pip._internal.utils.filetypes import ARCHIVE_EXTENSIONS
 from pipenv.patched.pip._internal.utils.hashes import FAVORITE_HASH
+from pipenv.patched.pip._internal.utils.misc import splitext
 from pipenv.patched.pip._vendor.packaging.utils import (
     parse_sdist_filename,
     parse_wheel_filename,
 )
-from pipenv.patched.pip._vendor.packaging.version import Version
+from pipenv.patched.pip._vendor.packaging.version import VERSION_PATTERN, Version
 from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.utils import err
 from pipenv.utils.dependencies import clean_pkg_version, pep423_name
@@ -144,11 +147,11 @@ class Sources:
             return None
 
     @staticmethod
-    def _is_link_of_version(url, specifier, version):
+    def _is_link_of_version(url, specifier):
         """Check whether an index link belongs to the pinned version.
 
         ``url`` links to a file or, with a trailing slash, to the page of a
-        version.  Names that can't be parsed only have to contain ``version``.
+        version.
         """
         path = parse.unquote(parse.urlparse(url).path)
         name = path.rstrip("/").rpartition("/")[2]
@@ -160,7 +163,20 @@ class Sources:
             else:
                 link_version = parse_sdist_filename(name)[1]
         except ValueError:
-            return version in parse.unquote(url)
+            if path.endswith("/"):
+                return False
+            # Legacy archives can have a platform suffix before the extension,
+            # e.g. pkg-1.0.linux-x86_64.tar.bz2. Match a complete version in
+            # the filename, never a directory, query parameter or hash.
+            stem, ext = splitext(name)
+            match = re.search(
+                rf"-(?P<version>{VERSION_PATTERN})(?=\.|$)",
+                stem if ext.lower() in ARCHIVE_EXTENSIONS else name,
+                re.VERBOSE | re.IGNORECASE,
+            )
+            if not match:
+                return False
+            link_version = Version(match["version"])
         return specifier.contains(link_version, prereleases=True)
 
     def get_hashes_from_remote_index_urls(self, ireq, source):
@@ -177,50 +193,35 @@ class Sources:
             parser.feed(response.text)
             hrefs = parser.urls
 
-            version = ""
-            if ireq.specifier:
-                spec = next(iter(s for s in ireq.specifier), None)
-                if spec:
-                    version = spec.version
-
-            # We'll check if the href looks like a version-specific page (i.e., ends with '/')
-            for package_url in hrefs:
-                if not self._is_link_of_version(package_url, ireq.specifier, version):
-                    continue
-                if parse.urlparse(package_url).path.endswith("/"):
-                    # This might be a version-specific page. Fetch and parse it
-                    version_url = urljoin(pkg_url, package_url)
-                    version_response = session.get(
-                        version_url, timeout=project.s.PIPENV_REQUESTS_TIMEOUT
-                    )
-                    version_parser = PackageIndexHTMLParser()
-                    version_parser.feed(version_response.text)
-                    version_hrefs = version_parser.urls
-
-                    # Process these new hrefs as potential wheels
-                    for v_package_url in version_hrefs:
-                        url_params = parse.urlparse(v_package_url).fragment
-                        params_dict = parse.parse_qs(url_params)
-                        if params_dict.get(FAVORITE_HASH):
-                            collected_hashes.add(params_dict[FAVORITE_HASH][0])
-                        else:  # Fallback to downloading the file to obtain hash
-                            v_package_full_url = urljoin(version_url, v_package_url)
-                            link = Link(v_package_full_url)
-                            file_hash = self._get_file_hash(session, link)
-                            if file_hash:
-                                collected_hashes.add(file_hash)
+            def collect_file_hash(base_url, href):
+                parsed = parse.urlparse(href)
+                if parsed.path.endswith("/") or not self._is_link_of_version(
+                    href, ireq.specifier
+                ):
+                    return
+                hashes = parse.parse_qs(parsed.fragment).get(FAVORITE_HASH)
+                if hashes:
+                    collected_hashes.add(hashes[0])
                 else:
-                    # Process the current href as a potential wheel from the main page
-                    url_params = parse.urlparse(package_url).fragment
-                    params_dict = parse.parse_qs(url_params)
-                    if params_dict.get(FAVORITE_HASH):
-                        collected_hashes.add(params_dict[FAVORITE_HASH][0])
-                    else:  # Fallback to downloading the file to obtain hash
-                        package_full_url = urljoin(pkg_url, package_url)
-                        link = Link(package_full_url)
-                        file_hash = self._get_file_hash(session, link)
-                        if file_hash:
-                            collected_hashes.add(file_hash)
+                    link = Link(urljoin(base_url, href))
+                    file_hash = self._get_file_hash(session, link)
+                    if file_hash:
+                        collected_hashes.add(file_hash)
+
+            for package_url in hrefs:
+                if not parse.urlparse(package_url).path.endswith("/"):
+                    collect_file_hash(pkg_url, package_url)
+                    continue
+                if not self._is_link_of_version(package_url, ireq.specifier):
+                    continue
+                version_url = urljoin(pkg_url, package_url)
+                version_response = session.get(
+                    version_url, timeout=project.s.PIPENV_REQUESTS_TIMEOUT
+                )
+                version_parser = PackageIndexHTMLParser()
+                version_parser.feed(version_response.text)
+                for href in version_parser.urls:
+                    collect_file_hash(version_url, href)
 
             return self._prepend_hash_types(collected_hashes, FAVORITE_HASH)
 
