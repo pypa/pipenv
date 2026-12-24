@@ -1806,6 +1806,9 @@ def _pipfile_package(package, lock_directory):
             hashes.append(f"sha256:{sdist_hashes['sha256']}")
     hashes.extend(_checked_tool_hashes(package))
     if hashes:
+        # The source mapping may already carry hashes (archive.hashes);
+        # merge instead of overwriting them with the collected list.
+        hashes.extend(package_entry.get("hashes") or [])
         package_entry["hashes"] = sorted(set(hashes))
 
     # Add marker if present
