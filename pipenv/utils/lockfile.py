@@ -285,7 +285,7 @@ class Lockfile:
 
         return lockfile
 
-    def load(self, expand_env_vars: bool = True):
+    def load(self, expand_env_vars: bool = True, *, repair=True):
         """Read ``Pipfile.lock`` from disk, repairing missing ``_meta``.
 
         Was ``Project.load_lockfile`` before T_D.5.
@@ -305,7 +305,7 @@ class Lockfile:
         except FileNotFoundError:
             j = {}
 
-        if not j.get("_meta"):
+        if repair and not j.get("_meta"):
             if pipfile_path.exists():
                 with pipfile_path.open(encoding="utf-8-sig") as pf:
                     default_lockfile = plette.Lockfile.with_meta_from(
@@ -324,11 +324,11 @@ class Lockfile:
                 }
                 lockfile_modified = True
 
-        if j.get("default") is None:
+        if repair and j.get("default") is None:
             j["default"] = {}
             lockfile_modified = True
 
-        if j.get("develop") is None:
+        if repair and j.get("develop") is None:
             j["develop"] = {}
             lockfile_modified = True
 
@@ -341,24 +341,24 @@ class Lockfile:
             # Expand environment variables in Pipfile.lock at runtime.
             # Use expand_url_credentials() so that passwords with special
             # characters are URL-encoded after expansion (#4868).
-            for i, _ in enumerate(j["_meta"].get("sources", {})):
+            for i, _ in enumerate(j.get("_meta", {}).get("sources", [])):
                 j["_meta"]["sources"][i]["url"] = expand_url_credentials(
                     j["_meta"]["sources"][i]["url"]
                 )
 
         return j
 
-    def load_primary(self) -> dict:
+    def load_primary(self, *, repair=True) -> dict:
         """Read the primary lock file in Pipfile.lock shape, env vars unexpanded.
 
         For whole-lock readers (``requirements``, ``audit``). From
         ``pylock.toml`` the index URLs are the Pipfile's, unexpanded, as
         ``Pipfile.lock`` keeps them; the pylock reader expands credentials
-        (GH-6910).
+        (GH-6910). Pass repair=False to avoid writing missing metadata to disk.
         """
         if self.pylock_is_primary:
             return {**self.load_pylock(), "_meta": self.meta()}
-        return self.load(expand_env_vars=False)
+        return self.load(expand_env_vars=False, repair=repair)
 
     # ---- writer -----------------------------------------------------------
 

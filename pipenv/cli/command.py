@@ -356,29 +356,36 @@ def cmd_check(args, state):
 
 
 def cmd_audit(args, state):
+    from contextlib import redirect_stdout
+
     from pipenv.routines.audit import do_audit
 
-    do_audit(
-        state.project,
-        python=state.python,
-        system=state.system,
-        output=args.output,
-        quiet=state.quiet,
-        verbose=state.verbose,
-        strict=args.strict,
-        ignore=args.ignore,
-        fix=args.fix,
-        dry_run=args.dry_run,
-        skip_editable=args.skip_editable,
-        no_deps=args.no_deps,
-        local_only=args.local,
-        vulnerability_service=args.vulnerability_service,
-        descriptions=args.desc,
-        aliases=args.aliases,
-        output_file=args.output_file,
-        pypi_mirror=state.pypi_mirror,
-        use_lockfile=args.locked,
-    )
+    # Python setup messages go to stderr. The scanner inherits the original
+    # stdout file descriptor, so its JSON/SBOM output stays parseable.
+    with redirect_stdout(sys.stderr):
+        do_audit(
+            state.project,
+            python=state.python,
+            system=state.system,
+            output=args.output,
+            quiet=state.quiet,
+            verbose=state.verbose,
+            strict=args.strict,
+            ignore=args.ignore,
+            fix=args.fix,
+            dry_run=args.dry_run,
+            skip_editable=args.skip_editable,
+            no_deps=args.no_deps,
+            local_only=args.local,
+            vulnerability_service=args.vulnerability_service,
+            descriptions=args.desc,
+            aliases=args.aliases,
+            output_file=args.output_file,
+            pypi_mirror=state.pypi_mirror,
+            use_lockfile=args.locked,
+            categories=args.categories,
+            require_hashes=args.require_hashes,
+        )
 
 
 def cmd_update(args, state):

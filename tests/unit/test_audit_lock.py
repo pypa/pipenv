@@ -1,0 +1,118 @@
+"""Audit input selection, advisory policies and failure behavior."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from pipenv.routines import audit
+from pipenv.routines.audit_lock import locked_requirements
+
+
+def _requirements(lock, categories="", **options):
+    return locked_requirements(
+        lock,
+        categories,
+        {"python_version": "3.11"},
+        skip_editable=options.get("skip_editable", False),
+        require_hashes=options.get("require_hashes", False),
+    )
+
+
+def test_marker_selection_deduplicates_and_merges_hashes():
+    lock = {
+        "_meta": {},
+        "default": {"My_Pkg": {"version": "==1.2+local", "hashes": ["sha256:abc"]}},
+        "develop": {
+            "my-pkg": {"version": "==1.2+local", "hashes": ["sha256:def", "sha256:abc"]}
+        },
+        "docs": {"my.pkg": {"version": "==2", "markers": "python_version >= '3.12'"}},
+    }
+    lines, hashed = _requirements(lock)
+    assert hashed
+    assert lines == ["my-pkg==1.2+local --hash=sha256:abc --hash=sha256:def"]
+
+
+def test_conflicting_groups_cannot_shadow_each_other():
+    lock = {"default": {"demo": "1"}, "develop": {"demo": "2"}}
+    with pytest.raises(ValueError, match="Conflicting locked versions"):
+        _requirements(lock)
+    assert _requirements(lock, "packages")[0] == ["demo==1"]
+    assert _requirements(lock, "dev-packages")[0] == ["demo==2"]
+
+
+@pytest.mark.parametrize("category", ["unknown", "_meta", " , "])
+def test_unknown_category_is_not_a_clean_scan(category):
+    with pytest.raises(ValueError, match="category"):
+        _requirements({"_meta": {}, "default": {}}, category)
+
+
+def test_mixed_hash_mode_is_explicit(capsys):
+    lock = {"default": {"one": {"version": "==1", "hashes": ["sha256:abc"]}, "two": "2"}}
+    with pytest.raises(ValueError, match="Missing locked hashes for two"):
+        _requirements(lock, require_hashes=True)
+    assert _requirements(lock) == (["one==1", "two==2"], False)
+    assert "no hashes" in capsys.readouterr().err
+
+
+def test_cannot_re_resolve_an_unpinned_dependency():
+    lock = {"default": {"dev": {"path": ".", "editable": True}, "six": "1.17.0"}}
+    with pytest.raises(ValueError, match="exact locked version"):
+        _requirements(lock)
+    assert _requirements(lock, skip_editable=True)[0] == ["six==1.17.0"]
+
+
+@pytest.mark.parametrize("value", ["sha256:abc", ["sha256:abc\nother==1"], [1]])
+def test_invalid_hashes_never_reach_requirements(value):
+    with pytest.raises(ValueError, match="Invalid locked hashes"):
+        _requirements({"default": {"demo": {"version": "==1", "hashes": value}}})
+
+
+@pytest.mark.parametrize(
+    "rule", [{}, {"reason": " "}, {"reason": "why", "expires": "never"}]
+)
+def test_malformed_policy_fails_closed(rule):
+    project = SimpleNamespace(settings={"audit_ignore": {"CVE-1": rule}})
+    with pytest.raises(ValueError, match="CVE-1"):
+        audit._ignore_ids(project, [])
+
+
+def test_expired_policy_does_not_suppress_advisory(capsys):
+    rules = {
+        "OLD": {"reason": "no fix", "expires": "2001-01-01"},
+        "ACTIVE": {"reason": "no fix", "expires": "2099-12-31"},
+    }
+    project = SimpleNamespace(settings={"audit_ignore": rules})
+    assert audit._ignore_ids(project, ["CLI", "ACTIVE"]) == ["CLI", "ACTIVE"]
+    assert "Expired audit exception: OLD" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"no_deps": True},
+        {"require_hashes": True},
+        {"categories": "docs"},
+        {"use_lockfile": True, "fix": True, "categories": "docs"},
+        {"use_lockfile": True, "fix": True, "skip_editable": True},
+        {"use_lockfile": True, "local_only": True},
+    ],
+)
+def test_invalid_combinations_fail_before_setup(kwargs):
+    with pytest.raises(SystemExit) as exc:
+        audit.do_audit(None, **kwargs)
+    assert exc.value.code == 2
+
+
+def test_installed_fix_still_delegates_to_scanner(monkeypatch):
+    project = SimpleNamespace(settings={})
+    monkeypatch.setattr(audit, "project_python", lambda *a, **kw: "python")
+    monkeypatch.setattr(audit, "is_pip_audit_installed", lambda *a, **kw: True)
+    run = Mock(return_value=SimpleNamespace(returncode=1))
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        audit.do_audit(project, system=True, fix=True, dry_run=True, quiet=True)
+    assert exc.value.code == 1
+    run.assert_called_once_with(
+        ["python", "-m", "pip_audit", "--fix", "--dry-run"], check=False
+    )

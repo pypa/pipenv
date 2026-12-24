@@ -316,27 +316,84 @@ $ pipenv check --scan
 
 ### audit
 
-Check dependencies for known vulnerabilities using pip-audit.
+Run pip-audit against the installed environment, or use `--locked` to check
+the versions recorded in the primary `Pipfile.lock` or `pylock.toml`.
+Pipenv offers to install pip-audit if it is missing. In CI, install it in the
+target environment ahead of time.
 
 ```bash
-pipenv audit [OPTIONS]
+pipenv audit
+pipenv audit --locked --strict --output json > audit.json
+pipenv audit --locked --categories packages,docs --require-hashes
 ```
 
-#### Options
+#### Lockfile coverage
 
-Use `--locked` to audit the lock file or `--output json` for machine-readable results. See `pipenv audit --help` for all options.
+By default, `--locked` includes **all** categories, including development and
+custom groups. Use `--categories` with a comma- or space-separated list to
+narrow the scan. Both `packages` and `default` select runtime dependencies.
+Both `dev-packages` and `develop` select development dependencies.
 
-#### Examples
+Pipenv evaluates environment markers for the current target and combines hashes
+for matching pins. If two active groups pin different versions of one package,
+audit each group separately. Run the audit on every target platform you support.
+For dependencies without an exact version, such as a local directory, audit the
+installed environment or use `--skip-editable` to exclude editable dependencies.
 
-Scan for vulnerabilities:
+Locked scans pass `--disable-pip` to pip-audit. They query the advisory service
+without resolving dependencies or building packages. The `--no-deps` and
+`--disable-pip` flags make this behavior explicit and require `--locked`.
+When all pins have hashes, Pipenv passes them to pip-audit. For a partially
+hashed lock, Pipenv warns and scans exact versions only because pip-audit
+requires consistent hash coverage. Use `--require-hashes` to fail if any
+selected pin lacks hashes. This checks coverage, not downloaded file contents.
+
+#### Temporary exceptions
+
+Use `--ignore` (alias `--ignore-vuln`) once per advisory ID or alias. To share
+a time-limited exception, record the reason and expiry in the Pipfile.
+
+```toml
+[pipenv.audit_ignore]
+"CVE-2026-12345" = { reason = "Waiting for the upstream patch, tracked in #42", expires = "2027-01-31" }
+```
+
+An exception expires at the start of the specified date in UTC. Expired rules
+produce a warning and no longer suppress findings. A missing reason or invalid
+date stops the audit. Explicit CLI ignores apply for the current invocation.
+
+When ignores are active, Pipenv requests an additional unfiltered JSON report
+from the same service to check IDs and aliases. It warns on stderr if an ID
+matches nothing in the current selection. A warning alone does not fail CI.
+Use `--strict` to treat scanner collection failures as errors.
+
+#### Fixes
+
 ```bash
-$ pipenv audit
+pipenv audit --locked --fix --dry-run
+pipenv audit --locked --fix
+pipenv sync
 ```
 
-Scan with a specific output format:
-```bash
-$ pipenv audit --output json
-```
+With `--locked --fix`, Pipenv checks the whole lock in strict mode. If it finds
+unignored advisories, it resolves a fresh candidate under the existing Pipfile
+constraints. This can update unrelated dependencies. The report describes the
+candidate when one was resolved. Pipenv writes it only after a clean second
+audit. A dry run leaves the lock unchanged and returns nonzero if the original
+lock has findings, even if the candidate passes.
+
+Start with an up-to-date Pipenv-managed lock. If a pin blocks a fix, review
+the constraint in the Pipfile and re-lock. Partial fixes with `--categories`
+or `--skip-editable` are rejected. Review the diff before syncing your environment.
+Without `--locked`, `--fix` delegates to pip-audit and updates installed packages
+only.
+
+#### Reports
+
+Use `--output` to select columns, Markdown, JSON, CycloneDX JSON or CycloneDX
+XML. Use `--output-file` to save the report. Pipenv sends progress and exception
+warnings to stderr so stdout contains only scanner output. See
+`pipenv audit --help` for the complete option list.
 
 ### run
 

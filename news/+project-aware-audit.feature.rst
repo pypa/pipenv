@@ -1,0 +1,8 @@
+Audit every lock category by default or select groups with ``--categories``.
+Locked scans use exact pins without pip resolution and retain hashes for fully hashed inputs.
+Use ``--require-hashes`` to reject incomplete coverage.
+``pipenv audit --locked --fix`` now resolves and audits a candidate before writing it,
+so a reported fix survives the command.
+Use ``--dry-run`` to preview the result without changing the lock.
+Set temporary exceptions with reasons and expiry dates in ``[pipenv.audit_ignore]``.
+Expired or unmatched IDs produce warnings on stderr, keeping stdout usable for reports.

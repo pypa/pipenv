@@ -821,19 +821,50 @@ def build_parser():
         choices=["pypi", "osv"],
         default="pypi",
     )
-    p.add_argument("--ignore", "-i", dest="ignore", action="append", default=None)
-    p.add_argument("--fix", dest="fix", action="store_true", default=False)
-    p.add_argument("--dry-run", dest="dry_run", action="store_true", default=False)
+    p.add_argument(
+        "--ignore",
+        "--ignore-vuln",
+        "-i",
+        dest="ignore",
+        action="append",
+        help="Ignore an advisory ID or alias (repeatable).",
+    )
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Fix installed packages, or re-lock and verify the full lock with --locked.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="With --fix, preview remediation without applying it.",
+    )
     p.add_argument("--strict", dest="strict", action="store_true", default=False)
     p.add_argument(
         "--skip-editable", dest="skip_editable", action="store_true", default=False
     )
-    p.add_argument("--no-deps", dest="no_deps", action="store_true", default=False)
+    p.add_argument(
+        "--no-deps",
+        "--disable-pip",
+        dest="no_deps",
+        action="store_true",
+        help="Use only exact locked pins without pip resolution (requires --locked).",
+    )
+    p.add_argument(
+        "--require-hashes",
+        action="store_true",
+        help="Require hashes for every selected lock entry.",
+    )
+    _add_categories_option(p)
     p.add_argument("--local", dest="local", action="store_true", default=False)
     p.add_argument("--desc", dest="desc", action="store_true", default=False)
     p.add_argument("--aliases", dest="aliases", action="store_true", default=False)
     p.add_argument("--output-file", "-o", dest="output_file", default=None)
-    p.add_argument("--locked", dest="locked", action="store_true", default=False)
+    p.add_argument(
+        "--locked",
+        action="store_true",
+        help="Audit all lock categories or the ones selected by --categories.",
+    )
     _add_common_options(p)
     _add_system_option(p)
 
