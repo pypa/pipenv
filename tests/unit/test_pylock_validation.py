@@ -656,3 +656,74 @@ def test_convert_archive_empty_url_falls_back_to_path(tmp_path):
         "path": "./demo.zip",
         "hashes": ["sha256:abc"],
     }
+
+
+@pytest.mark.parametrize(
+    "sources,expected",
+    [
+        (
+            "https://pypi.org/simple",
+            ["sources must be an array of tables"],
+        ),
+        (
+            {"name": "pypi", "url": "https://pypi.org/simple"},
+            ["sources must be an array of tables"],
+        ),
+        (
+            ["https://pypi.org/simple"],
+            ["sources[0] must be a table"],
+        ),
+        (
+            [{"name": 1, "url": "https://pypi.org/simple"}],
+            ["sources[0].name must be a string"],
+        ),
+        (
+            [{"name": "pypi", "url": 123}],
+            ["sources[0].url must be a string"],
+        ),
+    ],
+)
+def test_validate_rejects_malformed_sources(tmp_path, sources, expected):
+    errors = _errors(tmp_path, _pylock(sources=sources, packages=[_indexed_package()]))
+    assert errors == expected
+
+
+@pytest.mark.parametrize(
+    "sources,match",
+    [
+        ("https://pypi.org/simple", "sources must be an array of tables"),
+        (
+            {"name": "pypi", "url": "https://pypi.org/simple"},
+            "sources must be an array of tables",
+        ),
+        (["https://pypi.org/simple"], r"sources\[0\] must be a table"),
+        (
+            [{"name": ["pypi"], "url": "https://pypi.org/simple"}],
+            r"sources\[0\]\.name must be a string",
+        ),
+        (
+            [{"name": "pypi", "url": 123}],
+            r"sources\[0\]\.url must be a string",
+        ),
+    ],
+)
+def test_convert_rejects_malformed_sources(tmp_path, sources, match):
+    # Direct conversion must not split a string ``sources`` value into
+    # per-character sources, a table into its keys, or crash on a
+    # non-string name/url.
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        _pylock(sources=sources, packages=[_indexed_package()]),
+    )
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+@pytest.mark.parametrize("index", [123, ["https://pypi.org/simple/"]])
+def test_convert_rejects_non_string_package_index(tmp_path, index):
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        _pylock(packages=[_indexed_package(index=index)]),
+    )
+    with pytest.raises(PylockFormatError, match="index must be a string"):
+        pylock.convert_to_pipenv_lockfile()

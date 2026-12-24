@@ -421,6 +421,25 @@ class PylockFile:
                 + ", ".join(repr(group) for group in repeated_groups)
             )
 
+        # ``sources`` is a pipenv extension conversion consumes, so a
+        # malformed value must be reported here instead of being split
+        # into characters or keys during conversion.
+        if "sources" in self.data:
+            sources = self.data["sources"]
+            if not isinstance(sources, list):
+                errors.append("sources must be an array of tables")
+            else:
+                for source_index, source in enumerate(sources):
+                    if not isinstance(source, dict):
+                        errors.append(f"sources[{source_index}] must be a table")
+                        continue
+                    errors.extend(
+                        f"sources[{source_index}].{field_name} must be a string"
+                        for field_name in ("name", "url")
+                        if field_name in source
+                        and not isinstance(source[field_name], str)
+                    )
+
         if "packages" not in self.data:
             errors.append("Missing required field: packages")
             packages: List[Any] = []
@@ -1395,13 +1414,26 @@ def _pipenv_index_sources(configured_sources, packages):
     from pipenv.utils.internet import _strip_credentials_from_url
     from pipenv.utils.shell import expand_url_credentials
 
+    # Conversion runs without prior validation on the install/sync path,
+    # so reject a malformed ``sources`` value here instead of iterating a
+    # string into per-character sources or a table into its keys.
+    if not isinstance(configured_sources, list):
+        raise PylockFormatError("sources must be an array of tables")
+
     # Expand source credentials at read time, as Lockfile.load does (gh-6670).
     sources = []
     names_by_url = {}
     names_by_endpoint: Dict[str, List[str]] = {}
     source_names = set()
-    for source in configured_sources:
-        if isinstance(source, dict) and "url" in source:
+    for source_index, source in enumerate(configured_sources):
+        if not isinstance(source, dict):
+            raise PylockFormatError(f"sources[{source_index}] must be a table")
+        for field_name in ("name", "url"):
+            if field_name in source and not isinstance(source[field_name], str):
+                raise PylockFormatError(
+                    f"sources[{source_index}].{field_name} must be a string"
+                )
+        if "url" in source:
             url = expand_url_credentials(source["url"])
             source = {**source, "url": url}
             if source.get("name") and url:
@@ -1419,6 +1451,10 @@ def _pipenv_index_sources(configured_sources, packages):
     next_index = len(sources)
     for package in packages:
         index = package.get("index")
+        if index is not None and not isinstance(index, str):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index must be a string"
+            )
         if not index or index in index_names:
             continue
         url = expand_url_credentials(index)
