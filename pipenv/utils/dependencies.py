@@ -1483,6 +1483,7 @@ def expansive_install_req_from_line(
     )
 
     name = None
+    name_extras = set()
     # Only strip outer quotes if the entire line is quoted, not internal quotes
     pip_line = pip_line.lstrip(" ")
     if pip_line.startswith("'") and pip_line.endswith("'") and pip_line.count("'") == 2:
@@ -1495,8 +1496,11 @@ def expansive_install_req_from_line(
     for new_req_symbol in ("@ ", " @ "):  # Check for new style pip lines
         if new_req_symbol in pip_line:
             pip_line_parts = pip_line.split(new_req_symbol, 1)
-            name = pip_line_parts[0]
-            pip_line = pip_line_parts[1]
+            # "-e name[extra] @ url": only "name" identifies the package.
+            name, _, extras = pip_line_parts[0].removeprefix("-e ").partition("[")
+            name = name.strip()
+            name_extras = {e.strip() for e in extras.strip(" ]").split(",")} - {""}
+            pip_line = pip_line_parts[1].strip()
     if pip_line.startswith("-e "):  # Editable requirements
         target, marker = _split_editable_target_and_marker(pip_line[3:])
         install_req = install_req_from_editable(target, line_source)
@@ -1552,7 +1556,7 @@ def expansive_install_req_from_line(
         hash_options=hash_options,
         config_settings=config_settings,
         constraint=constraint,
-        extras=parts.extras,
+        extras=parts.extras or name_extras,
         user_supplied=user_supplied,
     )
     return install_req, name
