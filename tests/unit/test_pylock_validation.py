@@ -355,3 +355,142 @@ def test_validate_rejects_non_string_package_fields(tmp_path, field, value):
     package = _indexed_package(**{field: value})
     errors = _errors(tmp_path, _pylock(packages=[package]))
     assert errors == [f"packages[0] (demo): {field} must be a string"]
+
+
+@pytest.mark.parametrize(
+    "package,expected",
+    [
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": 1,
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "abc",
+                },
+            },
+            "packages[0] (demo): vcs.type must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "vcs": {"type": "git", "url": 1, "commit-id": "abc"},
+            },
+            "packages[0] (demo): vcs.url must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "abc",
+                    "subdirectory": 1,
+                },
+            },
+            "packages[0] (demo): vcs.subdirectory must be a string",
+        ),
+        (
+            {"name": "demo", "directory": {"path": 1}},
+            "packages[0] (demo): directory.path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "vcs": {"type": "git", "path": 42, "commit-id": "abc"},
+            },
+            "packages[0] (demo): vcs.path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {"path": 42, "hashes": {"sha256": "abc"}},
+            },
+            "packages[0] (demo): archive.path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "sdist": {"path": 42, "hashes": {"sha256": "abc"}},
+            },
+            "packages[0] (demo): sdist.path must be a string",
+        ),
+        (
+            _indexed_package(wheels=[{"path": 42, "hashes": {"sha256": "abc"}}]),
+            "packages[0] (demo): wheels[0].path must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {"url": 1, "hashes": {"sha256": "abc"}},
+            },
+            "packages[0] (demo): archive.url must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "sdist": {
+                    "name": 1,
+                    "url": "https://example.org/demo.tar.gz",
+                    "hashes": {"sha256": "abc"},
+                },
+            },
+            "packages[0] (demo): sdist.name must be a string",
+        ),
+        (
+            _indexed_package(
+                wheels=[
+                    {
+                        "name": "demo-1.0-py3-none-any.whl",
+                        "url": 1,
+                        "hashes": {"sha256": "abc"},
+                    }
+                ]
+            ),
+            "packages[0] (demo): wheels[0].url must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "sdist": {
+                    "url": "https://example.org/demo.tar.gz",
+                    "hashes": {"sha256": 1},
+                },
+            },
+            "packages[0] (demo): sdist.hashes.sha256 must be a string",
+        ),
+    ],
+)
+def test_validate_rejects_non_string_nested_package_fields(tmp_path, package, expected):
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [expected]
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({"requires-python": 3.11}, "requires-python must be a string"),
+        ({"environments": [312]}, r"environments\[0\] must be a string"),
+        ({"environments": "python_version > '3'"}, "environments must be an array"),
+        ({"default-groups": 1}, "default-groups must be an array of strings"),
+        ({"default-groups": [{}]}, r"default-groups\[0\] must be a string"),
+        (
+            {"packages": [_indexed_package(**{"requires-python": 3.11})]},
+            "requires-python must be a string",
+        ),
+        (
+            {"packages": [_indexed_package(marker=123)]},
+            "marker must be a string",
+        ),
+        (
+            {"packages": [_indexed_package(name=123)]},
+            "package name must be a string",
+        ),
+    ],
+)
+def test_check_environment_rejects_non_string_fields(tmp_path, overrides, match):
+    # Install/sync call check_environment() without validating first, so
+    # malformed values must raise PylockFormatError there, not TypeError.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(**overrides))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.check_environment()
