@@ -630,6 +630,21 @@ def test_convert_rejects_non_table_wheel_and_sdist_hashes(tmp_path, package, mat
         pylock.convert_to_pipenv_lockfile()
 
 
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        (_indexed_package(wheels=[1]), r"wheels\[0\] must be a table"),
+        (_indexed_package(wheels=[], sdist=1), r"sdist must be a table"),
+    ],
+)
+def test_convert_rejects_non_table_wheel_and_sdist_entries(tmp_path, package, match):
+    # Direct conversion must not silently accept a non-table
+    # distribution entry as if its hashes were absent.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
 def test_convert_archive_empty_url_falls_back_to_path(tmp_path):
     package = {
         "name": "demo",

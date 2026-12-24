@@ -1637,10 +1637,14 @@ def _checked_hashes(package, entry, field_label):
     list) must raise ``PylockFormatError`` here instead of crashing
     with ``TypeError`` or silently dropping the hashes.
     """
-    hashes = entry.get("hashes") if isinstance(entry, dict) else None
+    if not isinstance(entry, dict):
+        raise PylockFormatError(
+            f"Package {package.get('name')!r}: {field_label} must be a table"
+        )
+    hashes = entry.get("hashes")
     if hashes is not None and not isinstance(hashes, dict):
         raise PylockFormatError(
-            f"Package {package.get('name')!r}: " f"{field_label}.hashes must be a table"
+            f"Package {package.get('name')!r}: {field_label}.hashes must be a table"
         )
     return hashes or {}
 
