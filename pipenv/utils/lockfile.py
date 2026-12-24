@@ -143,7 +143,9 @@ class Lockfile:
     @property
     def uses_pylock(self) -> bool:
         """Whether installation should use the available pylock file."""
-        return self.pylock_exists and (self._project.settings.use_pylock or not self.exists)
+        return self.pylock_exists and (
+            self._project.settings.use_pylock or not self.exists
+        )
 
     @property
     def pylock_pipfile_hash(self) -> str | None:
@@ -174,7 +176,8 @@ class Lockfile:
         pylock_name = self._project.settings.get("pylock_name")
         if pylock_name:
             return str(
-                Path(self._project.pipfile.project_directory) / f"pylock.{pylock_name}.toml"
+                Path(self._project.pipfile.project_directory)
+                / f"pylock.{pylock_name}.toml"
             )
         return str(Path(self._project.pipfile.project_directory) / "pylock.toml")
 
@@ -193,7 +196,9 @@ class Lockfile:
             self._project, allow_global=bool(self._project.s.PIPENV_USE_SYSTEM)
         )
 
-    def load_pylock(self, categories=None, validate=False, pylock_file=None):
+    def load_pylock(
+        self, categories=None, validate=False, pylock_file=None, *, environment=None
+    ):
         """Read pylock entries for the target interpreter and category selection.
 
         With ``validate``, a structurally broken pylock raises instead of being read
@@ -209,11 +214,15 @@ class Lockfile:
             raise PylockError(f"{path}: missing required field: packages")
         sources = self._project.sources
         return pylock.convert_to_pipenv_lockfile(
-            environment=self._pylock_marker_environment(),
+            environment=(
+                self._pylock_marker_environment() if environment is None else environment
+            ),
             categories=categories,
             fallback_sources=[
                 sources.populate_source(source)
-                for source in sources.pipfile_sources(expand_vars=False, apply_mirror=False)
+                for source in sources.pipfile_sources(
+                    expand_vars=False, apply_mirror=False
+                )
             ],
         )
 
@@ -285,7 +294,7 @@ class Lockfile:
 
         return lockfile
 
-    def load(self, expand_env_vars: bool = True):
+    def load(self, expand_env_vars: bool = True, *, repair=True):
         """Read ``Pipfile.lock`` from disk, repairing missing ``_meta``.
 
         Was ``Project.load_lockfile`` before T_D.5.
@@ -305,7 +314,7 @@ class Lockfile:
         except FileNotFoundError:
             j = {}
 
-        if not j.get("_meta"):
+        if repair and not j.get("_meta"):
             if pipfile_path.exists():
                 with pipfile_path.open(encoding="utf-8-sig") as pf:
                     default_lockfile = plette.Lockfile.with_meta_from(
@@ -324,11 +333,11 @@ class Lockfile:
                 }
                 lockfile_modified = True
 
-        if j.get("default") is None:
+        if repair and j.get("default") is None:
             j["default"] = {}
             lockfile_modified = True
 
-        if j.get("develop") is None:
+        if repair and j.get("develop") is None:
             j["develop"] = {}
             lockfile_modified = True
 
@@ -341,24 +350,24 @@ class Lockfile:
             # Expand environment variables in Pipfile.lock at runtime.
             # Use expand_url_credentials() so that passwords with special
             # characters are URL-encoded after expansion (#4868).
-            for i, _ in enumerate(j["_meta"].get("sources", {})):
+            for i, _ in enumerate(j.get("_meta", {}).get("sources", [])):
                 j["_meta"]["sources"][i]["url"] = expand_url_credentials(
                     j["_meta"]["sources"][i]["url"]
                 )
 
         return j
 
-    def load_primary(self) -> dict:
+    def load_primary(self, *, repair=True, environment=None) -> dict:
         """Read the primary lock file in Pipfile.lock shape, env vars unexpanded.
 
         For whole-lock readers (``requirements``, ``audit``). From
         ``pylock.toml`` the index URLs are the Pipfile's, unexpanded, as
         ``Pipfile.lock`` keeps them; the pylock reader expands credentials
-        (GH-6910).
+        (GH-6910). Pass repair=False to avoid writing missing metadata to disk.
         """
         if self.pylock_is_primary:
-            return {**self.load_pylock(), "_meta": self.meta()}
-        return self.load(expand_env_vars=False)
+            return {**self.load_pylock(environment=environment), "_meta": self.meta()}
+        return self.load(expand_env_vars=False, repair=repair)
 
     # ---- writer -----------------------------------------------------------
 
@@ -440,9 +449,7 @@ class Lockfile:
         }
         content = self.content
         for category in project.pipfile.get_package_categories(for_lockfile=True):
-            category_packages = get_canonical_names(
-                content.get(category, {}).keys()
-            )
+            category_packages = get_canonical_names(content.get(category, {}).keys())
             results[category] = set(category_packages)
             results["combined"] = results["combined"] | category_packages
         return results

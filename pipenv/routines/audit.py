@@ -6,10 +6,13 @@ security vulnerabilities using pip-audit, which queries the Python Packaging
 Advisory Database (PyPI) or Open Source Vulnerabilities (OSV) database.
 """
 
+import json
 import logging
 import subprocess
 import sys
 import tempfile
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 from pipenv.utils import console, err
 from pipenv.utils.processes import run_command
@@ -78,14 +81,11 @@ def build_audit_options(
     fix=False,
     dry_run=False,
     skip_editable=False,
-    no_deps=False,
     local_only=False,
     vulnerability_service="pypi",
     descriptions=False,
     aliases=False,
     output_file=None,
-    requirements_file=None,
-    use_lockfile=False,
 ):
     """Build command line options for pip-audit."""
     options = []
@@ -107,22 +107,12 @@ def build_audit_options(
         options.append("--dry-run")
     if skip_editable:
         options.append("--skip-editable")
-    if no_deps:
-        options.append("--no-deps")
     if local_only:
         options.append("--local")
     if descriptions:
         options.append("--desc")
     if aliases:
         options.append("--aliases")
-
-    # Note: use_lockfile is handled in do_audit by generating a temporary
-    # requirements file from Pipfile.lock, since pip-audit's --locked flag
-    # does not support Pipfile.lock format.
-
-    # Requirements file
-    if requirements_file:
-        options.extend(["-r", requirements_file])
 
     # Output file
     if output_file:
@@ -136,8 +126,64 @@ def build_audit_options(
     return options
 
 
+def _ignore_ids(project, ignore):
+    """An exception expires at the start of its expiry date in UTC."""
+    ids = dict.fromkeys(ignore or ())
+    if "audit_ignore" not in project.settings:
+        return list(ids)
+    rules = project.settings["audit_ignore"]
+    if not isinstance(rules, dict):
+        raise ValueError("pipenv.audit_ignore must be a table.")
+    today = datetime.now(timezone.utc).date()
+    for advisory, rule in rules.items():
+        if (
+            not isinstance(rule, dict)
+            or not isinstance(rule.get("reason"), str)
+            or not rule["reason"].strip()
+        ):
+            raise ValueError(f"Missing audit ignore reason for {advisory}.")
+        try:
+            expires = date.fromisoformat(str(rule["expires"]))
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Expected expires = YYYY-MM-DD for {advisory}.") from exc
+        if expires <= today:
+            err.print(f"Expired audit exception: {advisory} ({expires})", markup=False)
+        else:
+            ids[advisory] = None
+    return list(ids)
+
+
+def _findings(cmd, ignore):
+    """Read unfiltered JSON so aliases count and an error cannot look like a fix."""
+    result = subprocess.run(
+        [*cmd, "-f", "json", "--aliases", "-o", "-"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1) or not result.stdout.strip():
+        raise ValueError(result.stderr.strip() or "pip-audit returned no report.")
+    dependencies = json.loads(result.stdout)["dependencies"]
+    unmatched = set(ignore)
+    affected = set()
+    for dep in dependencies:
+        for vuln in dep.get("vulns", []):
+            ids = {vuln["id"], *vuln.get("aliases", [])}
+            unmatched.difference_update(ids)
+            if ids.isdisjoint(ignore):
+                affected.add(dep["name"])
+    for advisory in sorted(unmatched):
+        err.print(
+            f"Unmatched audit ignore: {advisory} (current selection)",
+            style="yellow",
+            markup=False,
+        )
+    return affected
+
+
 def do_audit(  # noqa: PLR0913
     project,
+    *,
     python=False,
     system=False,
     output="columns",
@@ -156,7 +202,7 @@ def do_audit(  # noqa: PLR0913
     output_file=None,
     pypi_mirror=None,
     categories="",
-    use_installed=False,
+    require_hashes=False,
     use_lockfile=False,
 ):
     """Audit packages for known security vulnerabilities using pip-audit.
@@ -166,8 +212,26 @@ def do_audit(  # noqa: PLR0913
 
     Supports auditing from:
     - The current virtualenv (default)
-    - Pipfile.lock (with --locked flag, converted to requirements format for pip-audit)
+    - The primary Pipfile.lock or pylock.toml (with --locked)
     """
+    if dry_run and not fix:
+        err.print("--dry-run requires --fix. Omit --dry-run to audit without changes.")
+        sys.exit(2)
+    if not use_lockfile and (categories or require_hashes or no_deps):
+        err.print(
+            "--categories, --require-hashes and --no-deps/--disable-pip require --locked."
+        )
+        sys.exit(2)
+    if use_lockfile and (local_only or (fix and (categories or skip_editable))):
+        err.print(
+            "Use --local only for installed packages and --locked --fix on the full lock."
+        )
+        sys.exit(2)
+
+    if use_lockfile and not project.lockfile.any_exists:
+        err.print("No Pipfile.lock or pylock.toml found. Run 'pipenv lock' first.")
+        sys.exit(1)
+
     if not verbose:
         logging.getLogger("pipenv").setLevel(logging.ERROR if quiet else logging.WARN)
 
@@ -176,6 +240,7 @@ def do_audit(  # noqa: PLR0913
             project,
             python=python,
             validate=False,
+            lockfile_only=use_lockfile,
             warn=False,
             pypi_mirror=pypi_mirror,
         )
@@ -203,73 +268,105 @@ def do_audit(  # noqa: PLR0913
             )
             sys.exit(1)
 
-    # Build options for pip-audit
-    options = build_audit_options(
-        output=output,
-        strict=strict,
-        ignore=ignore,
-        fix=fix,
-        dry_run=dry_run,
-        skip_editable=skip_editable,
-        no_deps=no_deps,
-        local_only=local_only,
-        vulnerability_service=vulnerability_service,
-        descriptions=descriptions,
-        aliases=aliases,
-        output_file=output_file,
-        use_lockfile=use_lockfile,
-    )
-
-    # Build the command
-    python_path = project_python(project, system=system)
-    cmd = [python_path, "-m", "pip_audit"] + options
-
-    # If using lockfile mode, generate a temporary requirements file from
-    # Pipfile.lock and pass it via -r.  pip-audit's own --locked flag only
-    # recognises pylock.toml / poetry.lock / uv.lock — not Pipfile.lock.
-    tmp_requirements = None
-    if use_lockfile:
-        if not project.lockfile.any_exists:
-            err.print(
-                "[red]No Pipfile.lock or pylock.toml found. Run 'pipenv lock' first.[/red]"
-            )
-            sys.exit(1)
-
-        from pipenv.utils.dependencies import requirements_from_lockfile
-
-        lockfile = project.lockfile.load_primary()
-        deps = {}
-        deps.update(lockfile.get("default", {}))
-        deps.update(lockfile.get("develop", {}))
-
-        lines = requirements_from_lockfile(
-            deps, include_hashes=False, include_markers=True
-        )
-
-        tmp_requirements = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".txt", prefix="pipenv-audit-", delete=False
-        )
-        tmp_requirements.write("\n".join(lines))
-        tmp_requirements.flush()
-        tmp_requirements.close()
-        cmd.extend(["-r", tmp_requirements.name])
-
-    if not quiet and not project.s.is_quiet() and verbose:
-        console.print(f"Running: {' '.join(cmd)}", style="dim", markup=False, emoji=False)
-
-    # Run pip-audit
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=False,  # Let output go directly to terminal
-            check=False,
+        ignore = _ignore_ids(project, ignore)
+        locked_fix = use_lockfile and fix
+        cmd = [project_python(project, system=system), "-m", "pip_audit"]
+        cmd.extend(
+            build_audit_options(
+                strict=strict or locked_fix,
+                skip_editable=skip_editable,
+                local_only=local_only,
+                vulnerability_service=vulnerability_service,
+            )
         )
-        sys.exit(result.returncode)
+        report = build_audit_options(
+            output=output,
+            ignore=ignore,
+            fix=fix and not use_lockfile,
+            dry_run=dry_run and not locked_fix,
+            descriptions=descriptions,
+            aliases=aliases,
+            output_file=output_file,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="pipenv-audit-") as directory:
+            candidate = None
+            scan = cmd
+            if use_lockfile:
+                from pipenv import pep508checker
+                from pipenv.routines.audit_lock import (
+                    locked_command,
+                    resolve_candidate,
+                    show_pin_changes,
+                    write_candidate,
+                )
+
+                # --system can select a different Python from the one running Pipenv.
+                probe = subprocess.run(
+                    [cmd[0], "-I", pep508checker.__file__],
+                    capture_output=True,
+                    check=True,
+                )
+                environment = json.loads(probe.stdout)
+                read_options = {"repair": False, "environment": environment}
+
+                lock_options = {
+                    "categories": categories,
+                    "environment": environment,
+                    "skip_editable": skip_editable,
+                    "require_hashes": require_hashes,
+                    "no_deps": no_deps,
+                }
+                path = Path(directory) / "requirements.txt"
+                lock = project.lockfile.load_primary(**read_options)
+                scan = locked_command(cmd, path, lock, **lock_options)
+
+            if locked_fix or ignore:
+                affected = _findings(scan, ignore)
+                if locked_fix and affected:
+                    err.print(
+                        "Re-locking to address: " + ", ".join(sorted(affected)),
+                        markup=False,
+                    )
+                    candidate = resolve_candidate(project, system, pypi_mirror, lock)
+                    scan = locked_command(cmd, path, candidate, **lock_options)
+                    if dry_run or verbose:
+                        show_pin_changes(lock, candidate)
+
+            command = scan + report
+            if not quiet and not project.s.is_quiet() and verbose:
+                console.print(
+                    f"Running: {' '.join(command)}",
+                    style="dim",
+                    markup=False,
+                    emoji=False,
+                )
+            result = subprocess.run(command, check=False)
+            if candidate is not None:
+                if result.returncode:
+                    err.print(
+                        "Candidate audit failed. Lock unchanged. Check Pipfile constraints."
+                    )
+                elif dry_run:
+                    err.print(
+                        "Dry run: the candidate passed. The current lock still has findings."
+                    )
+                    sys.exit(1)
+                else:
+                    if (
+                        project.pipfile.calculate_hash()
+                        != candidate["_meta"]["hash"]["sha256"]
+                        or project.lockfile.load_primary(**read_options) != lock
+                    ):
+                        raise ValueError(
+                            "Project changed during the audit. Retry the fix."
+                        )
+                    write_candidate(project, candidate)
+                    err.print(
+                        "Updated lock. Run pipenv sync to install the audited versions."
+                    )
+            sys.exit(result.returncode)
     except Exception as e:
         err.print(f"Error running pip-audit: {e}", style="red", markup=False, emoji=False)
         sys.exit(1)
-    finally:
-        if tmp_requirements is not None:
-            import os
-
-            os.unlink(tmp_requirements.name)
