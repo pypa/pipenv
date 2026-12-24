@@ -333,3 +333,25 @@ def test_cli_validate_exits_nonzero_and_lists_every_problem(
     output = captured.out + captured.err
     assert "packages[0] (indexed): packages with an index" in output
     assert "packages[1] (git-demo): vcs.commit-id is required" in output
+
+
+def test_validate_rejects_non_string_requires_python(tmp_path):
+    # ``requires-python = 3.11`` parses as a float; validation must reject
+    # it instead of letting check_environment crash with a TypeError.
+    errors = _errors(tmp_path, _pylock(**{"requires-python": 3.11}))
+    assert errors == ["requires-python must be a string"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("version", 2),
+        ("marker", 123),
+        ("requires-python", 3.11),
+        ("index", 123),
+    ],
+)
+def test_validate_rejects_non_string_package_fields(tmp_path, field, value):
+    package = _indexed_package(**{field: value})
+    errors = _errors(tmp_path, _pylock(packages=[package]))
+    assert errors == [f"packages[0] (demo): {field} must be a string"]
