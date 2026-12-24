@@ -403,6 +403,10 @@ class PylockFile:
                     errors.append(f"{key}[{index}] must be a string")
             return strings
 
+        requires_python = self.data.get("requires-python")
+        if requires_python is not None and not isinstance(requires_python, str):
+            errors.append("requires-python must be a string")
+
         validate_string_array("environments")
         validate_string_array("extras")
         dependency_groups = validate_string_array("dependency-groups")
@@ -445,6 +449,14 @@ class PylockFile:
             label = location
         else:
             label = f"{location} ({name})"
+
+        errors.extend(
+            f"{label}: {field_name} must be a string"
+            for field_name in ("version", "marker", "requires-python", "index")
+            if field_name in package
+            and package[field_name] is not None
+            and not isinstance(package[field_name], str)
+        )
 
         direct_fields = [
             field
