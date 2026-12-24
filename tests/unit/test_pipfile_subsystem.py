@@ -731,3 +731,122 @@ def test_normalize_package_name_case(raw, expected):
     from pipenv.utils.pipfile import _normalize_package_name_case
 
     assert _normalize_package_name_case(raw) == expected
+
+
+@pytest.fixture
+def project_sorted(tmp_path, monkeypatch):
+    """Project that sorts its packages and has comments between them."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        "[pipenv]\n"
+        "sort_pipfile = true\n"
+        "\n"
+        "[packages]\n"
+        "# HTTP client\n"
+        "# pinned for the old API\n"
+        'requests = "==2.0"\n'
+        "\n"
+        "# web\n"
+        'flask = "*"  # for the status page\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
+    monkeypatch.chdir(tmp_path)
+    return Project(chdir=False)
+
+
+def _package_lines(project):
+    """Return the lines of the ``[packages]`` section without blank lines."""
+    _, _, section = project.pipfile.read().partition("[packages]\n")
+    return [line for line in section.partition("\n[")[0].splitlines() if line]
+
+
+def test_sort_pipfile_keeps_comments_when_adding(project_sorted):
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
+    assert project_sorted.pipfile.parsed["packages"]["requests"] == "==2.0"
+
+
+def test_sort_pipfile_keeps_comments_when_removing(project_sorted):
+    """The comment of a removed package stays, as without sorting."""
+    project_sorted.pipfile.remove_package("flask", "packages")
+
+    assert _package_lines(project_sorted) == [
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+        "# web",
+    ]
+
+
+def test_sort_pipfile_sorts_package_tables(project_sorted):
+    """Packages with their own table are sorted together with the others."""
+    path = project_sorted.pipfile.location
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('\n# formatter\n[packages.black]\nversion = "*"\nextras = ["d"]\n')
+
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        "# formatter",
+        'black = {version = "*", extras = ["d"]}',
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_comments_on_replaced_pin(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    line = "requests==2.1"
+    if batch:
+        pipfile.add_packages_batch([(line, line)])
+    else:
+        pipfile.add_package(line, line)
+
+    assert _package_lines(project_sorted) == [
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.1"',
+    ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_footer_after_all_packages(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write("# End of dependencies\n")
+
+    if batch:
+        pipfile.add_packages_batch([("django", "django"), ("zipp", "zipp")])
+    else:
+        pipfile.add_package("django", "django")
+
+    lines = _package_lines(project_sorted)
+    assert lines[0] == 'django = "*"'
+    assert lines[-1] == "# End of dependencies"
+
+
+def test_sort_pipfile_keeps_comment_when_key_is_normalized(project_sorted):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write('# build tool\nMy_Tool = "*"\n')
+
+    pipfile.add_package("my-tool==1", "my-tool==1")
+
+    lines = _package_lines(project_sorted)
+    assert lines[lines.index("# build tool") + 1] == 'my-tool = "==1"'
