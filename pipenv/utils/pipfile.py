@@ -1009,7 +1009,7 @@ class Pipfile:
         # Construct package requirement
         entry = {}
         if extras:
-            entry["extras"] = list(extras)
+            entry["extras"] = sorted(extras)
         if path_specifier:
             editable = pip_line.startswith("-e")
             # Strip "-e" prefix to get the raw package reference from the install line.

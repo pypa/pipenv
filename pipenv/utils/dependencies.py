@@ -1499,7 +1499,8 @@ def expansive_install_req_from_line(
             # "-e name[extra] @ url": only "name" identifies the package.
             name, _, extras = pip_line_parts[0].removeprefix("-e ").partition("[")
             name = name.strip()
-            name_extras = {e.strip() for e in extras.strip(" ]").split(",")} - {""}
+            extras = extras.strip().removesuffix("]")
+            name_extras = {e.strip() for e in extras.split(",")} - {""}
             pip_line = pip_line_parts[1].strip()
     if pip_line.startswith("-e "):  # Editable requirements
         target, marker = _split_editable_target_and_marker(pip_line[3:])

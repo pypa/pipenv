@@ -156,6 +156,12 @@ GIT = "git+https://example.com/org/repo.git@v1"
         (f"My_Pkg @ {WHEEL}", "my-pkg", {"file": WHEEL}),
         (f"pkg[extra] @ {WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
         (f"pkg[extra]@{WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (f"pkg[extra]\t@ {WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (
+            f"pkg[d,c,b,a] @ {WHEEL}",
+            "pkg",
+            {"file": WHEEL, "extras": ["a", "b", "c", "d"]},
+        ),
         (
             f"pkg[extra] @ {WHEEL} ; python_version > '3'",
             "pkg",
