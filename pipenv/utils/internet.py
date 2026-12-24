@@ -229,6 +229,19 @@ def _read_existing_netrc_content() -> str:
     return ""
 
 
+def _quote_netrc_value(value: str) -> str:
+    """Quote a login or password that netrc would otherwise misread.
+
+    This includes empty values, as in ``https://token@host/simple``.  Without
+    quotes, netrc takes the next word of the file as the value and then rejects
+    the whole file, so the credentials of all hosts are lost.
+    """
+    if value and not re.search(r'[\s"\\]', value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def write_credentials_netrc(sources, directory) -> Optional[str]:
     """Write a netrc file containing credentials extracted from source URLs.
 
@@ -264,7 +277,9 @@ def write_credentials_netrc(sources, directory) -> Optional[str]:
             continue
         seen_hosts.add(host)
         machine_blocks.append(
-            f"machine {host}\n  login {username}\n  password {password}\n"
+            f"machine {host}\n"
+            f"  login {_quote_netrc_value(username)}\n"
+            f"  password {_quote_netrc_value(password)}\n"
         )
 
     if not machine_blocks:

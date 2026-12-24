@@ -130,6 +130,35 @@ def test_write_credentials_netrc_decodes_url_encoded_password(tmp_path):
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "credentials, login, password",
+    [
+        ("token", "token", ""),
+        ("token:", "token", ""),
+        (":token", "", "token"),
+        ("us%20er:pa%20ss", "us er", "pa ss"),
+        ("user:pa%5Css%5C", "user", "pa\\ss\\"),
+        ("user:%22pass%22", "user", '"pass"'),
+        ("user:%23pa%22ss", "user", '#pa"ss'),
+        ("user:pa%0Ass", "user", "pa\nss"),
+    ],
+)
+def test_write_credentials_netrc_can_be_read_back(tmp_path, credentials, login, password):
+    """Unusual credentials must reach pip unchanged, and must not make netrc
+    reject the file with the credentials of the other sources."""
+    import netrc
+
+    sources = [
+        {"url": f"https://{credentials}@one.example.com/simple"},
+        {"url": "https://user:pass@two.example.com/simple"},
+    ]
+    entries = netrc.netrc(write_credentials_netrc(sources, tmp_path))
+
+    assert entries.authenticators("one.example.com") == (login, "", password)
+    assert entries.authenticators("two.example.com") == ("user", "", "pass")
+
+
+@pytest.mark.utils
 def test_write_credentials_netrc_pipfile_wins_over_existing_system_netrc(
     tmp_path, monkeypatch
 ):
