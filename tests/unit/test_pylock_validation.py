@@ -658,6 +658,28 @@ def test_convert_archive_empty_url_falls_back_to_path(tmp_path):
     }
 
 
+def test_convert_archive_and_tool_hashes_both_survive(tmp_path):
+    # ``archive.hashes`` lands in the entry via the source mapping and
+    # ``tool.pipenv.hashes`` is collected separately; assigning the
+    # collected list must not overwrite the archive hashes.
+    package = {
+        "name": "demo",
+        "archive": {"path": "demo.zip", "hashes": {"sha256": "abc"}},
+        "tool": {"pipenv": {"hashes": ["sha512:def"]}},
+    }
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    lockfile = pylock.convert_to_pipenv_lockfile()
+    assert lockfile["default"]["demo"] == {
+        "path": "./demo.zip",
+        "hashes": ["sha256:abc", "sha512:def"],
+    }
+    # A hash present in both places is deduplicated, not doubled.
+    package["tool"]["pipenv"]["hashes"].append("sha256:abc")
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    lockfile = pylock.convert_to_pipenv_lockfile()
+    assert lockfile["default"]["demo"]["hashes"] == ["sha256:abc", "sha512:def"]
+
+
 @pytest.mark.parametrize(
     "sources,expected",
     [
