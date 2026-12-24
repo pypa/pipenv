@@ -341,12 +341,16 @@ For dependencies without an exact version, such as a local directory, audit the
 installed environment or use `--skip-editable` to exclude editable dependencies.
 
 Locked scans pass `--disable-pip` to pip-audit. They query the advisory service
-without resolving dependencies or building packages. The `--no-deps` and
-`--disable-pip` flags make this behavior explicit and require `--locked`.
-When all pins have hashes, Pipenv passes them to pip-audit. For a partially
+without resolving dependencies or building packages. By default, Pipenv passes
+hashes to pip-audit when all selected pins have them. For a partially
 hashed lock, Pipenv warns and scans exact versions only because pip-audit
 requires consistent hash coverage. Use `--require-hashes` to fail if any
-selected pin lacks hashes. This checks coverage, not downloaded file contents.
+selected pin lacks hashes. This checks coverage without downloading files.
+
+Use `--no-deps` (alias `--disable-pip`) to send exact pins without hashes even
+when the lock is fully hashed. This includes locked transitive dependencies.
+If both options are supplied, `--require-hashes` takes precedence over `--no-deps`.
+These flags require `--locked`. Using them in installed mode exits with status 2.
 
 #### Temporary exceptions
 
@@ -374,6 +378,9 @@ pipenv audit --locked --fix --dry-run
 pipenv audit --locked --fix
 pipenv sync
 ```
+
+A normal audit makes no changes to dependencies. Use `--dry-run` only with
+`--fix`. Without `--fix`, Pipenv exits with status 2 to avoid skipping the scan.
 
 With `--locked --fix`, Pipenv checks the whole lock in strict mode. If it finds
 unignored advisories, it resolves a fresh candidate under the existing Pipfile

@@ -837,7 +837,7 @@ def build_parser():
     p.add_argument(
         "--dry-run",
         action="store_true",
-        help="With --fix, preview remediation without applying it.",
+        help="Preview remediation without applying it (requires --fix).",
     )
     p.add_argument("--strict", dest="strict", action="store_true", default=False)
     p.add_argument(
@@ -848,7 +848,7 @@ def build_parser():
         "--disable-pip",
         dest="no_deps",
         action="store_true",
-        help="Use only exact locked pins without pip resolution (requires --locked).",
+        help="With --locked, omit hashes unless --require-hashes is set.",
     )
     p.add_argument(
         "--require-hashes",

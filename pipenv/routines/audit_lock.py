@@ -32,8 +32,11 @@ def _sections(lock, categories):
         yield lock[key]
 
 
-def locked_requirements(lock, categories, environment, skip_editable, require_hashes):
+def locked_requirements(
+    lock, categories, environment, skip_editable, require_hashes, no_deps=False
+):
     """Return applicable pins without consulting package indexes or executing builds."""
+    include_hashes = require_hashes or not no_deps
     pins = {}
     for section in _sections(lock, categories):
         for name, entry in section.items():
@@ -69,10 +72,11 @@ def locked_requirements(lock, categories, environment, skip_editable, require_ha
                 raise ValueError(f"Invalid locked hashes for {name}.")
             if require_hashes and not values:
                 raise ValueError(f"Missing locked hashes for {name}.")
-            hashes.update(values)
+            if include_hashes:
+                hashes.update(values)
 
     # pip-audit treats any hash as enabling hash mode for the entire input.
-    hashed = all(entry["hashes"] for entry in pins.values())
+    hashed = include_hashes and all(entry["hashes"] for entry in pins.values())
     if not hashed and any(entry["hashes"] for entry in pins.values()):
         err.print("Some pins have no hashes. Auditing exact versions only.")
 

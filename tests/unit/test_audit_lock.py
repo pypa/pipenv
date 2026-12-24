@@ -18,6 +18,7 @@ def _requirements(lock, categories="", **options):
         {"python_version": "3.11"},
         skip_editable=options.get("skip_editable", False),
         require_hashes=options.get("require_hashes", False),
+        no_deps=options.get("no_deps", False),
     )
 
 
@@ -47,6 +48,17 @@ def test_conflicting_groups_cannot_shadow_each_other():
 def test_unknown_category_is_not_a_clean_scan(category):
     with pytest.raises(ValueError, match="category"):
         _requirements({"_meta": {}, "default": {}}, category)
+
+
+def test_explicit_no_deps_sends_only_pins_unless_hashes_required():
+    lock = {"default": {"six": {"version": "==1.17.0", "hashes": ["sha256:abc"]}}}
+    assert _requirements(lock, no_deps=True) == (["six==1.17.0"], False)
+    assert _requirements(lock, no_deps=True, require_hashes=True) == (
+        ["six==1.17.0 --hash=sha256:abc"],
+        True,
+    )
+    with pytest.raises(ValueError, match="Missing locked hashes"):
+        _requirements({"default": {"six": "1.17.0"}}, no_deps=True, require_hashes=True)
 
 
 def test_mixed_hash_mode_is_explicit(capsys):
@@ -93,6 +105,8 @@ def test_expired_policy_does_not_suppress_advisory(capsys):
     "kwargs",
     [
         {"no_deps": True},
+        {"dry_run": True},
+        {"dry_run": True, "use_lockfile": True},
         {"require_hashes": True},
         {"categories": "docs"},
         {"use_lockfile": True, "fix": True, "categories": "docs"},

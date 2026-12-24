@@ -22,6 +22,9 @@ path = Path(args[args.index("-r") + 1])
 lines = path.read_text(encoding="utf-8").splitlines()
 if "--require-hashes" in args:
     assert all("--hash=" in line for line in lines)
+else:
+    assert "--no-deps" in args
+    assert all("--hash=" not in line for line in lines)
 ignored = {args[i+1] for i, arg in enumerate(args) if arg == "--ignore-vuln"}
 deps = []
 for line in lines:
@@ -82,6 +85,13 @@ def test_audit_categories_and_ignore_policy(audit_project):
     assert {dep["name"] for dep in deps} == {"tomli", "attrs"}
 
 
+def test_bare_dry_run_cannot_report_success(audit_project):
+    result = audit_project.pipenv("audit --system --locked --dry-run -f json")
+    assert result.returncode == 2
+    assert "--dry-run requires --fix" in result.stderr
+    assert not result.stdout
+
+
 def test_audit_pylock_groups(audit_project):
     project = audit_project
     project.pipfile_path.write_text("[packages]\n[docs]\n", encoding="utf-8")
@@ -102,6 +112,14 @@ wheels = [{name = "six-1.11.0-py3-none-any.whl", hashes = {sha256 = "abc"}}]
         "audit --system --locked --categories docs --require-hashes -f json"
     )
     assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["dependencies"][0]["name"] == "six"
+
+    result = project.pipenv(
+        "audit --system --locked --categories docs --no-deps -f json --verbose"
+    )
+    assert result.returncode == 1, result.stderr
+    assert "--no-deps" in result.stderr
+    assert "--require-hashes" not in result.stderr
     assert json.loads(result.stdout)["dependencies"][0]["name"] == "six"
 
 

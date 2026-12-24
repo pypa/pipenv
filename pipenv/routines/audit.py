@@ -173,7 +173,11 @@ def _findings(cmd, ignore):
             if ids.isdisjoint(ignore):
                 affected.add(dep["name"])
     for advisory in sorted(unmatched):
-        err.print(f"Unmatched audit ignore: {advisory}", style="yellow", markup=False)
+        err.print(
+            f"Unmatched audit ignore: {advisory} (current selection)",
+            style="yellow",
+            markup=False,
+        )
     return affected
 
 
@@ -210,6 +214,9 @@ def do_audit(  # noqa: PLR0913
     - The current virtualenv (default)
     - The primary Pipfile.lock or pylock.toml (with --locked)
     """
+    if dry_run and not fix:
+        err.print("--dry-run requires --fix. Omit --dry-run to audit without changes.")
+        sys.exit(2)
     if not use_lockfile and (categories or require_hashes or no_deps):
         err.print(
             "--categories, --require-hashes and --no-deps/--disable-pip require --locked."
@@ -309,12 +316,13 @@ def do_audit(  # noqa: PLR0913
                     "environment": environment,
                     "skip_editable": skip_editable,
                     "require_hashes": require_hashes,
+                    "no_deps": no_deps,
                 }
                 path = Path(directory) / "requirements.txt"
                 lock = project.lockfile.load_primary(**read_options)
                 scan = locked_command(cmd, path, lock, **lock_options)
 
-            if locked_fix or (ignore and not dry_run):
+            if locked_fix or ignore:
                 affected = _findings(scan, ignore)
                 if locked_fix and affected:
                     err.print(
