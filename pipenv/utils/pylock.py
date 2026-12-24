@@ -12,7 +12,18 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 from urllib.parse import urljoin, urlsplit
 
 from pipenv.utils import err
@@ -391,16 +402,8 @@ class PylockFile:
             errors.append("created-by must be a string")
 
         def validate_string_array(key: str) -> List[str]:
-            values = self.data.get(key, [])
-            if not isinstance(values, list):
-                errors.append(f"{key} must be an array of strings")
-                return []
-            strings = []
-            for index, value in enumerate(values):
-                if isinstance(value, str):
-                    strings.append(value)
-                else:
-                    errors.append(f"{key}[{index}] must be a string")
+            array_errors, strings = _string_array_errors(self.data, key)
+            errors.extend(array_errors)
             return strings
 
         requires_python = self.data.get("requires-python")
@@ -457,11 +460,11 @@ class PylockFile:
             label = f"{location} ({name})"
 
         errors.extend(
-            f"{label}: {field_name} must be a string"
-            for field_name in ("version", "marker", "requires-python", "index")
-            if field_name in package
-            and package[field_name] is not None
-            and not isinstance(package[field_name], str)
+            _package_string_field_errors(
+                label,
+                package,
+                ("version", "marker", "requires-python", "index"),
+            )
         )
 
         index_url = package.get("index")
@@ -634,6 +637,25 @@ class PylockFile:
                 every violation listed in the exception message.
         """
         errors = self.validation_errors()
+        if errors:
+            raise PylockFormatError("\n".join(errors))
+
+    def raise_for_malformed_fields(self) -> None:
+        """Reject malformed shapes in the fields install/sync read directly.
+
+        The install/sync path reads extras and selects dependency
+        groups before converting, without validating first, so this
+        structural check must run before either of those reads --
+        otherwise a malformed ``packages`` entry or group list crashes
+        with ``AttributeError``/``TypeError`` instead of a format
+        error naming the field. Narrower than :meth:`validate`: only
+        the fields that path consumes are checked.
+
+        Raises:
+            PylockFormatError: If any consumed field is malformed,
+                with every violation listed in the exception message.
+        """
+        errors = _conversion_field_errors(self.data)
         if errors:
             raise PylockFormatError("\n".join(errors))
 
@@ -1348,6 +1370,12 @@ class PylockFile:
         Returns:
             A dictionary in Pipfile.lock format
         """
+        # Conversion runs without prior validation on the install/sync
+        # path, so reject the malformed field shapes validation reports
+        # for the fields conversion consumes, instead of crashing on
+        # them or stringifying them into the Pipfile.lock entry.
+        self.raise_for_malformed_fields()
+
         # Create the basic structure
         lockfile: Dict[str, Any] = {
             "_meta": {
@@ -1415,6 +1443,88 @@ def _is_malformed_url(url: str) -> bool:
     except ValueError:
         return True
     return False
+
+
+def _string_array_errors(data: Dict[str, Any], key: str) -> Tuple[List[str], List[str]]:
+    """Shared top-level string-array check for validation and conversion.
+
+    Returns the violations and the string values found, so validation
+    can keep using the well-formed entries.
+    """
+    if key not in data:
+        return [], []
+    values = data[key]
+    if not isinstance(values, list):
+        return [f"{key} must be an array of strings"], []
+    errors = [
+        f"{key}[{index}] must be a string"
+        for index, value in enumerate(values)
+        if not isinstance(value, str)
+    ]
+    return errors, [value for value in values if isinstance(value, str)]
+
+
+def _package_string_field_errors(
+    label: str, package: Dict[str, Any], field_names: Any
+) -> List[str]:
+    """Shared package string-field check; a ``None`` field counts as absent."""
+    return [
+        f"{label}: {field_name} must be a string"
+        for field_name in field_names
+        if package.get(field_name) is not None
+        and not isinstance(package[field_name], str)
+    ]
+
+
+def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
+    """Malformed shapes in the fields direct conversion consumes.
+
+    Mirrors ``validation_errors`` for those fields only: a ``None``
+    package field counts as absent, as it does there. Fields
+    conversion does not read (``created-by``, ``environments``, a
+    package's ``dependencies``) stay validation's concern.
+    """
+    errors: List[str] = []
+    requires_python = data.get("requires-python")
+    if requires_python is not None and not isinstance(requires_python, str):
+        errors.append("requires-python must be a string")
+    for key in ("extras", "dependency-groups", "default-groups"):
+        errors.extend(_string_array_errors(data, key)[0])
+    packages = data.get("packages", [])
+    if not isinstance(packages, list):
+        errors.append("packages must be an array of tables")
+        return errors
+    for index, package in enumerate(packages):
+        if not isinstance(package, dict):
+            errors.append(f"packages[{index}]: package entry must be a table")
+            continue
+        name = package.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"packages[{index}]: name is required")
+            label = f"packages[{index}]"
+        else:
+            label = f"packages[{index}] ({name})"
+        errors.extend(_package_string_field_errors(label, package, ("version", "marker")))
+        # Conversion copies these nested source fields into the entry
+        # (``ref``/``subdirectory``), so a non-string value must be
+        # rejected here rather than preserved as-is.
+        for source, field_names in (
+            ("vcs", ("commit-id", "subdirectory")),
+            ("directory", ("subdirectory",)),
+            ("archive", ("subdirectory",)),
+        ):
+            entry = package.get(source)
+            if isinstance(entry, dict):
+                errors.extend(
+                    f"{label}: {source}.{field_name} must be a string"
+                    for field_name in field_names
+                    if entry.get(field_name) is not None
+                    and not isinstance(entry[field_name], str)
+                )
+        wheels = package.get("wheels")
+        if wheels is not None and not isinstance(wheels, list):
+            errors.append(f"{label}: wheels must be an array of tables")
+    return errors
 
 
 def _sources_validation_errors(sources: Any) -> List[str]:
@@ -1727,6 +1837,12 @@ def _checked_hashes(package, entry, field_label):
         raise PylockFormatError(
             f"Package {package.get('name')!r}: {field_label}.hashes must be a table"
         )
+    for algorithm, digest in (hashes or {}).items():
+        if not isinstance(digest, str):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                f"{field_label}.hashes.{algorithm} must be a string"
+            )
     return hashes or {}
 
 
@@ -1787,7 +1903,7 @@ def _pipfile_package(package, lock_directory):
     if package_entry:
         # Local, VCS and URL entries are pinned by their source, not a version
         pass
-    elif "version" in package:
+    elif package.get("version") is not None:
         package_entry["version"] = f"=={package['version']}"
     else:
         # No version in pylock.toml means any version is acceptable
@@ -1795,12 +1911,12 @@ def _pipfile_package(package, lock_directory):
 
     # Add hashes if present
     hashes: List[str] = []
-    if "wheels" in package:
+    if package.get("wheels") is not None:
         for wheel_index, wheel in enumerate(package["wheels"]):
             wheel_hashes = _checked_hashes(package, wheel, f"wheels[{wheel_index}]")
             if "sha256" in wheel_hashes:
                 hashes.append(f"sha256:{wheel_hashes['sha256']}")
-    if "sdist" in package:
+    if package.get("sdist") is not None:
         sdist_hashes = _checked_hashes(package, package["sdist"], "sdist")
         if "sha256" in sdist_hashes:
             hashes.append(f"sha256:{sdist_hashes['sha256']}")
@@ -2137,7 +2253,7 @@ def _lockfile_source_from_pylock_package(
     package: Dict[str, Any], lock_directory: Path
 ) -> Dict[str, Any]:
     """Map PEP 751 directory, VCS and archive fields to a Pipfile.lock entry."""
-    if "vcs" in package:
+    if package.get("vcs") is not None:
         vcs = package["vcs"]
         if (
             not isinstance(vcs, dict)
@@ -2172,7 +2288,7 @@ def _lockfile_source_from_pylock_package(
             entry["subdirectory"] = vcs["subdirectory"]
         return entry
 
-    if "directory" in package:
+    if package.get("directory") is not None:
         directory = package["directory"]
         if (
             not isinstance(directory, dict)
@@ -2195,7 +2311,7 @@ def _lockfile_source_from_pylock_package(
             entry["subdirectory"] = directory["subdirectory"]
         return entry
 
-    if "archive" in package:
+    if package.get("archive") is not None:
         archive = package["archive"]
         if not isinstance(archive, dict) or not any(
             isinstance(archive.get(field_name), str) and archive[field_name]

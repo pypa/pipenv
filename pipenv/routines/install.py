@@ -98,6 +98,9 @@ def _check_pylock_environment(project, categories, allow_global=False):
     environment = _target_marker_environment(project, allow_global=allow_global)
     try:
         pylock = PylockFile.from_path(path)
+        # Structural check first: reading extras or selecting groups
+        # from a malformed lock crashes before conversion can reject it.
+        pylock.raise_for_malformed_fields()
         pylock.check_environment(
             extras=set(pylock.extras),
             dependency_groups=pylock.groups_for_categories(categories),
@@ -925,7 +928,13 @@ def do_install_dependencies(
             if has_pylock:
                 lockfile_sources = _pipfile_install_sources(project)
         else:
-            lockfile = project.get_or_create_lockfile(categories=categories)
+            try:
+                lockfile = project.get_or_create_lockfile(categories=categories)
+            except PylockError as e:
+                # Conversion of a malformed pylock.toml must surface as
+                # a CLI error naming the field, not a traceback.
+                path = project.lockfile.pylock_location or "pylock.toml"
+                raise exceptions.PipenvException(f"{path} can't be installed: {e}") from e
             if use_pylock:
                 lockfile_sources = lockfile["_meta"]["sources"]
             elif has_pylock:

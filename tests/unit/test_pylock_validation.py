@@ -881,3 +881,159 @@ def test_valid_package_tool_hashes_stay_valid(tmp_path):
     )
     converted = pylock.convert_to_pipenv_lockfile()
     assert converted["default"]["demo"]["hashes"] == ["sha256:abc", "sha256:def"]
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({"packages": "demo"}, "packages must be an array of tables"),
+        ({"packages": [1]}, r"packages\[0\]: package entry must be a table"),
+        ({"requires-python": 1}, "requires-python must be a string"),
+        ({"extras": "test"}, "extras must be an array of strings"),
+        ({"dependency-groups": 1}, "dependency-groups must be an array of strings"),
+        ({"default-groups": ["dev", 1]}, r"default-groups\[1\] must be a string"),
+    ],
+)
+def test_convert_rejects_malformed_top_level_fields(tmp_path, overrides, match):
+    # Direct conversion consumes these fields without validating first,
+    # so a malformed value must raise PylockFormatError instead of
+    # crashing or being split into per-character entries.
+    data = _pylock(packages=[_indexed_package()])
+    data.update(overrides)
+    pylock = PylockFile(tmp_path / "pylock.toml", data)
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        (_indexed_package(name=1), r"packages\[0\]: name is required"),
+        (_indexed_package(name=""), r"packages\[0\]: name is required"),
+        (
+            {key: value for key, value in _indexed_package().items() if key != "name"},
+            r"packages\[0\]: name is required",
+        ),
+        (
+            _indexed_package(version=1),
+            r"packages\[0\] \(demo\): version must be a string",
+        ),
+        (_indexed_package(marker=1), r"packages\[0\] \(demo\): marker must be a string"),
+        (
+            _indexed_package(wheels=1),
+            r"packages\[0\] \(demo\): wheels must be an array of tables",
+        ),
+        (
+            _indexed_package(wheels=[{"name": "demo.whl", "hashes": {"sha256": 1}}]),
+            r"wheels\[0\]\.hashes\.sha256 must be a string",
+        ),
+        (
+            _indexed_package(
+                wheels=[],
+                sdist={"name": "demo.tar.gz", "hashes": {"sha256": 1}},
+            ),
+            r"sdist\.hashes\.sha256 must be a string",
+        ),
+        (
+            {"name": "demo", "archive": {"path": "demo.zip", "hashes": {"sha256": 1}}},
+            r"archive\.hashes\.sha256 must be a string",
+        ),
+    ],
+)
+def test_convert_rejects_malformed_package_fields(tmp_path, package, match):
+    # The same shapes validation reports must not crash conversion with
+    # TypeError/AttributeError, silently drop the package, or be
+    # stringified into the Pipfile.lock entry (``==1``, ``sha256:1``).
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+def test_convert_treats_none_package_fields_as_absent(tmp_path):
+    # Validation treats a None field as absent; conversion must accept
+    # the same shapes instead of crashing or writing ``==None``.
+    package = _indexed_package(version=None, marker=None, sdist=None, archive=None)
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    assert pylock.validation_errors() == []
+    converted = pylock.convert_to_pipenv_lockfile()
+    assert converted["default"]["demo"] == {
+        "version": "*",
+        "hashes": ["sha256:abc"],
+        "index": "pypi",
+    }
+    package = {
+        "name": "demo",
+        "version": "1.0",
+        "wheels": None,
+        "vcs": None,
+        "directory": None,
+        "sdist": {"name": "demo.tar.gz", "hashes": {"sha256": "abc"}},
+    }
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    assert pylock.validation_errors() == []
+    converted = pylock.convert_to_pipenv_lockfile()
+    assert converted["default"]["demo"]["hashes"] == ["sha256:abc"]
+
+
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": 123,
+                },
+            },
+            r"vcs\.commit-id must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "directory": {"path": "./demo", "subdirectory": 123},
+            },
+            r"directory\.subdirectory must be a string",
+        ),
+        (
+            {
+                "name": "demo",
+                "archive": {
+                    "path": "demo.zip",
+                    "subdirectory": 123,
+                    "hashes": {"sha256": "abc"},
+                },
+            },
+            r"archive\.subdirectory must be a string",
+        ),
+    ],
+)
+def test_convert_rejects_non_string_nested_source_fields(tmp_path, package, match):
+    # Conversion copies commit-id/subdirectory into the entry, so a
+    # numeric value must be rejected instead of preserved as-is.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({"packages": [1]}, r"packages\[0\]: package entry must be a table"),
+        ({"dependency-groups": 1}, "dependency-groups must be an array of strings"),
+        ({"extras": 1}, "extras must be an array of strings"),
+        (
+            {"packages": [_indexed_package(marker=1)]},
+            r"packages\[0\] \(demo\): marker must be a string",
+        ),
+    ],
+)
+def test_raise_for_malformed_fields(tmp_path, overrides, match):
+    # Install/sync run this before reading extras or selecting groups,
+    # so these shapes fail with a format error instead of crashing there.
+    data = _pylock(packages=[_indexed_package()])
+    data.update(overrides)
+    pylock = PylockFile(tmp_path / "pylock.toml", data)
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.raise_for_malformed_fields()

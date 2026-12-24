@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,44 @@ import pytest
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
+
+
+@pytest.mark.parametrize("command", [["sync"], ["install", "--ignore-pipfile"]])
+@pytest.mark.parametrize(
+    "body,field",
+    [
+        # Rejected by the structural check before extras/groups are read.
+        ("packages = [1]\n", "packages[0]"),
+        ('packages = [{name = "demo", version = 1}]\n', "version"),
+        # Only conversion rejects this, after the environment check.
+        (
+            (
+                "sources = [1]\n"
+                'packages = [{name = "demo", version = "1.0", wheels = '
+                '[{name = "demo-1.0-py3-none-any.whl", '
+                'hashes = {sha256 = "abc"}}]}]\n'
+            ),
+            "sources[0]",
+        ),
+    ],
+)
+def test_malformed_pylock_cli_error_has_no_traceback(tmp_path, command, body, field):
+    (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    (tmp_path / "pylock.toml").write_text(
+        'lock-version = "1.0"\ncreated-by = "test"\n' + body, encoding="utf-8"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "pipenv", *command, "--system"],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = " ".join((result.stdout + result.stderr).split())
+    assert result.returncode != 0, output
+    assert field in output
+    assert "Traceback" not in output
 
 
 @pytest.mark.parametrize("command", ["install", "sync"])
