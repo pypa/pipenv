@@ -114,6 +114,35 @@ def test_parse_sequence_non_string_element_raises():
 
 @pytest.mark.run
 @pytest.mark.script
+@pytest.mark.parametrize(
+    "call",
+    [
+        'func("hello world")',
+        'func("1+2")',
+        'func("")',
+        r'func("say \"hello\"")',
+        r"func('a\\b')",
+    ],
+)
+def test_parse_callable_preserves_python_arguments(call):
+    table = tomlkit.inline_table()
+    table["call"] = f"pkg.mod:{call}"
+
+    script = Script.parse(table)
+
+    assert script.is_callable
+    assert script.cmd_args == ["python", "-c", f"import pkg.mod as _m; _m.{call}"]
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_parse_string_and_sequence_are_not_callable():
+    assert not Script.parse("python -c 'print(1)'").is_callable
+    assert not Script.parse(["pytest -x"]).is_callable
+
+
+@pytest.mark.run
+@pytest.mark.script
 def test_parse_empty_inline_table_raises_clean_error():
     """A ``[scripts] name = {}`` entry raises ScriptEmptyError, not IndexError.
 

@@ -169,6 +169,32 @@ def test_do_run_posix_expands_project_dir_from_child_env():
 
 
 @pytest.mark.core
+def test_do_run_posix_preserves_callable_source_env_text():
+    from pipenv.vendor import tomlkit
+
+    table = tomlkit.inline_table()
+    table["call"] = 'pkg.mod:func("$PIPENV_PROJECT_DIR/literal")'
+    script = Script.parse(table)
+    script.extend(["$PIPENV_PROJECT_DIR/arg.txt"])
+    env = {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"}
+
+    with patch("pipenv.routines.shell.system_which", return_value="/usr/bin/python"):
+        with patch("os.execve") as execve:
+            do_run_posix(project=MagicMock(), script=script, command="call", env=env)
+
+    execve.assert_called_once_with(
+        "/usr/bin/python",
+        [
+            "/usr/bin/python",
+            "-c",
+            'import pkg.mod as _m; _m.func("$PIPENV_PROJECT_DIR/literal")',
+            "/tmp/project-root/arg.txt",
+        ],
+        {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"},
+    )
+
+
+@pytest.mark.core
 def test_deactivate_wrapper_script_includes_unset_pipenv_active():
     """Test that deactivate wrapper scripts include 'unset PIPENV_ACTIVE' or equivalent."""
     # Test bash - should use 'declare -f' to copy function and 'unset PIPENV_ACTIVE'
