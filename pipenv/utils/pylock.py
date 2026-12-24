@@ -390,21 +390,26 @@ class PylockFile:
         elif not isinstance(self.data.get("created-by"), str):
             errors.append("created-by must be a string")
 
-        dependency_groups = self.data.get("dependency-groups", [])
-        default_groups = self.data.get("default-groups", [])
-        if not isinstance(dependency_groups, list):
-            errors.append("dependency-groups must be an array of strings")
-            dependency_groups = []
-        if not isinstance(default_groups, list):
-            errors.append("default-groups must be an array of strings")
-            default_groups = []
+        def validate_string_array(key: str) -> List[str]:
+            values = self.data.get(key, [])
+            if not isinstance(values, list):
+                errors.append(f"{key} must be an array of strings")
+                return []
+            strings = []
+            for index, value in enumerate(values):
+                if isinstance(value, str):
+                    strings.append(value)
+                else:
+                    errors.append(f"{key}[{index}] must be a string")
+            return strings
+
+        validate_string_array("environments")
+        validate_string_array("extras")
+        dependency_groups = validate_string_array("dependency-groups")
+        default_groups = validate_string_array("default-groups")
         repeated_groups = []
         for group in default_groups:
-            if (
-                isinstance(group, str)
-                and group in dependency_groups
-                and group not in repeated_groups
-            ):
+            if group in dependency_groups and group not in repeated_groups:
                 repeated_groups.append(group)
         if repeated_groups:
             errors.append(
