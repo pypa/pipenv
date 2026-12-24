@@ -1408,7 +1408,7 @@ def _is_malformed_url(url: str) -> bool:
         # Accessing hostname surfaces invalid bracketed hosts that
         # urlsplit itself defers raising on. The port is left alone:
         # it may hold an unexpanded ``${VAR}`` placeholder.
-        parsed.hostname
+        _ = parsed.hostname
     except ValueError:
         return True
     return False
