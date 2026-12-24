@@ -115,7 +115,7 @@ from pipenv.utils.toml import (
 )
 from pipenv.vendor import plette, tomlkit
 from pipenv.vendor.plette import pipfiles
-from pipenv.vendor.tomlkit.items import SingleKey, Table, Whitespace
+from pipenv.vendor.tomlkit.items import Comment, SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
 
@@ -910,7 +910,10 @@ class Pipfile:
         return self.parsed.get(category, {}).get(name)
 
     def _sort_category(self, category) -> Table:
-        """Internal: produce a sorted copy of a category table."""
+        """Internal: produce a sorted copy of a category table.
+
+        Comments on their own lines stay in front of the next package.
+        """
         # copy table or create table from dict-like object
         table = tomlkit.table()
         if isinstance(category, Table):
@@ -918,9 +921,26 @@ class Pipfile:
         else:
             table.update(category)
 
+        # update() copies only the packages, so collect the comments here
+        package_comments: dict[Any, list] = {}
+        comments: list = []
+        if isinstance(category, Table):
+            for key, item in category.value.body:
+                if key is not None:
+                    package_comments[key] = comments
+                    comments = []
+                elif isinstance(item, Comment):
+                    comments.append((None, item))
+
         # sort the table internally
-        table._value._body.sort(key=lambda t: t[0] and t[0].key or "")
+        body: list = []
+        for key, item in sorted(table._value._body, key=lambda t: t[0].key):
+            body.extend(package_comments.get(key, ()))
+            body.append((key, item))
+        table._value._body[:] = body + comments
         for index, (key, _) in enumerate(table._value._body):
+            if key is None:
+                continue
             assert isinstance(key, SingleKey)
             indices = table._value._map[key]
             if isinstance(indices, tuple):

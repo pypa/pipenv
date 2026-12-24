@@ -731,3 +731,76 @@ def test_normalize_package_name_case(raw, expected):
     from pipenv.utils.pipfile import _normalize_package_name_case
 
     assert _normalize_package_name_case(raw) == expected
+
+
+@pytest.fixture
+def project_sorted(tmp_path, monkeypatch):
+    """Project that sorts its packages and has comments between them."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        "[pipenv]\n"
+        "sort_pipfile = true\n"
+        "\n"
+        "[packages]\n"
+        "# HTTP client\n"
+        "# pinned for the old API\n"
+        'requests = "==2.0"\n'
+        "\n"
+        "# web\n"
+        'flask = "*"  # for the status page\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
+    monkeypatch.chdir(tmp_path)
+    return Project(chdir=False)
+
+
+def _package_lines(project):
+    """Return the lines of the ``[packages]`` section without blank lines."""
+    _, _, section = project.pipfile.read().partition("[packages]\n")
+    return [line for line in section.partition("\n[")[0].splitlines() if line]
+
+
+def test_sort_pipfile_keeps_comments_when_adding(project_sorted):
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
+    assert project_sorted.pipfile.parsed["packages"]["requests"] == "==2.0"
+
+
+def test_sort_pipfile_keeps_comments_when_removing(project_sorted):
+    """The comment of a removed package stays, as without sorting."""
+    project_sorted.pipfile.remove_package("flask", "packages")
+
+    assert _package_lines(project_sorted) == [
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+        "# web",
+    ]
+
+
+def test_sort_pipfile_sorts_package_tables(project_sorted):
+    """Packages with their own table are sorted together with the others."""
+    path = project_sorted.pipfile.location
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('\n[packages.black]\nversion = "*"\nextras = ["d"]\n')
+
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        'black = {version = "*", extras = ["d"]}',
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
