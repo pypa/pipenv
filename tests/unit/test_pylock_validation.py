@@ -779,3 +779,83 @@ def test_omitted_and_empty_sources_stay_valid(tmp_path):
     assert _errors(tmp_path, _pylock(sources=[], packages=[_indexed_package()])) == []
     pylock = PylockFile(tmp_path / "pylock.toml", _pylock(sources=[], packages=[]))
     assert pylock.convert_to_pipenv_lockfile()["_meta"]["sources"] == []
+
+
+@pytest.mark.parametrize(
+    "tool,expected",
+    [
+        ("pipenv", ["packages[0] (demo): tool must be a table"]),
+        ({"pipenv": "hashes"}, ["packages[0] (demo): tool.pipenv must be a table"]),
+        (
+            {"pipenv": {"hashes": "sha256:abc"}},
+            ["packages[0] (demo): tool.pipenv.hashes must be an array of strings"],
+        ),
+        (
+            {"pipenv": {"hashes": 42}},
+            ["packages[0] (demo): tool.pipenv.hashes must be an array of strings"],
+        ),
+        (
+            {"pipenv": {"hashes": ["sha256:abc", 42]}},
+            ["packages[0] (demo): tool.pipenv.hashes[1] must be a string"],
+        ),
+        (
+            {"pipenv": {"hashes": [["sha256:abc"]]}},
+            ["packages[0] (demo): tool.pipenv.hashes[0] must be a string"],
+        ),
+    ],
+)
+def test_validate_rejects_malformed_package_tool_hashes(tmp_path, tool, expected):
+    # ``tool.pipenv.hashes`` is the pipenv extension conversion merges
+    # into the Pipfile.lock hash list, so a malformed value must be
+    # reported here instead of corrupting that list during conversion.
+    errors = _errors(tmp_path, _pylock(packages=[_indexed_package(tool=tool)]))
+    assert errors == expected
+
+
+@pytest.mark.parametrize(
+    "tool,match",
+    [
+        ("pipenv", "tool must be a table"),
+        ({"pipenv": "hashes"}, r"tool\.pipenv must be a table"),
+        (
+            {"pipenv": {"hashes": "sha256:abc"}},
+            r"tool\.pipenv\.hashes must be an array of strings",
+        ),
+        (
+            {"pipenv": {"hashes": 42}},
+            r"tool\.pipenv\.hashes must be an array of strings",
+        ),
+        (
+            {"pipenv": {"hashes": ["sha256:abc", 42]}},
+            r"tool\.pipenv\.hashes\[1\] must be a string",
+        ),
+        (
+            {"pipenv": {"hashes": [["sha256:abc"]]}},
+            r"tool\.pipenv\.hashes\[0\] must be a string",
+        ),
+    ],
+)
+def test_convert_rejects_malformed_package_tool_hashes(tmp_path, tool, match):
+    # Direct conversion must not split a string ``hashes`` value into
+    # per-character hashes or crash on a non-table tool value.
+    pylock = PylockFile(
+        tmp_path / "pylock.toml", _pylock(packages=[_indexed_package(tool=tool)])
+    )
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+def test_valid_package_tool_hashes_stay_valid(tmp_path):
+    for tool in (
+        {"pipenv": {"hashes": []}},
+        {"pipenv": {"hashes": ["sha256:def"], "other": True}},
+        {"other-tool": {"hashes": "not pipenv's to check"}},
+    ):
+        data = _pylock(packages=[_indexed_package(tool=tool)])
+        assert _errors(tmp_path, data) == []
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        _pylock(packages=[_indexed_package(tool={"pipenv": {"hashes": ["sha256:def"]}})]),
+    )
+    converted = pylock.convert_to_pipenv_lockfile()
+    assert converted["default"]["demo"]["hashes"] == ["sha256:abc", "sha256:def"]

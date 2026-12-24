@@ -616,6 +616,9 @@ class PylockFile:
                             errors.append(f"{wheel_label} must include at least one hash")
                         check_string_fields(wheel, wheel_label, ("name", "url", "path"))
 
+        errors.extend(
+            f"{label}: {error}" for error in _tool_hashes_validation_errors(package)
+        )
         return errors
 
     @staticmethod
@@ -1727,6 +1730,54 @@ def _checked_hashes(package, entry, field_label):
     return hashes or {}
 
 
+def _tool_hashes_validation_errors(package) -> List[str]:
+    """Shared ``tool.pipenv.hashes`` check for validation and conversion.
+
+    The hashes are the pipenv extension conversion merges into the
+    Pipfile.lock hash list, so a malformed value must be reported
+    instead of splitting a string into per-character hashes or
+    crashing on a non-table tool value. Other tools' tables and
+    extra ``tool.pipenv`` keys are not pipenv's to check.
+    """
+    tool = package.get("tool")
+    if tool is None:
+        return []
+    if not isinstance(tool, dict):
+        return ["tool must be a table"]
+    pipenv_tool = tool.get("pipenv")
+    if pipenv_tool is None:
+        return []
+    if not isinstance(pipenv_tool, dict):
+        return ["tool.pipenv must be a table"]
+    hashes = pipenv_tool.get("hashes")
+    if hashes is None:
+        return []
+    if not isinstance(hashes, list):
+        return ["tool.pipenv.hashes must be an array of strings"]
+    return [
+        f"tool.pipenv.hashes[{index}] must be a string"
+        for index, value in enumerate(hashes)
+        if not isinstance(value, str)
+    ]
+
+
+def _checked_tool_hashes(package) -> List[str]:
+    """Return a package's ``tool.pipenv.hashes``, rejecting malformed shapes.
+
+    Conversion runs without prior validation on the install/sync path,
+    so the same shapes validation reports must raise
+    ``PylockFormatError`` here.
+    """
+    errors = _tool_hashes_validation_errors(package)
+    if errors:
+        raise PylockFormatError(
+            "\n".join(f"Package {package.get('name')!r}: {error}" for error in errors)
+        )
+    tool = package.get("tool") or {}
+    pipenv_tool = tool.get("pipenv") or {}
+    return pipenv_tool.get("hashes") or []
+
+
 def _pipfile_package(package, lock_directory):
     """Convert an already selected package, including its remaining marker."""
     # Create the package entry
@@ -1753,7 +1804,7 @@ def _pipfile_package(package, lock_directory):
         sdist_hashes = _checked_hashes(package, package["sdist"], "sdist")
         if "sha256" in sdist_hashes:
             hashes.append(f"sha256:{sdist_hashes['sha256']}")
-    hashes.extend(package.get("tool", {}).get("pipenv", {}).get("hashes", []))
+    hashes.extend(_checked_tool_hashes(package))
     if hashes:
         package_entry["hashes"] = sorted(set(hashes))
 
