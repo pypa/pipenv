@@ -91,7 +91,7 @@ def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> list[str]:
         raise ScriptParseError(
             "Callable must be like: name = {call = \"package.module:func('arg')\"}"
         )
-    if re.search(r"\(.*?\)", func) is None:
+    if re.search(r"\(.*?\)", func, re.DOTALL) is None:
         func += "()"
     # Shell splitting would strip quotes and backslashes from Python literals.
     return ["python", "-c", f"import {module} as _m; _m.{func}"]
