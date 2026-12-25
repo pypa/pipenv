@@ -23,8 +23,8 @@ def test_named_lock_interop(pipenv_instance_file_pypi, tmp_path, backend):
     ) < Version("0.12.20"):
         pytest.skip("Requires uv >= 0.12.20")
 
-    if Version(version("pip")) < Version("26.3"):
-        pytest.skip("Interop matrix targets pip 26.3 or newer")
+    if Version(version("pip")) < Version("26.2.2"):
+        pytest.skip("Interop matrix targets pip 26.2.2 or newer")
 
     index = tmp_path / "index"
     wheel = add_to_index(index, "leaf", "1.2")
