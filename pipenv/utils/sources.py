@@ -105,6 +105,11 @@ class Sources:
         return sorted(cleaned_checksums)
 
     @staticmethod
+    def hash_artifact(session, url):
+        """Stream a hashless artifact using the same diagnostics as the pip backend."""
+        return Sources._get_file_hash(session, Link(url))
+
+    @staticmethod
     def _get_file_hash(session, link):
         h = hashlib.new(FAVORITE_HASH)
         err.print(f"Downloading file {link.filename} to obtain hash...", markup=False)

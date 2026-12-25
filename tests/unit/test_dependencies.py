@@ -928,10 +928,6 @@ class TestDependencyAsPipInstallLineEditable:
         "dep, expected",
         [
             (
-                {"git": "file:///repo#egg=pkg", "ref": "v1"},
-                "-e git+file:///repo@v1#egg=pkg",
-            ),
-            (
                 {"git": "file:///repo#egg=pkg", "ref": "v1", "editable": True},
                 "-e git+file:///repo@v1#egg=pkg",
             ),
@@ -956,11 +952,30 @@ class TestDependencyAsPipInstallLineEditable:
         """
         from pipenv.patched.pip._internal.req.constructors import parse_editable
 
-        result = self._call("pkg", dep)
+        result = self._call("pkg", {**dep, "editable": True})
         assert result == expected
         name, url, _ = parse_editable(result[len("-e ") :])
         assert name == "pkg"
         assert url.startswith("git+file:///repo")
+
+    @pytest.mark.parametrize("editable", [None, False, True])
+    def test_local_git_editability(self, editable):
+        from pipenv.utils.dependencies import (
+            requirement_from_lockfile,
+            requirement_from_pipfile,
+        )
+
+        dep = {"git": "file:///repo", "ref": "v1", "subdirectory": "src"}
+        if editable is not None:
+            dep["editable"] = editable
+        expected = (
+            "-e git+file:///repo@v1#egg=pkg&subdirectory=src"
+            if editable
+            else "pkg @ git+file:///repo@v1#subdirectory=src"
+        )
+        assert self._call("pkg", dep) == expected
+        assert requirement_from_pipfile("pkg", dep) == expected
+        assert requirement_from_lockfile("pkg", dep) == expected
 
 
 class TestRequirementFromLockfileEditable:
