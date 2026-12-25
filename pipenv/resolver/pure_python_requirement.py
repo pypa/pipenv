@@ -32,7 +32,7 @@ matrix.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pipenv.vendor.packaging.markers import Marker
@@ -139,6 +139,14 @@ class Requirement:
     # because top-level Pipfile entries never carry an introducing
     # marker.
     introducing_marker: Marker | None = None
+
+    # Backtracking reuses this frozen requirement in many match queries.
+    # Keep explicit prerelease policy separate from the specifier text.
+    match_key: tuple[str, bool | None] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        key = (str(self.specifier), self.specifier.prereleases)
+        object.__setattr__(self, "match_key", key)
 
     @classmethod
     def from_pipfile_entry(

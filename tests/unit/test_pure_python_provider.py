@@ -471,6 +471,23 @@ class TestFindMatchesResultMemoization:
             )
         ]
 
+    def test_release_filter_keeps_file_specific_constraints(self, monkeypatch):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        first = _cand(name="protobuf", version="5.0", requires_python=">=4")
+        second = replace(
+            first, filename="protobuf-5.0-py311-none-any.whl", requires_python=">=3"
+        )
+        cache = _FakeCache({(_INDEX, "protobuf"): (first, second)})
+        provider = _make_provider(cache=cache, target_env={"python_version": "3.12"})
+        check = Mock(wraps=provider._candidate_satisfies_requirements)
+        monkeypatch.setattr(provider, "_candidate_satisfies_requirements", check)
+
+        assert self._versions(provider, [">=5"]) == ["5.0"]
+        assert check.call_count == 1
+        assert self._versions(provider, [">=5"], rejected=[second]) == []
+
     def test_repeated_unsatisfiable_query_is_filtered_once(self, monkeypatch):
         provider, _cands, calls = self._provider(monkeypatch)
         specs = [">=5.27.3,<6", ">=6.33.5,<8"]
