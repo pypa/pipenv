@@ -1,3 +1,16 @@
+2026.17.1 (2026-12-25)
+======================
+pipenv 2026.17.1 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Reuse cached Simple API responses when generating ``pylock.toml`` after resolution.
+  This avoids repeated downloads and cache deserialization warnings
+  for indexes that vary their responses by the HTTP ``Accept`` header.
+
 2026.17.0 (2026-12-25)
 ======================
 pipenv 2026.17.0 (2026-12-25)
