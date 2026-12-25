@@ -7,9 +7,11 @@ from typing import Any, Iterator, List, Optional, Tuple, Type, Union
 
 from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import (
+    InvalidSpecifier,
     Specifier,
     SpecifierSet,
 )
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 
 MAX_VERSIONS = {1: 7, 2: 7, 3: 11, 4: 0}
 
@@ -76,8 +78,11 @@ def _tuplize_version(version: str) -> Tuple[Any, ...]:
             break
         if idx in (0, 1):
             # Only convert the major and minor identifiers into integers (if present),
-            # the patch identifier can include strings like 'b' marking a beta: ex 3.11.0b1
-            output.append(int(part))
+            # the patch identifier can include strings like 'b' marking a beta: ex 3.11.0b1.
+            # A pre-release suffix can also ride on the minor identifier
+            # (ex 3.12rc1); keep its leading digits instead of crashing.
+            match = re.match(r"\d+", part)
+            output.append(int(match.group()) if match else part)
         else:
             output.append(part)
     return tuple(output)
@@ -108,6 +113,16 @@ def _format_pyspec(specifier: Union[str, Specifier]) -> Specifier:
                 version = version[:-2]
             version = version.rstrip("*")
             specifier = Specifier(f"{specifier.operator}{version}")
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        parsed = None
+    if parsed is not None and (
+        parsed.is_prerelease or parsed.is_devrelease or parsed.is_postrelease
+    ):
+        # A pre/dev/post bound (ex >3.12rc1) can't be widened to a minor
+        # range without changing which interpreters it admits.
+        return specifier
     try:
         op = REPLACE_RANGES[specifier.operator]
     except KeyError:
@@ -318,8 +333,34 @@ def marker_from_specifier(spec) -> Marker:
     major_exclusions = {
         clause for clause in clauses if re.fullmatch(r"!=\s*\d+\.\*", clause)
     }
+    # A pre/dev/post bound on the minor version (ex >=3.12rc1, a valid
+    # Requires-Python) must keep its suffix: reducing it through the
+    # python_version path would crash on int("12rc1") or silently widen
+    # the bound to the final release. Emit it against python_full_version,
+    # which carries the suffix on pre-release interpreters.
+    prerelease_segments = []
+    prerelease_set = set()
+    for clause in clauses:
+        if clause in major_exclusions:
+            continue
+        try:
+            parsed_spec = Specifier(clause)
+            parsed_version = Version(parsed_spec.version)
+        except (InvalidSpecifier, InvalidVersion):
+            continue
+        if len(parsed_version.release) <= 2 and (
+            parsed_version.is_prerelease
+            or parsed_version.is_devrelease
+            or parsed_version.is_postrelease
+        ):
+            prerelease_set.add(clause)
+            prerelease_segments.append(
+                f"python_full_version {parsed_spec.operator} '{parsed_spec.version}'"
+            )
     remaining_specs = ",".join(
-        clause for clause in clauses if clause not in major_exclusions
+        clause
+        for clause in clauses
+        if clause not in major_exclusions and clause not in prerelease_set
     )
     # The comma-separated clauses of a specifier must all hold, so bounds of
     # the same kind are reduced with "and" (the tightest one wins).
@@ -331,6 +372,7 @@ def marker_from_specifier(spec) -> Marker:
         format_pyversion(("!=", Specifier(clause).version))
         for clause in sorted(major_exclusions)
     )
+    marker_segments.extend(prerelease_segments)
     marker_str = " and ".join(marker_segments).replace('"', "'")
     return Marker(marker_str)
 

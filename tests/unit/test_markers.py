@@ -123,6 +123,29 @@ def test_requires_python_micro_bounds_are_not_widened(specifier, admitted, exclu
 
 @pytest.mark.utils
 @pytest.mark.parametrize(
+    "specifier,admitted,excluded",
+    [
+        (">=3.12rc1", "3.12.0rc1", "3.11.9"),
+        ("<3.13a1", "3.12.9", "3.13.0a1"),
+        ("==3.12rc1", "3.12.0rc1", "3.12.0"),
+        ("!=3.12rc1", "3.12.0", "3.12.0rc1"),
+        (">=3.9,<3.13a1", "3.12.0rc1", "3.13.0a1"),
+    ],
+)
+def test_requires_python_prerelease_bounds_do_not_crash(specifier, admitted, excluded):
+    # A pre-release bound on the minor version is a valid Requires-Python;
+    # converting it used to crash on int("12rc1") and abort the lock.
+    marker = marker_from_specifier(specifier)
+    for full_version, expected in ((admitted, True), (excluded, False)):
+        python_version = ".".join(full_version.split(".")[:2])
+        python_version = "".join(
+            char for char in python_version if char.isdigit() or char == "."
+        )
+        assert _evaluate(marker, python_version, full_version) is expected
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
     ("entry", "expected"),
     [
         (
