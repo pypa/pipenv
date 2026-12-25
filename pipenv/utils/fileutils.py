@@ -175,23 +175,38 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
             with local_path.open("rb") as local_file:
                 yield local_file
     else:
-        # Remote URL — ``PipSession`` + ``USER_CACHE_DIR`` are only
-        # needed on the remote path, so defer the heavyweight pip-
-        # internal imports until we actually need them.
+        with _open_remote(link, session, stream) as response:
+            yield io.BytesIO(response.content)
+
+
+@contextmanager
+def _open_remote(url, session, stream):
+    # Defer pip-internal imports until a caller needs a remote file.
+    from pipenv.patched.pip._vendor.requests.exceptions import HTTPError
+
+    if session is None:
         from pipenv.patched.pip._internal.locations import USER_CACHE_DIR
         from pipenv.patched.pip._internal.network.download import PipSession
-        from pipenv.patched.pip._vendor.requests.exceptions import HTTPError
 
-        headers = {"Accept-Encoding": "identity"}
-        if not session:
-            session = PipSession(cache=USER_CACHE_DIR)
-        resp = session.get(link, headers=headers, stream=stream)
-        try:
-            if resp.status_code != 200:
-                raise HTTPError(f"HTTP {resp.status_code}", response=resp)
-            yield io.BytesIO(resp.content)
-        finally:
-            resp.close()
+        session = PipSession(cache=USER_CACHE_DIR)
+    response = session.get(url, headers={"Accept-Encoding": "identity"}, stream=stream)
+    try:
+        if response.status_code != 200:
+            raise HTTPError(f"HTTP {response.status_code}", response=response)
+        yield response
+    finally:
+        response.close()
+
+
+def iter_file_chunks(link, session, chunk_size=64 * 1024):
+    """Read an artifact sequentially without buffering the entire response."""
+    if link.is_file:
+        with open_file(link) as fp:
+            yield from iter(lambda: fp.read(chunk_size), b"")
+    else:
+        with _open_remote(link.url_without_fragment, session, stream=True) as response:
+            # Match response.content even if a server ignores Accept-Encoding.
+            yield from response.iter_content(chunk_size=chunk_size)
 
 
 @contextmanager

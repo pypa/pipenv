@@ -401,7 +401,9 @@ def test_version_page_downloads_only_matching_files(project_single):
 )
 def test_file_hash_download_failure_is_safe_and_retryable(failure, cause, capsys):
     session = mock.Mock()
-    session.get.side_effect = [failure, mock.Mock(status_code=200, content=b"ok")]
+    success = mock.Mock(status_code=200)
+    success.iter_content.return_value = iter([b"o", b"k"])
+    session.get.side_effect = [failure, success]
     link = Link("https://user:secret@host/pkg-1.zip?token=secret")
     with pytest.raises(ResolutionFailure) as exc:
         Project.get_file_hash(session, link)

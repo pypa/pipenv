@@ -49,3 +49,32 @@ def test_missing_artifact_aborts_lock(
             assert [lock.read_bytes() for lock in locks] == before
         else:
             assert not any(lock.exists() for lock in locks)
+
+
+def test_lock_downloads_hashes_for_multiple_requirements(
+    pipenv_instance_file_pypi, local_package_server
+):
+    """Exercise the resolver's worker pool on an index without hash fragments."""
+    root, url = local_package_server
+    expected = {}
+    fixtures = Path(__file__).parents[1] / "test_artifacts/extra_pypi"
+    for name in ("six", "tomli"):
+        wheel = next((fixtures / name).glob("*.whl"))
+        directory = root / "simple" / name
+        directory.mkdir(parents=True)
+        shutil.copy(wheel, directory)
+        (directory / "index.html").write_text(
+            f'<a href="{wheel.name}">{wheel.name}</a>', encoding="utf-8"
+        )
+        expected[name] = "sha256:" + hashlib.sha256(wheel.read_bytes()).hexdigest()
+
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "local"\nurl = "{url}/simple"\nverify_ssl = false\n'
+            '[packages]\nsix = "==1.16.0"\ntomli = "==2.0.1"\n',
+            encoding="utf-8",
+        )
+        result = project.pipenv("lock --resolver pip")
+        assert result.returncode == 0, result.stderr
+        for name, digest in expected.items():
+            assert project.lockfile["default"][name]["hashes"] == [digest]

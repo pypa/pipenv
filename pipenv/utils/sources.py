@@ -43,7 +43,7 @@ from pipenv.patched.pip._vendor.packaging.version import VERSION_PATTERN, Versio
 from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.utils import err
 from pipenv.utils.dependencies import clean_pkg_version, pep423_name
-from pipenv.utils.fileutils import open_file
+from pipenv.utils.fileutils import iter_file_chunks
 from pipenv.utils.internet import (
     PackageIndexHTMLParser,
     get_requests_session,
@@ -110,9 +110,8 @@ class Sources:
         h = hashlib.new(FAVORITE_HASH)
         err.print(f"Downloading file {link.filename} to obtain hash...", markup=False)
         try:
-            with open_file(link, session) as fp:
-                for chunk in iter(lambda: fp.read(8096), b""):
-                    h.update(chunk)
+            for chunk in iter_file_chunks(link, session):
+                h.update(chunk)
         except (OSError, ValueError) as exc:
             # Requests errors inherit OSError. Their messages may contain credentials.
             response = getattr(exc, "response", None)
