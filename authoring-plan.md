@@ -642,21 +642,40 @@ T17 final integration ◄── everything
 - **depends_on**: [T13, T14, T15, T16]
 - **location**: repo-wide; `authoring-plan.md`
 - **description**:
-  - Rebase the stack onto `feat/2027-project-formats`; `pipenv run python -m
-    pytest tests/unit -x -q` green; integration suites green (or documented
-    loud skips); `pre-commit run --all-files` clean; `ruff check` /
-    `ruff format --check` clean.
-  - Update `authoring-plan.md` statuses/logs; open the PR **against #6993**
-    (or its successor branch); body: motivation, PRD link, milestone mapping,
-    T5 sign-off summary, **Models used** section listing every model that
-    produced any part of the diff (per AGENTS.md), and explicit call-outs:
-    scaffolding is offline, no lock file written, app template is
-    distribution-free, `pipenv migrate` remains the conversion path.
-- **validation**: CI green; PR open with model disclosure; plan file status
-  table complete.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+  - Branch `authoring-pipenv-new` was stacked on `feat/2027-project-formats`; the
+    upstream branch advanced (+130 commits, incl. vendor sharing of pip's
+    `packaging`); the branch was rebased onto `5dc90e682` with conflicts in
+    `uninstall.py`/`update.py` resolved by hand (upstream's newer uninstall
+    lock handling preserved; pyproject-backed path keeps the no-lock-touch
+    behavior) and a `pipenv/vendor/packaging` import-path fix (now
+    `pipenv.patched.pip._vendor.packaging`) plus a `pipenv/vendor/pyproject_hooks`
+    stale-cache removal. One upstream-vs-ours conflict in `pipenv.1` resolved
+    taking upstream's date/version stamp.
+  - `pipenv run python -m pytest tests/unit -q` -> 3552 passed, 13 skipped.
+  - Integration acceptance: `PATH=.venv/bin:$PATH .venv/bin/python -m pytest
+    tests/integration/test_templates_acceptance.py
+    tests/integration/test_init_package_acceptance.py
+    tests/integration/test_metadata_edits_acceptance.py
+    tests/integration/test_edit_lock_freshness.py` -> 34 passed.
+  - `pre-commit run --all-files` clean (after fixing PLR0912 by extracting
+    `_remove_from_pipfile_sections` in `pipenv/routines/uninstall.py`).
+  - Pre-existing failure NOT caused by this work: `tests/integration/
+    test_project_migration.py::test_standard_project_lifecycle[False|True]`
+    fails identically on the pristine `feat/2027-project-formats` branch
+    (verified in a throwaway worktree) — it is an upstream #6993 issue
+    (pylock no longer emptied by `pipenv uninstall`). Not fixed here; flagged
+    for the #6993 maintainer.
+  - Integration tests require the project venv on PATH (`pipenv` resolves to
+    the checkout) — `PATH=.venv/bin:$PATH ...`.
+  - PR is NOT opened yet — awaiting maintainer go-ahead (push not performed).
+- **status**: Completed (pending PR creation)
+- **log**: rebased onto 5dc90e682; conflicts resolved (uninstall/update/man
+  page); vendor-packaging import path fixed; 3552 unit tests pass; 34
+  acceptance integration tests pass; pre-commit clean; integration failure in
+  test_project_migration pre-existing upstream (verified on pristine branch).
+- **files edited/created**: rebase conflict resolutions (uninstall.py,
+  update.py, manifest_edits.py, package_names.py, routines/init.py,
+  routines/new.py, pipenv.1, docs/installation.md), this plan
 
 ## Parallel Execution Groups
 
