@@ -1,0 +1,248 @@
+# Plan: Pipenv correctness, performance and code cleanup
+
+**Generated**: 2026-12-25
+**Mode**: Swarm-ready dependency plan
+
+## Overview
+
+Implement the [PRD](docs/dev/cleanup-performance-correctness-prd.md) in six independently reviewable changes. Protect locks first, correct graph and update results, then optimize measured costs. The PTY inventory is advisory. This document schedules future work only.
+
+## Assumptions
+
+- Use `23353e415` after #7011 as the reference. Check for drift against the execution base before work starts. PR numbers below refer to the PRD’s delivery groups.
+- Use up to three workers plus a local coordinator. Time targets are proposed review criteria. Repeat missed measurements before deciding whether to keep a change.
+- No new dependencies, vendor edits, lock format changes or resolver replacement. Keep pip internals out of `pipenv/resolver/`.
+
+## Prerequisites
+
+- Read `AGENTS.md`, `CONTRIBUTING.md`, the PRD, affected files and recent history. Use the repository development environment, Git, Python 3.11+, pytest, Ruff, Black and pre-commit. Commands assume Bash at the repository root.
+- Ensure each worker receives the PRD and this plan, including when they are untracked. Use separate task branches and worktrees. Run tests with the checkout first on the import path and verify `python -c 'import pipenv; print(pipenv.__file__)'`.
+- Use local index fixtures. Initialize `tests/pypi` and only the additional test submodules required by selected integration cases. Record unavailable fixtures and native platforms. No production credentials are needed.
+
+## Dependency Graph
+
+```text
+T1 → T2 → T7
+T1 → T3 → T6 → T8 → T10
+T1 → T4
+T1 → T5
+T4 + T8 → T9 → T11
+T5 + T7 + T10 + T11 → T12
+```
+
+The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all four terminal branches.
+
+## Tasks
+
+### T1: Capture the baseline
+- **depends_on**: []
+- **agent_type**: local
+- **ownership**: `benchmarks/dependency_graph.py` (new, measurement only)
+- **description**: Record the baseline SHA, Python, platform, installed name/version list, fixture revisions, CLI medians and current check failures. Write a repeatable harness using actual metadata paths and the PRD’s two-node layers. Time construction separately from parent lookup. Report metrics to the coordinator. Include CLI startup, installed metadata reads and a direct-parent fixture in the report. Save benchmark inputs and outputs outside the checkout for later workers.
+- **acceptance_criteria**:
+  - Warm up once, then report seven-run medians. Default to 18, 24 and 28 nodes. Provide `--optimized` for the 56-node comparison after T8 only. Capture output snapshots for acyclic fixtures and the known defects.
+- **validation**:
+  - `PYTHONPATH="$PWD" python benchmarks/startup.py`
+  - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py`
+  - `git submodule status`
+- **status**: Completed
+- **log**: d345003cf. Measurement-only task verified by runtime snapshots on 23353e415, Linux x86_64 Python 3.11.14. Graph 52.578 ms, 413 metadata reads across 137 distributions. 28-node parent query 342.264 ms, 24 wrong. CLI version/help/where 16.1/45.8/160.4 ms. Baseline Ruff 42, Black 161, hooks passed. Inputs, fixture SHAs and outputs in /tmp/pipenv-wave.
+- **files edited/created**: benchmarks/dependency_graph.py
+
+### T2: Fail safely when an artifact cannot be hashed · C1 · PR 1
+- **depends_on**: [T1]
+- **agent_type**: worker
+- **ownership**: `pipenv/project.py`, `pipenv/routines/lock.py` (only if failure propagation requires it), `pipenv/utils/{resolver,sources,fileutils}.py`, `tests/unit/{test_sources,test_resolver_regressions}.py`, `tests/integration/test_hash_failures.py` (new), `news/hash-download.bugfix.rst`
+- **description**: Consolidate the duplicate prefix and file digest helpers. Trace fallback from index responses through `collect_hashes` and its thread pool to lock writing. Remove the redundant encode/decode and clarify the reader’s lack of caching. Handle suppressed errors and partial results explicitly.
+- **acceptance_criteria**:
+  - Test 404, timeout, interrupted reads, a subsequent success, local files and supplied hashes. Exhausted fallback fails with the artifact and cause, without secrets or AttributeError. No partial hash set is accepted. Existing Pipfile.lock and pylock.toml stay byte-identical on failure. Cover new projects too. Include one successful artifact followed by a failed sibling for the same release, plus a valid alternate hash source.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_sources.py tests/unit/test_resolver_regressions.py tests/integration/test_hash_failures.py`
+  - `python -m pytest -q tests/integration/test_lock.py::test_lock_includes_hashes_for_all_platforms`
+  - `python -m pytest -q tests/unit/test_locking_no_mutation.py tests/unit/test_pylock_artifacts.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T3: Render disconnected cycles · C2 · PR 2
+- **depends_on**: [T1]
+- **agent_type**: worker
+- **ownership**: `pipenv/utils/dependency_tree/__init__.py`, `tests/unit/test_dependency_tree.py`, `tests/integration/test_graph_cycles.py` (new), `news/graph-cycles.bugfix.rst`
+- **description**: Separate display entry selection from structural roots used in `reverse()`. Select one deterministic representative of each uncovered source cycle in each direction. Track ancestors per path so shared descendants remain visible.
+- **acceptance_criteria**:
+  - A↔B plus C, self-loops, linked cycles, a rooted cycle and a diamond terminate with stable coverage. Keep ordinary acyclic output, indentation, JSON fields and direct reverse constraints intact. Exercise forward and reverse ASCII, Unicode and JSON trees plus flat JSON. Shuffle discovery order and assert the smallest canonical name represents each uncovered source cycle.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_graph_*.py tests/integration/test_graph_cycles.py`
+  - `python -m pytest -q tests/integration/test_cli.py -k graph`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T4: Canonicalize update lookups · C6 · PR 4
+- **depends_on**: [T1]
+- **agent_type**: worker
+- **ownership**: `pipenv/routines/update.py`, `tests/unit/test_update.py`, `tests/integration/test_update.py`, `news/update-names.bugfix.rst`
+- **description**: Match parsed distribution names to the canonical keys returned by the graph worker. Check exact pins, conflict lookup and dependent selection without rewriting arbitrary command arguments.
+- **acceptance_criteria**:
+  - Foo.Bar, foo_bar and foo--bar resolve to the same warning for version 4 with a <3 parent. Version 2 stays quiet. Preserve URL, VCS, range and editable handling. Warnings remain advisory.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_update.py tests/integration/test_update.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T5: Inventory the remaining PTY dependency · follow-up
+- **depends_on**: [T1]
+- **agent_type**: explorer
+- **ownership**: read-only
+- **description**: Report to the coordinator which calls still need pexpect or ptyprocess. Compare native Bash handover and compatibility mode. This investigation is outside the six delivery PRs.
+- **acceptance_criteria**:
+  - Return a support matrix covering non-Bash shells, arguments, missing /dev/fd, resizing, suspend/resume, exit codes, cleanup and platform coverage. Identify missing tests and recommend retain or investigate. No dependency removal.
+- **validation**:
+  - `rg -n 'pexpect|ptyprocess|fork_compat|/dev/fd|SIGWINCH|SIGTSTP|SIGCONT' pipenv/shells.py pipenv/routines/shell.py pipenv/vendor/vendor.txt`
+  - `python -m pytest -q tests/unit/test_shells.py tests/unit/test_shell.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T6: Preserve simultaneous extra constraints · C3 · PR 2
+- **depends_on**: [T3]
+- **agent_type**: worker
+- **ownership**: `pipenv/utils/dependency_tree/__init__.py`, `tests/unit/test_dependency_tree.py`, `tests/integration/test_graph_extras.py` (new), `news/graph-extras.bugfix.rst`
+- **description**: Replace target-only deduplication with semantics that retain distinct active requirements and nested extra requests. Keep expansion bounded for recursive extras. Exercise the worker’s dependents result through the existing update conflict check.
+- **acceptance_criteria**:
+  - For App → Lib[foo], separately declared dep>=1 and dep<3 both apply in either order. Version 4 warns and 2 passes. Unrelated parents do not acquire foo. Test exact duplicates, inactive markers, missing distributions and multiple requesting parents.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_update.py tests/integration/test_graph_extras.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T7: Bound memory during hashing · PR 5
+- **depends_on**: [T2]
+- **agent_type**: worker
+- **ownership**: `pipenv/utils/{fileutils,sources,resolver}.py`, `tests/unit/test_hash_streaming.py` (new), `tests/integration/test_hash_failures.py`, `benchmarks/hash_streaming.py` (new)
+- **description**: Use a bounded reader for hash-only downloads, keeping seekable callers working. Build a local chunk generator and measure peak traced allocation on the PR 1 version and the candidate using the same harness. Do not cache mutable URLs.
+- **acceptance_criteria**:
+  - Going from 32 to 128 MiB adds less than 2 MiB per worker. Compare reference digests and read sizes. Verify cleanup after success, timeout, truncation and concurrent locking. Record requests and peak memory separately for one and multiple workers.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_hash_streaming.py tests/unit/test_sources.py tests/unit/test_resolver_regressions.py tests/integration/test_hash_failures.py`
+  - `PYTHONPATH="$PWD" python benchmarks/hash_streaming.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T8: Derive direct parents from graph edges · C4 · PR 2
+- **depends_on**: [T6]
+- **agent_type**: worker
+- **ownership**: `pipenv/environment.py`, `pipenv/utils/dependency_tree/__init__.py`, `tests/unit/test_dependency_tree.py`, `tests/unit/test_outdated.py`, `tests/integration/test_outdated_parents.py` (new), `news/graph-parents.bugfix.rst`
+- **description**: Build the direct reverse index without materializing nested output. Preserve constraints on each incoming edge and keep update’s transitive query separate. Check callers before removing obsolete recursive helpers.
+- **acceptance_criteria**:
+  - In A → B → C<3, C reports B and <3. Update still sees A transitively. Multiple parents, cycles, extras and isolated packages retain their meanings. Add an edge-count assertion and ensure the direct query never calls nested rendering. Exercise the graph worker and the outdated CLI on the same installed chain. Assert the direct parent through the environment API and verify the CLI reports the direct constraint where applicable. Hand T10 corrected PR 2 outputs for all renderers and dependents alongside fixture inputs and the baseline timing.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_outdated.py tests/unit/test_update.py`
+  - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py --optimized`
+  - `python -m pytest -q tests/integration/test_outdated_parents.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T9: Propagate prerelease policy · C5 · PR 4
+- **depends_on**: [T4, T8]
+- **agent_type**: worker
+- **ownership**: `pipenv/routines/outdated.py`, `pipenv/environment.py`, `tests/unit/test_outdated.py`, `tests/integration/test_cli.py`, `news/outdated-pre.bugfix.rst`
+- **description**: Follow the policy from `do_outdated` through `get_outdated_packages`, `get_package_info`, `get_finder` and the candidate filter. Respect project and per-package settings. Remove the empty wheel/source branch. Recheck C6 against PR 2.
+- **acceptance_criteria**:
+  - With installed 1.0 and candidate 2.0rc1, both --outdated and --dry-run honor --pre. Cover default policy, project opt-in, a stable alternative and no matching candidates. Verify both commands leave project files and installed versions unchanged. Strengthen `test_pipenv_outdated_prerelease` to assert candidate selection or reported versions beyond the return code.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_outdated.py tests/unit/test_update.py tests/integration/test_update.py`
+  - `python -m pytest -q tests/integration/test_cli.py -k outdated`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T10: Reuse metadata within a graph build · PR 3
+- **depends_on**: [T8]
+- **agent_type**: worker
+- **ownership**: `pipenv/utils/dependency_tree/__init__.py`, `tests/unit/test_dependency_tree.py`, `benchmarks/dependency_graph.py`
+- **description**: Reuse parsed metadata per distribution within one build. Preserve egg-info requires.txt fallback, first-distribution precedence and behavior for missing fields. Compare with corrected PR 2 snapshots. Measure repeated environment scans. Record potential cross-command reuse as follow-up if it would require changing T9-owned code.
+- **acceptance_criteria**:
+  - Target at least 30% lower construction median on the same installed set. Verify identical flat, nested, reverse, text and dependent output on corrected fixtures. A second build sees changed metadata. Doubling 28 to 56 nodes takes under 4× for direct parents.
+- **validation**:
+  - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_graph_*.py tests/integration/test_graph_*.py`
+  - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py --optimized`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T11: Defer startup imports · PR 6
+- **depends_on**: [T9]
+- **agent_type**: worker
+- **ownership**: `pipenv/cli/{__init__,command,options}.py`, `pipenv/environment.py`, `pipenv/utils/virtualenv.py`, `tests/unit/test_cli_startup.py`, `tests/integration/test_cli.py`
+- **description**: Profile --where and defer heavy imports only where profiling supports it. Preserve CLI dispatch, warning filters, project setup and completion. Keep type-only imports available to static checks.
+- **acceptance_criteria**:
+  - Target 20% faster --where. Investigate repeatable regressions above 10% for --help or --version. Check stdout, stderr and status with nested directories, long paths, PIPENV_PIPFILE, no project, dotenv, both completion paths and virtualenv notices.
+- **validation**:
+  - `python -X importtime -m pipenv --where`
+  - `PYTHONPATH="$PWD" python benchmarks/startup.py`
+  - `python -m pytest -q tests/unit/test_cli_startup.py tests/integration/test_cli.py`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T12: Integrate and validate the six PRs
+- **depends_on**: [T5, T7, T10, T11]
+- **agent_type**: local
+- **ownership**: Integration workspace only. Reconcile listed task files, `pipenv/environment.py`, `pipenv/routines/outdated.py`, `tests/unit/test_outdated.py` and `tests/integration/test_update.py`. Coordinator alone updates this plan.
+- **description**: Combine reviewed patches in dependency order. Reconcile metadata reuse with the prerelease path and startup imports. Keep optional cross-consumer snapshot changes out of integration. Verify the combined C3/C6 warning using a dotted name and multiple active constraints. Record the PTY report separately.
+- **acceptance_criteria**:
+  - All six regressions pass at the CLI or worker boundary and each behavior change has a news fragment. Record paired benchmarks, baseline deltas and platform gaps. No new lint failures, lock mutation on failure or unrelated vendor changes. Follow the full testing strategy below.
+- **validation**:
+  - `python -m pytest tests/unit -x`
+  - `python -m pytest -q tests/integration/test_{hash_failures,lock,pylock,update,cli,outdated_parents}.py tests/integration/test_graph_*.py`
+  - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py --optimized`
+  - `PYTHONPATH="$PWD" python benchmarks/hash_streaming.py`
+  - `PYTHONPATH="$PWD" python benchmarks/startup.py`
+  - `git diff --check`
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+## Parallel Execution Groups
+
+| Wave | Tasks | Can Start When |
+| --- | --- | --- |
+| 1 | T1 | Reference checkout and fixtures identified |
+| 2 | T2, T3, T4 | T1 evidence available |
+| 3 | T5, T6, T7 | T1, T3 and T2 respectively complete |
+| 4 | T8 | T6 complete |
+| 5 | T9, T10 | T8 complete and T4 available for T9 |
+| 6 | T11 | T9 complete |
+| 7 | T12 | T5, T7, T10 and T11 reports available |
+
+These are capacity-aware launch groups. Start eligible tasks early when a slot opens. Run benchmarks without competing test or benchmark jobs.
+
+## Integration Strategy
+
+- Workers are not alone. Edit only owned files directly in your workspace. Never overwrite unrelated changes or use another worker’s worktree. Return changed paths, a patch including new files, base revision, test evidence, blockers and outstanding risks. No commits, pushes, PR creation or merges are requested.
+- The coordinator applies prerequisite patches in fresh worktrees before launching dependent tasks. Group T2 as PR 1, T3/T6/T8 as PR 2, T10 as PR 3, T4/T9 as PR 4, T7 as PR 5 and T11 as PR 6. T1 supplies the graph harness to PR 3 and to prior measurement runs as a temporary overlay. T7 supplies its own harness to both revisions.
+- Serialize changes in `environment.py` through T8 → T9 → T11. T9 and T10 use separate worktrees with T8 applied. Integrate their results locally before the combined run. Keep performance changes separable from correctness fixes. Attribute any T12 reconciliation to its owning PR and rerun affected tests.
+- On blockage, report the failed command, evidence and required input. Pause descendants only, continue independent tasks and return ownership conflicts to the coordinator. A missing PTY platform is a recorded finding. An unresolved lock integrity defect blocks the affected change.
+
+## Testing Strategy
+
+- For C1–C6, run each new regression against the original behavior and the fix. Keep baseline failures in the handoff. Run local-index cases with both pip and pure-Python resolvers when they share the path. Exercise supported platform CI for shell and path behavior.
+- Repeat measurements using the PRD protocol on the same host. Use deterministic output, allocation bounds and work counts for regression tests. Keep wall-clock comparisons out of CI gates.
+- T1 and T12 both run `ruff check pipenv/ tests/`, `black --check .` and `pre-commit run --all-files`. Compare exact findings with the baseline and inspect new files separately. Run T12’s suites on the integrated tree. Report skips and failures explicitly. Recheck every proposed PR in isolation against its prerequisites.
+
+## Risks and Mitigations
+
+- **Lock integrity.** Never accept a partial digest after a transport error. Check existing lock bytes and missing-file cases before and after failure.
+- **Graph semantics.** Separate display roots from structural roots and direct constraints from transitive reachability. Compare C2–C4 fixtures after each graph change.
+- **Misleading performance wins.** Compare the same outputs on the same distributions and keep cache lifetime local. Revert a regressing optimization independently of its regression tests.
+- **Shared files.** The coordinator owns integration, plan status and any scope reassignment. Workers report blockers instead of broadening edits.
+
+## Reviewer Notes
+
+- Independent plan review confirmed the dependency ordering and same-wave ownership. Revised T8 to produce corrected snapshots for T10 and to exercise C4 through the worker and CLI. Pinned benchmark imports to the checkout, added mixed artifact failures and shuffled cycle ordering, and excluded new optimizations from final integration.
+- Local review found that the existing prerelease CLI test checks only the exit code. T9 now requires evidence of the selected version.
