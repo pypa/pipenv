@@ -1,4 +1,3 @@
-``get_source_list`` no longer lists the same index twice when it
-arrives via both the configured sources and ``index``/``extra_indexes``,
-and ``trusted_hosts`` is forwarded so a trusted extra index gets
-``verify_ssl`` false instead of always true.
+When searching multiple indexes, Pipenv passes each URL to pip once,
+even if a PyPI mirror points to another configured index.
+Trusted hosts now apply to the final index URL and respect explicit ports (#7002).

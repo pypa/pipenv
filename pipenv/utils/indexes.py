@@ -85,6 +85,18 @@ def prepare_pip_source_args(sources, pip_args=None):
     return pip_args
 
 
+def _apply_trusted_hosts(source, trusted_hosts):
+    """Apply per-call trust to the selected endpoint without editing stored sources."""
+    if trusted_hosts and source.get("url") and source.get("verify_ssl", True):
+        url = parse_url(source["url"])
+        if url.host and (
+            url.host in trusted_hosts
+            or (url.port is not None and f"{url.host}:{url.port}" in trusted_hosts)
+        ):
+            return {**source, "verify_ssl": False}
+    return source
+
+
 def get_project_index(
     project: Project,
     index: str | TSource | None = None,
@@ -93,10 +105,9 @@ def get_project_index(
     from pipenv.utils.internet import is_valid_url
     from pipenv.utils.sources import SourceNotFound
 
-    if trusted_hosts is None:
-        trusted_hosts = []
     if isinstance(index, Mapping):
-        return project.sources.find_source(index.get("url"))
+        source = project.sources.find_source(index.get("url"))
+        return _apply_trusted_hosts(source, trusted_hosts)
     try:
         source = project.sources.find_source(index)
     except SourceNotFound:
@@ -110,11 +121,9 @@ def get_project_index(
                 f"Available sources: {available_sources or 'none'}\n"
                 f"Hint: Use a valid URL or add the index to your Pipfile [[source]] section."
             )
-        index_url = parse_url(index)
         src_name = project.sources.src_name_from_url(index)
-        verify_ssl = index_url.host not in trusted_hosts
-        source = {"url": index, "verify_ssl": verify_ssl, "name": src_name}
-    return source
+        source = {"url": index, "verify_ssl": True, "name": src_name}
+    return _apply_trusted_hosts(source, trusted_hosts)
 
 
 def get_source_list(
@@ -125,38 +134,31 @@ def get_source_list(
     pypi_mirror: str | None = None,
     *,
     lockfile_sources: list[TSource] | None = None,
+    preserve_names: bool = False,
 ) -> list[TSource]:
     base_sources = project.sources.all if lockfile_sources is None else lockfile_sources
     sources = base_sources[:]
-
-    def _append_unique(source):
-        # The same URL can arrive via the configured sources, ``index``
-        # and ``extra_indexes`` (or twice in ``extra_indexes``); listing
-        # it twice makes prepare_pip_source_args emit repeated
-        # --extra-index-url/--trusted-host pairs for one index.
-        if source.get("url") not in {s.get("url") for s in sources}:
-            sources.append(source)
-
     if index:
-        _append_unique(get_project_index(project, index, trusted_hosts))
-    if extra_indexes:
-        if isinstance(extra_indexes, str):
-            extra_indexes = [extra_indexes]
+        sources.append(get_project_index(project, index))
+    if isinstance(extra_indexes, str):
+        extra_indexes = [extra_indexes]
+    for extra_index in extra_indexes or ():
+        sources.append(get_project_index(project, extra_index))
 
-        for extra_index in extra_indexes:
-            _append_unique(get_project_index(project, extra_index, trusted_hosts))
-
+    # Resolve mirrors before matching trust or duplicates. Trust for pypi.org
+    # must not carry over to a different host.
     pypi_mirror = pypi_mirror or os.environ.get("PIPENV_PYPI_MIRROR")
-    if pypi_mirror:
-        sources = [
-            (
-                create_mirror_source(pypi_mirror, source["name"])
-                if is_pypi_url(source["url"])
-                else source
-            )
-            for source in sources
-        ]
-    return sources
+    result = []
+    seen = set()
+    for source in sources:
+        if pypi_mirror and is_pypi_url(source["url"]):
+            source = create_mirror_source(pypi_mirror, source["name"])
+        # Per-index installs look up locked dependencies by source name.
+        key = (source.get("url"), source.get("name") if preserve_names else None)
+        if key not in seen:
+            seen.add(key)
+            result.append(_apply_trusted_hosts(source, trusted_hosts))
+    return result
 
 
 # Match quoted index options before falling back to ordinary whitespace
