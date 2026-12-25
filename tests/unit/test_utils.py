@@ -284,6 +284,36 @@ def test_parse_indexes_empty_value_raises_value_error(line):
         indexes.parse_indexes(line, strict=True)
 
 
+@pytest.mark.parametrize(
+    "line,result",
+    [
+        (
+            '--index-url "https://example.com/simple/"',
+            ("https://example.com/simple/", None, None, []),
+        ),
+        (
+            "--extra-index-url='https://example.com/simple/'",
+            (None, "https://example.com/simple/", None, []),
+        ),
+        ('--trusted-host "example.com"', (None, None, "example.com", [])),
+    ],
+)
+@pytest.mark.utils
+def test_parse_indexes_quoted_value(line, result):
+    # pip tokenizes requirements-file options with shlex.split(), so a
+    # quoted index value reaches pip without its quotes. Keeping them
+    # here would register a source whose URL literally starts with a
+    # quote character.
+    assert indexes.parse_indexes(line, strict=True) == result
+
+
+@pytest.mark.parametrize("line", ['--index-url ""', "--trusted-host=''"])
+@pytest.mark.utils
+def test_parse_indexes_empty_quoted_value_raises_value_error(line):
+    with pytest.raises(ValueError, match="expected one argument"):
+        indexes.parse_indexes(line, strict=True)
+
+
 @pytest.mark.parametrize("line", ["-h", "--help", "requests --help"])
 @pytest.mark.utils
 def test_parse_indexes_help_flag_is_remainder(line):

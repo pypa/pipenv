@@ -183,6 +183,26 @@ def parse_indexes(line, strict=False):
     # "no index on this line" and silently drop -- the import then
     # proceeds against the default index. It is the same malformed
     # line as "--index-url" with no value, so reject it the same way.
+    # pip tokenizes requirements-file options with shlex.split(), so a
+    # quoted value ('--index-url "https://..."') reaches pip without its
+    # quotes; strip a matching quote pair here too, or the quotes become
+    # part of the registered source URL. Only the option values are
+    # unquoted -- shlexing the whole line would corrupt markers and
+    # Windows paths in the remainder. An empty quoted value ('""') then
+    # falls into the empty check below.
+    def _unquote(values):
+        return [
+            (
+                value[1:-1]
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+                else value
+            )
+            for value in values or []
+        ]
+
+    args.index = _unquote(args.index)
+    args.extra_index = _unquote(args.extra_index)
+    args.trusted_host = _unquote(args.trusted_host)
     for flag, values in (
         ("--index-url", args.index),
         ("--extra-index-url", args.extra_index),
