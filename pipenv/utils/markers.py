@@ -355,7 +355,7 @@ def marker_from_specifier(spec) -> Marker:
         ):
             prerelease_set.add(clause)
             prerelease_segments.append(
-                f"python_full_version {parsed_spec.operator} " f"'{parsed_spec.version}'"
+                f"python_full_version {parsed_spec.operator} '{parsed_spec.version}'"
             )
     remaining_specs = ",".join(
         clause
