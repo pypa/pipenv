@@ -1,14 +1,15 @@
-"""``pipenv publish`` — selection and destination resolution.
+"""``pipenv publish`` — selection, destination resolution, execution.
 
-This module is the first half of ``pipenv publish`` (task T5).  The second
-half (T6) plugs in here: after ``select_files`` and ``resolve_repository``
-produce the artifacts and the target, T6 runs ``twine check``, the dry-run,
-the confirmation prompt, and the upload.
+This module implements ``pipenv publish`` end to end: it selects the
+artifacts (explicit paths or the saved build selection), resolves the
+destination repository, prints the release summary, runs
+``twine check --strict``, optionally performs a dry run, asks for
+confirmation, re-verifies the artifact digests, and uploads via twine.
 
 Error model (read this before editing)
 --------------------------------------
 This module never prints a raw traceback and never calls ``sys.exit``.
-Failures are signalled to the caller (:func:`do_publish`, and later T6) by
+Failures are signalled to the caller (:func:`do_publish`) by
 raising :class:`PublishError` subclasses:
 
 * :class:`PublishError` — any user-facing failure. ``exit_code`` is ``1``.
@@ -24,14 +25,34 @@ converted into ``PublishUsageError`` at the boundary.
 
 Exit codes (whole command):
 
-* ``0`` — uploaded/checked successfully (T6).
-* ``1`` — failure (upload/check failure; also returned by this module until
-  T6 lands its execution half — this module performs selection and
-  resolution only, prints the summary, and reports that execution is not
-  implemented yet).
+* ``0`` — uploaded (or every file skipped) successfully; also the dry-run
+  exit code.
+* ``1`` — failure: ``twine check`` failed, the upload failed, a selected
+  file changed before upload, twine is missing, or twine's output could not
+  be parsed (every file is reported failed).
 * ``2`` — usage/selection errors (conflicting options, nothing selected,
   saved selection failed verification, bad repository configuration,
-  insecure URL).
+  insecure URL, ``--skip-existing`` for a non-PyPI host, confirmation
+  refused or unavailable).
+
+Execution notes
+---------------
+* ``twine check --strict`` is the only external call made in ``--dry-run``
+  mode; it is offline. A dry run performs no network access, no credential
+  lookup and no backend execution.
+* Credentials are never placed on the command line. Twine reads
+  ``TWINE_*`` environment variables, keyring and ``.pypirc`` itself.
+* When the target was resolved from a *name* (flag, env, pypirc section or
+  built-in), the upload argv uses ``--repository NAME`` so twine applies
+  its own resolution and credentials; otherwise it uses
+  ``--repository-url URL``.
+* ``--skip-existing`` is honoured only for the PyPI and TestPyPI hosts.
+  It reports files as "skipped", never as "verified".
+* twine's combined stdout/stderr is parsed to classify each file as
+  uploaded / skipped / failed / unattempted. The first failure stops the
+  batch; files after the failed one are reported unattempted. Output is
+  scrubbed (all ``TWINE_*`` environment values, URL userinfo, and
+  ``password=``/``token=`` query parameters) before it is printed.
 
 Selection rules
 ---------------
@@ -83,6 +104,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -93,8 +117,10 @@ from pipenv.utils.build_state import load_selection, selection_path, verify_sele
 from pipenv.utils.distributions import (
     DistributionError,
     inspect_distribution,
+    sha256_file,
     validate_selection,
 )
+from pipenv.utils.publish_tools import ToolUnavailableError, require_tool
 from pipenv.utils.pypirc import (
     PypircError,
     find_builtin,
@@ -142,11 +168,17 @@ class ResolvedRepository:
                   ``flag``/``env``; a named repository resolved against the
                   config file is ``pypirc``; a built-in name is ``builtin``).
     ``display`` — ``scheme://host[:port]/path`` only; safe to print.
+    ``name``    — the repository *name* when resolved via a name (flag, env,
+                  pypirc section, or built-in); ``None`` for direct-URL and
+                  default resolution. Used to pass ``--repository NAME`` to
+                  twine (letting twine apply env/keyring/config natively)
+                  instead of ``--repository-url URL``.
     """
 
     url: str
     source: str
     display: str
+    name: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +289,7 @@ def _redact(url: str) -> str:
     return urlunsplit((parsed.scheme, host, parsed.path, parsed.query, ""))
 
 
-def _finalize(url: str, source: str) -> ResolvedRepository:
+def _finalize(url: str, source: str, name: str | None = None) -> ResolvedRepository:
     url = url.strip()
     try:
         parsed = urlsplit(url)
@@ -304,7 +336,7 @@ def _finalize(url: str, source: str) -> ResolvedRepository:
     # Credentials are always dropped, along with the fragment.
     clean_url = urlunsplit((scheme, hostport, path, parsed.query, ""))
     display = f"{scheme}://{hostport}{path}"
-    return ResolvedRepository(url=clean_url, source=source, display=display)
+    return ResolvedRepository(url=clean_url, source=source, display=display, name=name)
 
 
 def resolve_repository(args) -> ResolvedRepository:
@@ -352,10 +384,10 @@ def resolve_repository(args) -> ResolvedRepository:
     except PypircError as exc:
         raise PublishUsageError(str(exc)) from exc
     if found is not None:
-        return _finalize(found, source="pypirc")
+        return _finalize(found, source="pypirc", name=name)
     builtin = find_builtin(name)
     if builtin is not None:
-        return _finalize(builtin, source="builtin")
+        return _finalize(builtin, source="builtin", name=name)
     raise PublishUsageError(
         f"repository {name!r} was not found: no built-in repository with that "
         f"name and no [{name}] section in {config_path} (the config file that "
@@ -406,17 +438,190 @@ def format_summary(infos, repo: ResolvedRepository, *, json_output: bool = False
 
 
 # ---------------------------------------------------------------------------
-# Entry point (execution half is T6)
+# Execution (T6)
 # ---------------------------------------------------------------------------
 
 
-def do_publish(args, state) -> int:
-    """Entry point for ``pipenv publish``; see the module docstring.
+# Hosts for which ``--skip-existing`` is honoured. Anywhere else it is a
+# usage error: silently "skipping" on an arbitrary index could mask a
+# mistaken target.
+_SKIP_EXISTING_HOSTS = frozenset({"upload.pypi.org", "test.pypi.org"})
 
-    Task T5 wires selection and destination resolution.  Until T6 lands,
-    this prints the resolved summary and reports that execution is not
-    implemented yet; nothing is uploaded.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# twine prints "Uploading <filename>" (stdout, rich) before each upload and
+# "Skipping <filename> because it appears to already exist" (warning) for
+# files skipped via --skip-existing. "Uploading distributions to <url>" is
+# the banner, not a file — exclude it.
+_UPLOADING_RE = re.compile(r"Uploading\s+(?!distributions\b)(.+?)\s*$")
+_SKIPPING_RE = re.compile(r"Skipping\s+(.+?)(?:\s+because|\s*$)")
+
+
+def _run(cmd):
+    """Run *cmd*, capturing combined stdout+stderr as text.
+
+    Module-level so tests can monkeypatch it. Never raises for a non-zero
+    exit code; raises ``OSError`` if the process cannot be started.
     """
+    return subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+
+
+def _redact_output(text):
+    """Scrub secrets from captured twine output before it is printed/logged.
+
+    Removes: (a) the value of every ``TWINE_*`` environment variable,
+    (b) userinfo (``user:pass@``) from any URL, (c) ``password=``/``token=``
+    query parameters.
+    """
+    if not text:
+        return text
+    for key, value in os.environ.items():
+        if key.startswith("TWINE_") and value:
+            text = text.replace(value, "***")
+    # userinfo in URLs: scheme://user[:password]@host
+    text = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]*(:[^/\s@]*)?@", r"\1***@", text)
+    # password= / token= query parameters (any case)
+    text = re.sub(r"(?i)(password|token)=[^&\s]*", r"\1=***", text)
+    return text
+
+
+def _classify_uploads(output, filenames, returncode):
+    """Classify each file as uploaded / skipped / failed / unattempted.
+
+    twine aborts the batch on the first failure, so in a failing run the
+    last attempted (non-skipped) file is the failed one and everything after
+    it is unattempted. Files skipped via ``--skip-existing`` are reported as
+    skipped, never as uploaded or verified. If the output contains no
+    per-file lines at all and twine exited non-zero, every file is reported
+    as failed (unparseable output). If twine exited 0 with no per-file
+    lines, every file is treated as uploaded.
+    """
+    text = _ANSI_RE.sub("", output or "")
+    attempted = []
+    skipped = []
+    for line in text.splitlines():
+        match = _UPLOADING_RE.search(line)
+        if match:
+            name = match.group(1).strip()
+            if name and name not in attempted:
+                attempted.append(name)
+            continue
+        match = _SKIPPING_RE.search(line)
+        if match:
+            name = match.group(1).strip()
+            if name and name not in skipped:
+                skipped.append(name)
+
+    attempted_set = set(attempted)
+    skipped_set = set(skipped)
+    uploaded = [f for f in filenames if f in attempted_set and f not in skipped_set]
+    skipped_list = [f for f in filenames if f in skipped_set]
+
+    if returncode == 0:
+        if not attempted and not skipped:
+            return {
+                "uploaded": list(filenames),
+                "skipped": [],
+                "failed": [],
+                "unattempted": [],
+            }
+        return {
+            "uploaded": uploaded,
+            "skipped": skipped_list,
+            "failed": [],
+            "unattempted": [
+                f for f in filenames if f not in attempted_set and f not in skipped_set
+            ],
+        }
+
+    if not attempted and not skipped:
+        # Unparseable output: report everything as failed.
+        return {
+            "uploaded": [],
+            "skipped": [],
+            "failed": list(filenames),
+            "unattempted": [],
+        }
+    active = [f for f in filenames if f in attempted_set and f not in skipped_set]
+    if active:
+        failed = [active[-1]]
+        uploaded = active[:-1]
+        unattempted = [
+            f for f in filenames if f not in attempted_set and f not in skipped_set
+        ]
+    else:
+        failed = [f for f in filenames if f not in skipped_set]
+        uploaded = []
+        unattempted = []
+    return {
+        "uploaded": uploaded,
+        "skipped": skipped_list,
+        "failed": failed,
+        "unattempted": unattempted,
+    }
+
+
+def _print_report(outcome, *, json_output=False):
+    lines = []
+    for group in ("uploaded", "skipped", "failed", "unattempted"):
+        names = outcome[group]
+        lines.append(f"{group.capitalize()} ({len(names)}):")
+        if names:
+            lines.extend(f"  {name}" for name in names)
+        else:
+            lines.append("  none")
+    body = "\n".join(lines)
+    if json_output:
+        err.print(body)
+    else:
+        console.print(body)
+
+
+def _changed_files(infos):
+    """Re-hash selected files; return a list of problem descriptions."""
+    problems = []
+    for info in infos:
+        try:
+            digest = sha256_file(info.path)
+            size = Path(info.path).stat().st_size
+        except OSError as exc:
+            problems.append(f"{info.filename}: unreadable ({exc})")
+            continue
+        if digest != info.sha256:
+            problems.append(f"{info.filename}: sha256 changed since selection")
+        elif size != info.size:
+            problems.append(f"{info.filename}: size changed since selection")
+    return problems
+
+
+def _confirm_upload(name, version, display) -> bool:
+    """Ask the user to confirm the upload. Returns True to proceed."""
+    prompt = f"Upload {name} {version} to {display}? [y/N] "
+    try:
+        if not sys.stdin.isatty():
+            err.print(
+                "[red]cannot confirm upload: standard input is not a TTY; "
+                "pass --non-interactive in automation[/red]"
+            )
+            return False
+        sys.stderr.write(prompt)
+        sys.stderr.flush()
+        answer = sys.stdin.readline()
+    except (EOFError, OSError):
+        answer = ""
+    if answer.strip().lower() in ("y", "yes"):
+        return True
+    err.print("aborted: no files were uploaded.")
+    return False
+
+
+def do_publish(args, state) -> int:
+    """Entry point for ``pipenv publish``; see the module docstring."""
     try:
         infos = select_files(args, state)
         repo = resolve_repository(args)
@@ -424,13 +629,93 @@ def do_publish(args, state) -> int:
         err.print(f"[red]{rich_escape(str(exc))}[/red]")
         return exc.exit_code
 
-    summary = format_summary(infos, repo, json_output=bool(getattr(args, "json", False)))
-    if getattr(args, "json", False):
+    skip_existing = bool(getattr(args, "skip_existing", False))
+    if skip_existing:
+        host = (urlsplit(repo.url).hostname or "").lower()
+        if host not in _SKIP_EXISTING_HOSTS:
+            err.print(
+                f"[red]--skip-existing is only allowed for repositories hosted "
+                f"on upload.pypi.org or test.pypi.org (got {host or 'unknown host'}).[/red]"
+            )
+            return 2
+
+    json_output = bool(getattr(args, "json", False))
+    summary = format_summary(infos, repo, json_output=json_output)
+    if json_output:
         print(summary)
     else:
         console.print(summary)
-    err.print(
-        "[yellow]pipenv publish: the upload execution is not implemented yet "
-        "(task T6); nothing was uploaded.[/yellow]"
+
+    try:
+        twine_cmd = require_tool("twine", "check and upload distributions")
+    except ToolUnavailableError as exc:
+        err.print(f"[red]{exc}[/red]")
+        return 1
+
+    files = [str(info.path) for info in infos]
+
+    try:
+        check = _run([*twine_cmd, "check", "--strict", *files])
+    except OSError as exc:
+        err.print(f"[red]Failed to run twine: {exc}[/red]")
+        return 1
+    check_output = _redact_output(check.stdout or "")
+    if check.returncode != 0:
+        if check_output.strip():
+            err.print(check_output)
+        err.print("[red]twine check failed; aborting before upload.[/red]")
+        return 1
+    if check_output.strip():
+        err.print(check_output)
+
+    if getattr(args, "dry_run", False):
+        message = (
+            f"Dry run: {len(infos)} file(s) would be uploaded to {repo.display}. "
+            "No files were uploaded."
+        )
+        if json_output:
+            err.print(message)
+        else:
+            console.print(message)
+        return 0
+
+    if not getattr(args, "non_interactive", False):
+        if not _confirm_upload(infos[0].normalized_name, infos[0].version, repo.display):
+            return 2
+
+    changed = _changed_files(infos)
+    if changed:
+        err.print(
+            "[red]Refusing to upload: the selected files changed since they "
+            "were inspected:[/red]"
+        )
+        for problem in changed:
+            err.print(f"  {problem}")
+        return 1
+
+    cmd = [*twine_cmd, "upload"]
+    if skip_existing:
+        cmd.append("--skip-existing")
+    config_file = getattr(args, "config_file", None)
+    if config_file:
+        cmd.extend(["--config-file", str(config_file)])
+    if repo.name:
+        cmd.extend(["--repository", repo.name])
+    else:
+        cmd.extend(["--repository-url", repo.url])
+    cmd.extend(files)
+
+    try:
+        result = _run(cmd)
+    except OSError as exc:
+        err.print(f"[red]Failed to run twine: {exc}[/red]")
+        return 1
+    output = _redact_output(result.stdout or "")
+    if output.strip():
+        err.print(output)
+
+    outcome = _classify_uploads(
+        output, [info.filename for info in infos], result.returncode
     )
-    return 1
+    _print_report(outcome, json_output=json_output)
+    return 0 if not outcome["failed"] else 1
