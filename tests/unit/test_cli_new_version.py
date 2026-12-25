@@ -84,14 +84,14 @@ def test_version_accepts_optional_kind():
         assert build_parser().parse_args(["version", kind]).kind == kind
 
 
-def test_version_dispatch_returns_stub_code(monkeypatch, capsys, tmp_path):
+def test_version_dispatch_without_pyproject(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["pipenv", "version"])
     with pytest.raises(SystemExit) as exc_info:
         cli()
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
-    assert "pipenv version is not available in this installation yet" in captured.err
+    assert "pyproject.toml" in captured.err
 
 
 def test_dispatch_table_contains_new_and_version():
@@ -146,7 +146,9 @@ def test_init_package_stub_prints_message_and_exits(monkeypatch, capsys, tmp_pat
         cli()
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
-    assert "pipenv init --package is not available in this installation yet" in captured.err
+    assert (
+        "pipenv init --package is not available in this installation yet" in captured.err
+    )
 
 
 def test_init_existing_flags_still_parse():
