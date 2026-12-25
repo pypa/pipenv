@@ -515,14 +515,17 @@ def test_system_works(pipenv_instance_file_pypi):
 
 @pytest.mark.basic
 @pytest.mark.install
-def test_install_creates_pipfile(pipenv_instance_file_pypi):
+def test_install_creates_pyproject(pipenv_instance_file_pypi):
     with pipenv_instance_file_pypi(pipfile=False) as p:
         assert not os.path.isfile(p.pipfile_path)
         c = p.pipenv("install")
         assert c.returncode == 0
-        assert os.path.isfile(p.pipfile_path)
+        assert not os.path.isfile(p.pipfile_path)
+        import tomllib
+
+        data = tomllib.loads(Path("pyproject.toml").read_text())
         python_version = str(sys.version_info.major) + "." + str(sys.version_info.minor)
-        assert p.pipfile["requires"] == {"python_version": python_version}
+        assert data["project"]["requires-python"] == f">={python_version}"
 
 
 @pytest.mark.basic
@@ -533,7 +536,11 @@ def test_create_pipfile_requires_python_full_version(pipenv_instance_file_pypi):
         python_full_version = f"{python_version}.{sys.version_info.micro}"
         c = p.pipenv(f"--python {python_full_version}")
         assert c.returncode == 0
-        assert p.pipfile["requires"] == {
+        import tomllib
+
+        data = tomllib.loads(Path("pyproject.toml").read_text())
+        assert data["project"]["requires-python"] == f"=={python_full_version}"
+        assert data["tool"]["pipenv"]["requires"] == {
             "python_full_version": python_full_version,
             "python_version": python_version,
         }

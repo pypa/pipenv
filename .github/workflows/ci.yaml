@@ -108,6 +108,9 @@ jobs:
           python -m pip install -e . --upgrade
           pipenv install --deploy --dev --python=3.12
           pipenv run python -m pip install -e ".[tests,dev]" --upgrade
+      - name: Install the minimum uv version for pylock interoperability
+        if: matrix.os == 'Ubuntu'
+        run: python -m pip install uv==0.12.20
       - name: Run tests
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
