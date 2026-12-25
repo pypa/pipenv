@@ -43,14 +43,16 @@ from dataclasses import replace as _dataclass_replace
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, Sequence
 
+from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    Requirement as PackagingRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.patched.pip._vendor.resolvelib.providers import AbstractProvider
 from pipenv.resolver.direct_refs import DirectRefError, PreparedDirectRef
 from pipenv.resolver.pure_python_requirement import Requirement
-from pipenv.vendor.packaging.markers import Marker
-from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
-from pipenv.vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
-from pipenv.vendor.packaging.utils import canonicalize_name
-from pipenv.vendor.packaging.version import InvalidVersion, Version
 
 __all__ = ["PurePythonProvider", "_SdistEncountered", "_drive_resolver"]
 
@@ -134,7 +136,7 @@ def _strip_extra_clauses(marker: Marker) -> Marker | None:
     # :class:`Marker` whose internal state is consistent with its
     # string form (consumers like the lockfile emitter rely on
     # ``str(marker)`` matching the parsed structure).
-    from pipenv.vendor.packaging.markers import _format_marker
+    from pipenv.patched.pip._vendor.packaging.markers import _format_marker
 
     try:
         return Marker(_format_marker(stripped))
@@ -1194,7 +1196,7 @@ class PurePythonProvider(AbstractProvider):
 
         3. **Marker**: when ``requirement.marker`` is not ``None``,
            evaluate it against the resolver's :attr:`_target_env`
-           (overriding :func:`pipenv.vendor.packaging.markers.default_environment`).
+           (overriding :func:`pipenv.patched.pip._vendor.packaging.markers.default_environment`).
            ``marker is None`` passes unconditionally.
 
         Pip source reference for the audit trail
@@ -1269,7 +1271,7 @@ class PurePythonProvider(AbstractProvider):
         """Build the environment dict used to evaluate
         :class:`Marker` instances on requirements.
 
-        Starts from :func:`pipenv.vendor.packaging.markers.default_environment`
+        Starts from :func:`pipenv.patched.pip._vendor.packaging.markers.default_environment`
         (running-Python defaults) and overlays
         ``self._target_env`` so the resolver evaluates markers against
         the *target* Python rather than the running Python.  This is
@@ -1280,7 +1282,7 @@ class PurePythonProvider(AbstractProvider):
         :meth:`get_dependencies` will reuse it to filter transitive
         requirements by marker.
         """
-        from pipenv.vendor.packaging.markers import default_environment
+        from pipenv.patched.pip._vendor.packaging.markers import default_environment
 
         env: dict[str, Any] = dict(default_environment())
         if isinstance(self._target_env, Mapping):
@@ -1320,7 +1322,7 @@ class PurePythonProvider(AbstractProvider):
            :class:`_SdistEncountered` class remains importable for
            back-compat (see its docstring).
         2. **Parse + filter** each entry in ``metadata.requires_dist``:
-           - Parse via :class:`pipenv.vendor.packaging.requirements.Requirement`
+           - Parse via :class:`pipenv.patched.pip._vendor.packaging.requirements.Requirement`
              — that's the packaging parser (NOT this module's T1
              :class:`Requirement` dataclass; the parser yields
              ``name / extras / specifier / marker`` which we then

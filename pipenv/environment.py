@@ -24,6 +24,7 @@ from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 # machinery into every ``pipenv`` invocation that touches
 # ``pipenv.environment``.
 from pipenv.patched.pip._vendor.packaging.markers import UndefinedEnvironmentName
+from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import Version
@@ -38,7 +39,6 @@ from pipenv.utils.internet import write_credentials_netrc
 from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import temp_environ
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
-from pipenv.vendor.packaging.requirements import InvalidRequirement
 from pipenv.vendor.pythonfinder.utils import is_in_path
 
 if typing.TYPE_CHECKING:

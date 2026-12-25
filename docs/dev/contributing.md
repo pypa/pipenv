@@ -130,6 +130,15 @@ under what rules.
   tooling re-sync from upstream. Updates land via `vendor:`-prefixed
   commits driven by that tooling, not by direct edits.
 
+Pipenv shares pip's copy of `packaging`. The pin in
+`tasks/vendoring/pip-vendor.txt` overrides pip's bundled version on each
+`inv vendoring.update`. Run `inv vendoring.revendor-pip --latest packaging`
+to update that pin and regenerate just the shared copy, its licenses and
+pip's vendor manifest. Run `inv vendoring.revendor-pip` to replay the pins.
+Review and commit the pin and the generated changes together. Overrides
+require a pure Python wheel with one matching import root and license files
+in the wheel metadata. Check any upstream patches before adding a new pin.
+
 **There is no third state.** Inlining upstream code into `pipenv/utils/`
 (or anywhere else outside `pipenv/vendor/`) without owning it is
 explicitly out of policy going forward.

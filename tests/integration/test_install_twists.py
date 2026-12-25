@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.packaging import version
 from pipenv.utils.shell import temp_environ
-from pipenv.vendor.packaging import version
 from tests.integration.package_fixtures import add_to_index, write_wheel
 
 

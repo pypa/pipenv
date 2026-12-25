@@ -232,7 +232,6 @@ class TestResolutionImpossible:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -803,7 +802,6 @@ class TestResolutionImpossibleFormattingEdges:
 
     def test_empty_causes_yields_header_only_message(self):
         from pipenv.patched.pip._vendor.resolvelib import ResolutionImpossible
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
         cache = _FakeCache(
@@ -833,7 +831,6 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -867,7 +864,6 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -1009,8 +1005,8 @@ class TestSpecValueTranslation:
         ) == "*"
 
     def test_spaced_specifiers_and_markers_before_pip_flags(self):
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         entry = PurePythonBackend._spec_value_to_pipfile_entry(
             "six", "six>=1.15.0, <1.17.0 -i https://example.org/simple"
@@ -1837,9 +1833,9 @@ class TestTranslateMappingMarkers:
         """Candidate has no ``requires_python``; one ``Requirement``
         with a non-None ``introducing_marker`` selected it → its marker
         string is the sole contribution."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro = Marker("python_version < '3.10'")
         req = Requirement(
@@ -1867,9 +1863,9 @@ class TestTranslateMappingMarkers:
 
     def test_requires_python_and_introducing_marker_combined(self):
         """Both sources contribute → joined with ``and``."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro = Marker("python_version < '3.12'")
         req = Requirement(
@@ -1903,9 +1899,9 @@ class TestTranslateMappingMarkers:
         """Two requirements with distinct ``introducing_marker``s selected
         the same candidate → markers OR-joined with parentheses (a
         candidate satisfies the *union* of its requirements)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro_a = Marker("python_version < '3.10'")
         intro_b = Marker("python_version >= '3.12'")
@@ -1947,9 +1943,9 @@ class TestTranslateMappingMarkers:
         same package under a marker → the package is needed everywhere, so
         only the Requires-Python clause survives (regression: the
         transitive's marker used to narrow a top-level dependency)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         top = Requirement(
             name="cryptography",
@@ -1981,9 +1977,9 @@ class TestTranslateMappingMarkers:
     def test_unmarked_transitive_absorbs_conditional_markers(self):
         """Same as above when the unconditional edge is another
         transitive's unmarked ``Requires-Dist`` line."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         conditional = Requirement(
             name="typing-extensions",
@@ -2016,9 +2012,9 @@ class TestTranslateMappingMarkers:
         """The OR-joined introducing markers must be wrapped as a whole
         before AND-joining with Requires-Python; ``(a) or (b)`` only looks
         wrapped (regression: emitted ``rp and (a) or (b)``)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         reqs = [
             Requirement(
@@ -2308,10 +2304,10 @@ class TestTranslateMappingT_M5Edges:
         source-name lookup).  This is the "everything at once" smoke gate
         — a regression in any one path surfaces here.
         """
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         wheel_hash = "a" * 64
         sdist_hash = "b" * 64
@@ -2455,10 +2451,10 @@ class TestTranslateMappingT_M5Edges:
         (which would create a cross-pollination bug if one candidate's
         introducing marker leaked into another's).
         """
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         # Both candidates pin Requires-Python ``>=3.10`` — the marker
         # contribution from that source is identical.  The introducing
@@ -2647,8 +2643,8 @@ class TestBootstrapFromRequest:
         """
         import sys
 
-        from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.patched.pip._vendor.urllib3 import PoolManager
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
 
         # Force the canonical-factory import to fail by shadowing the
         # parent module with a broken stub that raises at attribute time.

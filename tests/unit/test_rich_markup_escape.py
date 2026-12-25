@@ -228,7 +228,7 @@ def test_run_script_parse_error_preserves_brackets(capsys):
 
 def test_invalid_requirement_message_preserves_brackets(capsys):
     from pipenv.environment import Environment
-    from pipenv.vendor.packaging.requirements import InvalidRequirement
+    from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 
     environment = Environment.__new__(Environment)
     environment.get_installed_packages = list

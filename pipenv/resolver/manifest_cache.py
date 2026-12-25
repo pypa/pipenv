@@ -24,7 +24,7 @@ the next write.
 Critical constraint (enforced by the T17 pre-commit gate when it ships):
 **this module must not import from patched-pip's internal package.**
 We canonicalise package names via the vendored ``packaging`` library
-(``pipenv.vendor.packaging.utils.canonicalize_name``), which is
+(``pipenv.patched.pip._vendor.packaging.utils.canonicalize_name``), which is
 permitted.  The cache root is a caller-supplied :class:`pathlib.Path`;
 the class deliberately does *not* default it to ``~/.cache/pipenv/...``
 so that location choice lives with the caller (T9 / T19).
@@ -44,9 +44,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
+from pipenv.patched.pip._vendor.packaging.tags import parse_tag
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate, Hash
-from pipenv.vendor.packaging.tags import parse_tag
-from pipenv.vendor.packaging.utils import canonicalize_name
 
 
 @dataclass(frozen=True, slots=True)

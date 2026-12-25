@@ -12,8 +12,7 @@ Critical constraint (enforced by the T17 pre-commit gate when it ships):
 The whole point of Initiative G is to replace pip-internal data shapes
 with a pipenv-owned typed model, so a regression here defeats the
 initiative.  The wheel-tag derivation uses
-:mod:`pipenv.vendor.packaging.tags` (vendored ``packaging``, not patched
-pip), which is permitted.
+:mod:`pipenv.patched.pip._vendor.packaging.tags`.
 
 Phase-1 scope: data-only.  No I/O, no parsing of remote responses (T4 /
 T5 own that), no caching (T7 owns that).  The :meth:`Candidate.from_filename`
@@ -26,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
 
-from pipenv.vendor.packaging.tags import Tag, parse_tag
+from pipenv.patched.pip._vendor.packaging.tags import Tag, parse_tag
 
 
 class Hash(NamedTuple):
@@ -98,7 +97,7 @@ class Candidate:
     wheel_tags:
         ``frozenset[Tag]`` parsed from the wheel filename, or ``None``
         for sdists.  Tags come from
-        :func:`pipenv.vendor.packaging.tags.parse_tag` so a compatibility
+        :func:`pipenv.patched.pip._vendor.packaging.tags.parse_tag` so a compatibility
         check is a frozenset intersection (vs pip's
         ``Wheel.supported(tags)`` linear scan).
     extras:

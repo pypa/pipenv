@@ -5,8 +5,8 @@ import sys
 from email.message import Message
 from types import SimpleNamespace
 
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.utils.dependency_tree import PackageDAG
-from pipenv.vendor.packaging.specifiers import SpecifierSet
 
 
 def _dist(name, requires=(), extras=(), version="1.0"):
