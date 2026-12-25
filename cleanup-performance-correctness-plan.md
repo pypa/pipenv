@@ -87,9 +87,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - Foo.Bar, foo_bar and foo--bar resolve to the same warning for version 4 with a <3 parent. Version 2 stays quiet. Preserve URL, VCS, range and editable handling. Warnings remain advisory.
 - **validation**:
   - `python -m pytest -q tests/unit/test_update.py tests/integration/test_update.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: e9ce717a4. Reproduced missed warnings, missing parents and stale dotted-name pins. 74 focused tests passed including both resolvers. Unit suite 2999 passed, 14 skipped. Hooks passed.
+- **files edited/created**: news/update-names.bugfix.rst, pipenv/routines/update.py, tests/integration/test_update.py, tests/unit/test_update.py
 
 ### T5: Inventory the remaining PTY dependency · follow-up
 - **depends_on**: [T1]
