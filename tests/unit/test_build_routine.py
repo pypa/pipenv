@@ -244,7 +244,9 @@ def test_unrelated_preexisting_file_untouched(fake_build, tmp_path):
     project_dir.mkdir()
     outdir = project_dir / "dist"
     outdir.mkdir()
-    keep = outdir / "unrelated.txt"
+    other_build = outdir / ".pipenv-build-other"
+    other_build.mkdir()
+    keep = other_build / "unrelated.txt"
     keep.write_bytes(KEEP_BYTES)
 
     args = _make_args()
@@ -276,3 +278,12 @@ def test_empty_build_output_fails(tmp_path, monkeypatch):
     )
     args = _make_args()
     assert build_routine.do_build(args, _make_state(project_dir)) == 1
+
+
+def test_failed_invalidation_stops_before_build(fake_build, tmp_path, monkeypatch):
+    def cannot_discard(project_dir):
+        raise PermissionError("read-only cache")
+
+    monkeypatch.setattr(build_routine, "invalidate", cannot_discard)
+    assert build_routine.do_build(_make_args(), _make_state(tmp_path)) == 1
+    assert not fake_build.calls

@@ -17,7 +17,9 @@ $ python -m pip install build twine
 
 If either is missing, the command fails with an actionable error telling you
 exactly what to install. Build and publish also run without a `Pipfile` and
-without a virtualenv.
+without a virtualenv. Run them from the distribution project directory.
+Neither command searches parent directories for a Pipfile or loads a project
+`.env` file. Export any required variables in the calling environment.
 
 ## Quick start
 
@@ -62,9 +64,11 @@ moves:
   silently replaced (rebuilding is idempotent for byte-identical output).
 - Pre-existing files unrelated to the build are never touched.
 
-Every build — successful or not — **invalidates the saved selection**. A
-failed build leaves `dist/` untouched and tells you the previous selection
-was discarded.
+Before starting a build, Pipenv discards the previous saved selection.
+If it cannot remove that selection, it stops before invoking the backend.
+Backend failures and validation errors leave existing artifacts untouched.
+An I/O error during the final moves or cache write can leave new files in
+the output directory without a saved selection.
 
 ## `pipenv publish`
 
@@ -161,7 +165,7 @@ Destination resolution, in order of precedence:
 Supported names with no configuration: `pypi` →
 `https://upload.pypi.org/legacy/`, `testpypi` → `https://test.pypi.org/legacy/`.
 
-Custom repositories are named sections in `.pypirc`. The modern format uses
+Custom repository names must match the case of their sections in `.pypirc`. Use
 `[distutils] index-servers` to declare the names:
 
 ```ini
@@ -205,18 +209,19 @@ HTTP (`http://localhost`, `http://127.0.0.1`, `http://[::1]`), which is
 allowed for local testing. Any other scheme, or `http://` to a non-loopback
 host, is rejected before any network call.
 
-Credentials embedded in a URL (`https://user:pass@host/...`) are stripped
-before the URL is used or displayed, and a warning is printed — use keyring,
-`.pypirc`, or `TWINE_*` environment variables instead. The destination shown
-in output is always `scheme://host[:port]/path` without credentials. The
-upload target is never derived from pipenv's configured package index or
-`default_source`, and there is no fallback to another repository after a
-failure.
+Pipenv strips user information from direct URLs and prints a warning.
+It rejects URLs containing query parameters and rejects embedded credentials
+in a `.pypirc` repository URL because Twine reads that URL again at upload.
+Use keyring, separate `.pypirc` fields, or `TWINE_*` environment variables.
+Pipenv displays the destination as `scheme://host[:port]/path` without credentials.
+The upload target is independent of the configured package index and
+`default_source`. Pipenv never switches repositories after a failed upload.
 
 ### Credentials
 
-Twine resolves credentials; pipenv never sees, stores, or prints them. In
-order of what you will typically use:
+Twine resolves credentials. Select a named repository with `--repository`
+to use its `.pypirc` credentials. Direct URLs and the default destination
+bypass named sections. Twine supports the following credential sources.
 
 - **keyring** — `keyring` integrations for PyPI (e.g. `keyring` with a
   token stored via `keyring set -r https://upload.pypi.org/ __token__`).
@@ -272,10 +277,10 @@ is deliberately restrictive:
 - Rejected with exit code 2 when combined with `--dry-run` (a dry run must
   not build), positional paths (mutually exclusive), or `--non-interactive`
   (a combined build+publish runs project-controlled code and always requires
-  an interactive confirmation).
-- The build subprocess runs with all `TWINE_*` variables scrubbed, so upload
-  credentials never leak into the build backend, which executes
-  project-controlled code.
+  an interactive confirmation). Pipenv also checks for a terminal before
+  running any build code.
+- Pipenv removes `TWINE_*` variables from the build environment. The backend
+  can still access files and other environment variables available to your user.
 - Because the backend executes project code, prefer separate jobs in CI.
 - If the build fails, nothing is uploaded and the previously saved selection
   is discarded (as with any build).

@@ -374,7 +374,7 @@ def test_upload_failure_mid_batch_marks_later_files_unattempted(
         return (1, f"Uploading {wheel.name}\nUploading {sdist_tar.name}\n")
 
     _install_fake_twine(monkeypatch, handler)
-    args = make_args(paths=[str(wheel), str(sdist_tar), str(sdist_zip)])
+    args = make_args(paths=[str(sdist_tar), str(wheel), str(sdist_zip)])
     assert do_publish(args, state) == 1
     out = capsys.readouterr().out
     assert f"Uploaded (1):\n  {wheel.name}" in out
@@ -399,7 +399,7 @@ def test_unparseable_upload_output_fails_everything(monkeypatch, tmp_path, state
     assert "Unattempted (0)" in out
 
 
-def test_exit_zero_without_per_file_lines_counts_all_uploaded(
+def test_exit_zero_without_per_file_lines_fails_closed(
     monkeypatch, tmp_path, state, capsys
 ):
     wheel = _make_wheel(tmp_path)
@@ -411,9 +411,9 @@ def test_exit_zero_without_per_file_lines_counts_all_uploaded(
 
     _install_fake_twine(monkeypatch, handler)
     args = make_args(paths=[str(wheel)])
-    assert do_publish(args, state) == 0
+    assert do_publish(args, state) == 1
     out = capsys.readouterr().out
-    assert f"Uploaded (1):\n  {wheel.name}" in out
+    assert f"Failed (1):\n  {wheel.name}" in out
 
 
 def test_skipped_files_are_not_counted_as_uploaded(monkeypatch, tmp_path, state, capsys):
@@ -450,9 +450,11 @@ def test_output_is_redacted(monkeypatch, tmp_path, state, capsys):
             return (0, "")
         return (
             0,
-            f"Uploading {wheel.name}\n"
-            "credential leaked: super-secret-value\n"
-            "url https://alice:bob@internal.example.com/legacy/?password=hunter2&token=tok123\n",
+            (
+                f"Uploading {wheel.name}\n"
+                "credential leaked: super-secret-value\n"
+                "url https://alice:bob@internal.example.com/legacy/?password=hunter2&token=tok123\n"
+            ),
         )
 
     _install_fake_twine(monkeypatch, handler)
@@ -555,6 +557,7 @@ def test_non_interactive_skips_prompt(monkeypatch, tmp_path, state):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))  # would abort if prompted
     args = make_args(paths=[str(wheel)], non_interactive=True)
     assert do_publish(args, state) == 0
+    assert "--non-interactive" in recorder.calls[-1]
     assert recorder.calls[-1][1] == "upload"
 
 

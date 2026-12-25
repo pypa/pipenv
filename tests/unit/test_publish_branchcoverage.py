@@ -251,9 +251,9 @@ def test_corrupt_saved_selection_via_env_cache_dir_is_exit_2(
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")
         assert do_publish(make_args(), state) == 2
-    assert any(
-        "corrupt" in str(w.message) for w in recorded
-    ), f"expected a corrupt-selection warning, got: {[str(w.message) for w in recorded]}"
+    assert any("corrupt" in str(w.message) for w in recorded), (
+        f"expected a corrupt-selection warning, got: {[str(w.message) for w in recorded]}"
+    )
     err = capsys.readouterr().err
     compact = "".join(err.split())
     assert str(state_file) in compact
@@ -262,14 +262,12 @@ def test_corrupt_saved_selection_via_env_cache_dir_is_exit_2(
 # ── destination resolution: remaining branches ─────────────────────────────
 
 
-def test_url_with_query_and_fragment(tmp_path):
-    repo = resolve_repository(
-        make_args(repository_url="https://example.com/legacy/?token=abc&dist=x#frag")
-    )
-    assert "token=abc" in repo.url
-    assert "frag" not in repo.url
-    # display is credential- and query-free: scheme://host/path only
-    assert repo.display == "https://example.com/legacy/"
+def test_url_query_is_not_passed_to_twine_or_logged():
+    from pipenv.routines.publish import PublishUsageError
+
+    with pytest.raises(PublishUsageError, match="query") as exc:
+        resolve_repository(make_args(repository_url="https://example.com/?token=abc"))
+    assert "abc" not in str(exc.value)
 
 
 def test_userinfo_stripped_for_ipv6_loopback(capsys):

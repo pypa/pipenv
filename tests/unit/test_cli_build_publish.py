@@ -105,7 +105,7 @@ def test_require_tool_module_probe_succeeds(monkeypatch):
     cmd = require_tool("build", "build distributions")
     import sys
 
-    assert cmd == [sys.executable, "-m", "build"]
+    assert cmd == [sys.executable, "-I", "-m", "build"]
 
 
 @pytest.mark.cli

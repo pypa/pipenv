@@ -47,6 +47,8 @@ _STAGING_PREFIX = ".pipenv-build-"
 
 
 def _resolve_project_dir(state) -> Path:
+    if state is None:
+        return Path.cwd().resolve()
     return Path(state.project.pipfile.project_directory).resolve()
 
 
@@ -56,17 +58,6 @@ def _resolve_outdir(project_dir: Path, outdir) -> Path:
     if not path.is_absolute():
         path = project_dir / path
     return path.resolve()
-
-
-def _sweep_staging_dirs(outdir: Path) -> None:
-    """Best-effort removal of stale ``.pipenv-build-*`` directories."""
-    try:
-        children = list(outdir.iterdir())
-    except OSError:
-        return
-    for child in children:
-        if child.is_dir() and child.name.startswith(_STAGING_PREFIX):
-            shutil.rmtree(child, ignore_errors=True)
 
 
 def _build_env():
@@ -89,7 +80,11 @@ def do_build(args, state) -> int:
     outdir = _resolve_outdir(project_dir, getattr(args, "outdir", "dist"))
 
     # PRD: invalidate the previous selection as soon as a build starts.
-    invalidate(project_dir)
+    try:
+        invalidate(project_dir)
+    except OSError as exc:
+        err.print(f"Cannot discard previous build selection: {exc}", markup=False)
+        return 1
 
     # Pre-flight: the output directory must be creatable before we run
     # anything. The staging directory is a child of ``outdir`` so the final
@@ -104,8 +99,6 @@ def do_build(args, state) -> int:
         err.print(f"[red]Output path {outdir} exists and is not a directory.[/red]")
         err.print("The previously saved build selection was discarded.")
         return 2
-
-    _sweep_staging_dirs(outdir)
 
     staging = None
     try:
@@ -154,7 +147,9 @@ def do_build(args, state) -> int:
             err.print("The previously saved build selection was discarded.")
             return 1
 
-        staged = sorted(p for p in staging.iterdir() if p.is_file())
+        staged = sorted(staging.iterdir())
+        if any(p.is_symlink() for p in staged):
+            raise DistributionError("Build output contains a symbolic link")
         try:
             infos = validate_selection(staged)
         except DistributionError as exc:
@@ -221,6 +216,10 @@ def do_build(args, state) -> int:
             for info in moved:
                 print(f"{info.filename}  {info.size}  {info.sha256}")
         return 0
+    except (OSError, DistributionError) as exc:
+        err.print(f"Could not finalize build: {exc}", markup=False)
+        err.print("The previously saved build selection was discarded.")
+        return 1
     finally:
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)

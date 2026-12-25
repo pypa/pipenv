@@ -35,10 +35,11 @@ import json
 import os
 import tempfile
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 SCHEMA_VERSION = 1
 _CHUNK_SIZE = 64 * 1024
@@ -162,7 +163,7 @@ def write_selection(
         raise ValueError("build selection requires a non-empty name and version")
 
     files = tuple(_file_entry_from_info(info) for info in file_infos)
-    built_at = datetime.now(timezone.utc).isoformat()
+    built_at = datetime.now(UTC).isoformat()
     resolved = _resolve_project_dir(project_dir)
 
     payload = {
@@ -291,7 +292,10 @@ def load_selection(
 
     try:
         payload = json.loads(raw)
-        return _parse_selection(payload)
+        selection = _parse_selection(payload)
+        if selection.project_directory != str(_resolve_project_dir(project_dir)):
+            raise ValueError("selection belongs to a different project")
+        return selection
     except (
         json.JSONDecodeError,
         UnicodeDecodeError,
@@ -307,11 +311,7 @@ def load_selection(
 
 def invalidate(project_dir: Path | str, *, cache_dir: Path | str | None = None) -> None:
     """Remove the saved selection for ``project_dir`` (missing file is fine)."""
-    try:
-        selection_path(project_dir, cache_dir=cache_dir).unlink(missing_ok=True)
-    except OSError:
-        # Best effort — invalidation should never break a build.
-        pass
+    selection_path(project_dir, cache_dir=cache_dir).unlink(missing_ok=True)
 
 
 def _sha256_file(path: Path) -> str:

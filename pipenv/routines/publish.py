@@ -42,10 +42,9 @@ Execution notes
   lookup and no backend execution.
 * Credentials are never placed on the command line. Twine reads
   ``TWINE_*`` environment variables, keyring and ``.pypirc`` itself.
-* When the target was resolved from a *name* (flag, env, pypirc section or
-  built-in), the upload argv uses ``--repository NAME`` so twine applies
-  its own resolution and credentials; otherwise it uses
-  ``--repository-url URL``.
+* When the target was resolved from a configured section, Twine receives
+  ``--repository NAME`` and the same configuration path. Built-ins without
+  configuration use an empty config. Other targets use ``--repository-url``.
 * ``--build`` runs ``pipenv build`` first (see :mod:`pipenv.routines.build`),
   then proceeds with the freshly saved selection — exactly the artifacts the
   build just moved into ``dist/``.  It is rejected with exit code 2, before
@@ -109,8 +108,9 @@ loopback (``localhost``, ``127.0.0.1``, ``::1``), in which case plain
 ``http://`` is allowed (needed by the local integration fixture).  Any other
 scheme, a non-loopback ``http://``, or a missing host is a hard error.
 
-Credentials embedded in a URL (``https://user:pass@host/``) are **stripped**
-before the URL is returned, and a warning is printed.  Credentials never
+Credentials embedded in a direct URL (``https://user:pass@host/``) are **stripped**
+before the URL is returned, and a warning is printed. Configured URLs with
+embedded credentials and URLs with queries are rejected. Credentials never
 reach argv, logs, or the dry-run output; ``display`` is always
 ``scheme://host[:port]/path`` without credentials.
 """
@@ -123,6 +123,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -133,7 +134,6 @@ from pipenv.utils import console, err
 from pipenv.utils.build_state import load_selection, selection_path, verify_selection
 from pipenv.utils.distributions import (
     DistributionError,
-    inspect_distribution,
     sha256_file,
     validate_selection,
 )
@@ -266,22 +266,14 @@ def select_files(args, state, *, cache_dir=None):
             "the files were not modified and restored."
         )
 
-    infos = []
-    for entry in selection.files:
-        try:
-            infos.append(inspect_distribution(entry.path))
-        except DistributionError as exc:
-            raise PublishUsageError(f"{entry.filename}: {exc}") from exc
-
     try:
-        return validate_selection([info.path for info in infos])
+        infos = validate_selection([entry.path for entry in selection.files])
     except DistributionError as exc:
         raise PublishUsageError(str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Destination resolution
-# ---------------------------------------------------------------------------
+    for info, entry in zip(infos, selection.files, strict=True):
+        if info.sha256 != entry.sha256 or info.size != entry.size:
+            raise PublishUsageError(f"{info.filename} changed during verification")
+    return infos
 
 
 def _host_display(host: str, port) -> str:
@@ -297,13 +289,11 @@ def _redact(url: str) -> str:
         parsed = urlsplit(url)
     except ValueError:
         return "<unparseable URL>"
-    if parsed.username is None and parsed.password is None:
-        return url
     try:
         host = _host_display(parsed.hostname or "", parsed.port)
     except ValueError:
         host = parsed.hostname or ""
-    return urlunsplit((parsed.scheme, host, parsed.path, parsed.query, ""))
+    return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
 
 
 def _finalize(url: str, source: str, name: str | None = None) -> ResolvedRepository:
@@ -313,6 +303,8 @@ def _finalize(url: str, source: str, name: str | None = None) -> ResolvedReposit
     except ValueError as exc:
         raise PublishUsageError(f"unparseable repository URL: {exc}") from exc
 
+    if parsed.query:
+        raise PublishUsageError("Repository URLs cannot contain query parameters")
     scheme = (parsed.scheme or "").lower()
     redacted = _redact(url)
     try:
@@ -345,6 +337,10 @@ def _finalize(url: str, source: str, name: str | None = None) -> ResolvedReposit
     path = parsed.path or "/"
 
     if parsed.username is not None or parsed.password is not None:
+        if source == "pypirc":
+            raise PublishUsageError(
+                "Remove embedded credentials from the .pypirc repository URL"
+            )
         err.print(
             "[yellow]warning: repository URL embeds credentials; they are "
             "stripped and will not be used for authentication - use keyring, "
@@ -361,6 +357,11 @@ def resolve_repository(args) -> ResolvedRepository:
 
     Raises :class:`PublishUsageError` on any conflict or misconfiguration.
     """
+    if (
+        getattr(args, "repository", None) == ""
+        or getattr(args, "repository_url", None) == ""
+    ):
+        raise PublishUsageError("An explicit repository name or URL cannot be empty")
     flag_name = getattr(args, "repository", None) or None
     flag_url = getattr(args, "repository_url", None) or None
     env_name = os.environ.get("TWINE_REPOSITORY") or None
@@ -404,7 +405,9 @@ def resolve_repository(args) -> ResolvedRepository:
         return _finalize(found, source="pypirc", name=name)
     builtin = find_builtin(name)
     if builtin is not None:
-        return _finalize(builtin, source="builtin", name=name)
+        return _finalize(
+            builtin, source="builtin", name=name.lower() if config is None else None
+        )
     raise PublishUsageError(
         f"repository {name!r} was not found: no built-in repository with that "
         f"name and no [{name}] section in {config_path} (the config file that "
@@ -484,6 +487,7 @@ def _run(cmd):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        errors="replace",
         check=False,
     )
 
@@ -514,9 +518,8 @@ def _classify_uploads(output, filenames, returncode):
     last attempted (non-skipped) file is the failed one and everything after
     it is unattempted. Files skipped via ``--skip-existing`` are reported as
     skipped, never as uploaded or verified. If the output contains no
-    per-file lines at all and twine exited non-zero, every file is reported
-    as failed (unparseable output). If twine exited 0 with no per-file
-    lines, every file is treated as uploaded.
+    per-file lines at all, every file is reported failed. A successful process must
+    account for each selected filename.
     """
     text = _ANSI_RE.sub("", output or "")
     attempted = []
@@ -525,13 +528,13 @@ def _classify_uploads(output, filenames, returncode):
         match = _UPLOADING_RE.search(line)
         if match:
             name = match.group(1).strip()
-            if name and name not in attempted:
+            if name in filenames and name not in attempted:
                 attempted.append(name)
             continue
         match = _SKIPPING_RE.search(line)
         if match:
             name = match.group(1).strip()
-            if name and name not in skipped:
+            if name in filenames and name not in skipped:
                 skipped.append(name)
 
     attempted_set = set(attempted)
@@ -540,31 +543,18 @@ def _classify_uploads(output, filenames, returncode):
     skipped_list = [f for f in filenames if f in skipped_set]
 
     if returncode == 0:
-        if not attempted and not skipped:
-            return {
-                "uploaded": list(filenames),
-                "skipped": [],
-                "failed": [],
-                "unattempted": [],
-            }
+        # A successful process alone cannot distinguish uploads from skips.
         return {
             "uploaded": uploaded,
             "skipped": skipped_list,
-            "failed": [],
-            "unattempted": [
+            "failed": [
                 f for f in filenames if f not in attempted_set and f not in skipped_set
             ],
-        }
-
-    if not attempted and not skipped:
-        # Unparseable output: report everything as failed.
-        return {
-            "uploaded": [],
-            "skipped": [],
-            "failed": list(filenames),
             "unattempted": [],
         }
-    active = [f for f in filenames if f in attempted_set and f not in skipped_set]
+
+    # Twine can sort wheels ahead of sdists regardless of CLI order.
+    active = [f for f in attempted if f not in skipped_set]
     if active:
         failed = [active[-1]]
         uploaded = active[:-1]
@@ -692,9 +682,11 @@ def _run_build(args, state) -> int | None:
         wheel_only=False,
         sdist_only=False,
         no_isolation=False,
-        json=bool(getattr(args, "json", False)),
+        json=False,
     )
-    code = _build_routine.do_build(build_args, state)
+    # Only the publish summary belongs on stdout for --json.
+    with redirect_stdout(sys.stderr):
+        code = _build_routine.do_build(build_args, state)
     if code == 0:
         return None
     err.print(
@@ -710,6 +702,11 @@ def do_publish(args, state) -> int:
         build_error = _check_build_request(args)
         if build_error is not None:
             err.print(f"[red]{rich_escape(build_error)}[/red]")
+            return 2
+        if not sys.stdin or not sys.stdin.isatty():
+            err.print(
+                "--build requires an interactive terminal before running project code."
+            )
             return 2
         build_code = _run_build(args, state)
         if build_code is not None:
@@ -737,7 +734,7 @@ def do_publish(args, state) -> int:
     if json_output:
         print(summary)
     else:
-        console.print(summary)
+        console.print(summary, markup=False)
 
     try:
         twine_cmd = require_tool("twine", "check and upload distributions")
@@ -755,11 +752,11 @@ def do_publish(args, state) -> int:
     check_output = _redact_output(check.stdout or "")
     if check.returncode != 0:
         if check_output.strip():
-            err.print(check_output)
+            err.print(check_output, markup=False)
         err.print("[red]twine check failed; aborting before upload.[/red]")
         return 1
     if check_output.strip():
-        err.print(check_output)
+        err.print(check_output, markup=False)
 
     if getattr(args, "dry_run", False):
         message = (
@@ -794,12 +791,24 @@ def do_publish(args, state) -> int:
         return 1
 
     cmd = [*twine_cmd, "upload"]
+    if getattr(args, "non_interactive", False):
+        cmd.append("--non-interactive")
     if skip_existing:
         cmd.append("--skip-existing")
-    config_file = getattr(args, "config_file", None)
-    if config_file:
-        cmd.extend(["--config-file", str(config_file)])
     if repo.name:
+        # Twine does not read TWINE_CONFIG_FILE. Pass the same config we checked
+        # and recheck after the confirmation prompt before using its credentials.
+        try:
+            if resolve_repository(args) != repo:
+                raise PublishUsageError("Repository changed before upload")
+        except PublishError as exc:
+            err.print(str(exc), markup=False)
+            return exc.exit_code
+        if repo.source == "pypirc":
+            config_path = resolve_config_path(getattr(args, "config_file", None))
+            cmd.extend(["--config-file", str(config_path)])
+        else:
+            cmd.extend(["--config-file", os.devnull])
         cmd.extend(["--repository", repo.name])
     else:
         cmd.extend(["--repository-url", repo.url])
@@ -812,10 +821,10 @@ def do_publish(args, state) -> int:
         return 1
     output = _redact_output(result.stdout or "")
     if output.strip():
-        err.print(output)
+        err.print(output, markup=False)
 
     outcome = _classify_uploads(
-        output, [info.filename for info in infos], result.returncode
+        result.stdout, [info.filename for info in infos], result.returncode
     )
     _print_report(outcome, json_output=json_output)
-    return 0 if not outcome["failed"] else 1
+    return 1 if result.returncode or outcome["failed"] or outcome["unattempted"] else 0

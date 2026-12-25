@@ -6,4 +6,4 @@ build backend and records the artifacts in a saved selection under
 (or explicit file paths) to a package index with a ``--dry-run`` preview,
 HTTPS enforcement, and credential handling via keyring, ``.pypirc``,
 or ``TWINE_*`` environment variables. See ``docs/publishing.md`` for the
-full guide.
+full guide (PR #7025).

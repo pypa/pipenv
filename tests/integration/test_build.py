@@ -237,8 +237,7 @@ def test_build_does_not_touch_sibling_pipfile(tmp_path):
     _require_module("setuptools", "build setuptools-based projects")
     project = _copy_fixture("setuptools_project", tmp_path)
     (project / "Pipfile").write_text(
-        '[[source]]\nurl = "https://pypi.org/simple"\nverify_ssl = true\n\n'
-        "[packages]\n"
+        '[[source]]\nurl = "https://pypi.org/simple"\nverify_ssl = true\n\n[packages]\n'
     )
     lock = {
         "_meta": {"hash": {"sha256": "deadbeefcafe", "markers": "marker-string"}},

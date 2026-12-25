@@ -390,3 +390,16 @@ def test_credentials_error_message_redacted(tmp_path):
             make_args(repository_url="http://alice:s3cret@example.com/legacy/")
         )
     assert "s3cret" not in str(excinfo.value)
+
+
+def test_malformed_config_does_not_print_offending_line(tmp_path):
+    config = write_pypirc(tmp_path, "password = private-value\n")
+    with pytest.raises(PublishUsageError) as error:
+        resolve_repository(make_args(repository="pypi", config_file=str(config)))
+    assert "private-value" not in str(error.value)
+
+
+@pytest.mark.parametrize("flag", ["repository", "repository_url"])
+def test_empty_explicit_destination_never_defaults_to_pypi(flag):
+    with pytest.raises(PublishUsageError, match="empty"):
+        resolve_repository(make_args(**{flag: ""}))

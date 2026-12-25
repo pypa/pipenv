@@ -22,7 +22,7 @@ it no longer uses a `PYPI_TOKEN` secret. The workflow has three jobs:
   with `id-token: write` as its only permission. Attestations are enabled
   (the action default).
 - `release` — creates the GitHub release (`contents: write` only), and only
-  when the ref is a tag.
+  on a tag push.
 
 ### One-time prerequisite (manual, maintainer only)
 
@@ -41,9 +41,7 @@ only the publish step fails, and no release is created.
 
 ### Staging verification (do this before the first real tag)
 
-The workflow has a `workflow_dispatch` trigger whose `repository-url` input
-defaults to `https://test.pypi.org/legacy/`. To stage against TestPyPI
-without tagging anything:
+Manual runs always publish to TestPyPI. To stage a release:
 
 1. Register the same trusted publisher on TestPyPI
    (<https://test.pypi.org/manage/project/pipenv/settings/publishing/>) —
@@ -54,13 +52,9 @@ without tagging anything:
    gh workflow run pypi_upload.yml --ref <branch>
    ```
 
-   (Or pass `-f repository-url=https://test.pypi.org/legacy/` explicitly;
-   it is the default. Pass an empty `repository-url` to publish to real
-   PyPI.)
 3. Verify the package appears on TestPyPI and installs.
 
-The `release` job is skipped for non-tag refs, so a staging run never cuts a
-GitHub release.
+Only tag pushes create GitHub releases.
 
 ### Maintainer checklist for the switch-over
 
@@ -90,4 +84,4 @@ upload + GitHub release) after this change lands.
 
 Routine CI (tests, lint, docs) never publishes anything. The only publish
 path is the tag trigger of `pypi_upload.yml` (PyPI) and the manual
-`workflow_dispatch` staging path (TestPyPI by default).
+`workflow_dispatch` staging path (TestPyPI only).

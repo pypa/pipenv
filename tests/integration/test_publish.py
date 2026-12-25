@@ -414,3 +414,28 @@ def test_publish_skip_existing_rejected_on_loopback(
     assert result.returncode == 2, output
     assert "skip-existing" in output
     assert recording_upload_repository.count == 0
+
+
+def test_publish_uses_config_from_environment(
+    tmp_path, recording_upload_repository, local_pypi_index_root
+):
+    _require_module("twine", "run `pipenv publish`")
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    project = _build_fixture(tmp_path, local_pypi_index_root)
+    config = tmp_path / "release.ini"
+    config.write_text(
+        "[distutils]\nindex-servers = staging\n[staging]\n"
+        f"repository = {recording_upload_repository.url}\n"
+        "username = testuser\npassword = supersecret\n"
+    )
+    (project / ".env").write_text("TWINE_REPOSITORY_URL=http://localhost:1/\n")
+    result = _run_pipenv(
+        ["publish", "--repository", "staging", "--non-interactive"],
+        project,
+        tmp_path,
+        extra_env={"TWINE_CONFIG_FILE": str(config)},
+    )
+    assert result.returncode == 0, _output(result)
+    assert "supersecret" not in _output(result)
+    assert recording_upload_repository.count == 2
+    assert all(r["authorization"] for r in recording_upload_repository.records)

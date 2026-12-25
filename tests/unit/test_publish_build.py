@@ -254,6 +254,8 @@ def test_build_receives_publish_state(monkeypatch, state):
 
 
 def test_build_failure_exits_before_upload(monkeypatch, state, capsys):
+    monkeypatch.setattr("sys.stdin", _TtyStdin(""))
+
     def fake_do_build(args, state):
         return 1
 
@@ -267,6 +269,8 @@ def test_build_failure_exits_before_upload(monkeypatch, state, capsys):
 
 
 def test_build_failure_exit_code_propagates(monkeypatch, state, capsys):
+    monkeypatch.setattr("sys.stdin", _TtyStdin(""))
+
     def fake_do_build(args, state):
         return 2
 
@@ -389,3 +393,30 @@ def test_build_runs_before_any_twine_call(monkeypatch, state):
     args = make_args()
     assert do_publish(args, state) == 0
     assert events == ["build", "check", "upload"]
+
+
+def test_build_without_terminal_does_not_execute_backend(monkeypatch, state):
+    calls = _fake_build_success(monkeypatch)
+    monkeypatch.setattr("sys.stdin", None)
+    assert do_publish(make_args(), state) == 2
+    assert not calls
+
+
+def test_publish_build_json_is_one_document(monkeypatch, state, capsys):
+    import json
+
+    fake = _fake_build_success(monkeypatch)
+    build = build_routine.do_build
+
+    def noisy_build(args, state):
+        print("Building distributions")
+        return build(args, state)
+
+    monkeypatch.setattr(build_routine, "do_build", noisy_build)
+    monkeypatch.setattr("sys.stdin", _TtyStdin("y\n"))
+    _install_fake_twine(monkeypatch, lambda cmd: (0, _upload_output(Path(cmd[-1]).name)))
+    assert do_publish(make_args(json=True), state) == 0
+    assert len(fake) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["version"] == "9.9.9"
+    assert "Building distributions" in captured.err

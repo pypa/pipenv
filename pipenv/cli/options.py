@@ -446,6 +446,21 @@ def _add_upgrade_options(p):
     _add_lock_only_option(p)
 
 
+def _add_pylock_subparser(subs):
+    p = subs.add_parser(
+        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument("--generate", action="store_true", default=False)
+    p.add_argument(
+        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
+    )
+    p.add_argument("--validate", action="store_true", default=False)
+    p.add_argument("--output", "-o", dest="output", default=None)
+    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
+    _add_common_options(p)
+
+
 def _add_build_subparser(subs):
     """Add the ``build`` subparser (see the ``build`` CLI surface in the plan)."""
     p = subs.add_parser(
@@ -1099,19 +1114,7 @@ def build_parser():
     p.add_argument("--no-lock", dest="no_lock", action="store_true", default=False)
     _add_pypi_mirror_option(p)
 
-    # ── pylock ────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument("--generate", action="store_true", default=False)
-    p.add_argument(
-        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
-    )
-    p.add_argument("--validate", action="store_true", default=False)
-    p.add_argument("--output", "-o", dest="output", default=None)
-    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
-    _add_common_options(p)
+    _add_pylock_subparser(subs)
 
     # ── build ───────────────────────────────────────────────────────────────
     _add_build_subparser(subs)

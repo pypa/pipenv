@@ -772,58 +772,23 @@ def cmd_pylock(args, state):
 
 
 def cmd_build(args, state):
-    # ``build`` runs without a Pipfile or a virtualenv: ``State(chdir=True)``
-    # chdirs into the project directory when a Pipfile exists and falls back
-    # to the current working directory otherwise (see
-    # ``Project(chdir=True)`` in pipenv/utils/pipfile.py). Running under
-    # ``pipenv`` inside a virtualenv still triggers the usual
-    # ``warn_in_virtualenv`` notice, which is acceptable and unchanged.
-    #
-    # Routine call signature (implemented by T4 in pipenv/routines/build.py):
-    #     do_build(args, state) -> int   (exit code; 0 success, 1 failure,
-    #     2 usage/selection errors)
-    # The wrapper passes the parsed argparse namespace and the State through
-    # unchanged and exits with the routine's return code.
+    from pipenv.routines.build import do_build
+
     if args.wheel_only and args.sdist_only:
         err.print("[red]--wheel-only and --sdist-only are mutually exclusive.[/red]")
         sys.exit(2)
 
-    import importlib
-
-    try:
-        build_routine = importlib.import_module("pipenv.routines.build")
-    except ModuleNotFoundError as exc:
-        if exc.name != "pipenv.routines.build":
-            raise
-        err.print("[red]pipenv build is not available in this installation yet.[/red]")
-        sys.exit(1)
-    sys.exit(build_routine.do_build(args, state))
+    sys.exit(do_build(args, state))
 
 
 def cmd_publish(args, state):
-    # ``publish`` runs without a Pipfile or a virtualenv, same fallback as
-    # ``cmd_build`` (``Project(chdir=True)`` falls back to the cwd when no
-    # Pipfile exists).
-    #
-    # Routine call signature (implemented by T5 in pipenv/routines/publish.py):
-    #     do_publish(args, state) -> int   (exit code; 0 success,
-    #     1 failure, 2 usage/selection errors)
-    # The wrapper passes the parsed argparse namespace and the State through
-    # unchanged and exits with the routine's return code.
+    from pipenv.routines.publish import do_publish
+
     if args.repository and args.repository_url:
         err.print("[red]--repository and --repository-url are mutually exclusive.[/red]")
         sys.exit(2)
 
-    import importlib
-
-    try:
-        publish_routine = importlib.import_module("pipenv.routines.publish")
-    except ModuleNotFoundError as exc:
-        if exc.name != "pipenv.routines.publish":
-            raise
-        err.print("[red]pipenv publish is not available in this installation yet.[/red]")
-        sys.exit(1)
-    sys.exit(publish_routine.do_publish(args, state))
+    sys.exit(do_publish(args, state))
 
 
 _DISPATCH = {
@@ -916,13 +881,13 @@ def cli():
         if not hasattr(args, _attr):
             setattr(args, _attr, None)
 
-    # Overlay PIPENV_* env vars for any attribute still at its sentinel (None).
-    apply_env_vars(args)
-
-    # Build the State object (validates python path, pypi mirror, verbosity).
-    state = build_state(args)
-
-    load_dot_env(state.project, quiet=state.quiet)
+    # Distribution commands operate in the caller's directory. Discovering a
+    # parent Pipfile can change cwd, and a project .env can redirect an upload.
+    state = None
+    if args.command not in {"build", "publish"}:
+        apply_env_vars(args)
+        state = build_state(args)
+        load_dot_env(state.project, quiet=state.quiet)
 
     if "PIPENV_COLORBLIND" in os.environ:
         err.print(
@@ -930,7 +895,8 @@ def cli():
             " per https://no-color.org/ instead",
         )
 
-    warn_in_virtualenv(state.project)
+    if state is not None:
+        warn_in_virtualenv(state.project)
 
     cmd = args.command
 

@@ -37,7 +37,6 @@ from __future__ import annotations
 import configparser
 import os
 from pathlib import Path
-from typing import Optional
 
 __all__ = [
     "BUILTIN_REPOSITORIES",
@@ -69,8 +68,8 @@ def default_config_path() -> Path:
 
 
 def resolve_config_path(
-    flag_path: Optional[str] = None,
-    env: Optional[dict] = None,
+    flag_path: str | None = None,
+    env: dict | None = None,
 ) -> Path:
     """Resolve which config file to consult.
 
@@ -87,10 +86,10 @@ def resolve_config_path(
     return default_config_path()
 
 
-def load_pypirc(path) -> Optional[dict]:
+def load_pypirc(path) -> dict | None:
     """Parse ``path`` and return a mapping of ``section -> {option: value}``.
 
-    Section names and option keys are lower-cased.  Returns ``None`` when the
+    Section names match Twine exactly. Option keys are lower-cased.  Returns ``None`` when the
     file does not exist (which is always fine — callers fall back to the
     built-in table).  Raises :class:`PypircError` when the file exists but is
     unreadable or unparseable.
@@ -106,30 +105,34 @@ def load_pypirc(path) -> Optional[dict]:
         with open(path, encoding="utf-8") as handle:
             parser.read_file(handle)
     except (configparser.Error, UnicodeDecodeError, OSError) as exc:
-        raise PypircError(f"{path}: could not parse config file: {exc}") from exc
+        raise PypircError(
+            f"{path}: could not parse config file ({type(exc).__name__})"
+        ) from exc
 
     config: dict[str, dict[str, str]] = {}
     for section in parser.sections():
-        config[section.lower()] = {
-            key.lower(): value.strip() for key, value in parser.items(section)
+        config[section] = {
+            key.lower(): value.strip()
+            for key, value in parser.items(section)
+            if key in {"repository", "index-servers"}
         }
     return config
 
 
-def _index_servers(config: dict) -> Optional[list[str]]:
+def _index_servers(config: dict) -> list[str] | None:
     distutils = config.get("distutils")
     if distutils is None:
         return None
     raw = distutils.get("index-servers")
     if raw is None:
         return None
-    servers = [name.lower() for name in raw.split()]
+    servers = raw.split()
     return servers
 
 
 def find_repository(
-    config: Optional[dict], name: str, *, path: Path | str = "~/.pypirc"
-) -> Optional[str]:
+    config: dict | None, name: str, *, path: Path | str = "~/.pypirc"
+) -> str | None:
     """Look up ``name`` in a parsed config (or built-in table).
 
     Returns the repository URL, or ``None`` when the name is not defined
@@ -138,7 +141,7 @@ def find_repository(
     invalid (index-servers declares the name but the section is missing, or
     the section defines no ``repository``).
     """
-    target = name.lower()
+    target = name
 
     if config is None:
         return None
@@ -158,12 +161,14 @@ def find_repository(
             )
         return None
 
+    if servers is None and name not in BUILTIN_REPOSITORIES:
+        raise PypircError(f"{path}: list {name!r} in [distutils] index-servers for Twine")
     url = section.get("repository")
     if not url:
         raise PypircError(f"{path}: section [{name}] does not define a 'repository' key")
     return url
 
 
-def find_builtin(name: str) -> Optional[str]:
+def find_builtin(name: str) -> str | None:
     """Return the built-in URL for ``name`` (case-insensitive), or ``None``."""
     return BUILTIN_REPOSITORIES.get(name.lower())

@@ -293,3 +293,14 @@ def test_written_state_file_mode_survives_rewrite(project_dir, cache_dir):
     write_selection(project_dir, [_make_info(wheel)], cache_dir=cache_dir)
     mode = stat.S_IMODE(selection_path(project_dir, cache_dir=cache_dir).stat().st_mode)
     assert mode == 0o600
+
+
+def test_selection_copied_from_another_project_is_rejected(project_dir, cache_dir):
+    wheel, _ = _make_dist(project_dir)
+    write_selection(project_dir, [_make_info(wheel)], cache_dir=cache_dir)
+    other = project_dir / "other"
+    selection_path(other, cache_dir).write_bytes(
+        selection_path(project_dir, cache_dir).read_bytes()
+    )
+    with pytest.warns(UserWarning, match="different project"):
+        assert load_selection(other, cache_dir=cache_dir) is None

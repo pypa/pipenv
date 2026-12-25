@@ -15,11 +15,11 @@ never write the archives' contents to disk.
 import hashlib
 import tarfile
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from pathlib import Path, PurePosixPath
-from typing import Iterable, List, Optional
 
 from pipenv.patched.pip._vendor.packaging.utils import (
     InvalidSdistFilename,
@@ -238,7 +238,7 @@ def inspect_distribution(path) -> DistributionInfo:
     )
 
 
-def validate_selection(files: Optional[List]) -> List[DistributionInfo]:
+def validate_selection(files: list | None) -> list[DistributionInfo]:
     """Validate a selection of distribution artifacts.
 
     Enforces:
