@@ -91,8 +91,8 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
-        # Whether write() ran since somebody last set this to False.
-        self.written = False
+        # Only retain output bytes while an upgrade can roll back.
+        self.published: dict[Path, bytes] | None = None
 
     # ---- location / existence ---------------------------------------------
 
@@ -393,14 +393,16 @@ class Lockfile:
         alone, or both (GH-6910).
         """
         project = self._project
-        self.written = True
         lock_format = project.settings.lock_format
         # Resolver files belong to the lock being written now; take them so a
         # later write() in the same process cannot reuse them (GH-6909).
         resolver_files, self._resolver_files = self._resolver_files, {}
         s = project._lockfile_encoder.encode(content)
         if lock_format == "pipfile":
-            self._write_json(Path(self.location), s)
+            target = Path(self.location)
+            written = self._write_json(target, s)
+            if self.published is not None:
+                self.published[target] = written
             return
         try:
             pylock = PylockFile.from_lockfile(
@@ -430,7 +432,9 @@ class Lockfile:
             if lock_format == "both":
                 self._write_pair(s, pylock)
             else:
-                pylock.write()
+                written = pylock.write()
+                if self.published is not None:
+                    self.published[pylock.path] = written
             err.print(
                 f"Generated pylock.toml at {self.pylock_output_path}",
                 style="bold green",
@@ -449,12 +453,13 @@ class Lockfile:
             raise PylockGenerationError(str(e)) from e
 
     def _write_json(self, path, encoded):
-        with atomic_open_for_write(
-            path, newline=self._project._lockfile_newlines, encoding="utf-8"
-        ) as f:
-            f.write(encoded)
-            if not encoded.endswith("\n"):
-                f.write("\n")
+        if not encoded.endswith("\n"):
+            encoded += "\n"
+        newline = self._project._lockfile_newlines
+        content = encoded.replace("\n", newline).encode("utf-8")
+        with atomic_open_for_write(path, binary=True) as f:
+            f.write(content)
+        return content
 
     def _write_pair(self, encoded, pylock):
         """Stage both formats before publishing and undo a failed second rename."""
@@ -463,9 +468,9 @@ class Lockfile:
         with TemporaryDirectory(dir=target.parent) as directory:
             stage = Path(directory)
             staged_json = stage / target.name
-            self._write_json(staged_json, encoded)
+            json_bytes = self._write_json(staged_json, encoded)
             staged_pylock = PylockFile(path=stage / output.name, data=pylock.data)
-            staged_pylock.write()
+            pylock_bytes = staged_pylock.write()
             PylockFile.from_path(staged_pylock.path).raise_for_malformed_fields()
 
             backup = stage / "original"
@@ -476,11 +481,17 @@ class Lockfile:
             try:
                 staged_pylock.path.replace(output)
             except BaseException:
+                if not target.exists() or target.read_bytes() != json_bytes:
+                    raise
                 if existed:
                     backup.replace(target)
                 else:
                     target.unlink(missing_ok=True)
                 raise
+
+            if self.published is not None:
+                self.published[target] = json_bytes
+                self.published[output] = pylock_bytes
 
     # ---- derived accessors -----------------------------------------------
 

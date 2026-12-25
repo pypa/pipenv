@@ -1,6 +1,7 @@
 """``pipenv upgrade`` and ``pipenv update`` leave the project files in step when they fail."""
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -370,8 +371,13 @@ def test_failure_keeps_an_edit_that_something_else_saved(
         setup.side_effect = save
     resolve.side_effect = fail
 
-    with pytest.raises(RuntimeError, match="no index"):
-        run(project, **flags)
+    if moment == "setup" and (flags.get("index") or flags["packages"] != ["six"]):
+        with pytest.raises(PipenvException, match="Pipfile was edited"):
+            run(project, **flags)
+        resolve.assert_not_called()
+    else:
+        with pytest.raises(RuntimeError, match="no index"):
+            run(project, **flags)
 
     assert edit in Path("Pipfile").read_bytes()
     assert Path("Pipfile.lock").read_bytes() == LOCK
@@ -448,11 +454,15 @@ def test_failure_does_not_rewrite_an_unchanged_pipfile(project, resolve, run):
 
 @both_commands
 def test_half_written_pipfile_is_restored(project, resolve, monkeypatch, run):
+    @contextmanager
     def full_disk(path, mode="r", **kwargs):
-        if mode == "w":
-            Path(path).write_bytes(b"[pack")
-            raise OSError("No space left on device")
-        return open(path, mode, **kwargs)
+        with open(path, mode, **kwargs) as f:
+
+            def write_prefix(data):
+                f.write(data[:5])
+                raise OSError("No space left on device")
+
+            yield SimpleNamespace(write=write_prefix) if mode == "w" else f
 
     monkeypatch.setattr("pipenv.utils.pipfile.open", full_disk, raising=False)
 
@@ -480,3 +490,87 @@ def test_failed_look_at_the_pipfile_does_not_prevent_the_rollback(
 
     assert Path("Pipfile").read_bytes() == PIPFILE
     assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@both_commands
+@pytest.mark.parametrize("published", [False, True])
+def test_rollback_preserves_concurrent_lock_save(
+    project, resolve, run, monkeypatch, published
+):
+    path = Path("Pipfile.lock")
+    external = LOCK.replace(b"1.0", b"3.0")
+    method = "write" if published else "_write_json"
+    write = getattr(project.lockfile, method)
+
+    def save_then_fail(*args):
+        if published:
+            write(*args)
+        path.write_bytes(external)
+        raise OSError("interrupted publication")
+
+    monkeypatch.setattr(project.lockfile, method, save_then_fail)
+    with pytest.raises(OSError, match="interrupted publication"):
+        run(project, packages=["six==2.0"])
+
+    assert path.read_bytes() == external
+    assert Path("Pipfile").read_bytes() == PIPFILE
+
+
+@both_commands
+def test_stale_pipfile_write_aborts(project, resolve, run, monkeypatch):
+    path = Path("Pipfile")
+    external = PIPFILE + b"# saved before write\n"
+    write = project.pipfile.write_toml
+
+    def save_before_write(*args, **kwargs):
+        path.write_bytes(external)
+        write(*args, **kwargs)
+
+    monkeypatch.setattr(project.pipfile, "write_toml", save_before_write)
+    with pytest.raises(PipenvException, match="Pipfile was edited"):
+        run(project, packages=["six==2.0"])
+
+    assert path.read_bytes() == external
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@both_commands
+def test_rollback_preserves_save_on_close(project, resolve, run, monkeypatch):
+    path = Path("Pipfile")
+    external = PIPFILE + b"# saved after write\n"
+
+    @contextmanager
+    def save_after_close(filename, mode="r", **kwargs):
+        with open(filename, mode, **kwargs) as f:
+            yield f
+        if mode == "w":
+            path.write_bytes(external)
+
+    monkeypatch.setattr("pipenv.utils.pipfile.open", save_after_close, raising=False)
+    resolve.side_effect = RuntimeError("no index")
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six==2.0"])
+
+    assert path.read_bytes() == external
+
+
+@pytest.mark.parametrize("lock_format", ["both", "pylock"])
+@pytest.mark.parametrize("edited", ["Pipfile.lock", "pylock.ci.toml"])
+def test_rollback_checks_each_published_lock(project, lock_format, edited):
+    from pipenv.routines.install import restore_files_on_failure
+
+    Path("Pipfile").write_text(
+        f'[packages]\n[pipenv]\nlock_format = "{lock_format}"\npylock_name = "ci"\n'
+    )
+    candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+    external = b"external"
+    with pytest.raises(KeyboardInterrupt), restore_files_on_failure(project):
+        project.lockfile.write(candidate)
+        Path(edited).write_bytes(external)
+        raise KeyboardInterrupt
+
+    assert Path(edited).read_bytes() == external
+    if edited == "Pipfile.lock":
+        assert not Path("pylock.ci.toml").exists()
+    else:
+        assert Path("Pipfile.lock").read_bytes() == LOCK

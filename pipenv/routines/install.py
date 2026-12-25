@@ -562,7 +562,9 @@ def snapshot_locks(project) -> dict[Path, bytes | None]:
     return {path: _read_lock_bytes(path) for path in lock_paths}
 
 
-def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
+def restore_project_files(
+    project, pipfile_snapshot, lock_snapshots, *, published=None
+) -> None:
     """Put the Pipfile and the lock files back after a failed command."""
     try:
         project.pipfile.restore(pipfile_snapshot)
@@ -570,7 +572,12 @@ def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
         _LOGGER.warning("Could not restore the Pipfile: %s", error)
     for path, content in lock_snapshots.items():
         try:
-            if _read_lock_bytes(path) == content:
+            current = _read_lock_bytes(path)
+            if published is not None and (
+                path not in published or current != published[path]
+            ):
+                continue
+            if current == content:
                 continue
             if content is None:
                 path.unlink(missing_ok=True)
@@ -591,7 +598,9 @@ def restore_files_on_failure(project):
     """
     pipfile_snapshot = project.pipfile.snapshot()
     lock_snapshots = snapshot_locks(project)
-    project.lockfile.written = False
+    project.lockfile.published = {}
+    project.pipfile.guard_writes = True
+    project.pipfile.keeps_edit = False
     try:
         yield
     except BaseException as error:
@@ -609,11 +618,16 @@ def restore_files_on_failure(project):
                 "pipenv lock."
             )
         else:
-            # Without a write of ours, a lock that differs is somebody else's.
-            if not project.lockfile.written:
-                lock_snapshots = {}
-            restore_project_files(project, pipfile_snapshot, lock_snapshots)
+            restore_project_files(
+                project,
+                pipfile_snapshot,
+                lock_snapshots,
+                published=project.lockfile.published,
+            )
         raise
+    finally:
+        project.pipfile.guard_writes = False
+        project.lockfile.published = None
 
 
 def do_install(project, ctx: RoutineContext) -> None:
