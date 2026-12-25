@@ -85,3 +85,74 @@ def test_package_with_local_version_is_up_to_date():
 
     assert not exc_info.value.code
     assert "up to date" in console.print.call_args.args[0]
+
+
+def test_outdated_uses_direct_parents_without_rendering_paths():
+    from pipenv.environment import Environment
+    from pipenv.utils.dependency_tree import PackageDAG
+
+    env = Environment.__new__(Environment)
+    env.get_installed_packages = lambda: [
+        SimpleNamespace(metadata={"Name": name}, version="1.0", requires=requires)
+        for name, requires in (("a", ["b"]), ("b", ["c<3"]), ("c", []))
+    ]
+    with mock.patch.object(PackageDAG, "nested", side_effect=AssertionError):
+        reverse = env.reverse_dependencies()
+    assert reverse["c"]["parents"] == {"b"}
+    assert reverse["c"]["required"] == "<3"
+
+
+@pytest.mark.parametrize(
+    "pre, project_pre", [(True, False), (False, True), (False, False)]
+)
+def test_outdated_uses_same_policy_for_discovery_and_lock(pre, project_pre):
+    project = mock.MagicMock()
+    project.settings = {"allow_prereleases": project_pre}
+    with mock.patch("pipenv.routines.outdated.do_lock") as lock:
+        with pytest.raises(SystemExit):
+            do_outdated(project, pre=pre)
+    expected = pre or project_pre
+    project.environment.get_outdated_packages.assert_called_once_with(pre=expected)
+    assert lock.call_args.args[1].install_policy.pre is expected
+
+
+@pytest.mark.parametrize(
+    "pre, package, versions, expected",
+    [
+        (False, None, ["2.0rc1"], None),
+        (True, None, ["2.0rc1"], "2.0rc1"),
+        (False, None, ["1.1", "2.0rc1"], "1.1"),
+        (True, None, ["1.1", "2.0rc1"], "2.0rc1"),
+        (False, "my-pkg", ["1.1", "2.0rc1"], "2.0rc1"),
+        (False, "other", ["1.1", "2.0rc1"], "1.1"),
+        (True, None, [], None),
+    ],
+)
+def test_outdated_candidate_policy(
+    monkeypatch, tmp_path, pre, package, versions, expected
+):
+    from pipenv.environment import Environment
+    from pipenv.patched.pip._internal.index.package_finder import PackageFinder
+    from pipenv.patched.pip._internal.models.candidate import InstallationCandidate
+    from pipenv.patched.pip._internal.models.link import Link
+
+    if package:
+        monkeypatch.setenv("PIP_ALL_RELEASES", package)
+    env = Environment.__new__(Environment)
+    env.pipfile = {}
+    env.sources = [{"name": "test", "url": tmp_path.as_uri(), "verify_ssl": True}]
+    env.project = SimpleNamespace(
+        s=SimpleNamespace(PIPENV_CACHE_DIR=str(tmp_path), PIPENV_KEYRING_PROVIDER=None)
+    )
+    env.get_installed_packages = lambda: [
+        SimpleNamespace(_normalized_name="my_pkg", version="1.0")
+    ]
+    candidates = [
+        InstallationCandidate("my_pkg", version, Link(f"file:///my_pkg-{version}.tar.gz"))
+        for version in versions
+    ]
+    with mock.patch.object(PackageFinder, "find_all_candidates", return_value=candidates):
+        outdated = env.get_outdated_packages(pre=pre)
+    assert [str(pkg.latest_version) for pkg in outdated] == (
+        [expected] if expected else []
+    )

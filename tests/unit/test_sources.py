@@ -10,14 +10,25 @@ behaviours.
 
 from __future__ import annotations
 
+import hashlib
 from unittest import mock
 from urllib.parse import quote
 
 import pytest
 
+from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._internal.exceptions.network import (
+    ConnectionFailedError,
+    ConnectionTimeoutError,
+)
+from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
-from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+from pipenv.patched.pip._vendor.requests.exceptions import (
+    ChunkedEncodingError,
+    RequestException,
+    Timeout,
+)
 from pipenv.project import Project
 from pipenv.utils.sources import SourceNotFound, Sources
 
@@ -381,4 +392,45 @@ def test_version_page_downloads_only_matching_files(project_single):
     assert (
         download.call_args.args[1].url
         == "https://idx.example.com/simple/pkg/1/pkg-1.tar.gz"
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (mock.Mock(status_code=404), "404"),
+        (Timeout("https://user:secret@host"), "Timeout"),
+        (
+            ConnectionFailedError("https://user:secret@host", "host", OSError("secret")),
+            "ConnectionFailedError",
+        ),
+        (
+            ConnectionTimeoutError(
+                "https://user:secret@host", "host", kind="read", timeout=1
+            ),
+            "ConnectionTimeoutError",
+        ),
+        (ChunkedEncodingError("secret"), "ChunkedEncodingError"),
+    ],
+)
+def test_file_hash_download_failure_is_safe_and_retryable(failure, cause, capsys):
+    session = mock.Mock()
+    success = mock.Mock(status_code=200)
+    success.iter_content.return_value = iter([b"o", b"k"])
+    session.get.side_effect = [failure, success]
+    link = Link("https://user:secret@host/pkg-1.zip?token=secret")
+    with pytest.raises(ResolutionFailure) as exc:
+        Project.get_file_hash(session, link)
+    assert cause in str(exc.value)
+    assert "pkg-1.zip" in str(exc.value)
+    assert "secret" not in str(exc.value) + capsys.readouterr().err
+    expected = hashlib.sha256(b"ok").hexdigest()
+    assert Project.get_file_hash(session, link) == f"sha256:{expected}"
+
+
+def test_file_hash_local_file(tmp_path):
+    artifact = tmp_path / "a file.zip"
+    artifact.write_bytes(b"content")
+    assert Project.get_file_hash(None, Link(artifact.as_uri())) == (
+        "sha256:" + hashlib.sha256(b"content").hexdigest()
     )

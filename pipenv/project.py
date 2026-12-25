@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -11,8 +10,6 @@ from pathlib import Path
 from pipenv.utils.dependencies import (
     get_canonical_names,
 )
-from pipenv.utils.fileutils import open_file
-from pipenv.patched.pip._internal.utils.hashes import FAVORITE_HASH
 
 import contextlib
 
@@ -26,11 +23,9 @@ from pipenv.patched.pip._internal.exceptions import ConfigurationError
 # internal command / network machinery into every ``pipenv``
 # invocation, including ones that never instantiate a Project that
 # initialises a Pipfile.
-from pipenv.utils import err
 from pipenv.utils.constants import is_type_checking
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.internet import is_pypi_url
-from pipenv.utils.lockfile import Lockfile
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
@@ -40,6 +35,8 @@ from pipenv.vendor import tomlkit
 
 if is_type_checking():
     from typing import Dict, List, Union
+
+    from pipenv.utils.lockfile import Lockfile
 
     TSource = Dict[str, Union[str, bool]]
     TPackageEntry = Dict[str, Union[bool, str, List[str]]]
@@ -214,27 +211,9 @@ class Project:
 
         return Path(self._original_dir) / p
 
-    @classmethod
-    def prepend_hash_types(cls, checksums, hash_type):
-        cleaned_checksums = set()
-        for checksum in checksums:
-            if not checksum:
-                continue
-            if not checksum.startswith(f"{hash_type}:"):
-                checksum = f"{hash_type}:{checksum}"
-            cleaned_checksums.add(checksum)
-        return sorted(cleaned_checksums)
-
-    @staticmethod
-    def get_file_hash(session, link):
-        h = hashlib.new(FAVORITE_HASH)
-        err.print(f"Downloading file {link.filename} to obtain hash...")
-        with open_file(link.url, session) as fp:
-            if fp is None:
-                return None
-            for chunk in iter(lambda: fp.read(8096), b""):
-                h.update(chunk)
-        return f"{h.name}:{h.hexdigest()}"
+    # Keep Project's public helpers while Sources owns artifact hashing.
+    prepend_hash_types = staticmethod(Sources._prepend_hash_types)
+    get_file_hash = staticmethod(Sources._get_file_hash)
 
     @cached_property
     def pipfile(self) -> Pipfile:
@@ -355,6 +334,8 @@ class Project:
         (coordinator bucket per T_D.1 §2). See
         ``docs/dev/initiative-d-inventory.md``.
         """
+        from pipenv.utils.lockfile import Lockfile
+
         return Lockfile(self)
 
     @cached_property

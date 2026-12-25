@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import ast
 import configparser
 import os
@@ -35,7 +37,6 @@ from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 # function-scope-only and lazy-imported inside their callers so
 # ``import pipenv.utils.dependencies`` does not force the heavy
 # pip-internal chain.
-from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
@@ -51,6 +52,7 @@ from pipenv.patched.pip._vendor.packaging.version import parse
 if TYPE_CHECKING:
     from pipenv.patched.pip._internal.commands.install import InstallCommand
     from pipenv.patched.pip._internal.models.link import Link
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.utils import err
 from pipenv.utils.fileutils import (
     create_tracked_tempdir,
@@ -1262,7 +1264,7 @@ def generate_temp_dir_path():
     return temp_dir
 
 
-def get_pip_command() -> "InstallCommand":
+def get_pip_command() -> InstallCommand:
     """Get pip's InstallCommand for configuration management and defaults."""
     # Use pip's parser for pip.conf management and defaults.
     # General options (find_links, index_url, extra_index_url, trusted_host,
@@ -1403,7 +1405,7 @@ def find_package_name_from_filename(filename, file):
     return None
 
 
-def create_link(link: str) -> "Link":
+def create_link(link: str) -> Link:
     from pipenv.patched.pip._internal.models.link import Link
 
     if not isinstance(link, str):
@@ -1528,6 +1530,7 @@ def expansive_install_req_from_line(
         install_req_from_editable,
         parse_req_from_line,
     )
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 
     name = None
     name_extras = set()

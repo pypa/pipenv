@@ -134,7 +134,7 @@ def _make_hash_resolver():
     resolver = Resolver.__new__(Resolver)
     resolver.sources = [{"name": "pypi", "url": "https://pypi.org/simple"}]
     resolver.index_lookup = {}
-    resolver._hash_cache = mock.sentinel.hash_cache
+    resolver._hash_session = mock.sentinel.hash_session
     resolver.project = mock.MagicMock()
     resolver.project.s.is_verbose.return_value = True
     return resolver
@@ -700,3 +700,54 @@ def test_resolver_timeout_setting_defaults_when_env_invalid(monkeypatch):
     monkeypatch.setenv("PIPENV_RESOLVER_TIMEOUT_S", "60")
     s = Setting()
     assert s.PIPENV_RESOLVER_TIMEOUT_S == 60
+
+
+@pytest.mark.parametrize("include_failed", [True, False])
+def test_missing_release_hash_requires_matching_fallback(monkeypatch, include_failed):
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
+    from pipenv.project import Project
+
+    resolver = _make_hash_resolver()
+    resolver._hash_session = None
+    resolver.project = Project(chdir=False)
+    resolver.sources = [{"name": "local", "url": "https://example.org/simple"}]
+    session = mock.Mock()
+    page = '<a href="pkg-1.zip#sha256=aaa">ok</a><a href="pkg-1.tar.gz">download</a>'
+    session.get.side_effect = [mock.Mock(text=page), mock.Mock(status_code=404)]
+    monkeypatch.setattr(Resolver, "session", property(lambda self: session))
+    resolver.project.sessions["local"] = session
+    files = ["pkg-1.zip#sha256=aaa"]
+    if include_failed:
+        files.append("pkg-1.tar.gz#sha256=bbb")
+    resolver._hash_finder = mock.Mock()
+    resolver._hash_finder.find_best_candidate.return_value.applicable_candidates = [
+        SimpleNamespace(link=Link("https://example.org/simple/pkg/" + file))
+        for file in files
+    ]
+    req = install_req_from_line("pkg==1")
+    if include_failed:
+        assert resolver.collect_hashes(req) == ["sha256:aaa", "sha256:bbb"]
+    else:
+        with pytest.raises(ResolutionFailure, match="pkg-1.tar.gz"):
+            resolver.collect_hashes(req)
+    assert session.get.call_count == 2
+
+
+def test_direct_artifact_failure_reports_filename_not_url():
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
+    from pipenv.project import Project
+
+    resolver = _make_hash_resolver()
+    resolver.project = Project(chdir=False)
+    resolver.sources = []
+    resolver._hash_finder = mock.Mock()
+    resolver._hash_finder.find_best_candidate.return_value.applicable_candidates = []
+    resolver._hash_session = mock.Mock()
+    resolver._hash_session.get.return_value.status_code = 404
+    req = install_req_from_line("pkg==1")
+    req.link = Link("https://user:secret@example.org/pkg-1.zip?token=secret")
+    with pytest.raises(ResolutionFailure, match="pkg-1.zip.*404") as exc:
+        resolver.collect_hashes(req)
+    assert "secret" not in str(exc.value)
