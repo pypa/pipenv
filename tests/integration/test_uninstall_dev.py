@@ -116,3 +116,27 @@ pytest = "*"
             assert p.pipfile["dev-packages"] == p2.pipfile["dev-packages"]
             assert p.lockfile["default"] == p2.lockfile["default"]
             assert p.lockfile["develop"] == p2.lockfile["develop"]
+
+
+@pytest.mark.parametrize("lock_format", ["pipfile", "pylock", "both"])
+def test_all_dev_keeps_unresolved_changes_stale(pipenv_instance_file_pypi, lock_format):
+    with pipenv_instance_file_pypi() as project:
+        config = (
+            f'[[source]]\nurl = "{project.index_url}"\nverify_ssl = true\nname = "pypi"\n'
+            f'[pipenv]\nlock_format = "{lock_format}"\n'
+        )
+        project.pipfile_path.write_text(
+            config + '[packages]\n[dev-packages]\nsix = "*"\n', encoding="utf-8"
+        )
+        result = project.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        assert project.pipenv("verify").returncode == 0
+
+        project.pipfile_path.write_text(
+            config + '[packages]\nidna = "*"\n', encoding="utf-8"
+        )
+        result = project.pipenv("uninstall --all-dev")
+        assert result.returncode == 0, result.stderr
+        assert "pipenv lock" in result.stderr
+        assert project.pipenv("verify").returncode == 1
+        assert project.lockfile_path.exists() == (lock_format != "pylock")
