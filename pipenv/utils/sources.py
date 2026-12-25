@@ -29,6 +29,7 @@ from random import randint
 from urllib import parse
 from urllib.parse import urljoin
 
+from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._internal.exceptions import PipError
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.utils.filetypes import ARCHIVE_EXTENSIONS
@@ -42,7 +43,7 @@ from pipenv.patched.pip._vendor.packaging.version import VERSION_PATTERN, Versio
 from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.utils import err
 from pipenv.utils.dependencies import clean_pkg_version, pep423_name
-from pipenv.utils.fileutils import open_file
+from pipenv.utils.fileutils import iter_file_chunks
 from pipenv.utils.internet import (
     PackageIndexHTMLParser,
     get_requests_session,
@@ -107,18 +108,25 @@ class Sources:
     @staticmethod
     def _get_file_hash(session, link):
         h = hashlib.new(FAVORITE_HASH)
-        err.print(f"Downloading file {link.filename} to obtain hash...")
-        with open_file(link.url, session) as fp:
-            if fp is None:
-                return None
-            for chunk in iter(lambda: fp.read(8096), b""):
+        err.print(f"Downloading file {link.filename} to obtain hash...", markup=False)
+        try:
+            for chunk in iter_file_chunks(link, session):
                 h.update(chunk)
+        except (OSError, ValueError) as exc:
+            # Requests errors inherit OSError. Their messages may contain credentials.
+            response = getattr(exc, "response", None)
+            cause = (
+                f"HTTP {response.status_code}"
+                if response is not None
+                else type(exc).__name__
+            )
+            raise ResolutionFailure(f"Cannot hash {link.filename} ({cause}).") from None
         return f"{h.name}:{h.hexdigest()}"
 
-    def get_hash_from_link(self, hash_cache, link):
+    def get_hash_from_link(self, session, link):
         if link.hash and link.hash_name == FAVORITE_HASH:
             return f"{link.hash_name}:{link.hash}"
-        return hash_cache.get_hash(link)
+        return self._get_file_hash(session, link)
 
     def get_hashes_from_pypi(self, ireq, source):
         project = self._project
@@ -179,12 +187,14 @@ class Sources:
             link_version = Version(match["version"])
         return specifier.contains(link_version, prereleases=True)
 
-    def get_hashes_from_remote_index_urls(self, ireq, source):
+    def get_hashes_from_remote_index_urls(self, ireq, source, *, fallback=None):
         project = self._project
         normalized_name = pep423_name(ireq.name)
         url_name = normalized_name.replace(".", "-")
         pkg_url = f"{source['url']}/{url_name}/"
         session = self.get_requests_session_for_source(source)
+        if not session:
+            return None
 
         try:
             collected_hashes = set()
@@ -204,9 +214,14 @@ class Sources:
                     collected_hashes.add(hashes[0])
                 else:
                     link = Link(urljoin(base_url, href))
-                    file_hash = self._get_file_hash(session, link)
-                    if file_hash:
-                        collected_hashes.add(file_hash)
+                    try:
+                        file_hash = self._get_file_hash(session, link)
+                    except ResolutionFailure:
+                        # Keep the other artifacts, but never return an incomplete set.
+                        file_hash = fallback(link) if fallback else None
+                        if not file_hash:
+                            raise
+                    collected_hashes.add(file_hash)
 
             for package_url in hrefs:
                 if not parse.urlparse(package_url).path.endswith("/"):
@@ -225,7 +240,9 @@ class Sources:
 
             return self._prepend_hash_types(collected_hashes, FAVORITE_HASH)
 
-        except Exception:
+        except (OSError, PipError, ValueError):
+            # An unavailable index can still fall back to the finder. Artifact
+            # failures propagate separately as ResolutionFailure.
             return None
 
     # --- source list accessors ------------------------------------------
