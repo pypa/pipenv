@@ -178,9 +178,26 @@ T12 depends on T8, T9, T10, T11
 - **validation**: unit tests: round-trip, invalidation, corrupt JSON,
   digest-mismatch detection, `publish/` dir missing at first write, key
   stability across cwd changes, `0o600` mode.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Implemented `pipenv/utils/build_state.py` with the schema-v1
+  state store (`load_selection` / `write_selection` / `invalidate` /
+  `selection_path` / `verify_selection`). `cache_dir` keyword argument
+  defaults to `None` (resolved via `pipenv.environments.Setting().PIPENV_CACHE_DIR`,
+  matching how `prefetch.py` reads `project.s.PIPENV_CACHE_DIR`); tests pass
+  `cache_dir=tmp_path` or monkeypatch `PIPENV_CACHE_DIR`. Atomic write via
+  tempfile + `os.replace` (mirrors `ParsedManifestCache`), `publish/` dir
+  created on first write, state file mode `0o600`. Corrupt/unreadable state
+  warns (`warnings.warn`, `stacklevel=2`) and returns `None`. State key is
+  `sha256(str(resolved project_dir))` so it is cwd-independent; paths stored
+  absolute. Race (concurrent builds, last-writer-wins, no lockfile)
+  documented in the module docstring as accepted/out-of-scope. 22 unit tests
+  green via `pipenv run python -m pytest tests/unit/test_build_state.py -x -q`;
+  ruff + black clean (line length 90). `write_selection` duck-types `infos`
+  entries (attributes or mappings) carrying `path`/`filename`/`kind`/`size`/
+  `sha256` plus shared `name`/`version` from the first entry; empty selection
+  raises `ValueError`. T4/T5 call sites may assume this exact signature.
+- **files edited/created**: `pipenv/utils/build_state.py` (new),
+  `tests/unit/test_build_state.py` (new)
 
 ### T3: CLI wiring for `build` and `publish` + tool probe
 - **depends_on**: []
