@@ -141,3 +141,67 @@ def test_tree_stops_at_cycles_and_keeps_shared_children():
     assert b["dependencies"][0]["key"] == "a"
     assert not a["dependencies"][0]["dependencies"]
     assert not b["dependencies"][0]["dependencies"]
+
+
+def test_cycle_and_self_loop_are_visible_without_changing_reverse_edges():
+    packages = [
+        _dist("Zoo", ["a-pkg>=1"]),
+        _dist("A_Pkg", ["Zoo<2"]),
+        _dist("solo", ["solo"]),
+        _dist("independent"),
+    ]
+    for order in (packages, packages[::-1]):
+        tree = _tree(*order)
+        assert tree.dependents()["a-pkg"] == [("zoo", ">=1")]
+        assert tree.dependents()["zoo"] == [("a-pkg", "<2")]
+        for graph in (tree, tree.reverse()):
+            assert len(graph.flat()) == 4
+            roots = graph.nested()
+            assert [r["key"] for r in roots] == ["a-pkg", "independent", "solo"]
+            (child,) = roots[0]["dependencies"]
+            assert child["key"] == "zoo"
+            assert child["dependencies"] == roots[2]["dependencies"] == []
+            for unicode_tree, prefix in ((True, "└── "), (False, "  - ")):
+                lines = list(graph.text(unicode_tree=unicode_tree))
+                assert lines[0] == "A_Pkg==1.0"
+                assert lines[1].startswith(prefix + "Zoo")
+                assert lines[2:] == ["independent==1.0", "solo==1.0"]
+
+
+def test_linked_cycles_start_at_the_source_even_when_it_sorts_last():
+    packages = [
+        _dist("a", ["b"]),
+        _dist("b", ["a"]),
+        _dist("y", ["z"]),
+        _dist("z", ["a", "y"]),
+    ]
+    for order in (packages, packages[::-1]):
+        tree = _tree(*order)
+        for graph, key in ((tree, "y"), (tree.reverse(), "a")):
+            (root,) = graph.nested()
+            assert root["key"] == key
+            lines = list(graph.text(unicode_tree=True))
+            assert len(lines) == 4
+            assert {p["package"]["key"] for p in graph.flat()} == {"a", "b", "y", "z"}
+            if graph is tree:
+                assert all("├── " not in line for line in lines)
+
+
+def test_cycle_activated_by_an_extra_is_visible_from_its_smallest_key():
+    tree = _tree(_dist("a", ['z; extra == "foo"'], ["foo"]), _dist("z", ["a[foo]"]))
+    (root,) = tree.nested()
+    assert root["key"] == "a"
+    assert root["dependencies"][0]["key"] == "z"
+
+
+def test_rooted_cycle_and_shared_descendant_need_no_additional_roots():
+    tree = _tree(
+        _dist("root", ["a", "b"]),
+        _dist("a", ["leaf"]),
+        _dist("b", ["leaf"]),
+        _dist("leaf", ["loop"]),
+        _dist("loop", ["leaf"]),
+    )
+    (root,) = tree.nested()
+    assert root["key"] == "root"
+    assert [d["dependencies"][0]["key"] for d in root["dependencies"]] == ["leaf", "leaf"]

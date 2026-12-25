@@ -157,6 +157,58 @@ class PackageDAG:
         branches = {r.key for deps in self.edges.values() for r in deps}
         return [node for node in self.edges if node.key not in branches]
 
+    def _display_roots(self):
+        """Choose one entry per source component without adding structural roots."""
+        # Kosaraju's algorithm visits strongly connected components in source
+        # order. An ordinary root is a singleton with no incoming edges.
+        nodes = {node.key: node for node in self.edges}
+        parents = defaultdict(list)
+        seen = set()
+        order = []
+
+        def visit(key):
+            seen.add(key)
+            for child in self._children[key]:
+                if child.key not in nodes:
+                    continue
+                parents[child.key].append(key)
+                if child.key not in seen:
+                    visit(child.key)
+            order.append(key)
+
+        for key in nodes:
+            if key not in seen:
+                visit(key)
+
+        while order:
+            key = order.pop()
+            if key not in seen:
+                continue
+            component = {key}
+            pending = [key]
+            source = True
+            while pending:
+                for parent in parents[pending.pop()]:
+                    if parent not in seen:
+                        # An earlier component already reaches this one.
+                        source = False
+                    elif parent not in component:
+                        component.add(parent)
+                        pending.append(parent)
+            seen.difference_update(component)
+            if source:
+                root = nodes[min(component)]
+                if parents[root.key]:
+                    # Entering a cycle skips the incoming requirement that
+                    # activated this package's optional dependencies.
+                    extras = frozenset(
+                        canonicalize_name(c.extra)
+                        for c in self._children[root.key]
+                        if c.extra
+                    )
+                    root = replace(root, extras=extras)
+                yield root
+
     def _children_of(self, node):
         children = self._children.get(node.key, [])
         if node.req and node.req.extra:
@@ -221,7 +273,7 @@ class PackageDAG:
             ]
             return data
 
-        nodes = self._roots() if package is None else self.edges
+        nodes = self._display_roots() if package is None else self.edges
         return [
             visit(node, set())
             for node in sorted(nodes, key=lambda p: p.key)
@@ -230,10 +282,8 @@ class PackageDAG:
 
     def text(self, *, unicode_tree):
         def branches(node, prefix, path):
-            children = self._children_of(node)
+            children = [c for c in self._children_of(node) if c.key not in path]
             for child in children:
-                if child.key in path:
-                    continue
                 if unicode_tree:
                     last = child is children[-1]
                     bullet = "└── " if last else "├── "
@@ -243,6 +293,6 @@ class PackageDAG:
                 yield prefix + bullet + child.render()
                 yield from branches(child, prefix + indent, path | {child.key})
 
-        for root in sorted(self._roots(), key=lambda p: p.key):
+        for root in sorted(self._display_roots(), key=lambda p: p.key):
             yield f"{root.name}=={root.version}"
             yield from branches(root, "", {root.key})
