@@ -505,6 +505,23 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
     return uri
 
 
+# ``user@host:path``, the shorthand git accepts for ssh.  It has no scheme.
+_GIT_SSH_SHORTHAND = re.compile(r"(?:git\+)?[^@/\s]+@[^@:/\s]+:")
+
+
+def _expand_git_ssh_shorthand(vcs_url: str) -> str:
+    """Write ``git@host:org/repo.git`` as ``ssh://git@host/org/repo.git``.
+
+    pip reads neither ``name @ git+git@host:path`` nor the editable form, and
+    ``urlparse`` takes the whole shorthand for a path, so its "@" looks like the
+    start of a ref.  Any other URL, and a ``git+`` prefix, is kept.
+    """
+    if "://" in vcs_url or not _GIT_SSH_SHORTHAND.match(vcs_url):
+        return vcs_url
+    expanded = add_ssh_scheme_to_git_uri(f"git+{vcs_url.removeprefix('git+')}")
+    return expanded if vcs_url.startswith("git+") else expanded.removeprefix("git+")
+
+
 def is_vcs(
     pipfile_entry: Mapping[str, Any] | str | None,
 ) -> bool:
@@ -868,8 +885,8 @@ def dependency_as_pip_install_line(
             ref = f"@{dep['ref']}"
         if "extras" in dep:
             extras = f"[{','.join(dep['extras'])}]"
-        include_vcs = "" if f"{vcs}+" in dep[vcs] else f"{vcs}+"
-        vcs_url = dep[vcs]
+        vcs_url = _expand_git_ssh_shorthand(dep[vcs])
+        include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
         if dep.get("editable") and ("file://" in vcs_url or is_editable_path(vcs_url)):
             # The ref belongs to the URL path, before any fragment the URL
@@ -1709,7 +1726,7 @@ def _vcs_url_with_ref(vcs_url, ref=""):
     A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
     empty. An "@" in the netloc (credentials, ssh user) is not a ref.
     """
-    parsed_url = urlparse(vcs_url)
+    parsed_url = urlparse(_expand_git_ssh_shorthand(vcs_url))
     repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
     if not separator:
         repository_path, inline_ref = parsed_url.path, ""
@@ -2477,8 +2494,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            if ref:
-                vcs_url = _vcs_url_with_ref(vcs_url, ref)
+            vcs_url = _vcs_url_with_ref(vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
