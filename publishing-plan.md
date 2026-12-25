@@ -703,9 +703,35 @@ T12 depends on T8, T9, T10, T11
   docs/_build`) builds without warnings for changed files;
   `pre-commit run --all-files` passes (news-fragment filename check);
   `docs/index.md` toctree includes `publishing`.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Added `docs/publishing.md` (end-to-end guide: quick start,
+  TestPyPI promotion flow, `--dry-run` semantics and limits, the saved-
+  selection model — location under `PIPENV_CACHE_DIR/publish/<sha256(project_dir)>.json`,
+  invalidation on every build, re-verification before upload, the TOCTOU
+  caveat — explicit-path publishing, credential resolution (keyring,
+  `.pypirc` with `[distutils] index-servers` + built-in `pypi`/`testpypi`,
+  `TWINE_*`, never on argv/logs/project files), HTTPS-only with loopback
+  exception, `--skip-existing` scoped to upload.pypi.org/test.pypi.org,
+  exit-code table, `--json` stdout/stderr contract, CI two-job pattern with
+  `id-token: write` + `pypa/gh-action-pypi-publish@release/v1` +
+  artifact transfer, OIDC trusted publishing, TestPyPI-first staging, and a
+  troubleshooting section). `docs/commands.md` gained `build` and `publish`
+  sections (synopsis, options, examples, exit codes) plus overview-table rows.
+  `docs/cli.md` gained `### build` and `### publish` sections under Core
+  Commands plus two bullets in Command Relationships. `docs/index.md`
+  toctree includes `publishing` (after `pylock`). `docs/credentials.md`
+  gained a single cross-link to the publishing guide (CI/CD section); not
+  restructured. `news/publishing.feature.rst` added (Towncrier `feature`,
+  semantic line breaks). Sphinx build succeeded (`pipenv run python -m
+  sphinx -b html docs docs/_build`, exit 0); no warnings reference the new
+  files (pre-existing warnings only: `commands.md` `#sync`/`#clean` anchors,
+  `credentials.md:44` `cmd` lexer). `pipenv/pipenv.1` untouched
+  (release-tooling regenerated). Committed as `docs: document pipenv build
+  and publish`; pre-commit hooks passed.
+- **files edited/created**: `docs/publishing.md` (new),
+  `docs/commands.md`, `docs/cli.md`, `docs/index.md`,
+  `docs/credentials.md` (cross-link only),
+  `news/publishing.feature.rst` (new)
 
 ### T11: Adoption — pipenv's own release workflow → trusted publishing
 - **depends_on**: [T10]
