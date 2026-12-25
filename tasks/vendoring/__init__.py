@@ -284,8 +284,14 @@ def post_install_cleanup(ctx, vendor_dir):
 
     remove_all(
         (
+            vendor_dir / "build" / "__main__.py",
             vendor_dir / "dotenv" / "cli.py",
             vendor_dir / "dotenv" / "__main__.py",
+            vendor_dir / "pexpect" / "ANSI.py",
+            vendor_dir / "pexpect" / "FSM.py",
+            vendor_dir / "pexpect" / "fdpexpect.py",
+            vendor_dir / "pexpect" / "pxssh.py",
+            vendor_dir / "pexpect" / "screen.py",
             vendor_dir / "pythonfinder" / "__main__.py",
             vendor_dir / "pythonfinder" / "cli.py",
         )
@@ -346,6 +352,11 @@ def vendor(ctx, vendor_dir, package=None, rewrite=True):
             rewrite_file_imports(item, vendored_libs)
     if not package:
         apply_patches(ctx, patched=is_patched, pre=False)
+    elif not is_patched:
+        # Single-package refreshes also need that package's import fixes.
+        patch_dir = Path(__file__).parent / "patches" / "vendor"
+        for patch in patch_dir.glob(f"{package}-*.patch"):
+            apply_patch(ctx, patch)
 
 
 @invoke.task

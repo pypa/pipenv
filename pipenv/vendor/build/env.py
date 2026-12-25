@@ -347,7 +347,7 @@ class _PipBackend(_EnvBackend):
                 '--no-periodic-update',
             ]
 
-            if virtualenv_ver < packaging.version.Version('20.31.0'):
+            if virtualenv_ver < Version('20.31.0'):
                 opts.append('--no-wheel')
 
             result = virtualenv.cli_run(opts, setup_logging=False)
