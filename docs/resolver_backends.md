@@ -1,6 +1,6 @@
 # Resolver Backends
 
-Pipenv resolves your `Pipfile` into a `Pipfile.lock` using a pluggable resolver backend. The backend decides *how* dependencies are resolved; the lockfile it produces has the same format whichever backend you use.
+Pipenv resolves your `Pipfile` into a lock file using a pluggable resolver backend. The backend decides *how* dependencies are resolved; the lockfile it produces has the same format whichever backend you use.
 
 | Backend | Description |
 |---------|-------------|
@@ -38,6 +38,11 @@ a project, set `resolver_backend = "pip"` in the `[pipenv]` section of its
 `Pipfile`.
 
 ## The pure-python Backend
+
+Upgrading Pipenv does not require regenerating a committed `Pipfile.lock`.
+Use `pipenv sync` to install its pins. An explicit relock can add source
+metadata such as `"index": "pypi"` to transitive packages, even when their
+versions and hashes stay the same.
 
 The pure-python backend resolves dependencies with Pipenv's own in-tree
 resolver, reading the configured indexes' simple (PEP 503/691) metadata.
