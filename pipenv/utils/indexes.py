@@ -179,6 +179,17 @@ def parse_indexes(line, strict=False):
     parser.add_argument("--extra-index-url", dest="extra_index", action="append")
     parser.add_argument("--trusted-host", dest="trusted_host", action="append")
     args, remainder = parser.parse_known_args(line.split())
+    # "--index-url=" parses to an empty string, which callers treat as
+    # "no index on this line" and silently drop -- the import then
+    # proceeds against the default index. It is the same malformed
+    # line as "--index-url" with no value, so reject it the same way.
+    for flag, values in (
+        ("--index-url", args.index),
+        ("--extra-index-url", args.extra_index),
+        ("--trusted-host", args.trusted_host),
+    ):
+        if values and "" in values:
+            raise ValueError(f"argument {flag}: expected one argument")
     index = args.index[-1] if args.index else None
     extra_index = args.extra_index[-1] if args.extra_index else None
     trusted_host = args.trusted_host[-1] if args.trusted_host else None
