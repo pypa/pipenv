@@ -48,23 +48,24 @@ def test_new_parses_all_flags():
     assert args.yes is True
 
 
-def test_new_backend_defaults_to_setuptools():
+def test_new_backend_defaults_to_none_and_is_resolved_by_routine():
     args = build_parser().parse_args(["new", "my-library"])
-    assert args.backend == "setuptools"
+    # The routine resolves None to setuptools; explicit None lets the routine
+    # tell "not passed" from an explicit --backend for the interactive prompt.
+    assert args.backend is None
     assert args.app is False
     assert args.yes is False
     assert args.import_name is None
     assert args.requires_python is None
 
 
-def test_new_dispatch_returns_stub_code(monkeypatch, capsys, tmp_path):
+def test_new_dispatch_creates_project(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["pipenv", "new", "my-library"])
     with pytest.raises(SystemExit) as exc_info:
         cli()
-    assert exc_info.value.code == 1
-    captured = capsys.readouterr()
-    assert "pipenv new is not available in this installation yet" in captured.err
+    assert exc_info.value.code == 0
+    assert (tmp_path / "my-library" / "pyproject.toml").is_file()
 
 
 def test_version_help_renders():

@@ -637,8 +637,8 @@ def _add_new_subparser(subs):
         "--backend",
         dest="backend",
         choices=["setuptools", "hatchling"],
-        default="setuptools",
-        help="Build backend for a library project (default: setuptools).",
+        default=None,
+        help="Build backend for a library project (default: setuptools when not given).",
     )
     p.add_argument(
         "--import-name",
