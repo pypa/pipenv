@@ -399,8 +399,9 @@ def _detect_conflicts(package_args, reverse_deps, lockfile):
         if conflicts:
             conflicts_found = True
             err.print(
-                f"[red bold]Error[/red bold]: Updating [bold]{name}[/bold] "
-                f"to version {version} would create conflicts with: {', '.join(sorted(conflicts))}"
+                f"[yellow bold]Warning[/yellow bold]: [bold]{name}[/bold] {version} "
+                f"conflicts with the installed versions of {', '.join(sorted(conflicts))}. "
+                "The resolver will look for compatible versions."
             )
 
     return conflicts_found
@@ -744,16 +745,9 @@ def upgrade(
     additional_categories = _find_additional_categories(packages, lockfile, categories)
     categories.extend(additional_categories)
 
-    # Early conflict detection
-    conflicts_found = _detect_conflicts(package_args, reverse_deps, lockfile)
-    if conflicts_found:
-        err.print(
-            "\nTo resolve conflicts, try:\n"
-            "1. Explicitly upgrade conflicting packages together\n"
-            "2. Use compatible versions\n"
-            "3. Remove version constraints from Pipfile"
-        )
-        sys.exit(1)
+    # Installed requirements can change when dependents are upgraded together.
+    # Only the resolver can decide whether the Pipfile permits that upgrade.
+    _detect_conflicts(package_args, reverse_deps, lockfile)
 
     # Flag for tracking if we have package arguments
     has_package_args = bool(package_args)

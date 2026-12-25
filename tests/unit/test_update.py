@@ -597,11 +597,15 @@ def test_do_update_outdated_skips_both_lock_and_upgrade():
 # ---------------------------------------------------------------------------
 
 
-def test_detect_conflicts_flags_a_pinned_package_with_extras():
+def test_detect_conflicts_flags_a_pinned_package_with_extras(capsys):
     """`requests[socks]==2.0` is checked against `requests`, not `requests[socks]`."""
     reverse_deps = {"requests": {("dependent", ">=3")}}
 
     assert _detect_conflicts(["requests[socks]==2.0"], reverse_deps, {}) is True
+    warning = capsys.readouterr().err
+    assert "Warning" in warning
+    assert "dependent" in warning
+    assert "resolver" in warning
 
 
 def test_detect_conflicts_flags_a_legacy_single_equals_pin():
