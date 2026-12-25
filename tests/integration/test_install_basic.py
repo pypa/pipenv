@@ -9,6 +9,7 @@ import pytest
 
 from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import temp_environ
+from pipenv.utils.virtualenv import virtualenv_scripts_dir
 
 
 @pytest.mark.basic
@@ -487,7 +488,8 @@ def test_install_venv_project_directory(pipenv_instance_file_pypi):
 @pytest.mark.cli
 @pytest.mark.deploy
 @pytest.mark.system
-def test_system_and_deploy_work(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("command", ["install --system", "install --system --deploy"])
+def test_system_works(pipenv_instance_file_pypi, monkeypatch, command):
     with pipenv_instance_file_pypi() as p:
         c = p.pipenv("install urllib3")
         assert c.returncode == 0
@@ -495,23 +497,23 @@ def test_system_and_deploy_work(pipenv_instance_file_pypi):
         assert c.returncode == 0
         c = subprocess_run(["virtualenv", ".venv"])
         assert c.returncode == 0
-        c = p.pipenv("install --system --deploy")
+        # --system otherwise downgrades urllib3 in the test runner, breaking Twine.
+        python = virtualenv_scripts_dir(Path(p.path) / ".venv") / (
+            "python.exe" if os.name == "nt" else "python"
+        )
+        monkeypatch.setenv("PIPENV_PYTHON", str(python))
+        c = p.pipenv(command)
         assert c.returncode == 0
-
-
-@pytest.mark.cli
-@pytest.mark.deploy
-@pytest.mark.system
-def test_system_works(pipenv_instance_file_pypi):
-    with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install urllib3")
-        assert c.returncode == 0
-        c = p.pipenv("--rm")
-        assert c.returncode == 0
-        c = subprocess_run(["virtualenv", ".venv"])
-        assert c.returncode == 0
-        c = p.pipenv("install --system")
-        assert c.returncode == 0
+        # The fixture's old urllib3 cannot be imported on newer Python versions.
+        installed = subprocess_run(
+            [
+                str(python),
+                "-c",
+                "from importlib.metadata import version; print(version('urllib3'))",
+            ]
+        )
+        assert installed.returncode == 0, installed.stderr
+        assert installed.stdout.strip() == p.lockfile["default"]["urllib3"]["version"][2:]
 
 
 @pytest.mark.basic
