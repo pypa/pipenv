@@ -4,7 +4,7 @@ This directory contains benchmarking tests for pipenv based on the [python-packa
 
 ## Purpose
 
-These benchmarks help validate that pipenv performance doesn't regress over time by testing common package management operations against a real-world dependency set from [Sentry's requirements](https://github.com/getsentry/sentry/blob/main/requirements-base.txt).
+These benchmarks help validate that pipenv performance doesn't regress over time by testing common package management operations against a real-world dependency set from [Sentry's requirements](https://github.com/getsentry/sentry/blob/51281a6abd8ff4a93d2cebc04e1d5fc7aa9c4c11/requirements-base.txt).
 
 ## Operations Benchmarked
 
@@ -30,7 +30,7 @@ make benchmark-clean
 # Run individual operations
 cd benchmarks
 python benchmark.py                    # Run full benchmark suite
-python benchmark.py setup              # Download requirements.txt
+python benchmark.py setup              # Reuse the checked-in requirements.txt
 python benchmark.py tooling            # Benchmark pipenv installation
 python benchmark.py import             # Benchmark requirements import
 python benchmark.py lock-cold          # Benchmark lock with cold cache
@@ -67,7 +67,7 @@ The benchmarks run automatically in GitHub Actions on the `ubuntu-latest` runner
 
 - `benchmark.py` - Main benchmark runner script
 - `Pipfile` - Base Pipfile template (dependencies added during import)
-- `requirements.txt` - Downloaded from Sentry's requirements-base.txt during setup
+- `requirements.txt` - Checked-in benchmark fixture generated from Sentry’s pinned requirements-base.txt
 - `timings/` - Directory created during benchmarks to store timing data
 - `stats.csv` - Generated CSV with benchmark results
 - `benchmark-results.json` - Per-run command timings for local/CI comparison
@@ -88,6 +88,6 @@ The benchmark uses Sentry's `requirements-base.txt` as a representative real-wor
 - System dependencies (libxmlsec1-dev, librdkafka-dev) are installed for Sentry requirements
 - Cache clearing ensures cold/warm scenarios are properly tested
 - `--backend` selects the resolver backend by writing `[pipenv] resolver_backend` into the benchmark `Pipfile`; the default `pip` backend leaves the key unset. Non-default backends are labelled in the `tool` column of `stats.csv` (e.g. `pipenv (pure-python)`) and in the `backend` field of `benchmark-results.json`
-- `python benchmark.py` reuses an existing local `requirements.txt`; pass `--force-setup` to re-download it
+- `python benchmark.py` reuses an existing local `requirements.txt`; run `python benchmark.py setup --force-setup` to refresh the fixture from the pinned revision. Review the diff before committing. Setup also downloads the file if it is missing
 - Results include elapsed time, CPU time, memory usage, and I/O statistics where the platform exposes them
 - `--profile` writes `.prof` files under `timings/` and keeps pipenv resolver work in-process for easier local profiling
