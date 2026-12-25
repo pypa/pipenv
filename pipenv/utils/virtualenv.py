@@ -156,7 +156,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
     # Associate project directory with the environment.
     virtualenv_path = Path(project.venv_locator.location)
     project_file_path = virtualenv_path / ".project"
-    project_file_path.write_text(project.pipfile.project_directory)
+    project_file_path.write_text(project.pipfile.project_directory, encoding="utf-8")
 
     from pipenv.environment import Environment
 
