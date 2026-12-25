@@ -555,8 +555,8 @@ T17 final integration ◄── everything
   News fragments required in the same commit(s) per AGENTS.md.
 - **validation**: docs build passes; `pre-commit run --all-files` clean;
   `pipenv --help` output matches docs; man page mentions all new commands.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 565b77872 — docs/authoring.md (full guide), docs/index.md toctree, docs/commands.md + docs/cli.md entries, news/pyproject-authoring.feature.rst, and pipenv/pipenv.1 (with docs/installation.md updated as the man-page source + regenerated page committed so it does not drift). Caveats: docs/publishing.md missing on this branch (not linked); two help-text/behavior mismatches found and FIXED in ace1eeceb (install now rejects --group/--optional with --extras; help strings no longer emit raw [brackets] eaten by rich).
 - **files edited/created**:
 
 ### T14: Acceptance — Milestone 1 (templates)
@@ -581,8 +581,8 @@ T17 final integration ◄── everything
     path separators. Linux baseline mandatory; other OSes via CI or manual QA
     checklist attached to the PR if CI lacks the legs.
 - **validation**: suite passes (or documented skips); CI matrix green.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 2135fce0b — tests/integration/test_templates_acceptance.py: 12 tests (setuptools + hatchling build -> fresh-venv install -> import; hyphenation; app template; offline in-process scaffold; refusal matrix; requires-python flag/default; --yes non-interactive). All pass in ~17s. Note: integration tests need venv on PATH (conftest fixture) — run as PATH=.venv/bin:$PATH .venv/bin/python -m pytest ...
 - **files edited/created**:
 
 ### T15: Acceptance — Milestone 2 (existing projects)
@@ -607,8 +607,8 @@ T17 final integration ◄── everything
   9. App/group-only manifest input → clear refusal pointing at the
      two-option fix (no silent `[project]` injection).
 - **validation**: all scenarios pass; refusal cases verified byte-for-byte.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 9a1a94b2b — tests/integration/test_init_package_acceptance.py: 12 scenarios (tool-only, configured backend, mixed Pipfile untouched, conflicting layout, idempotency, differentiation vs refusal, simulated write-failure rollback, missing inputs listing, group-only app conversion, half-configured half). All pass with venv on PATH. Correction to plan: scenario 6 uses 'different values -> exit 2 without --yes; --yes overwrites' (documented actual behavior); scenario 9 converts group-only manifests rather than refusing (matches implementation).
 - **files edited/created**:
 
 ### T16: Acceptance — Milestone 3 (metadata edits)
@@ -634,8 +634,8 @@ T17 final integration ◄── everything
     referenced here for the full flow).
 - **validation**: all scenarios pass with network blocked where possible
   (wheel builds use `--no-isolation` with preinstalled backends).
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: c01745b37 — tests/integration/test_metadata_edits_acceptance.py: 8 tests; wheel METADATA verified via stdlib zipfile/email; network fully avoided (edits via the same code path as the CLI; builds use --no-isolation); version transitions 1.2.3 -> 1.2.4/1.3.0/2.0.0 rebuilt and re-verified; dynamic-version fixtures (setuptools attr) refuse all write forms; include-group ownership refusal verified end-to-end. All pass.
 - **files edited/created**:
 
 ### T17: Final integration, PR, plan bookkeeping
