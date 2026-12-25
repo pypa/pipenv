@@ -1,7 +1,7 @@
 import itertools
 import sys
 from traceback import format_tb
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.patched.pip._vendor.rich.errors import MarkupError
@@ -64,9 +64,9 @@ def unstyle(text: str) -> str:
 
 
 class KnownException(NamedTuple):
-    exception_name: Optional[str] = None
-    match_string: Optional[str] = None
-    show_from_string: Optional[str] = None
+    exception_name: str | None = None
+    match_string: str | None = None
+    show_from_string: str | None = None
     prefix: str = ""
 
 
@@ -388,8 +388,10 @@ class InstallError(PipenvException):
 class DependencyConflict(PipenvException):
     def __init__(self, message):
         extra = [
-            "[bold red]The operation failed...[/bold red] "
-            "[red]A dependency conflict was detected and could not be resolved.[/red]"
+            (
+                "[bold red]The operation failed...[/bold red] "
+                "[red]A dependency conflict was detected and could not be resolved.[/red]"
+            )
         ]
         PipenvException.__init__(self, message, extra=extra)
 
@@ -399,7 +401,8 @@ class ResolutionFailure(PipenvException):
         extra = (
             "Your dependencies could not be resolved. You likely have a "
             "mismatch in your sub-dependencies.\n"
-            "You can use [yellow]$ pipenv run pip install <requirement_name>[/yellow] to bypass this mechanism, then run "
+            "You can use [yellow]$ pipenv run pip install <requirement_name>[/yellow]"
+            " to bypass this mechanism, then run "
             "[yellow]$ pipenv graph[/yellow] to inspect the versions actually installed in the virtualenv.\n"
             "Hint: try [yellow]$ pipenv lock --pre[/yellow] if it is a pre-release dependency.\n"
             "Hint: try [yellow]$ pipenv lock --verbose[/yellow] to see the full dependency resolution output."

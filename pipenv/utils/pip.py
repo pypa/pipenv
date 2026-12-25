@@ -1,7 +1,6 @@
 import os
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
 from pipenv.utils import err
@@ -24,7 +23,7 @@ def pip_install_deps(
     no_deps=False,
     requirements_dir=None,
     use_pep517=True,
-    extra_pip_args: Optional[List] = None,
+    extra_pip_args: list | None = None,
 ):
     if not allow_global:
         src_dir = os.getenv(
@@ -174,7 +173,8 @@ def pip_install_deps(
         pip_command.extend(pip_args)
         pip_command.extend(["-r", normalize_path(file.name)])
         if project.s.is_verbose():
-            msg = f"Install Phase: {'Standard Requirements' if file == standard_requirements else 'Editable Requirements'}"
+            phase = "Standard" if file == standard_requirements else "Editable"
+            msg = f"Install Phase: {phase} Requirements"
             err.print(msg, style="bold")
             for pip_line in deps:
                 err.print(f"Preparing Installation of {pip_line!r}", style="bold")
@@ -216,10 +216,10 @@ def get_pip_args(
     no_build_isolation: bool = False,
     no_use_pep517: bool = False,
     no_deps: bool = False,
-    src_dir: Optional[str] = None,
-    extra_pip_args: Optional[List] = None,
-) -> List[str]:
-    arg_map: Dict[str, List[str]] = {
+    src_dir: str | None = None,
+    extra_pip_args: list | None = None,
+) -> list[str]:
+    arg_map: dict[str, list[str]] = {
         "pre": ["--pre"],
         "verbose": ["--verbose"],
         "upgrade": ["--upgrade"],

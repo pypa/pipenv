@@ -1399,6 +1399,9 @@ class TestHttpHelpers:
 # ---------------------------------------------------------------------------
 
 
+EMPTY_BYTES = b""
+
+
 class TestPartialFile:
     def _build(self, *, tail=b"abcdef", offset=10, total=16, session=None):
         from pipenv.resolver.pure_python_metadata import _PartialFile
@@ -1433,35 +1436,38 @@ class TestPartialFile:
     def test_read_within_buffer(self):
         """Read entirely within the tail buffer — no network."""
         session = MagicMock()
-        pf = self._build(tail=b"abcdef", offset=10, total=16, session=session)
+        tail = b"abcdef"
+        pf = self._build(tail=tail, offset=10, total=16, session=session)
         pf.seek(10)
-        assert pf.read(3) == b"abc"
+        assert pf.read(3) == tail[:3]
         # No range fetches.
         session.request.assert_not_called()
 
     def test_read_negative_size_to_eof(self):
         session = MagicMock()
-        pf = self._build(tail=b"abcdef", offset=10, total=16, session=session)
+        tail = b"abcdef"
+        pf = self._build(tail=tail, offset=10, total=16, session=session)
         pf.seek(13)
-        assert pf.read(-1) == b"def"
+        assert pf.read(-1) == tail[3:]
 
     def test_read_none_size_to_eof(self):
         session = MagicMock()
-        pf = self._build(tail=b"abcdef", offset=10, total=16, session=session)
+        tail = b"abcdef"
+        pf = self._build(tail=tail, offset=10, total=16, session=session)
         pf.seek(13)
-        assert pf.read(None) == b"def"  # type: ignore[arg-type]
+        assert pf.read(None) == tail[3:]  # type: ignore[arg-type]
 
     def test_read_at_or_past_end_returns_empty(self):
         pf = self._build()
         pf.seek(16)  # at EOF
-        assert pf.read(10) == b""
+        assert pf.read(10) == EMPTY_BYTES
         pf.seek(100)  # past EOF
-        assert pf.read(10) == b""
+        assert pf.read(10) == EMPTY_BYTES
 
     def test_read_size_zero_returns_empty(self):
         pf = self._build()
         pf.seek(10)
-        assert pf.read(0) == b""
+        assert pf.read(0) == EMPTY_BYTES
 
     def test_read_prefix_fetch_grows_buffer_low(self):
         """Reading before ``_buffer_start`` issues a prefix range GET."""
@@ -1489,7 +1495,7 @@ class TestPartialFile:
         )
         pf.seek(0)
         out = pf.read(10)
-        assert out == b"0123456789"
+        assert out == full[:10]
         # After the fetch the buffer covers [0, 20).
         assert pf._buffer_start == 0
         assert bytes(pf._buffer) == full
@@ -1515,7 +1521,7 @@ class TestPartialFile:
         )
         pf.seek(5)
         out = pf.read(5)
-        assert out == b"56789"
+        assert out == full[5:10]
 
     def test_read_prefix_short_read_raises(self):
         from pipenv.resolver.pure_python_metadata import (
@@ -1547,9 +1553,10 @@ class TestPartialFile:
 
         # Initial buffer covers [0, 10); request a read into [10, 20).
         head = b"0123456789"
+        suffix = b"ABCDEFGHIJ"
         suffix_response = _make_response(
             status=206,
-            data=b"ABCDEFGHIJ",
+            data=suffix,
             headers={"Content-Range": "bytes 10-19/20"},
         )
         session = _make_session_router(
@@ -1565,14 +1572,15 @@ class TestPartialFile:
         )
         pf.seek(10)
         out = pf.read(10)
-        assert out == b"ABCDEFGHIJ"
+        assert out == suffix
 
     def test_read_suffix_oversized_response_trimmed(self):
         from pipenv.resolver.pure_python_metadata import _PartialFile
 
         head = b"0123456789"
+        suffix = b"ABCDEFGHIJ"
         # Mirror returns way more than requested.
-        suffix_response = _make_response(status=206, data=b"ABCDEFGHIJ_extra_junk_bytes")
+        suffix_response = _make_response(status=206, data=suffix + b"_extra_junk_bytes")
         session = _make_session_router(
             [("GET", "example.org/x.whl", suffix_response)],
         )
@@ -1586,7 +1594,7 @@ class TestPartialFile:
         )
         pf.seek(10)
         out = pf.read(10)
-        assert out == b"ABCDEFGHIJ"
+        assert out == suffix
 
     def test_read_suffix_short_read_raises(self):
         from pipenv.resolver.pure_python_metadata import (

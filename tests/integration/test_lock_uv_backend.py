@@ -145,7 +145,7 @@ verify_ssl = true
 name = "index"
 
 [packages]
-editablepkg = {{path = "{tmp_path / "editablepkg"}", editable = true, extras = ["test"], markers = "os_name != 'nonexistent'"}}
+editablepkg = {{path="{tmp_path / "editablepkg"}", editable=true, extras=["test"], markers="os_name != 'nonexistent'"}}
 plainpkg = {{path = "{tmp_path / "plainpkg"}", extras = ["test"]}}
 localwheel = {{file = "{wheel}"}}
 gitpkg = {{git = "{repo.as_uri()}", subdirectory = "sub", extras = ["test"], markers = "os_name != 'nonexistent'"}}

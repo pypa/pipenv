@@ -11,8 +11,8 @@ tasks (T_C.5+) migrate routines one at a time.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Sequence
 
 
 @dataclass(frozen=True)

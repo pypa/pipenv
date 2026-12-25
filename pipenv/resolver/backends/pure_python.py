@@ -44,9 +44,10 @@ from __future__ import annotations
 import os
 import re
 import traceback
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement

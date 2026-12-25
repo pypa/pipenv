@@ -1,22 +1,17 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
-
 from functools import cached_property
 from pathlib import Path
-
-from pipenv.utils.dependencies import (
-    get_canonical_names,
-)
-
-import contextlib
 
 from pipenv.environment import Environment
 from pipenv.environments import Setting, is_in_virtualenv
 from pipenv.patched.pip._internal.configuration import Configuration
 from pipenv.patched.pip._internal.exceptions import ConfigurationError
+from pipenv.utils import pipfile_models
 
 # ``InstallCommand`` lazily imported inside ``Project.init_pipfile``
 # (the only call site).  The eager import pulls ~79 ms of pip-
@@ -24,26 +19,26 @@ from pipenv.patched.pip._internal.exceptions import ConfigurationError
 # invocation, including ones that never instantiate a Project that
 # initialises a Pipfile.
 from pipenv.utils.constants import is_type_checking
-from pipenv.utils.dependencies import python_version
+from pipenv.utils.dependencies import (
+    get_canonical_names,
+    python_version,
+)
 from pipenv.utils.internet import is_pypi_url
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
 from pipenv.utils.venv_locator import VenvLocator
-from pipenv.utils import pipfile_models
 from pipenv.vendor import tomlkit
 
 if is_type_checking():
-    from typing import Dict, List, Union
-
     from pipenv.utils.lockfile import Lockfile
 
-    TSource = Dict[str, Union[str, bool]]
-    TPackageEntry = Dict[str, Union[bool, str, List[str]]]
-    TPackage = Dict[str, TPackageEntry]
-    TScripts = Dict[str, str]
-    TPipenv = Dict[str, bool]
-    TPipfile = Dict[str, Union[TPackage, TScripts, TPipenv, List[TSource]]]
+    TSource = dict[str, str | bool]
+    TPackageEntry = dict[str, bool | str | list[str]]
+    TPackage = dict[str, TPackageEntry]
+    TScripts = dict[str, str]
+    TPipenv = dict[str, bool]
+    TPipfile = dict[str, TPackage | TScripts | TPipenv | list[TSource]]
 
 
 class _LockFileEncoder(json.JSONEncoder):

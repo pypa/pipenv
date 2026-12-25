@@ -52,8 +52,8 @@ from __future__ import annotations
 import logging
 import os
 import traceback
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,

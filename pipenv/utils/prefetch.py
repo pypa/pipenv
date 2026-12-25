@@ -56,8 +56,9 @@ import logging
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_WORKERS = 16

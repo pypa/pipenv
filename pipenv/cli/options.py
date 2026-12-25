@@ -1038,7 +1038,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     if state.pypi_mirror:
         try:
@@ -1046,7 +1046,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     # ── Verbosity ────────────────────────────────────────────────────────────
     if state.verbose and state.quiet:

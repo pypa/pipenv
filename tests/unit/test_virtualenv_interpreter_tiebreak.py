@@ -6,7 +6,7 @@ discoveries). PATH-found interpreters carry `company=None`, so without an explic
 tiebreaker PyPy 3.11 can outrank CPython 3.11 (issue #6944).
 """
 
-import pipenv.vendor.pythonfinder as pythonfinder
+from pipenv.vendor import pythonfinder
 from pipenv.vendor.pythonfinder.models.python_info import PythonInfo
 
 

@@ -505,7 +505,7 @@ def _cool_down_link_evaluator():
         formats=frozenset({"binary", "source"}),
         target_python=TargetPython(),
         allow_yanked=True,
-        uploaded_prior_to=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+        uploaded_prior_to=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC),
     )
 
 
@@ -529,7 +529,7 @@ def test_cool_down_still_rejects_recent_index_links():
     link = Link(
         "https://example.org/demo-2.0-py3-none-any.whl",
         comes_from="https://example.org/simple/demo/",
-        upload_time=datetime.datetime(2026, 2, 1, tzinfo=datetime.timezone.utc),
+        upload_time=datetime.datetime(2026, 2, 1, tzinfo=datetime.UTC),
     )
 
     result, _ = evaluator.evaluate_link(link)
@@ -596,9 +596,9 @@ def test_pip_options_sets_uploaded_prior_to_from_cool_down_period(monkeypatch):
         "pipenv.utils.resolver.check_release_control_exclusive", lambda opts: None
     )
 
-    before = datetime.datetime.now(datetime.timezone.utc)
+    before = datetime.datetime.now(datetime.UTC)
     pip_options = resolver.pip_options
-    after = datetime.datetime.now(datetime.timezone.utc)
+    after = datetime.datetime.now(datetime.UTC)
 
     assert hasattr(pip_options, "uploaded_prior_to"), (
         "uploaded_prior_to not set on pip_options"

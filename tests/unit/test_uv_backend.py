@@ -19,7 +19,7 @@ needed.  Coverage:
 from __future__ import annotations
 
 import subprocess
-import sys
+import tomllib
 from pathlib import Path
 from unittest import mock
 
@@ -51,11 +51,6 @@ from pipenv.resolver.schema import (
     Source,
     VCSPin,
 )
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - exercised on 3.10 only
-    tomllib = None
 
 _PYPI = "https://pypi.org/simple"
 _PRIVATE = "https://private.example.com/simple"
@@ -303,8 +298,6 @@ class TestRenderPyproject:
 
     def test_non_primary_sources_are_explicit(self):
         text = self._render({"six": "six", "torch": f"torch -i {_PRIVATE}"})
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         data = tomllib.loads(text)
         # The primary index is passed as UV_DEFAULT_INDEX, not declared here.
         indexes = data["tool"]["uv"]["index"]
@@ -315,8 +308,6 @@ class TestRenderPyproject:
 
     def test_pins_to_primary_are_omitted(self):
         text = self._render({"requests": f"requests -i {_PYPI}"})
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         assert tomllib.loads(text)["tool"]["uv"].get("sources", {}) == {}
 
     def test_editable_path_becomes_path_source(self, tmp_path):
@@ -326,8 +317,6 @@ class TestRenderPyproject:
             {"localpkg": f"-e {pkg}"},
             entries={"localpkg": {"path": str(pkg), "editable": True}},
         )
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         data = tomllib.loads(text)
         assert data["project"]["dependencies"] == ["localpkg"]
         assert data["tool"]["uv"]["sources"]["localpkg"] == {
@@ -339,8 +328,6 @@ class TestRenderPyproject:
         text = self._render(
             {"six": "six", "odd": "odd"}, entries={"odd": {"skip_resolver": True}}
         )
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         assert tomllib.loads(text)["project"]["dependencies"] == ["six"]
 
 

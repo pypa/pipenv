@@ -126,7 +126,7 @@ def get_project_index(
         return apply_trusted_hosts(source, trusted_hosts)
     try:
         source = project.sources.find_source(index)
-    except SourceNotFound:
+    except SourceNotFound as exc:
         # If the index is not found and it's not a valid URL, raise an error
         if not is_valid_url(index):
             available_sources = ", ".join(
@@ -136,7 +136,7 @@ def get_project_index(
                 f"Index '{index}' was not found in Pipfile sources and is not a valid URL.\n"
                 f"Available sources: {available_sources or 'none'}\n"
                 f"Hint: Use a valid URL or add the index to your Pipfile [[source]] section."
-            )
+            ) from exc
         src_name = project.sources.src_name_from_url(index)
         source = {"url": index, "verify_ssl": True, "name": src_name}
     return apply_trusted_hosts(source, trusted_hosts)

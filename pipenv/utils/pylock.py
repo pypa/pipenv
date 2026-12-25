@@ -10,19 +10,11 @@ import datetime
 import json
 import os
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     Any,
-    Dict,
-    Iterable,
-    List,
-    Mapping,
-    Optional,
-    Sequence,
-    Set,
-    Tuple,
-    Union,
 )
 from urllib.parse import urljoin, urlsplit
 
@@ -35,36 +27,26 @@ from pipenv.vendor import tomlkit
 class PylockError(Exception):
     """Base exception for pylock.toml related errors."""
 
-    pass
-
 
 class PylockVersionError(PylockError):
     """Raised when the lock-version is not supported."""
-
-    pass
 
 
 class PylockFormatError(PylockError):
     """Raised when the pylock.toml file format is invalid."""
 
-    pass
-
 
 class PylockEnvironmentError(PylockError):
     """Raised when the pylock.toml file does not apply to the target environment."""
-
-    pass
 
 
 class PylockGenerationError(PylockError):
     """Raised when a pylock.toml file cannot be generated from Pipfile.lock."""
 
-    pass
-
 
 # pylock.toml is read several times per command; warn about a newer minor
 # lock-version once per file.
-_warned_newer_lock_versions: Set[Path] = set()
+_warned_newer_lock_versions: set[Path] = set()
 
 
 @dataclass
@@ -72,16 +54,16 @@ class PylockFile:
     """Represents a pylock.toml file as specified in PEP 751."""
 
     path: Path
-    data: Dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_lockfile(
         cls,
-        lockfile_path: Union[str, Path],
-        pylock_path: Optional[Union[str, Path]] = None,
-        dev_groups: Optional[List[str]] = None,
-        resolver_files: Optional[Mapping[Any, Sequence[Any]]] = None,
-        lockfile_data: Optional[Mapping[str, Any]] = None,
+        lockfile_path: str | Path,
+        pylock_path: str | Path | None = None,
+        dev_groups: list[str] | None = None,
+        resolver_files: Mapping[Any, Sequence[Any]] | None = None,
+        lockfile_data: Mapping[str, Any] | None = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -122,7 +104,7 @@ class PylockFile:
                 with open(lockfile_path, encoding="utf-8-sig") as f:
                     lockfile_data = json.load(f)
             except Exception as e:
-                raise ValueError(f"Invalid Pipfile.lock file: {e}")
+                raise ValueError(f"Invalid Pipfile.lock file: {e}") from e
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -149,7 +131,7 @@ class PylockFile:
         # ``extras`` are only written when they have content: an empty
         # ``environments`` list is specified but can never match, and
         # installers must reject that (PEP 751).
-        pylock_data: Dict[str, Any] = {
+        pylock_data: dict[str, Any] = {
             "lock-version": "1.0",
             "dependency-groups": list(
                 dict.fromkeys(
@@ -194,7 +176,7 @@ class PylockFile:
 
         # Guard every category, including default, so an unconditional shared
         # dependency can be recovered when installing a custom category alone.
-        entries_by_name: Dict[str, Any] = {}
+        entries_by_name: dict[str, Any] = {}
         for section, groups in category_groups.items():
             group_marker = " or ".join(
                 f"'{group}' in dependency_groups" for group in groups
@@ -234,7 +216,7 @@ class PylockFile:
                     shared_entry["marker"] = f"({shared_entry['marker']}) or ({marker})"
                     continue
 
-                package: Dict[str, Any] = {"name": normalized_name, "marker": marker}
+                package: dict[str, Any] = {"name": normalized_name, "marker": marker}
                 entries_by_name.setdefault(normalized_name, []).append(
                     (package_data, package)
                 )
@@ -309,9 +291,9 @@ class PylockFile:
         # backend (sign-off 2026-05-12 answer 1).  T_F.5 lays the
         # framework; populating this field is deferred to the uv-backend
         # follow-up initiative.
-        tool_metadata: Dict[str, Any] = {
+        tool_metadata: dict[str, Any] = {
             "generated_from": "Pipfile.lock",
-            "generation_date": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "generation_date": datetime.datetime.now(datetime.UTC).isoformat(),
             "categories": group_categories,
         }
         # Record the hash of the Pipfile this lock was generated from so
@@ -326,7 +308,7 @@ class PylockFile:
         return instance
 
     @classmethod
-    def from_path(cls, path: Union[str, Path]) -> "PylockFile":
+    def from_path(cls, path: str | Path) -> "PylockFile":
         """Load a pylock.toml file from the given path.
 
         Args:
@@ -361,7 +343,7 @@ class PylockFile:
                     else:
                         data_dict[key] = value
         except Exception as e:
-            raise PylockFormatError(f"Invalid pylock.toml file: {e}")
+            raise PylockFormatError(f"Invalid pylock.toml file: {e}") from e
 
         # Validate lock-version
         lock_version = data_dict.get("lock-version")
@@ -393,9 +375,9 @@ class PylockFile:
 
         return cls(path=path, data=data_dict)
 
-    def validation_errors(self) -> List[str]:
+    def validation_errors(self) -> list[str]:
         """Return all PEP 751 structural violations in this lock file."""
-        errors: List[str] = []
+        errors: list[str] = []
 
         lock_version = self.data.get("lock-version")
         if not isinstance(lock_version, str) or not re.fullmatch(r"1\.\d+", lock_version):
@@ -408,7 +390,7 @@ class PylockFile:
         elif not isinstance(self.data.get("created-by"), str):
             errors.append("created-by must be a string")
 
-        def validate_string_array(key: str) -> List[str]:
+        def validate_string_array(key: str) -> list[str]:
             array_errors, strings = _string_array_errors(self.data, key)
             errors.extend(array_errors)
             return strings
@@ -439,7 +421,7 @@ class PylockFile:
 
         if "packages" not in self.data:
             errors.append("Missing required field: packages")
-            packages: List[Any] = []
+            packages: list[Any] = []
         elif not isinstance(self.data.get("packages"), list):
             errors.append("packages must be an array of tables")
             packages = []
@@ -455,9 +437,9 @@ class PylockFile:
         return errors
 
     def _package_validation_errors(
-        self, index: int, package: Dict[str, Any]
-    ) -> List[str]:
-        errors: List[str] = []
+        self, index: int, package: dict[str, Any]
+    ) -> list[str]:
+        errors: list[str] = []
         location = f"packages[{index}]"
         name = package.get("name")
         if not isinstance(name, str) or not name:
@@ -507,7 +489,7 @@ class PylockFile:
                 )
 
         def check_string_fields(
-            entry: Dict[str, Any], entry_label: str, fields: Any
+            entry: dict[str, Any], entry_label: str, fields: Any
         ) -> None:
             errors.extend(
                 f"{entry_label}.{field_name} must be a string"
@@ -527,7 +509,7 @@ class PylockFile:
                 )
 
         def check_required_location(
-            entry: Dict[str, Any], entry_label: str, fields: Any
+            entry: dict[str, Any], entry_label: str, fields: Any
         ) -> None:
             # A present-but-non-string value is already reported by
             # check_string_fields; only report a location that is absent,
@@ -632,7 +614,7 @@ class PylockFile:
         return errors
 
     @staticmethod
-    def _has_at_least_one_hash(entry: Dict[str, Any]) -> bool:
+    def _has_at_least_one_hash(entry: dict[str, Any]) -> bool:
         hashes = entry.get("hashes")
         return isinstance(hashes, dict) and bool(hashes)
 
@@ -669,8 +651,8 @@ class PylockFile:
     @classmethod
     def from_pyproject(
         cls,
-        pyproject_path: Union[str, Path],
-        pylock_path: Optional[Union[str, Path]] = None,
+        pyproject_path: str | Path,
+        pylock_path: str | Path | None = None,
     ) -> "PylockFile":
         """Create a PylockFile skeleton from a pyproject.toml file.
 
@@ -704,7 +686,7 @@ class PylockFile:
             with open(pyproject_path, encoding="utf-8-sig") as f:
                 pyproject_data = tomlkit.parse(f.read())
         except Exception as e:
-            raise ValueError(f"Invalid pyproject.toml file: {e}")
+            raise ValueError(f"Invalid pyproject.toml file: {e}") from e
 
         # Extract project metadata (PEP 621)
         project = pyproject_data.get("project", {})
@@ -712,7 +694,7 @@ class PylockFile:
         requires_python = project.get("requires-python", "")
 
         # Create the basic pylock.toml structure
-        pylock_data: Dict[str, Any] = {
+        pylock_data: dict[str, Any] = {
             "lock-version": "1.0",
             "environments": [],
             "created-by": "pipenv",
@@ -788,16 +770,14 @@ class PylockFile:
             "pipenv": {
                 "generated_from": "pyproject.toml",
                 "project_name": project_name,
-                "generation_date": datetime.datetime.now(
-                    datetime.timezone.utc
-                ).isoformat(),
+                "generation_date": datetime.datetime.now(datetime.UTC).isoformat(),
             }
         }
 
         return cls(path=pylock_path, data=pylock_data)
 
     @staticmethod
-    def _parse_dependency_string(dep_string: str) -> Optional[Dict[str, Any]]:
+    def _parse_dependency_string(dep_string: str) -> dict[str, Any] | None:
         """Parse a PEP 508 dependency string into a package dict.
 
         Args:
@@ -815,7 +795,7 @@ class PylockFile:
             from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
             req = Requirement(dep_string)
-            package: Dict[str, Any] = {"name": canonicalize_name(req.name)}
+            package: dict[str, Any] = {"name": canonicalize_name(req.name)}
 
             # Add marker if present
             if req.marker:
@@ -838,7 +818,7 @@ class PylockFile:
         try:
             # Ensure all values are properly formatted for TOML
             # Create a deep copy of the data to avoid modifying the original
-            data_copy: Dict[str, Any] = {}
+            data_copy: dict[str, Any] = {}
             for key, value in self.data.items():
                 if isinstance(value, dict):
                     data_copy[key] = value.copy()
@@ -970,7 +950,7 @@ class PylockFile:
                 markup=False,
                 emoji=False,
             )
-            raise OSError(f"Error writing pylock.toml: {e}")
+            raise OSError(f"Error writing pylock.toml: {e}") from e
 
     @property
     def lock_version(self) -> str:
@@ -978,27 +958,27 @@ class PylockFile:
         return self.data.get("lock-version", "")
 
     @property
-    def environments(self) -> List[str]:
+    def environments(self) -> list[str]:
         """Get the environments list."""
         return self.data.get("environments", [])
 
     @property
-    def requires_python(self) -> Optional[str]:
+    def requires_python(self) -> str | None:
         """Get the requires-python value."""
         return self.data.get("requires-python")
 
     @property
-    def extras(self) -> List[str]:
+    def extras(self) -> list[str]:
         """Get the extras list."""
         return self.data.get("extras", [])
 
     @property
-    def dependency_groups(self) -> List[str]:
+    def dependency_groups(self) -> list[str]:
         """Get the dependency-groups list."""
         return self.data.get("dependency-groups", [])
 
     @property
-    def default_groups(self) -> List[str]:
+    def default_groups(self) -> list[str]:
         """Get the default-groups list."""
         return self.data.get("default-groups", [])
 
@@ -1008,12 +988,12 @@ class PylockFile:
         return self.data.get("created-by", "")
 
     @property
-    def packages(self) -> List[Dict[str, Any]]:
+    def packages(self) -> list[dict[str, Any]]:
         """Get the packages list."""
         return self.data.get("packages", [])
 
     @property
-    def tool(self) -> Dict[str, Any]:
+    def tool(self) -> dict[str, Any]:
         """Get the tool table."""
         tool = self.data.get("tool", {})
         if not isinstance(tool, dict):
@@ -1021,14 +1001,14 @@ class PylockFile:
         return tool
 
     @property
-    def _pipenv_tool(self) -> Dict[str, Any]:
+    def _pipenv_tool(self) -> dict[str, Any]:
         pipenv_tool = self.tool.get("pipenv", {})
         if not isinstance(pipenv_tool, dict):
             raise PylockFormatError("The tool.pipenv field must be a table")
         return pipenv_tool
 
     @property
-    def pipfile_hash(self) -> Optional[str]:
+    def pipfile_hash(self) -> str | None:
         """Return the Pipfile hash recorded when pipenv generated this file.
 
         ``pylock.toml`` has no ``_meta`` block, so pipenv stores the hash in
@@ -1042,10 +1022,10 @@ class PylockFile:
 
     def get_packages_for_environment(
         self,
-        extras: Optional[Set[str]] = None,
-        dependency_groups: Optional[Set[str]] = None,
-        environment: Optional[Dict[str, str]] = None,
-    ) -> List[Dict[str, Any]]:
+        extras: set[str] | None = None,
+        dependency_groups: set[str] | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Get packages that should be installed for the given environment.
 
         Args:
@@ -1114,9 +1094,9 @@ class PylockFile:
 
     def check_environment(
         self,
-        extras: Optional[Set[str]] = None,
-        dependency_groups: Optional[Set[str]] = None,
-        environment: Optional[Dict[str, str]] = None,
+        extras: set[str] | None = None,
+        dependency_groups: set[str] | None = None,
+        environment: dict[str, str] | None = None,
     ) -> None:
         """Check that the lock applies to the environment being installed for.
 
@@ -1152,8 +1132,10 @@ class PylockFile:
         def satisfies(requires_python: str) -> bool:
             try:
                 specifier = SpecifierSet(requires_python)
-            except InvalidSpecifier:
-                raise PylockFormatError(f"Invalid requires-python: {requires_python!r}")
+            except InvalidSpecifier as exc:
+                raise PylockFormatError(
+                    f"Invalid requires-python: {requires_python!r}"
+                ) from exc
             return specifier.contains(python_version, prereleases=True)
 
         if self.requires_python is not None and not isinstance(self.requires_python, str):
@@ -1173,7 +1155,7 @@ class PylockFile:
             try:
                 markers = [Marker(marker) for marker in self.environments]
             except InvalidMarker as e:
-                raise PylockFormatError(f"Invalid marker in environments: {e}")
+                raise PylockFormatError(f"Invalid marker in environments: {e}") from e
             if not any(
                 marker.evaluate(environment=target_environment) for marker in markers
             ):
@@ -1211,9 +1193,9 @@ class PylockFile:
 
     def _narrow_package_entries(
         self,
-        environment: Optional[Dict[str, str]] = None,
-        packages: Optional[List[Dict[str, Any]]] = None,
-    ) -> List[Dict[str, Any]]:
+        environment: dict[str, str] | None = None,
+        packages: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
         """Narrow packages listed more than once to the entry for the environment.
 
         PEP 751 lets a lock list a package several times with different
@@ -1236,7 +1218,7 @@ class PylockFile:
             Marker,
         )
 
-        entries_by_name: Dict[str, List[Dict[str, Any]]] = {}
+        entries_by_name: dict[str, list[dict[str, Any]]] = {}
         for package in self.packages if packages is None else packages:
             name = package.get("name")
             if name:
@@ -1249,7 +1231,7 @@ class PylockFile:
             | frozenset(self.default_groups),
         }
 
-        def matches(package: Dict[str, Any]) -> bool:
+        def matches(package: dict[str, Any]) -> bool:
             marker = package.get("marker")
             if not marker:
                 return True
@@ -1276,7 +1258,7 @@ class PylockFile:
             result.append(matching[0] if matching else entries[0])
         return result
 
-    def _category_groups(self) -> Dict[str, Set[str]]:
+    def _category_groups(self) -> dict[str, set[str]]:
         """Map Pipfile.lock categories to normalized pylock dependency groups."""
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -1303,7 +1285,7 @@ class PylockFile:
             categories.setdefault(category, set()).add(group)
         return categories
 
-    def groups_for_categories(self, categories: Iterable[str]) -> Set[str]:
+    def groups_for_categories(self, categories: Iterable[str]) -> set[str]:
         """Translate an install's category selection without enabling other groups."""
         category_groups = self._category_groups()
         return set().union(
@@ -1313,7 +1295,7 @@ class PylockFile:
             )
         )
 
-    def group_selectable_package_names(self) -> Set[str]:
+    def group_selectable_package_names(self) -> set[str]:
         """Return names selectable under some dependency-group combination.
 
         Converting each category independently drops a package whose
@@ -1367,10 +1349,10 @@ class PylockFile:
 
     def convert_to_pipenv_lockfile(
         self,
-        environment: Optional[Dict[str, str]] = None,
-        categories: Optional[Iterable[str]] = None,
-        fallback_sources: Optional[List[Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
+        environment: dict[str, str] | None = None,
+        categories: Iterable[str] | None = None,
+        fallback_sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Convert the pylock.toml file to a Pipfile.lock format.
 
         Args:
@@ -1392,7 +1374,7 @@ class PylockFile:
         self.raise_for_malformed_fields()
 
         # Create the basic structure
-        lockfile: Dict[str, Any] = {
+        lockfile: dict[str, Any] = {
             "_meta": {
                 "hash": {"sha256": ""},  # We don't have a hash in pylock.toml
                 "pipfile-spec": 6,
@@ -1462,7 +1444,7 @@ def _is_malformed_url(url: str) -> bool:
     return False
 
 
-def _string_array_errors(data: Dict[str, Any], key: str) -> Tuple[List[str], List[str]]:
+def _string_array_errors(data: dict[str, Any], key: str) -> tuple[list[str], list[str]]:
     """Shared top-level string-array check for validation and conversion.
 
     Returns the violations and the string values found, so validation
@@ -1482,8 +1464,8 @@ def _string_array_errors(data: Dict[str, Any], key: str) -> Tuple[List[str], Lis
 
 
 def _package_string_field_errors(
-    label: str, package: Dict[str, Any], field_names: Any
-) -> List[str]:
+    label: str, package: dict[str, Any], field_names: Any
+) -> list[str]:
     """Shared package string-field check; a ``None`` field counts as absent."""
     errors = [
         f"{label}: {field_name} must be a string"
@@ -1496,7 +1478,7 @@ def _package_string_field_errors(
     return errors
 
 
-def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
+def _conversion_field_errors(data: dict[str, Any]) -> list[str]:
     """Malformed shapes in the fields direct conversion consumes.
 
     Mirrors ``validation_errors`` for those fields only: a ``None``
@@ -1504,7 +1486,7 @@ def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
     conversion does not read (``created-by``, ``environments``, a
     package's ``dependencies``) stay validation's concern.
     """
-    errors: List[str] = []
+    errors: list[str] = []
     requires_python = data.get("requires-python")
     if requires_python is not None and not isinstance(requires_python, str):
         errors.append("requires-python must be a string")
@@ -1572,7 +1554,7 @@ def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _sources_validation_errors(sources: Any) -> List[str]:
+def _sources_validation_errors(sources: Any) -> list[str]:
     """Shared ``sources`` check for validation and direct conversion.
 
     Every entry needs a non-empty ``name`` and ``url``: downstream source
@@ -1583,7 +1565,7 @@ def _sources_validation_errors(sources: Any) -> List[str]:
     """
     if not isinstance(sources, list):
         return ["sources must be an array of tables"]
-    errors: List[str] = []
+    errors: list[str] = []
     for source_index, source in enumerate(sources):
         if not isinstance(source, dict):
             errors.append(f"sources[{source_index}] must be a table")
@@ -1614,7 +1596,7 @@ def _pipenv_index_sources(configured_sources, packages):
     # Expand source credentials at read time, as Lockfile.load does (gh-6670).
     sources = []
     names_by_url = {}
-    names_by_endpoint: Dict[str, List[str]] = {}
+    names_by_endpoint: dict[str, list[str]] = {}
     source_names = set()
     for source_index, source in enumerate(configured_sources):
         url = expand_url_credentials(source["url"])
@@ -1687,7 +1669,7 @@ def _lockfile_category(category):
     return {"packages": "default", "dev-packages": "develop"}.get(category, category)
 
 
-def _marker_dependency_groups(marker: Optional[str]) -> Set[str]:
+def _marker_dependency_groups(marker: str | None) -> set[str]:
     """Read group names from the marker grammar, independent of whitespace."""
     from pipenv.patched.pip._vendor.packaging.markers import (
         InvalidMarker,
@@ -1914,7 +1896,7 @@ def _checked_hashes(package, entry, field_label):
     return hashes or {}
 
 
-def _tool_hashes_validation_errors(package) -> List[str]:
+def _tool_hashes_validation_errors(package) -> list[str]:
     """Shared ``tool.pipenv.hashes`` check for validation and conversion.
 
     The hashes are the pipenv extension conversion merges into the
@@ -1945,7 +1927,7 @@ def _tool_hashes_validation_errors(package) -> List[str]:
     ]
 
 
-def _checked_tool_hashes(package) -> List[str]:
+def _checked_tool_hashes(package) -> list[str]:
     """Return a package's ``tool.pipenv.hashes``, rejecting malformed shapes.
 
     Conversion runs without prior validation on the install/sync path,
@@ -1978,7 +1960,7 @@ def _pipfile_package(package, lock_directory):
         package_entry["version"] = "*"
 
     # Add hashes if present
-    hashes: List[str] = []
+    hashes: list[str] = []
     if package.get("wheels") is not None:
         for wheel_index, wheel in enumerate(package["wheels"]):
             wheel_hashes = _checked_hashes(package, wheel, f"wheels[{wheel_index}]")
@@ -2033,7 +2015,7 @@ def _same_locked_package(default_data, develop_data) -> bool:
     return without_markers(default_data) == without_markers(develop_data)
 
 
-def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
+def _simple_api_file_metadata(response) -> dict[str, dict[str, Any]]:
     """Read the PEP 700 per-file metadata that pip's ``Link`` does not keep.
 
     The JSON Simple API response carries ``size`` and ``upload-time`` for each
@@ -2053,7 +2035,7 @@ def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
     files = payload.get("files") or []
     if not isinstance(files, list):
         return {}
-    metadata: Dict[str, Dict[str, Any]] = {}
+    metadata: dict[str, dict[str, Any]] = {}
     for file in files:
         if not isinstance(file, dict):
             continue
@@ -2083,8 +2065,8 @@ def _utc_datetime(value: str) -> datetime.datetime:
         value = value[:-1] + "+00:00"
     parsed = datetime.datetime.fromisoformat(value)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-    return parsed.astimezone(datetime.timezone.utc)
+        parsed = parsed.replace(tzinfo=datetime.UTC)
+    return parsed.astimezone(datetime.UTC)
 
 
 def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
@@ -2269,7 +2251,7 @@ VCS_TYPES = ("git", "hg", "svn", "bzr")
 ARCHIVE_SUFFIXES = (".whl", ".zip", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")
 
 
-def _pylock_source_from_lockfile_entry(package_data: Dict[str, Any]) -> Dict[str, Any]:
+def _pylock_source_from_lockfile_entry(package_data: dict[str, Any]) -> dict[str, Any]:
     """Map a Pipfile.lock path, VCS or file entry to PEP 751 package fields."""
     vcs_type = next((vcs for vcs in VCS_TYPES if vcs in package_data), None)
     if vcs_type:
@@ -2319,8 +2301,8 @@ def _lockfile_path(path: str) -> str:
 
 
 def _lockfile_source_from_pylock_package(
-    package: Dict[str, Any], lock_directory: Path
-) -> Dict[str, Any]:
+    package: dict[str, Any], lock_directory: Path
+) -> dict[str, Any]:
     """Map PEP 751 directory, VCS and archive fields to a Pipfile.lock entry."""
     if package.get("vcs") is not None:
         vcs = package["vcs"]
@@ -2413,7 +2395,7 @@ def _lockfile_source_from_pylock_package(
     return {}
 
 
-def find_pylock_file(directory: Optional[Union[str, Path]] = None) -> Optional[Path]:
+def find_pylock_file(directory: str | Path | None = None) -> Path | None:
     """Find a pylock.toml file in the given directory.
 
     Args:

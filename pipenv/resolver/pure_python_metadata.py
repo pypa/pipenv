@@ -477,12 +477,12 @@ def _fetch_via_wheel_head(session: Any, wheel_url: str) -> CoreMetadata:
         try:
             zf = zipfile.ZipFile(partial)
             break
-        except zipfile.BadZipFile:
+        except zipfile.BadZipFile as exc:
             if window >= total_length or window >= _MAX_CENTRAL_DIRECTORY_WINDOW:
                 raise MetadataFetchError(
                     f"could not read central directory of {wheel_url} "
                     f"after sampling {window} bytes"
-                )
+                ) from exc
             # Double the window and retry.
             window = min(window * 2, total_length, _MAX_CENTRAL_DIRECTORY_WINDOW)
 

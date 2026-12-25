@@ -567,7 +567,6 @@ class TestAuthDispatch:
         def fake_lookup(host, path):
             captured["host"] = host
             captured["path"] = path
-            return None
 
         monkeypatch.setattr("pipenv.resolver.pep691.lookup_netrc_auth", fake_lookup)
 
@@ -697,13 +696,13 @@ class TestOutgoingHeaders:
         # The exact wrapper type is urllib3.Timeout; we only assert the
         # connect/read values to keep the test resilient to internal
         # urllib3 wrapping changes.
-        assert timeout.connect_timeout == 10.0
+        assert timeout.connect_timeout == 10
         # Read timeout exposes the value via ``read_timeout`` property
         # (constant) or ``_read`` attribute depending on version.
         read = getattr(timeout, "read_timeout", None)
         if read is None or callable(read):
             read = getattr(timeout, "_read", None)
-        assert read == 30.0
+        assert read == 30
 
 
 # ---------------------------------------------------------------------------

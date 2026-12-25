@@ -39,8 +39,9 @@ from pipenv.utils.virtualenv import virtualenv_scripts_dir
 from pipenv.vendor.pythonfinder.utils import is_in_path
 
 if typing.TYPE_CHECKING:
+    from collections.abc import Generator, Iterator
     from types import ModuleType
-    from typing import Any, Generator, Iterator
+    from typing import Any
 
     from pipenv.patched.pip._internal.index.package_finder import PackageFinder
     from pipenv.patched.pip._internal.req.req_install import InstallRequirement

@@ -12,6 +12,7 @@ clashing.
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC
 
 import pytest
 
@@ -207,14 +208,14 @@ class TestAllFieldsConstruction:
     def test_all_fields_non_default_round_trip(self):
         """Every field set to a non-default value survives attribute
         access (no silent coercion, no field swap)."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from pipenv.patched.pip._vendor.packaging.tags import Tag
         from pipenv.resolver.candidate import Candidate, Hash
 
         hashes = frozenset({Hash("sha256", "abc"), Hash("sha512", "def")})
         wheel_tags = frozenset({Tag("cp311", "cp311", "manylinux_2_17_x86_64")})
-        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
         c = Candidate(
             name="numpy",
@@ -254,19 +255,19 @@ def _candidate_kwargs():
     """Helper: kwargs for two byte-identical candidates."""
     from pipenv.resolver.candidate import Hash
 
-    return dict(
-        name="numpy",
-        version="1.26.0",
-        url="https://example.org/numpy.whl",
-        filename="numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
-        hashes=frozenset({Hash("sha256", "abc")}),
-        requires_python=">=3.9",
-        yanked=False,
-        yanked_reason=None,
-        upload_time=None,
-        is_wheel=True,
-        wheel_tags=None,
-    )
+    return {
+        "name": "numpy",
+        "version": "1.26.0",
+        "url": "https://example.org/numpy.whl",
+        "filename": "numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
+        "hashes": frozenset({Hash("sha256", "abc")}),
+        "requires_python": ">=3.9",
+        "yanked": False,
+        "yanked_reason": None,
+        "upload_time": None,
+        "is_wheel": True,
+        "wheel_tags": None,
+    }
 
 
 class TestEqualitySemantics:

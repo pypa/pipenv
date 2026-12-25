@@ -39,11 +39,12 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
@@ -138,7 +139,7 @@ class ParsedManifestCache:
         manifest = self._load_manifest(index_url, package_name)
         if manifest is None:
             return None
-        if datetime.now(timezone.utc) >= manifest.expires_at:
+        if datetime.now(UTC) >= manifest.expires_at:
             # TTL expired — caller will refetch (possibly with
             # ``If-None-Match`` if they remember the etag).
             return None
@@ -281,7 +282,7 @@ class ParsedManifestCache:
         racing another writer's temp file in the same directory; the
         next successful ``put`` overwrites the target regardless.
         """
-        cached_at = datetime.now(timezone.utc)
+        cached_at = datetime.now(UTC)
         expires_at = cached_at + timedelta(seconds=ttl_seconds)
         payload: dict[str, Any] = {
             "schema_version": self._schema_version,

@@ -1,7 +1,6 @@
 import os
 import re
 from html.parser import HTMLParser
-from typing import Optional, Tuple
 from urllib.parse import unquote, urlparse, urlunsplit
 
 
@@ -178,8 +177,8 @@ def proper_case(package_name):
 
 
 def _strip_credentials_from_url(
-    url: Optional[str],
-) -> Tuple[Optional[str], Optional[Tuple[str, str]]]:
+    url: str | None,
+) -> tuple[str | None, tuple[str, str] | None]:
     """Split userinfo (username/password) out of a URL.
 
     Returns ``(stripped_url, (username, password))``.  When the URL has no
@@ -247,7 +246,7 @@ def _quote_netrc_value(value: str) -> str:
     return f'"{escaped}"'
 
 
-def write_credentials_netrc(sources, directory) -> Optional[str]:
+def write_credentials_netrc(sources, directory) -> str | None:
     """Write a netrc file containing credentials extracted from source URLs.
 
     Pipenv strips userinfo from index URLs before they reach pip's argv (to

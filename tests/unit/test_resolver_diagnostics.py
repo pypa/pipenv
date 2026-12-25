@@ -41,13 +41,13 @@ from pipenv.resolver.schema import (
 
 
 def _build_request(**overrides) -> ResolverRequest:
-    kwargs = dict(
-        schema_version=SCHEMA_VERSION,
-        category="default",
-        packages=PackageSpecs(specs={"requests": "requests==2.31.0"}),
-        options=ResolverOptions(),
-        sources=(Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
-    )
+    kwargs = {
+        "schema_version": SCHEMA_VERSION,
+        "category": "default",
+        "packages": PackageSpecs(specs={"requests": "requests==2.31.0"}),
+        "options": ResolverOptions(),
+        "sources": (Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
+    }
     kwargs.update(overrides)
     return ResolverRequest(**kwargs)
 

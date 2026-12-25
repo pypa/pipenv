@@ -19,8 +19,7 @@ Execution-environment constraint (design §3.6):
 
     * ``@dataclass(frozen=True)`` from ``dataclasses``
     * ``from __future__ import annotations`` for forward refs
-    * ``Optional`` / ``Sequence`` / ``Mapping`` / ``Union`` / ``Any`` from
-      ``typing``
+    * ``Sequence`` and ``Mapping`` from ``collections.abc``, plus ``typing.Any``
 
     Disallowed at module top level: ``typing.Self`` (3.11+), ``tomllib``
     (3.11+), 3.11+-only ``match`` patterns, any vendored dependency, any
@@ -32,8 +31,9 @@ Execution-environment constraint (design §3.6):
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from typing import Any, Mapping, Sequence, Union
+from typing import Any
 
 # Bump on any breaking field rename or semantics change.  Additive fields
 # with safe defaults do NOT bump (per plan Q8 / design §5 item 2).
@@ -661,7 +661,7 @@ class InternalError:
     traceback: str | None = None
 
 
-ResolverResult = Union[ResolverSuccess, ResolutionError, InternalError]
+ResolverResult = ResolverSuccess | ResolutionError | InternalError
 
 
 @dataclass(frozen=True)

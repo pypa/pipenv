@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
@@ -15,13 +16,6 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import (
     TYPE_CHECKING,
     Any,
-    Dict,
-    List,
-    Mapping,
-    Optional,
-    Sequence,
-    Tuple,
-    Union,
     overload,
 )
 from urllib.parse import unquote, urlparse, urlsplit, urlunparse, urlunsplit
@@ -211,7 +205,7 @@ def pep423_name(name):
     return name
 
 
-def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
+def _strip_extra_marker_clauses(marker: Marker) -> Marker | None:
     """Return ``marker`` without comparisons against the ``extra`` variable.
 
     Extra gates are resolved by the time a dependency is locked or converted
@@ -261,7 +255,7 @@ def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
         return None
 
 
-def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
+def translate_markers(pipfile_entry: Mapping[str, Any]) -> dict[str, Any]:
     from pipenv.patched.pip._vendor.packaging.markers import default_environment
 
     allowed_marker_keys = ["markers"] + list(default_environment().keys())
@@ -716,7 +710,7 @@ def clean_resolved_dep(  # noqa: PLR0912
     return {name: lockfile}
 
 
-def as_pipfile(dep: InstallRequirement) -> Dict[str, Any]:
+def as_pipfile(dep: InstallRequirement) -> dict[str, Any]:
     """Create a pipfile entry for the given InstallRequirement."""
     pipfile_dict = {}
     name = dep.name
@@ -788,7 +782,7 @@ def is_editable_path(path):
 
 def dependency_as_pip_install_line(
     dep_name: str,
-    dep: Union[str, Mapping],
+    dep: str | Mapping,
     include_hashes: bool,
     include_markers: bool,
     include_index: bool,
@@ -1497,18 +1491,18 @@ def expand_env_variables(line: str) -> str:
 
 def expansive_install_req_from_line(
     pip_line: str,
-    comes_from: Optional[Union[str, InstallRequirement]] = None,
+    comes_from: str | InstallRequirement | None = None,
     *,
-    use_pep517: Optional[bool] = None,
+    use_pep517: bool | None = None,
     isolated: bool = False,
-    global_options: Optional[List[str]] = None,
-    hash_options: Optional[Dict[str, List[str]]] = None,
+    global_options: list[str] | None = None,
+    hash_options: dict[str, list[str]] | None = None,
     constraint: bool = False,
-    line_source: Optional[str] = None,
+    line_source: str | None = None,
     user_supplied: bool = False,
-    config_settings: Optional[Dict[str, Union[str, List[str]]]] = None,
+    config_settings: dict[str, str | list[str]] | None = None,
     expand_env: bool = False,
-) -> Tuple[InstallRequirement, Optional[str]]:
+) -> tuple[InstallRequirement, str | None]:
     """Create an InstallRequirement from a pip-style requirement line.
     InstallRequirement is a pip internal construct that represents an installable requirement,
     and is used as an intermediary between the pip command and the resolver.
@@ -1764,7 +1758,9 @@ class VCSURLProcessor:
         try:
             return cls.ENV_VAR_PATTERN.sub(_replace_var, value)
         except Exception as e:
-            raise PipenvUsageError(f"Error expanding environment variables: {str(e)}")
+            raise PipenvUsageError(
+                f"Error expanding environment variables: {str(e)}"
+            ) from e
 
     @classmethod
     def process_vcs_url(cls, url: str) -> str:
@@ -1798,7 +1794,7 @@ class VCSURLProcessor:
         return urlunparse(tuple(processed_parts))
 
 
-def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
+def _validate_pipfile_entry(name: str, pipfile_dict: dict[str, Any]) -> None:
     """Warn or raise when a Pipfile entry contains unrecognised keys.
 
     This catches common mistakes such as writing ``commit = "hash"`` instead
@@ -1818,13 +1814,13 @@ def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
 
 
 def install_req_from_pipfile(
-    name: str, pipfile: Union[str, Dict[str, Any]]
-) -> Tuple[Any, Any, str]:
+    name: str, pipfile: str | dict[str, Any]
+) -> tuple[Any, Any, str]:
     """
     Creates an InstallRequirement from a name and a pipfile entry.
     Enhanced to handle environment variables within VCS URLs.
     """
-    _pipfile: Dict[str, Any] = {}
+    _pipfile: dict[str, Any] = {}
     vcs = None
 
     if hasattr(pipfile, "keys"):
@@ -1872,7 +1868,7 @@ def install_req_from_pipfile(
         except PipenvUsageError as e:
             raise PipenvUsageError(
                 f"Error processing VCS URL for requirement '{name}': {str(e)}"
-            )
+            ) from e
     else:
         # Handle non-VCS requirements (unchanged)
         req_str = handle_non_vcs_requirement(name, _pipfile, extras_str)
@@ -1893,7 +1889,7 @@ def install_req_from_pipfile(
 
 
 def handle_non_vcs_requirement(
-    name: str, _pipfile: Dict[str, Any], extras_str: str
+    name: str, _pipfile: dict[str, Any], extras_str: str
 ) -> str:
     """Helper function to handle non-VCS requirements."""
     if "path" in _pipfile:

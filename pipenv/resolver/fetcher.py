@@ -82,7 +82,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import logging
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC
 
 from pipenv.resolver.candidate import Candidate
 from pipenv.resolver.manifest_cache import CachedManifest, ParsedManifestCache
@@ -361,9 +362,9 @@ class ParallelFetcher:
         # ttl_seconds=0 → already-expired by the time we re-`get`.
         # Build the equivalent CachedManifest in-process; this is a
         # tests-and-edge-cases path, not a normal-flow one.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return CachedManifest(
             candidates=tuple(response.candidates),
             etag=response.etag,

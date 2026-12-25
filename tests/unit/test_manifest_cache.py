@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -117,7 +117,7 @@ class TestRoundTripBasicAPI:
         cand = _make_wheel_candidate(
             hashes=frozenset({Hash("sha256", "deadbeef" * 8)}),
         )
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         cache.put(
             "https://pypi.org/simple",
             "numpy",
@@ -125,7 +125,7 @@ class TestRoundTripBasicAPI:
             etag='W/"abc123"',
             ttl_seconds=600,
         )
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
 
         result = cache.get("https://pypi.org/simple", "numpy")
         assert result is not None
@@ -329,7 +329,7 @@ class TestTTLExpiry:
 
         # Now patch ``datetime.now`` inside the module to return a value
         # 1 hour in the future, well past the 60-second TTL.
-        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=1)
 
         class _FakeDatetime(datetime):
             @classmethod
@@ -800,7 +800,7 @@ class TestCandidateSerialization:
             requires_python=">=3.9,<4",
             yanked=True,
             yanked_reason="superseded by 1.26.1",
-            upload_time=datetime(2026, 1, 15, 12, 30, 45, tzinfo=timezone.utc),
+            upload_time=datetime(2026, 1, 15, 12, 30, 45, tzinfo=UTC),
         )
         cache.put(
             "https://pypi.org/simple",
@@ -893,7 +893,7 @@ class TestSerialisationHelpers:
         assert _candidate_from_json(payload).wheel_tags == first.wheel_tags
 
     def test_datetime_to_iso_aware_round_trips(self):
-        dt = datetime(2026, 1, 15, 12, 30, 45, tzinfo=timezone.utc)
+        dt = datetime(2026, 1, 15, 12, 30, 45, tzinfo=UTC)
         s = _datetime_to_iso(dt)
         assert _datetime_from_iso(s) == dt
 
@@ -1050,7 +1050,7 @@ class TestPeekEtag:
             ttl_seconds=60,
         )
 
-        future = datetime.now(timezone.utc) + timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=1)
 
         class _FakeDatetime(datetime):
             @classmethod

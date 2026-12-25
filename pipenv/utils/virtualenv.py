@@ -647,7 +647,8 @@ def do_where(project, virtualenv=False, bare=True):
         if not bare:
             location = shorten_path(location)
             err.print(
-                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\nConsidering this to be the project home."
+                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\n"
+                "Considering this to be the project home."
             )
         else:
             # Plain print: Rich folds lines at 80 columns when stdout is not a

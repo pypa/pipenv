@@ -2448,7 +2448,7 @@ class TestTranslateMappingT_M5Edges:
             response = backend.resolve(request)
 
         assert isinstance(response.result, ResolverSuccess)
-        locked_by_name = {l.name: l for l in response.result.locked}
+        locked_by_name = {item.name: item for item in response.result.locked}
         # Each candidate's marker mentions its own platform — no
         # cross-pollination.
         marker_a = locked_by_name["a-pkg"].markers

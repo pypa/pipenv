@@ -121,7 +121,10 @@ def test_convert_deps_to_pip_extras_no_version():
                 }
             },
             {
-                "FooProject": "FooProject==1.2  --hash=sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                "FooProject": (
+                    "FooProject==1.2  --hash="
+                    "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                )
             },
         ),
         (
@@ -135,7 +138,10 @@ def test_convert_deps_to_pip_extras_no_version():
                 }
             },
             {
-                "FooProject": "FooProject[stuff]==1.2  --hash=sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                "FooProject": (
+                    "FooProject[stuff]==1.2  --hash="
+                    "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                )
             },
         ),
         (
@@ -408,8 +414,11 @@ class TestUtils:
             ("Python 3.6.2 :: Continuum Analytics, Inc.", "3.6.2"),
             ("Python 3.6.20 :: Continuum Analytics, Inc.", "3.6.20"),
             (
-                "Python 3.5.3 (3f6eaa010fce78cc7973bdc1dfdb95970f08fed2, "
-                "Jan 13 2018, 18:14:01)\n[PyPy 5.10.1 with GCC 4.2.1 Compatible Apple LLVM 9.0.0 (clang-900.0.39.2)]",
+                (
+                    "Python 3.5.3 (3f6eaa010fce78cc7973bdc1dfdb95970f08fed2, "
+                    "Jan 13 2018, 18:14:01)\n"
+                    "[PyPy 5.10.1 with GCC 4.2.1 Compatible Apple LLVM 9.0.0 (clang-900.0.39.2)]"
+                ),
                 "3.5.3",
             ),
         ],

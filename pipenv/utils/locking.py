@@ -2,12 +2,13 @@ import copy
 import itertools
 import os
 import stat
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from json import JSONDecodeError
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Union, cast
+from typing import Any, cast
 
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.resolver.schema import LockedRequirement
@@ -75,7 +76,7 @@ def get_locked_dep(project, dep, pipfile_section, current_entry=None):
 
 def prepare_lockfile(
     project,
-    results: Sequence[Union[LockedRequirement, Dict[str, Any]]],
+    results: Sequence[LockedRequirement | dict[str, Any]],
     pipfile,
     lockfile_section,
     old_lock_data=None,
@@ -224,9 +225,9 @@ class Lockfile:
     path: Path = field(
         default_factory=lambda: Path(os.curdir).joinpath("Pipfile.lock").absolute()
     )
-    _requirements: Optional[List[Any]] = field(default_factory=list)
-    _dev_requirements: Optional[List[Any]] = field(default_factory=list)
-    projectfile: Optional[ProjectFile] = None
+    _requirements: list[Any] | None = field(default_factory=list)
+    _dev_requirements: list[Any] | None = field(default_factory=list)
+    projectfile: ProjectFile | None = None
     newlines: str = DEFAULT_NEWLINES
 
     def __post_init__(self):
@@ -321,7 +322,7 @@ class Lockfile:
 
     @classmethod
     def load_projectfile(
-        cls, path: Optional[str] = None, create: bool = True, data: Optional[Dict] = None
+        cls, path: str | None = None, create: bool = True, data: dict | None = None
     ) -> "ProjectFile":
         abs_path = Path(path or os.curdir).absolute()
         project_path = abs_path if abs_path.is_dir() else abs_path.parent
@@ -349,7 +350,7 @@ class Lockfile:
 
     @classmethod
     def from_data(
-        cls, path: Optional[str], data: Optional[Dict], meta_from_project: bool = True
+        cls, path: str | None, data: dict | None, meta_from_project: bool = True
     ) -> "Lockfile":
         if path is None:
             raise MissingParameter("path")
@@ -393,7 +394,7 @@ class Lockfile:
         )
 
     @classmethod
-    def load(cls, path: Optional[str], create: bool = True) -> "Lockfile":
+    def load(cls, path: str | None, create: bool = True) -> "Lockfile":
         try:
             projectfile = cls.load_projectfile(path, create=create)
         except JSONDecodeError:
@@ -428,22 +429,22 @@ class Lockfile:
         )
 
     @classmethod
-    def create(cls, path: Optional[str], create: bool = True) -> "Lockfile":
+    def create(cls, path: str | None, create: bool = True) -> "Lockfile":
         return cls.load(path, create=create)
 
-    def get_section(self, name: str) -> Optional[Dict]:
+    def get_section(self, name: str) -> dict | None:
         return self.lockfile.get(name)
 
     @property
-    def develop(self) -> Dict:
+    def develop(self) -> dict:
         return self.lockfile.develop
 
     @property
-    def default(self) -> Dict:
+    def default(self) -> dict:
         return self.lockfile.default
 
     @staticmethod
-    def _pip_marker(marker_str: str) -> Optional[str]:
+    def _pip_marker(marker_str: str) -> str | None:
         """Strip pylock.toml-specific ``dependency_groups`` conditions from a
         marker string so that the result is valid PEP 508 for pip.
 
@@ -511,12 +512,12 @@ class Lockfile:
         return result
 
     def get_requirements(
-        self, dev: bool = True, only: bool = False, categories: Optional[List[str]] = None
+        self, dev: bool = True, only: bool = False, categories: list[str] | None = None
     ) -> Iterator[InstallRequirement]:
         from pipenv.utils.dependencies import requirement_from_lockfile
 
         if categories:
-            deps: Dict[str, Any] = {}
+            deps: dict[str, Any] = {}
             for category in categories:
                 if category == "packages":
                     category = "default"

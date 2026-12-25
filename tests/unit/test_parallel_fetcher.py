@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -57,10 +58,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from pipenv.resolver.candidate import Candidate, Hash
-from pipenv.resolver.fetcher import ParallelFetcher, _MAX_WORKERS_CEILING
+from pipenv.resolver.fetcher import _MAX_WORKERS_CEILING, ParallelFetcher
 from pipenv.resolver.manifest_cache import CachedManifest, ParsedManifestCache
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -580,9 +580,9 @@ class TestCacheIntegration:
         cache_mock.get.return_value = None
         cand = _make_candidate()
         # After put, simulate the cache returning a CachedManifest.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cached = CachedManifest(
             candidates=(cand,),
             etag="e",
@@ -638,9 +638,9 @@ class TestCacheIntegration:
         self, tmp_path: Path
     ) -> None:
         """``_refresh_not_modified`` soft-fails to the existing payload."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         existing = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="cached-etag",
@@ -666,9 +666,9 @@ class TestCacheIntegration:
     ) -> None:
         """If the re-`get` after the TTL refresh returns ``None`` (e.g.
         race / TTL=0), fall back to the in-memory ``existing``."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         existing = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="cached-etag",
@@ -859,9 +859,9 @@ class TestStaleEtagShortCircuit:
         """
         cache_mock = MagicMock()
         # Warm hit on the first call.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cached = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="e",

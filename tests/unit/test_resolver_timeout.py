@@ -30,7 +30,6 @@ from unittest import mock
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Helpers — minimal doubles re-used across the cases below
 # ---------------------------------------------------------------------------
@@ -198,7 +197,7 @@ def test_build_resolver_request_records_deadline(monkeypatch):
         project=project,
     )
 
-    assert request.metadata.deadline_seconds == 900.0
+    assert request.metadata.deadline_seconds == 900
 
 
 # ---------------------------------------------------------------------------

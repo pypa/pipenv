@@ -833,7 +833,6 @@ def update_safety(ctx):
     """This used to be a thing. It was removed by frostming.
     It was doing a whole lot of other things besides updating safety.
     """
-    pass
 
 
 @invoke.task

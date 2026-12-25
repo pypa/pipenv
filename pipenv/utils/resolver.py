@@ -11,7 +11,7 @@ import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 from pipenv import environments
 from pipenv.exceptions import ResolutionFailure
@@ -378,17 +378,17 @@ class Resolver:
     @classmethod
     def create(
         cls,
-        deps: Dict[str, str],
+        deps: dict[str, str],
         project,
-        index_lookup: Optional[Dict[str, str]] = None,
-        markers_lookup: Optional[Dict[str, str]] = None,
-        sources: Optional[List[str]] = None,
-        req_dir: Optional[Union[str, Path]] = None,
+        index_lookup: dict[str, str] | None = None,
+        markers_lookup: dict[str, str] | None = None,
+        sources: list[str] | None = None,
+        req_dir: str | Path | None = None,
         clear: bool = False,
         pre: bool = False,
-        pipfile_category: Optional[str] = None,
-        resolved_default_deps: Optional[Dict[str, Any]] = None,
-        extra_pip_args: Optional[List[str]] = None,
+        pipfile_category: str | None = None,
+        resolved_default_deps: dict[str, Any] | None = None,
+        extra_pip_args: list[str] | None = None,
     ) -> "Resolver":
         if not req_dir:
             req_dir = create_tracked_tempdir(suffix="-requirements", prefix="pipenv-")
@@ -606,7 +606,7 @@ class Resolver:
         if cool_down is not None:
             import datetime as _dt
 
-            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.timezone.utc) - cool_down
+            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.UTC) - cool_down
         return pip_options
 
     @property  # Remove cached_property to prevent stale sessions and authentication issues
@@ -1058,8 +1058,8 @@ class Resolver:
         self,
         req_name: str,
         ireq: InstallRequirement,
-        pipfile_entry: Union[str, Dict[str, Any]],
-    ) -> Tuple[str, Dict[str, Any]]:
+        pipfile_entry: str | dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
         """Clean up skipped requirements with better VCS handling."""
         # Normalize shorthand markers before serializing the lock entry.
         entry = (
@@ -1095,7 +1095,7 @@ class Resolver:
 
         return req_name, entry
 
-    def clean_results(self) -> List[Dict[str, Any]]:
+    def clean_results(self) -> list[dict[str, Any]]:
         """Clean all results including both resolved and skipped packages.
 
         T_F.3 B2: ``format_requirement_for_lockfile`` was deleted in B3,
@@ -1110,7 +1110,7 @@ class Resolver:
         deleted ``format_requirement_for_lockfile`` performed before
         T_F.3.
         """
-        results: Dict[str, Dict[str, Any]] = {}
+        results: dict[str, dict[str, Any]] = {}
 
         # Handle resolved packages
         for ireq in self.resolved_tree:
@@ -1168,8 +1168,8 @@ class Resolver:
 
 
 # Global cache for resolution results to avoid repeated expensive subprocess calls
-_resolution_cache: Dict[str, Any] = {}
-_resolution_cache_timestamp: Dict[str, float] = {}
+_resolution_cache: dict[str, Any] = {}
+_resolution_cache_timestamp: dict[str, float] = {}
 
 
 def _generate_resolution_cache_key(
@@ -1406,7 +1406,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
 
     try:
         c.wait(timeout=resolver_timeout_s)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         # Kill the subprocess and drain reader threads so we don't leak threads
         # or pipe buffers.
         try:
@@ -1428,7 +1428,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
             f"check that your index/mirror is reachable."
         )
         err.print(f"[red]{rich_escape(msg)}[/red]")
-        raise ResolutionFailure(msg)
+        raise ResolutionFailure(msg) from exc
 
     # Make sure reader threads have finished draining the now-closed pipes
     # before we read the buffers below. They are daemons so a missed join
@@ -1793,7 +1793,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
                 "  • Invalid pyproject.toml syntax or configuration\n"
                 "  • Encoding issues in files referenced by pyproject.toml (e.g., README.md with special characters)\n"
                 "  • Missing or incompatible build dependencies\n"
-                "Try running [yellow]$ pip install . -v[/yellow] in your project directory for more detailed error output."
+                "Try running [yellow]$ pip install . -v[/yellow]"
+                " in your project directory for more detailed error output."
             )
         raise RuntimeError(
             "Resolver subprocess crashed without producing a structured response."

@@ -160,12 +160,12 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     wheel = pylock.packages[0]["wheels"][0]
     assert wheel["size"] == 61000
     assert wheel["upload-time"] == datetime.datetime(
-        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.timezone.utc
+        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.UTC
     )
     sdist = pylock.packages[0]["sdist"]
     assert sdist["size"] == 45000
     assert sdist["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     pylock.write()
@@ -175,7 +175,7 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     assert written_wheel["upload-time"].tzinfo is not None
     assert written_wheel["size"] == 61000
     assert loaded.packages[0]["sdist"]["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     converted = loaded.convert_to_pipenv_lockfile()
@@ -361,7 +361,7 @@ def test_files_for_lockfile_hashes_matches_metadata_by_digest(monkeypatch):
             "url": "https://files.example/first/" + filename,
             "hashes": {"sha256": first_hash},
             "size": 123,
-            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
+            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.UTC),
         }
     ]
 

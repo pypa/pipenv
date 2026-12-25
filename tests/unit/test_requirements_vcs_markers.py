@@ -120,6 +120,7 @@ def test_requirements_no_lock_preserves_existing_vcs_prefix(tmp_path, editable, 
     result = subprocess.run(
         [sys.executable, "-m", "pipenv", "requirements", "--no-lock", "--exclude-index"],
         cwd=tmp_path,
+        check=False,
         env=env,
         text=True,
         capture_output=True,
