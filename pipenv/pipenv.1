@@ -638,8 +638,8 @@ Run commands: \fBpipenv run python script.py\fP
 For more detailed usage instructions, see the Quick Start Guide \%<> and Commands Reference \%<>\&.
 .SH AUTHORING COMMANDS
 .sp
-Pipenv can scaffold and maintain projects that use \fBpyproject.toml\fP. These commands work offline and never write a lock file as a side effect.
-.SS pipenv new
+Pipenv can scaffold and maintain projects that use \fBpyproject.toml\fP\&. These commands work offline and never write a lock file as a side effect.
+.SS \fBpipenv new\fP
 .sp
 Create a new library or application in the current directory:
 .INDENT 0.0
@@ -649,17 +649,18 @@ Create a new library or application in the current directory:
 $ pipenv new my\-library
 $ pipenv new my\-service \-\-app
 $ pipenv new my\-library \-\-backend hatchling
+
 .EE
 .UNINDENT
 .UNINDENT
 .sp
-A library is created with a src/ layout, a [project] table (version 0.1.0), and a [dependency\-groups] test group. An application carries no [project] table: only [dependency\-groups] app = [], a main.py and a README. The directory must be missing or completely empty (a lone .git directory counts as non\-empty); anything present is left untouched and the command exits 2 listing every problem. Pass \-\-import\-name to override the derived import name, \-\-requires\-python to set requires\-python (default: >=3.11), \-\-backend to choose setuptools (default) or hatchling, and \-\-yes to accept all defaults without prompting. No license, author or repository metadata is ever written, and nothing is read from your local git config.
-.SS pipenv init \-\-package
+A library is created with a src/ layout, a \fB[project]\fP table (version 0.1.0), and a \fB[dependency\-groups]\fP test group. An application carries no \fB[project]\fP table: only \fB[dependency\-groups] app = []\fP, a \fBmain.py\fP and a README. The target directory must be missing or completely empty. Pass \fB\-\-import\-name\fP to override the derived import name, \fB\-\-requires\-python\fP to set requires\-python (default: \fB>=3.11\fP), \fB\-\-backend\fP to choose setuptools (default) or hatchling, and \fB\-\-yes\fP to accept all defaults without prompting. No license, author or repository metadata is ever written, and nothing is read from your local git config.
+.SS \fBpipenv init \-\-package\fP
 .sp
-Adopt pyproject.toml distribution metadata in the current directory. A unified diff of the proposed changes is printed first; changes are applied only after confirmation (or with \-\-yes). An existing [build\-system] is kept verbatim (\-\-backend is only used when no [build\-system] exists); an existing [project] table is only rewritten on confirmation. If a Pipfile is present it remains the dependency\-edit target and pins are never copied into [project.dependencies]. With \-\-non\-interactive, every input must come from a flag and, on failure, every problem is listed and the command exits 2.
-.SS pipenv version
+Adopt pyproject.toml distribution metadata in the current directory. A unified diff of the proposed changes is printed first; changes are applied only after confirmation (or with \fB\-\-yes\fP). An existing \fB[build\-system]\fP is kept verbatim (\fB\-\-backend\fP is only used when no \fB[build\-system]\fP exists); an existing \fB[project]\fP table is only rewritten on confirmation. If a Pipfile is present it remains the dependency\-edit target and pins are never copied into \fB[project.dependencies]\fP\&. With \fB\-\-non\-interactive\fP, every input must come from a flag and, on failure, every problem is listed and the command exits 2.
+.SS \fBpipenv version\fP
 .sp
-Show or set the [project].version in ./pyproject.toml:
+Show or set the \fB[project].version\fP in ./pyproject.toml:
 .INDENT 0.0
 .INDENT 3.5
 .sp
@@ -667,26 +668,25 @@ Show or set the [project].version in ./pyproject.toml:
 $ pipenv version           # print the current version
 $ pipenv version patch     # bump the patch component (also: minor, major)
 $ pipenv version 1.4.2     # set an explicit version (normalized per PEP 440)
+
 .EE
 .UNINDENT
 .UNINDENT
 .sp
-Bumps require a plain three\-part version (x.y.z). When the version is dynamic, the read form prints "version: dynamic (provider: \.\.\.)" and every write form is refused. pipenv version never tags, commits, uploads, or runs a build backend.
-.SS Dependency groups: \-\-group and \-\-optional
+Bumps require a plain three\-part version (x.y.z). When the version is dynamic, the read form prints \fBversion: dynamic (provider: ...)\fP and every write form is refused. \fBpipenv version\fP never tags, commits, uploads, or runs a build backend.
+.SS Dependency groups: \fB\-\-group\fP and \fB\-\-optional\fP
 .sp
-pipenv install, pipenv uninstall and pipenv upgrade accept \-\-group NAME and \-\-optional NAME (repeatable) on pyproject.toml\-backed projects:
+\fBpipenv install\fP, \fBpipenv uninstall\fP and \fBpipenv upgrade\fP accept \fB\-\-group NAME\fP and \fB\-\-optional NAME\fP (repeatable) on pyproject.toml\-backed projects:
 .INDENT 0.0
 .IP \(bu 2
-Libraries (\fB[project]\fP present): the default target is [project] dependencies; \-\-group writes [dependency\-groups]; \-\-optional writes [project.optional\-dependencies].
+libraries: ordinary installs write to \fB[project.dependencies]\fP; \fB\-\-group tests\fP writes to \fB[dependency\-groups].tests\fP; \fB\-\-optional postgres\fP writes to \fB[project.optional\-dependencies].postgres\fP\&.
 .IP \(bu 2
-Applications (no \fB[project]\fP, no \fB[build\-system]\fP): the default target is [dependency\-groups] app; \-\-optional is refused ("Applications have no extras; use \-\-group instead").
+applications (group\-only manifest): ordinary installs and \fB\-\-group\fP writes go to the \fBapp\fP dependency group; \fB\-\-optional\fP is rejected.
 .IP \(bu 2
-Half\-configured manifests ([build\-system] but no [project]) are refused; run pipenv init \-\-package first.
+\fB\-\-group\fP and \fB\-\-optional\fP are mutually exclusive; combining them exits 2. \fB\-\-dev\fP remains for Pipfile\-backed projects.
 .UNINDENT
 .sp
-\-\-group and \-\-optional are mutually exclusive with each other, with \-\-dev (use \-\-group dev instead) and with \-\-extras on uninstall and upgrade. Group names must match [A\-Za\-z0\-9]([A\-Za\-z0\-9._\-]*[A\-Za\-z0\-9])? and the reserved names (packages, dev\-packages, source, requires, scripts, pipenv, default, develop, build\-system) are rejected. PEP 735 include\-group entries are never edited, moved or dropped; removing a requirement that is only provided via an include is refused and names the owning group(s). Requirement lines must be PEP 508. A [project] table listing "dependencies" in dynamic refuses edits to [project.dependencies]. Exit codes: 0 success, 1 failure, 2 refusal.
-.sp
-These edits are ordinary manifest edits: the lock file is not rewritten, so pipenv install \-\-deploy and the stale\-lock notice will report the lock as out of date until you re\-lock.
+Dependency\-group members declared with \fB{include\-group = \(dq...\(dq}\fP are never edited or moved; when a requirement is provided only through an include, the owning group is reported and the edit is refused.
 .SH Author
 Python Packaging Authority
 .SH Copyright
