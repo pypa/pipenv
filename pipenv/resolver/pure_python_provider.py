@@ -523,13 +523,18 @@ class PurePythonProvider(AbstractProvider):
 
         def _filter_pass(strict_prereleases: bool) -> list[Any]:
             out: list[Any] = []
+            # All wheels for a release share the version predicate. Rebuild
+            # this memo for the relaxed pass and keep file checks below.
+            matches_version: dict[str, bool] = {}
             for cand in unique:
                 cand_key = (cand.name, cand.version, cand.filename)
                 if cand_key in rejected:
                     continue
-                if not self._candidate_satisfies_requirements(
-                    cand, reqs, strict_prereleases=strict_prereleases
-                ):
+                if cand.version not in matches_version:
+                    matches_version[cand.version] = self._candidate_satisfies_requirements(
+                        cand, reqs, strict_prereleases=strict_prereleases
+                    )
+                if not matches_version[cand.version]:
                     continue
                 if not self._candidate_requires_python_ok(cand, target_python):
                     continue
@@ -613,9 +618,7 @@ class PurePythonProvider(AbstractProvider):
         candidates, ``target_env`` and ``allow_prereleases`` are fixed
         for the provider's lifetime.
         """
-        spec_key = frozenset(
-            (str(req.specifier), req.specifier.prereleases) for req in reqs
-        )
+        spec_key = frozenset(req.match_key for req in reqs)
         return (identifier, spec_key, rejected)
 
     def _collect_cached_candidates(self, name: str) -> list[Any]:
