@@ -3,6 +3,7 @@
 import io
 import tarfile
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -92,7 +93,7 @@ def test_archive_subdirectory_names_that_project(tmp_path, kind, prefix):
         tmp_path / f"archive.{kind}",
         {f"{prefix}{name}": text for name, text in {**_PYPROJECT, **_NESTED}.items()},
     )
-    url = f"file://{archive}#subdirectory=examples/demo"
+    url = f"{Path(archive).as_uri()}#subdirectory=examples/demo"
     package, _ = expansive_install_req_from_line(url)
 
     assert determine_package_name(package) == "demo"
