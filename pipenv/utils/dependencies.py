@@ -70,10 +70,9 @@ from .constants import (
     VCS_LIST,
     VCS_SCHEMES,
 )
-from .indexes import parse_indexes, prepare_pip_source_args
+from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
-from .pip import get_trusted_hosts
 
 
 def get_version(pipfile_entry):
@@ -2286,27 +2285,11 @@ def import_requirements(
 
 
 def add_index_to_pipfile_with_trust_check(project, index, trusted_hosts=None):
-    # don't require HTTPS for trusted hosts (see: https://pip.pypa.io/en/stable/cli/pip/#cmdoption-trusted-host)
-    if trusted_hosts is None:
-        trusted_hosts = get_trusted_hosts()
-
-    host_and_port = get_host_and_port(index)
-    if host_and_port is None:
-        # file:// URLs have no host - there's no TLS to verify, so
-        # there's nothing to mark as a trusted plain-http host either.
-        require_valid_https = True
-    else:
-        require_valid_https = not any(
-            v in trusted_hosts
-            for v in (
-                host_and_port,
-                host_and_port.partition(":")[
-                    0
-                ],  # also check if hostname without port is in trusted_hosts
-            )
-        )
-    index_name = project.sources.add_index_to_pipfile(index, verify_ssl=require_valid_https)
-    return index_name
+    # Only persist explicit trust from the requirements being imported.
+    # Environment settings belong to the current install or resolver invocation.
+    return project.sources.add_index_to_pipfile(
+        index, verify_ssl=not is_trusted_host(index, trusted_hosts)
+    )
 
 
 def _location_with_extras(name, location, extras):

@@ -238,12 +238,7 @@ def get_pip_args(
 
 
 def get_trusted_hosts():
-    # pip's own environment variable is PIP_TRUSTED_HOST (singular), which
-    # is also what docs/configuration.md tells users to set;
-    # PIP_TRUSTED_HOSTS is pipenv's historical spelling. Honor both, or a
-    # host trusted for pip is still treated as untrusted in pipenv's own
-    # verify_ssl decisions (e.g. the source written to the Pipfile by
-    # ``pipenv install --index ...``).
+    """Read pip and legacy Pipenv trust settings for this invocation only."""
     hosts = []
     for var in ("PIP_TRUSTED_HOST", "PIP_TRUSTED_HOSTS"):
         for host in os.environ.get(var, "").split():

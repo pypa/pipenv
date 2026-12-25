@@ -170,7 +170,7 @@ Pipenv uses pip under the hood, so you can also use pip's configuration options.
 |----------|-------------|
 | `PIP_INDEX_URL` | Base URL of the Python Package Index |
 | `PIP_EXTRA_INDEX_URL` | Additional index URLs |
-| `PIP_TRUSTED_HOST` | Mark a host as trusted |
+| `PIP_TRUSTED_HOST` | Trust whitespace-separated hosts or `host:port` entries for this invocation. Pipenv also reads the legacy `PIP_TRUSTED_HOSTS` spelling. Neither setting changes the Pipfile’s `verify_ssl` value. |
 | `PIP_RETRIES` | Number of retries for network operations |
 | `PIP_TIMEOUT` | Timeout for HTTP requests |
 | `PIP_DEFAULT_TIMEOUT` | Default timeout for HTTP requests |
