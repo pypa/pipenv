@@ -56,7 +56,6 @@ pipenv install [OPTIONS] [PACKAGES]...
 | `--requirements, -r TEXT` | Import a requirements.txt file |
 | `--extra-pip-args TEXT` | Pass additional arguments to pip |
 | `--python TEXT` | Specify which Python version to use |
-| `--dry-run` | Show what would happen without making changes |
 
 #### Examples
 
@@ -135,7 +134,6 @@ pipenv lock [OPTIONS]
 | `--clear` | Clear the dependency cache |
 | `--verbose` | Show verbose output |
 | `--categories TEXT` | Lock specified categories only |
-| `--keep-outdated` | Keep outdated dependencies |
 | `--python TEXT` | Specify which Python version to use for resolution |
 | `--extra-pip-args TEXT` | Pass additional arguments to pip |
 
@@ -259,7 +257,6 @@ pipenv upgrade [OPTIONS] [PACKAGES]...
 | `--dev` | Upgrade development packages |
 | `--all` | Upgrade packages from all categories defined in the Pipfile |
 | `--categories TEXT` | Upgrade packages in specified categories |
-| `--dry-run` | Show what would happen without making changes |
 | `--python TEXT` | Specify which Python version to use |
 | `--clear` | Clear the dependency cache |
 
