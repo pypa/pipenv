@@ -58,12 +58,13 @@ def do_outdated(project, pypi_mirror=None, pre=False, clear=False):
     packages = {}
     package_info = namedtuple("PackageInfo", ["name", "installed", "available"])
 
+    pre = pre or project.settings.get("allow_prereleases", False)
     installed_packages = project.environment.get_installed_packages()
     outdated_packages = {
         canonicalize_name(pkg.name): package_info(
             pkg.name, parse_version(pkg.version), pkg.latest_version
         )
-        for pkg in project.environment.get_outdated_packages()
+        for pkg in project.environment.get_outdated_packages(pre=pre)
     }
     reverse_deps = {
         canonicalize_name(name): deps
