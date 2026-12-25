@@ -421,8 +421,8 @@ def _add_group_optional_options(p):
         default=[],
         metavar="NAME",
         help="Dependency group to operate on (repeatable). Only valid for "
-        "pyproject.toml-backed projects; writes to [dependency-groups]. "
-        "Mutually exclusive with --optional, --dev and --extras.",
+        "pyproject.toml-backed projects; writes to the dependency-groups "
+        "table. Mutually exclusive with --optional, --dev and --extras.",
     )
     p.add_argument(
         "--optional",
@@ -431,9 +431,9 @@ def _add_group_optional_options(p):
         default=[],
         metavar="NAME",
         help="Optional dependencies to operate on (repeatable). Only valid for "
-        "pyproject.toml-backed projects; writes to "
-        "[project.optional-dependencies]. Mutually exclusive with --group and "
-        "with --dev/--extras.",
+        "pyproject.toml-backed projects; writes to the "
+        "optional-dependencies table of project. Mutually exclusive with --group "
+        "and with --dev/--extras.",
     )
 
 

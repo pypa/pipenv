@@ -642,6 +642,7 @@ def do_install(project, ctx: RoutineContext) -> None:
         groups=ctx.package_selection.groups,
         optionals=ctx.package_selection.optionals,
         dev=ctx.package_selection.dev,
+        extras=ctx.package_selection.extras,
         pyproject_backed=is_pyproject_backed(project),
     )
     requirements_directory = fileutils.create_tracked_tempdir(

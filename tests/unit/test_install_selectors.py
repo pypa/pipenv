@@ -422,3 +422,24 @@ def test_install_default_target_is_project_dependencies(tmp_path, monkeypatch):
     project_section = re.search(r"(?ms)^\[project\].*?(?=^\[|\Z)", text).group(0)
     assert "requests>=2" in project_section
     assert text.count("requests>=2") == 1
+
+
+def test_install_group_and_extras_exits_2(pyproject_dir, monkeypatch, capsys):
+    _mock_install_pipeline(monkeypatch)
+
+    code = _run_cli(
+        monkeypatch,
+        [
+            "install",
+            "--group",
+            "test",
+            "--extras",
+            "postgres",
+            "pytest",
+            "--skip-lock",
+        ],
+    )
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "--group" in err and "--extras" in err

@@ -105,6 +105,7 @@ def cmd_install(args, state):
         requirementstxt=state.installstate.requirementstxt,
         groups=state.installstate.groups,
         optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         config_settings=state.installstate.config_settings,
