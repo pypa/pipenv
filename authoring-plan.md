@@ -351,8 +351,8 @@ T17 final integration ◄── everything
   no forbidden keys (`license`, `authors`) present; app template has no
   `[project]`/`[build-system]`; library template has correct src discovery for
   both backends; rendered tree is identical on repeat runs.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 5ffe8ed13 — pipenv/templates/ (library_setuptools, library_hatchling, application) + pipenv/utils/templates.py + package-data wiring (.tpl suffix to keep pre-commit hooks clean; templates ship in sdist+wheel). tests/unit/test_templates.py: 22 passed. Renders into empty dir only; refuses non-empty; deterministic; no forbidden metadata (license/authors/urls).
 - **files edited/created**:
 
 ### T8: `pipenv new` routine
@@ -428,8 +428,8 @@ T17 final integration ◄── everything
   `[project.dependencies]` empty); absent pyproject.toml → created;
   repeated-run idempotency (sha256 stable); write failure → original bytes
   restored; `--non-interactive` missing inputs → one error listing all of them.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: b9ecf089a + 775286f8d — do_package_init in pipenv/routines/init.py; cmd_init dispatch wired. Tool-only/existing-backend/mixed-manifest/half-configured/no-pyproject/group-only cases all covered; Pipfile never touched; pins never copied; byte-identical rollback on failure. 16 unit tests + suite green (59 passed with init suites). Note: implementation initially used >=3.9 for the requires-python default; corrected to >=3.11 per T5 sign-off (775286f8d).
 - **files edited/created**:
 
 ### T10: Dependency edit engine (`--group` / `--optional`)
@@ -476,8 +476,8 @@ T17 final integration ◄── everything
   include line byte-identical after unrelated install into that group;
   unknown include target → clean exit 2; `dynamic=["dependencies"]` refusal;
   marker preservation on upgrade; app manifest gains no `[project]`.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 7297750d4 — pipenv/utils/manifest_edits.py: add/remove/upgrade for project/group/optional targets; application-manifest routing to app group; PEP 735 include handling (owning-group refusal; includes never edited, byte-identical; byte-stable round-trip); dynamic=['dependencies'] refusal; reserved-name + PEP 508 group-name validation; preview diffs via T3 edit_toml. tests/unit/test_manifest_edits.py: 35 passed.
 - **files edited/created**:
 
 ### T11: `pipenv version` command
