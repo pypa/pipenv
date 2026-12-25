@@ -128,9 +128,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
 - **validation**:
   - `python -m pytest -q tests/unit/test_hash_streaming.py tests/unit/test_sources.py tests/unit/test_resolver_regressions.py tests/integration/test_hash_failures.py`
   - `PYTHONPATH="$PWD" python benchmarks/hash_streaming.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 11f6cfd1c. Bounded-read regression failed before streaming and passed after. 69 focused and 3001 unit tests passed, 14 skips. 64 KiB reads, 0.133 MiB single-worker peak at 32 and 128 MiB. Two concurrent 128 MiB artifacts peaked at 0.203 MiB vs 256.046 MiB. Generated-response tracemalloc benchmark excludes transport.
+- **files edited/created**: benchmarks/hash_streaming.py, pipenv/utils/fileutils.py, pipenv/utils/sources.py, tests/integration/test_hash_failures.py, tests/unit/test_hash_streaming.py, tests/unit/test_sources.py
 
 ### T8: Derive direct parents from graph edges · C4 · PR 2
 - **depends_on**: [T6]
