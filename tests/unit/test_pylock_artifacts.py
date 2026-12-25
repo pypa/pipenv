@@ -447,3 +447,57 @@ def test_local_simple_index_reads_project_page(tmp_path):
 def test_missing_sha256_is_reported_before_index_lookup():
     with pytest.raises(PylockGenerationError, match="No SHA256 hashes recorded"):
         _files_for_lockfile_hashes("six", "https://index.example/simple", ["sha512:abcd"])
+
+
+def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
+    """An index varying on Accept must serve both clients from one cache entry."""
+    from email.utils import formatdate
+    from io import BytesIO
+
+    from pipenv.patched.pip._vendor.requests.adapters import HTTPAdapter
+    from pipenv.patched.pip._vendor.urllib3 import HTTPResponse
+    from pipenv.resolver import PEP691Client
+    from pipenv.utils.internet import get_requests_session
+
+    index = "https://index.example/simple/"
+    filename = "six-1.17.0.tar.gz"
+    body = json.dumps(
+        {
+            "meta": {"api-version": "1.0"},
+            "name": "six",
+            "files": [
+                {"filename": filename, "url": filename, "hashes": {"sha256": SDIST_HASH}}
+            ],
+        }
+    ).encode()
+    requests = []
+
+    def send(adapter, request, *args, **kwargs):
+        requests.append(request.url)
+        response = HTTPResponse(
+            body=BytesIO(body),
+            preload_content=False,
+            status=200,
+            headers={
+                "Content-Type": "application/vnd.pypi.simple.v1+json",
+                "Date": formatdate(usegmt=True),
+                "Cache-Control": "max-age=600",
+                "Vary": "Accept, Accept-Encoding",
+            },
+        )
+        adapter.controller.cache_response(request, response, body=body)
+        return HTTPAdapter.build_response(adapter, request, response)
+
+    def session(**kwargs):
+        return get_requests_session(cache_dir=str(tmp_path), **kwargs)
+
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    monkeypatch.setattr("pipenv.utils.internet.get_requests_session", session)
+    for _ in range(2):
+        with session() as client:
+            assert PEP691Client(client).fetch(index, "six").status == "fresh"
+        files = _files_for_lockfile_hashes("six", index, [f"sha256:{SDIST_HASH}"])
+        assert files[0]["name"] == filename
+
+    assert "Cache entry deserialization failed" not in caplog.text
+    assert requests == [index + "six/"]
