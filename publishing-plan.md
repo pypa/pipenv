@@ -415,9 +415,32 @@ T12 depends on T8, T9, T10, T11
   unparseable config, missing config fall-through, default fallback,
   http-rejected non-loopback, loopback allowed (http, incl. `[::1]`),
   userinfo stripped from display.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Implemented `pipenv/utils/pypirc.py` (minimal `.pypirc` reader:
+  `default_config_path`/`resolve_config_path` (flag > TWINE_CONFIG_FILE >
+  ~/.pypirc), `load_pypirc` (missing file → None; unparseable →
+  `PypircError` with path + reason; credentials never read/stored),
+  `find_repository` (modern `[distutils] index-servers` + named sections,
+  legacy lone `[pypi]` fallback, config wins over built-ins),
+  `find_builtin` for pypi/testpypi) and `pipenv/routines/publish.py`
+  (first half). `select_files()` covers positional paths (absolute resolve +
+  `validate_selection`) and the saved selection path (`load_selection` +
+  `verify_selection` with every problem listed; missing/corrupt/empty →
+  exit-2-style error explaining how to `pipenv build`). `resolve_repository()`
+  implements flag > env > pypirc > builtin > default precedence with
+  flag-vs-env opposite-kind conflicts rejected, HTTPS enforcement with an
+  http loopback exception (localhost/127.0.0.1/::1), and userinfo stripped
+  from the effective URL and the `scheme://host[:port]/path` display (with a
+  warning). Error model: `PublishError` (exit 1) / `PublishUsageError`
+  (exit 2); `do_publish` maps them to exit codes; T6 plugs into the marked
+  slot (selection + resolution done, execution not). Unit tests:
+  `tests/unit/test_publish_selection.py` + `tests/unit/test_publish_destination.py`
+  (57 passed); `pytest -k "publish or build"` → 153 passed; ruff + black clean.
 - **files edited/created**:
+  - `pipenv/routines/publish.py` (new)
+  - `pipenv/utils/pypirc.py` (new)
+  - `tests/unit/test_publish_selection.py` (new)
+  - `tests/unit/test_publish_destination.py` (new)
 
 ### T6: `pipenv publish` — check, dry-run, upload execution
 - **depends_on**: [T4, T5]
