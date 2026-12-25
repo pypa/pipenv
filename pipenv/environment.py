@@ -16,8 +16,6 @@ from sysconfig import get_paths, get_python_version, get_scheme_names
 from urllib.parse import urlparse
 
 import pipenv
-from pipenv.patched.pip._internal.index.package_finder import PackageFinder
-from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 
 # ``InstallCommand`` lazily imported inside ``get_finder`` (the only
 # call site).  Eager import drags ~79 ms of pip-internal command
@@ -44,6 +42,8 @@ if typing.TYPE_CHECKING:
     from types import ModuleType
     from typing import Any, Generator, Iterator
 
+    from pipenv.patched.pip._internal.index.package_finder import PackageFinder
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
     from pipenv.project import Project, TPipfile, TSource
     from pipenv.vendor import tomlkit
 
@@ -544,6 +544,9 @@ class Environment:
 
     @contextlib.contextmanager
     def get_finder(self, pre: bool = False) -> Iterator[PackageFinder]:
+        from pipenv.patched.pip._internal.cli.cmdoptions import (
+            check_release_control_exclusive,
+        )
         from pipenv.patched.pip._internal.commands.install import InstallCommand
 
         from .utils.resolver import get_package_finder
@@ -555,7 +558,9 @@ class Environment:
         pip_args = prepare_pip_source_args(self.sources)
         pip_options, _ = pip_command.parser.parse_args(pip_args)
         pip_options.cache_dir = self.project.s.PIPENV_CACHE_DIR
-        pip_options.pre = self.pipfile.get("pre", pre)
+        pip_options.pre = pre or self.pipfile.get("pre", False)
+        # pip 26 uses release control when evaluating candidates.
+        check_release_control_exclusive(pip_options)
         keyring_provider = self.project.s.PIPENV_KEYRING_PROVIDER
         if keyring_provider:
             pip_options.keyring_provider = keyring_provider
@@ -575,11 +580,11 @@ class Environment:
         assert self.pipfile is not None
         packages = self.get_installed_packages()
 
-        with self.get_finder() as finder:
+        with self.get_finder(pre=pre) as finder:
             for dist in packages:
                 name = dist._normalized_name  # type: ignore[attr-defined]
                 all_candidates = finder.find_all_candidates(name)
-                allow_prereleases = self.pipfile.get("pre", False)
+                allow_prereleases = pre or self.pipfile.get("pre", False)
                 if not allow_prereleases and finder.release_control is not None:
                     allow_prereleases = finder.release_control.allows_prereleases(
                         canonicalize_name(name)
@@ -595,16 +600,10 @@ class Environment:
                 if not all_candidates:
                     continue
                 candidate_evaluator = finder.make_candidate_evaluator(project_name=name)
-                best_candidate_result = candidate_evaluator.compute_best_candidate(
-                    all_candidates
-                )
-                remote_version = parse_version(
-                    str(best_candidate_result.best_candidate.version)
-                )
-                if best_candidate_result.best_candidate.link.is_wheel:
-                    pass
-                else:
-                    pass
+                result = candidate_evaluator.compute_best_candidate(all_candidates)
+                if result.best_candidate is None:
+                    continue
+                remote_version = parse_version(str(result.best_candidate.version))
                 # This is dirty but makes the rest of the code much cleaner
                 dist.latest_version = remote_version  # type: ignore[attr-defined]
                 yield dist

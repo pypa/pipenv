@@ -26,7 +26,6 @@ from pipenv.patched.pip._internal.exceptions import ConfigurationError
 from pipenv.utils.constants import is_type_checking
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.internet import is_pypi_url
-from pipenv.utils.lockfile import Lockfile
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
@@ -36,6 +35,8 @@ from pipenv.vendor import tomlkit
 
 if is_type_checking():
     from typing import Dict, List, Union
+
+    from pipenv.utils.lockfile import Lockfile
 
     TSource = Dict[str, Union[str, bool]]
     TPackageEntry = Dict[str, Union[bool, str, List[str]]]
@@ -333,6 +334,8 @@ class Project:
         (coordinator bucket per T_D.1 §2). See
         ``docs/dev/initiative-d-inventory.md``.
         """
+        from pipenv.utils.lockfile import Lockfile
+
         return Lockfile(self)
 
     @cached_property

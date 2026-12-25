@@ -240,3 +240,30 @@ def test_update_locks(pipenv_instance_file_pypi):
         assert c.returncode == 0
         lines = c.stdout.splitlines()
         assert "jdcal==1.4" in [line.strip() for line in lines]
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_dotted_name_warns_and_updates_parent(
+    pipenv_instance_pypi, tmp_path, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    index = tmp_path / "simple"
+    add_to_index(index, "foo-bar", "2")
+    add_to_index(index, "parent", "1", requires=["foo-bar<3"])
+    add_to_index(index, "foo-bar", "4")
+    add_to_index(index, "parent", "2", requires=["foo-bar>=4"])
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("parent", "*")
+        p._pipfile.install("foo-bar", "==2")
+        result = p.pipenv(f"install --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+
+        assert p.lockfile["default"]["parent"]["version"] == "==1"
+        result = p.pipenv(f"upgrade --resolver {backend} Foo.Bar==4")
+        assert result.returncode == 0, result.stderr
+        assert "conflicts with the installed versions of parent" in result.stderr
+        assert p.lockfile["default"]["parent"]["version"] == "==2"
+        assert p.lockfile["default"]["foo-bar"]["version"] == "==4"
+        assert set(p.lockfile["default"]) == {"parent", "foo-bar"}
