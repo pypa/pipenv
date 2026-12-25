@@ -463,7 +463,7 @@ def do_lock(project, ctx: RoutineContext):
             sys.exit(1)
         if not quiet:
             lock_name = (
-                os.path.basename(project.lockfile.pylock_output_path)
+                Path(project.lockfile.pylock_output_path).name
                 if project.settings.pylock_only
                 else "Pipfile.lock"
             )

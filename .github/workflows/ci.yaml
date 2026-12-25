@@ -225,7 +225,6 @@ jobs:
           pipenv run python -m pip install -e ".[tests,dev]" --upgrade
       - name: Run tests with pip backend
         id: pip_backend_tests
-        continue-on-error: true
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
           PYTHONWARNINGS: ignore:DEPRECATION
