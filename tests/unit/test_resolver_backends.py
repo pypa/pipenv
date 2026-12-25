@@ -418,17 +418,19 @@ class TestBackendCLIFlag:
         state = build_state(ns)
         assert state.resolver == "pure-python"
 
-    def test_default_is_none(self):
-        """Neither flag → ``state.resolver is None`` → wire shape stays
-        empty → dispatcher falls through to default ``pip`` path.
-        """
+    @pytest.mark.parametrize("backend", [None, "pip", "pure-python", "uv"])
+    def test_without_flags_respects_environment(self, monkeypatch, backend):
+        """An unset resolver defers to the project and registry defaults."""
         from pipenv.cli.options import apply_env_vars, build_parser, build_state
 
-        parser = build_parser()
-        ns = parser.parse_args(["lock"])
+        if backend is None:
+            monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
+        else:
+            monkeypatch.setenv("PIPENV_RESOLVER", backend)
+
+        ns = build_parser().parse_args(["lock"])
         apply_env_vars(ns)
-        state = build_state(ns)
-        assert state.resolver is None
+        assert build_state(ns).resolver == backend
 
 
 class TestVenvResolveDepsBackendPropagation:
