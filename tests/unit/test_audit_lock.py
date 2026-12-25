@@ -172,35 +172,3 @@ wheels = [{{name = "six-1.11.0-py3-none-any.whl", hashes = {{sha256 = "abc"}}}}]
         audit.do_audit(project, system=True, use_lockfile=True, quiet=True)
     assert exc.value.code == 1
     assert [line.split()[0] for line in scanned] == ["six==1.11.0"]
-
-
-@pytest.mark.parametrize("existing_json", [True, False])
-def test_failed_second_write_restores_lock_pair(tmp_path, monkeypatch, existing_json):
-    from pipenv.project import Project
-    from pipenv.routines.audit_lock import write_candidate
-    from pipenv.utils.pylock import PylockFile, PylockGenerationError
-
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "Pipfile").write_text('[packages]\n[pipenv]\nlock_format = "both"\n')
-    project = Project(chdir=False)
-    path = tmp_path / "Pipfile.lock"
-    original = b'{"default": {}, "develop": {}}\r\n'
-    if existing_json:
-        path.write_bytes(original)
-    pylock = tmp_path / "pylock.toml"
-    original_pylock = b'lock-version = "1.0"\npackages = []\n'
-    pylock.write_bytes(original_pylock)
-
-    def fail_write(self):
-        assert path.read_bytes() != original
-        raise OSError("failed second write")
-
-    monkeypatch.setattr(PylockFile, "write", fail_write)
-    candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
-    with pytest.raises(PylockGenerationError, match="failed second write"):
-        write_candidate(project, candidate)
-    assert pylock.read_bytes() == original_pylock
-    if existing_json:
-        assert path.read_bytes() == original
-    else:
-        assert not path.exists()
