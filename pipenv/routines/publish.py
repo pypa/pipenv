@@ -46,6 +46,21 @@ Execution notes
   built-in), the upload argv uses ``--repository NAME`` so twine applies
   its own resolution and credentials; otherwise it uses
   ``--repository-url URL``.
+* ``--build`` runs ``pipenv build`` first (see :mod:`pipenv.routines.build`),
+  then proceeds with the freshly saved selection — exactly the artifacts the
+  build just moved into ``dist/``.  It is rejected with exit code 2, before
+  anything runs, when combined with ``--dry-run`` (a dry run must not build
+  anything), positional paths (mutually exclusive with ``--build``), or
+  ``--non-interactive`` (a combined build+publish runs project-controlled
+  code and always requires an interactive confirmation; CI must run
+  ``pipenv build`` and ``pipenv publish`` as separate jobs). The build
+  subprocess environment is scrubbed of ``TWINE_*`` by the build routine; the
+  upload step receives the normal process environment. If the build fails,
+  publish exits with the build's exit code before uploading anything; the
+  build already invalidated the previous saved selection.
+* Confirmation prompt: when ``--build`` produced the artifacts, the prompt
+  states that the build backend executed project-controlled code and lists
+  exactly which files will be uploaded.
 * ``--skip-existing`` is honoured only for the PyPI and TestPyPI hosts.
   It reports files as "skipped", never as "verified".
 * twine's combined stdout/stderr is parsed to classify each file as
@@ -102,6 +117,7 @@ reach argv, logs, or the dry-run output; ``display`` is always
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -112,6 +128,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
+from pipenv.routines import build as _build_routine
 from pipenv.utils import console, err
 from pipenv.utils.build_state import load_selection, selection_path, verify_selection
 from pipenv.utils.distributions import (
@@ -599,9 +616,23 @@ def _changed_files(infos):
     return problems
 
 
-def _confirm_upload(name, version, display) -> bool:
-    """Ask the user to confirm the upload. Returns True to proceed."""
-    prompt = f"Upload {name} {version} to {display}? [y/N] "
+def _confirm_upload(name, version, display, *, build=False, files=()) -> bool:
+    """Ask the user to confirm the upload. Returns True to proceed.
+
+    When ``build`` is set, the prompt also states that the build backend
+    executed project-controlled code and lists exactly which files will be
+    uploaded.
+    """
+    if build:
+        file_lines = "\n".join(f"  {path}" for path in files)
+        prompt = (
+            "The build backend executed project-controlled code; "
+            "the artifacts below were produced by it.\n"
+            f"The following files will be uploaded:\n{file_lines}\n"
+            f"Upload {name} {version} to {display}? [y/N] "
+        )
+    else:
+        prompt = f"Upload {name} {version} to {display}? [y/N] "
     try:
         if not sys.stdin.isatty():
             err.print(
@@ -620,8 +651,70 @@ def _confirm_upload(name, version, display) -> bool:
     return False
 
 
+def _check_build_request(args) -> str | None:
+    """Return an error message if ``--build`` is combined with unsupported
+    options, otherwise ``None``.
+
+    Must run before any build, selection or network access happens.
+    """
+    if getattr(args, "dry_run", False):
+        return (
+            "--build cannot be combined with --dry-run: a dry run must not "
+            "execute the build backend or touch dist/. Run `pipenv build` "
+            "first, then `pipenv publish --dry-run`."
+        )
+    if getattr(args, "paths", None):
+        return (
+            "--build cannot be combined with explicit paths: --build publishes "
+            "exactly the artifacts produced by the build. Drop the paths or "
+            "drop --build."
+        )
+    if getattr(args, "non_interactive", False):
+        return (
+            "--build cannot be combined with --non-interactive: a combined "
+            "build+publish runs project-controlled code and requires an "
+            "interactive confirmation. In automation, run `pipenv build` and "
+            "`pipenv publish --non-interactive` as separate steps."
+        )
+    return None
+
+
+def _run_build(args, state) -> int | None:
+    """Run the build routine for ``--build``.
+
+    Returns ``None`` on success, or the exit code the caller should return on
+    failure. The build routine has already printed its own error message
+    (including that the previous saved selection was discarded); we add a
+    short publish-side note so the failure does not look like a selection
+    problem.
+    """
+    build_args = argparse.Namespace(
+        wheel_only=False,
+        sdist_only=False,
+        no_isolation=False,
+        json=bool(getattr(args, "json", False)),
+    )
+    code = _build_routine.do_build(build_args, state)
+    if code == 0:
+        return None
+    err.print(
+        "[red]pipenv publish aborted: the build failed, so nothing was uploaded. "
+        "The previously saved build selection was discarded by the build.[/red]"
+    )
+    return code
+
+
 def do_publish(args, state) -> int:
     """Entry point for ``pipenv publish``; see the module docstring."""
+    if getattr(args, "build", False):
+        build_error = _check_build_request(args)
+        if build_error is not None:
+            err.print(f"[red]{rich_escape(build_error)}[/red]")
+            return 2
+        build_code = _run_build(args, state)
+        if build_code is not None:
+            return build_code
+
     try:
         infos = select_files(args, state)
         repo = resolve_repository(args)
@@ -680,7 +773,14 @@ def do_publish(args, state) -> int:
         return 0
 
     if not getattr(args, "non_interactive", False):
-        if not _confirm_upload(infos[0].normalized_name, infos[0].version, repo.display):
+        build_requested = bool(getattr(args, "build", False))
+        if not _confirm_upload(
+            infos[0].normalized_name,
+            infos[0].version,
+            repo.display,
+            build=build_requested,
+            files=[str(info.path) for info in infos],
+        ):
             return 2
 
     changed = _changed_files(infos)
