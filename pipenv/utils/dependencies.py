@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import ast
 import configparser
 import os
@@ -35,7 +37,6 @@ from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 # function-scope-only and lazy-imported inside their callers so
 # ``import pipenv.utils.dependencies`` does not force the heavy
 # pip-internal chain.
-from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
@@ -51,6 +52,7 @@ from pipenv.patched.pip._vendor.packaging.version import parse
 if TYPE_CHECKING:
     from pipenv.patched.pip._internal.commands.install import InstallCommand
     from pipenv.patched.pip._internal.models.link import Link
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.utils import err
 from pipenv.utils.fileutils import (
     create_tracked_tempdir,
@@ -70,10 +72,9 @@ from .constants import (
     VCS_LIST,
     VCS_SCHEMES,
 )
-from .indexes import parse_indexes, prepare_pip_source_args
+from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
-from .pip import get_trusted_hosts
 
 
 def get_version(pipfile_entry):
@@ -1263,7 +1264,7 @@ def generate_temp_dir_path():
     return temp_dir
 
 
-def get_pip_command() -> "InstallCommand":
+def get_pip_command() -> InstallCommand:
     """Get pip's InstallCommand for configuration management and defaults."""
     # Use pip's parser for pip.conf management and defaults.
     # General options (find_links, index_url, extra_index_url, trusted_host,
@@ -1404,7 +1405,7 @@ def find_package_name_from_filename(filename, file):
     return None
 
 
-def create_link(link: str) -> "Link":
+def create_link(link: str) -> Link:
     from pipenv.patched.pip._internal.models.link import Link
 
     if not isinstance(link, str):
@@ -1529,6 +1530,7 @@ def expansive_install_req_from_line(
         install_req_from_editable,
         parse_req_from_line,
     )
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 
     name = None
     name_extras = set()
@@ -2286,27 +2288,11 @@ def import_requirements(
 
 
 def add_index_to_pipfile_with_trust_check(project, index, trusted_hosts=None):
-    # don't require HTTPS for trusted hosts (see: https://pip.pypa.io/en/stable/cli/pip/#cmdoption-trusted-host)
-    if trusted_hosts is None:
-        trusted_hosts = get_trusted_hosts()
-
-    host_and_port = get_host_and_port(index)
-    if host_and_port is None:
-        # file:// URLs have no host - there's no TLS to verify, so
-        # there's nothing to mark as a trusted plain-http host either.
-        require_valid_https = True
-    else:
-        require_valid_https = not any(
-            v in trusted_hosts
-            for v in (
-                host_and_port,
-                host_and_port.partition(":")[
-                    0
-                ],  # also check if hostname without port is in trusted_hosts
-            )
-        )
-    index_name = project.sources.add_index_to_pipfile(index, verify_ssl=require_valid_https)
-    return index_name
+    # Only persist explicit trust from the requirements being imported.
+    # Environment settings belong to the current install or resolver invocation.
+    return project.sources.add_index_to_pipfile(
+        index, verify_ssl=not is_trusted_host(index, trusted_hosts)
+    )
 
 
 def _location_with_extras(name, location, extras):

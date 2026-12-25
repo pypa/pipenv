@@ -27,9 +27,9 @@ from __future__ import annotations
 
 import pytest
 
+from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.resolver.pure_python_requirement import Requirement
-from pipenv.vendor.packaging.markers import Marker
-from pipenv.vendor.packaging.specifiers import SpecifierSet
 
 # ---------------------------------------------------------------------------
 # Round-trip + per-field accessors
@@ -619,7 +619,7 @@ class TestRequirementIntroducingMarker:
     def test_introducing_marker_frozenset_membership(self) -> None:
         """Requirements carrying an ``introducing_marker`` are still
         hashable — :class:`Marker` is hashable in
-        ``pipenv.vendor.packaging`` (markers.py:329) so the frozen
+        ``pipenv.patched.pip._vendor.packaging`` (markers.py:329) so the frozen
         dataclass's derived ``__hash__`` works without an override."""
         m = Marker("python_version < '3.10'")
         a = Requirement(

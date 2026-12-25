@@ -488,7 +488,10 @@ def _find_python_for_specifier(specifier_str, pyenv_only=False):
     or ``">=3.9,<4"``.  Returns ``None`` when no installed Python satisfies the
     constraint.
     """
-    from pipenv.vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
+    from pipenv.patched.pip._vendor.packaging.specifiers import (
+        InvalidSpecifier,
+        SpecifierSet,
+    )
     from pipenv.vendor.pythonfinder import Finder
 
     try:

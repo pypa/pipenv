@@ -187,7 +187,7 @@ class Requirement:
                                                  # produced this transitive
 ```
 
-`SpecifierSet` and `Marker` come from `pipenv.vendor.packaging`
+`SpecifierSet` and `Marker` come from `pipenv.patched.pip._vendor.packaging`
 (already vendored, not pip-internal).
 
 `identify(requirement)` returns `(name, frozenset(extras))` for

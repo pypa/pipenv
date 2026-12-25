@@ -1,0 +1,45 @@
+--- a/pipenv/vendor/build/_util.py
++++ b/pipenv/vendor/build/_util.py
+@@ -6,5 +6,5 @@
+ import sys
+
+-import packaging.requirements
++import pipenv.patched.pip._vendor.packaging.requirements as packaging_requirements
+
+ from ._compat import importlib
+@@ -34,5 +34,5 @@
+     req_string: str, ancestral_req_strings: tuple[str, ...], parent_extras: AbstractSet[str], seen: set[str]
+ ) -> Iterator[tuple[str, ...]]:
+-    req = packaging.requirements.Requirement(req_string)
++    req = packaging_requirements.Requirement(req_string)
+     normalised_req_string = str(req)
+
+@@ -88,5 +88,5 @@
+
+ def _format_missing_dependency(dep_chain: tuple[str, ...]) -> str:
+-    requirement = packaging.requirements.Requirement(dep_chain[-1])
++    requirement = packaging_requirements.Requirement(dep_chain[-1])
+     try:
+         found = importlib.metadata.distribution(requirement.name).version
+--- a/pipenv/vendor/build/env.py
++++ b/pipenv/vendor/build/env.py
+@@ -332,10 +332,11 @@
+     def create(self, path: str) -> None:
+         if self._create_with_virtualenv:
+-            import packaging.version
+             import virtualenv
+
++            from pipenv.patched.pip._vendor.packaging.version import Version
++
+             from ._compat import importlib
+
+-            virtualenv_ver = packaging.version.Version(importlib.metadata.version('virtualenv'))
++            virtualenv_ver = Version(importlib.metadata.version('virtualenv'))
+
+             opts = [
+@@ -347,4 +348,4 @@
+             ]
+
+-            if virtualenv_ver < packaging.version.Version('20.31.0'):
++            if virtualenv_ver < Version('20.31.0'):
+                 opts.append('--no-wheel')

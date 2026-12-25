@@ -3,7 +3,43 @@ from __future__ import annotations
 import codecs
 from typing import Any
 
-from .core import IDNAError, _max_domain_length, _unicode_dots_re, alabel, decode, encode, ulabel
+from .core import (
+    IDNABidiError,
+    IDNAError,
+    _bidi_ulabel,
+    _is_rtl_label,
+    _max_domain_length,
+    _unicode_dots_re,
+    alabel,
+    check_bidi,
+    decode,
+    encode,
+    ulabel,
+)
+
+
+def _bidi_ready(ulabels: list[str], bidi: bool, final: bool) -> tuple[int, bool]:
+    """Return how many of ``ulabels`` may be emitted, and whether the domain
+    is now known to be a Bidi domain name (:rfc:`5893` §2).
+
+    In a Bidi domain name every label must satisfy the Bidi Rule. Until an
+    RTL label is seen, a label that fails the rule is held back, along with
+    everything after it, in case an RTL label follows.
+    """
+    if bidi or any(map(_is_rtl_label, ulabels)):
+        for label in ulabels:
+            check_bidi(label, check_ltr=True)
+        return len(ulabels), True
+    if not final:
+        return next((i for i, label in enumerate(ulabels) if not _passes_bidi(label)), len(ulabels)), False
+    return len(ulabels), False
+
+
+def _passes_bidi(label: str) -> bool:
+    try:
+        return check_bidi(label, check_ltr=True)
+    except IDNABidiError:
+        return False
 
 
 class Codec(codecs.Codec):
@@ -48,7 +84,10 @@ class IncrementalEncoder(codecs.BufferedIncrementalEncoder):
     The 253-octet domain length limit (254 with a trailing dot) that
     :func:`idna.encode` enforces is applied to the accumulated output, so
     that streaming a name and encoding it in one shot either both succeed
-    with the same result or both raise :exc:`~idna.IDNAError`.
+    with the same result or both raise :exc:`~idna.IDNAError`. The Bidi
+    Rule is applied across labels in the same way, so a label that would
+    break it is not returned until it is known no right-to-left label
+    follows.
 
     Only the ``"strict"`` error handler is supported.
     """
@@ -57,20 +96,22 @@ class IncrementalEncoder(codecs.BufferedIncrementalEncoder):
         super().__init__(errors)
         self._emitted = 0  # octets returned so far
         self._trailing_dot = False  # whether the output so far ends with "."
+        self._bidi = False  # whether a right-to-left label has been returned
 
     def reset(self) -> None:
         super().reset()
         self._emitted = 0
         self._trailing_dot = False
+        self._bidi = False
 
     def getstate(self) -> Any:
         if not self.buffer and not self._emitted:
             return 0
-        return (self.buffer, self._emitted, self._trailing_dot)
+        return (self.buffer, self._emitted, self._trailing_dot, self._bidi)
 
     def setstate(self, state: Any) -> None:
         if state:
-            self.buffer, self._emitted, self._trailing_dot = state
+            self.buffer, self._emitted, self._trailing_dot, self._bidi = state
         else:
             self.reset()
 
@@ -78,8 +119,13 @@ class IncrementalEncoder(codecs.BufferedIncrementalEncoder):
         if errors != "strict":
             raise IDNAError(f'Unsupported error handling "{errors}"', code="unsupported_errors")
 
+        # Encoding never shrinks input, so reject overlong input up front.
+        if self._emitted + len(data) > _max_domain_length + 1:
+            raise IDNAError("Domain too long", code="domain_too_long")
+
         result_bytes = b""
         size = 0
+        bidi = self._bidi
         if data:
             labels = _unicode_dots_re.split(data)
             trailing_dot = b""
@@ -93,9 +139,12 @@ class IncrementalEncoder(codecs.BufferedIncrementalEncoder):
                     if labels:
                         trailing_dot = b"."
 
-            result = []
+            result = [alabel(label) for label in labels]
+            count, bidi = _bidi_ready([_bidi_ulabel(label) for label in labels], self._bidi, final)
+            if count < len(labels):
+                del labels[count:], result[count:]
+                trailing_dot = b"." if labels else b""
             for label in labels:
-                result.append(alabel(label))
                 if size:
                     size += 1
                 size += len(label)
@@ -106,12 +155,15 @@ class IncrementalEncoder(codecs.BufferedIncrementalEncoder):
         # Mirror encode(): the whole name may not exceed 253 octets, or 254
         # when it ends with a dot. Until the input is final a trailing dot
         # may still arrive, so only the 254-octet ceiling applies before then.
-        self._emitted += len(result_bytes)
-        if result_bytes:
-            self._trailing_dot = result_bytes.endswith(b".")
-        may_end_with_dot = self._trailing_dot or not final
-        if self._emitted > _max_domain_length + may_end_with_dot:
+        # Update state only after the check passes, so a failure leaves it intact.
+        next_emitted = self._emitted + len(result_bytes)
+        next_trailing_dot = result_bytes.endswith(b".") if result_bytes else self._trailing_dot
+        may_end_with_dot = next_trailing_dot or not final
+        if next_emitted > _max_domain_length + may_end_with_dot:
             raise IDNAError("Domain too long", code="domain_too_long")
+        self._emitted = next_emitted
+        self._trailing_dot = next_trailing_dot
+        self._bidi = bidi
         return result_bytes, size
 
 
@@ -125,7 +177,8 @@ class IncrementalDecoder(codecs.BufferedIncrementalDecoder):
     The 254-octet input length limit that :func:`idna.decode` enforces is
     applied to the accumulated input, so that streaming a name and decoding
     it in one shot either both succeed with the same result or both raise
-    :exc:`~idna.IDNAError`.
+    :exc:`~idna.IDNAError`. The Bidi Rule is applied across labels as in
+    :class:`IncrementalEncoder`.
 
     Only the ``"strict"`` error handler is supported.
     """
@@ -133,16 +186,20 @@ class IncrementalDecoder(codecs.BufferedIncrementalDecoder):
     def __init__(self, errors: str = "strict") -> None:
         super().__init__(errors)
         self._consumed = 0  # input octets consumed so far
+        self._bidi = False  # whether a right-to-left label has been returned
 
     def reset(self) -> None:
         super().reset()
         self._consumed = 0
+        self._bidi = False
 
     def getstate(self) -> tuple[bytes, int]:
-        return (self.buffer, self._consumed)
+        # The codecs protocol wants an int, so pack the Bidi flag into bit 0.
+        return (self.buffer, self._consumed << 1 | self._bidi)
 
     def setstate(self, state: tuple[bytes, int]) -> None:
-        self.buffer, self._consumed = state
+        self.buffer, packed = state
+        self._consumed, self._bidi = packed >> 1, bool(packed & 1)
 
     def _buffer_decode(self, data: Any, errors: str, final: bool) -> tuple[str, int]:  # ty: ignore[invalid-method-override]
         if errors != "strict":
@@ -176,10 +233,13 @@ class IncrementalDecoder(codecs.BufferedIncrementalDecoder):
                 if labels:
                     trailing_dot = "."
 
-        result = []
+        result = [ulabel(label) for label in labels]
+        count, self._bidi = _bidi_ready(result, self._bidi, final)
+        if count < len(labels):
+            del labels[count:], result[count:]
+            trailing_dot = "." if labels else ""
         size = 0
         for label in labels:
-            result.append(ulabel(label))
             if size:
                 size += 1
             size += len(label)

@@ -1,13 +1,13 @@
 import os
 
 from pipenv import exceptions
+from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pipenv.patched.pip._vendor.packaging.version import parse as parse_version
 from pipenv.utils import err
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.pipfile import ensure_pipfile
 from pipenv.utils.shell import shorten_path
 from pipenv.utils.virtualenv import ensure_virtualenv, find_a_system_python
-from pipenv.vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 
 def _python_version_matches_required(actual_ver_str, required_ver_str):

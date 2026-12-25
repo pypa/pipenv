@@ -67,9 +67,10 @@ from .dependencies import (
     prepare_constraint_file,
     translate_markers,
 )
-from .indexes import parse_indexes, prepare_pip_source_args
+from .indexes import apply_trusted_hosts, parse_indexes, prepare_pip_source_args
 from .internet import is_pypi_url, write_credentials_netrc
 from .locking import prepare_lockfile
+from .pip import get_trusted_hosts
 from .shell import make_posix, subprocess_run, temp_environ
 
 
@@ -210,23 +211,6 @@ def get_package_finder(
     )
 
 
-class HashCacheMixin:
-    """Caches hashes of PyPI artifacts so we do not need to re-download them.
-
-    Hashes are only cached when the URL appears to contain a hash in it and the
-    cache key includes the hash value returned from the server). This ought to
-    avoid issues where the location on the server changes.
-    """
-
-    def __init__(self, project, session):
-        self.project = project
-        self.session = session
-
-    def get_hash(self, link):
-        hash_value = self.project.get_file_hash(self.session, link).encode()
-        return hash_value.decode("utf8")
-
-
 def _format_resolution_error(install_error):
     """Extract and format conflict details from an InstallationError exception chain.
 
@@ -352,7 +336,7 @@ class Resolver:
         # ``prepare_pip_args`` below.
         self.extra_pip_args = list(extra_pip_args or [])
         self._retry_attempts = 0
-        self._hash_cache = None
+        self._hash_session = None
         self._constraint_file = None
         self._default_constraint_file = None
         self._parsed_constraints = None
@@ -373,10 +357,11 @@ class Resolver:
         return InstallCommand(name="InstallCommand", summary="pip Install command.")
 
     @property
-    def hash_cache(self):
-        if not self._hash_cache:
-            self._hash_cache = HashCacheMixin(self.project, self.session)
-        return self._hash_cache
+    def hash_session(self):
+        """Reuse the HTTP session across artifacts, never a digest by URL."""
+        if self._hash_session is None:
+            self._hash_session = self.session
+        return self._hash_session
 
     def check_if_package_req_skipped(
         self,
@@ -510,7 +495,9 @@ class Resolver:
     def prepare_pip_args(self, use_pep517=None, build_isolation=True):
         pip_args = []
         if self.sources:
-            pip_args = prepare_pip_source_args(self.sources, pip_args)
+            trusted_hosts = get_trusted_hosts()
+            sources = [apply_trusted_hosts(src, trusted_hosts) for src in self.sources]
+            pip_args = prepare_pip_source_args(sources, pip_args)
         if use_pep517 is False:
             pip_args.append("--no-use-pep517")
         if build_isolation is False:
@@ -991,6 +978,20 @@ class Resolver:
                     sources,
                 )
             )
+
+        def fallback_hash(artifact):
+            # Only the same artifact may replace a failed index download.
+            result = self.hash_finder.find_best_candidate(ireq.name, ireq.specifier)
+            links = [item.link for item in result.applicable_candidates]
+            if link:
+                links.append(link)
+            for alternative in links:
+                if alternative.url_without_fragment == artifact.url_without_fragment:
+                    return self.project.sources.get_hash_from_link(
+                        self.hash_session, alternative
+                    )
+            return None
+
         source = sources[0] if sources else None
         if source:
             if is_pypi_url(source["url"]):
@@ -998,7 +999,9 @@ class Resolver:
                 if hashes:
                     return hashes
             else:
-                hashes = self.project.sources.get_hashes_from_remote_index_urls(ireq, source)
+                hashes = self.project.sources.get_hashes_from_remote_index_urls(
+                    ireq, source, fallback=fallback_hash
+                )
                 if hashes:
                     return hashes
 
@@ -1009,12 +1012,12 @@ class Resolver:
         if best_candidate_result.applicable_candidates:
             return sorted(
                 {
-                    self.project.sources.get_hash_from_link(self.hash_cache, candidate.link)
+                    self.project.sources.get_hash_from_link(self.hash_session, candidate.link)
                     for candidate in best_candidate_result.applicable_candidates
                 }
             )
         if link:
-            return {self.project.sources.get_hash_from_link(self.hash_cache, link)}
+            return {self.project.sources.get_hash_from_link(self.hash_session, link)}
 
         if self.project.s.is_verbose():
             err.print(
@@ -1032,12 +1035,12 @@ class Resolver:
         # Hash collection is mostly network-bound (PyPI JSON or simple-index
         # HTML), so we dispatch the per-ireq calls on a small thread pool.
         # collect_hashes reads resolver state that is stable post-resolve
-        # (sources, hash_finder, hash_cache); eagerly initialize any lazily
+        # (sources, hash_finder, hash_session); eagerly initialize any lazily
         # created shared state here on the main thread to avoid races between
-        # workers creating duplicate finders/caches/sessions.
+        # workers creating duplicate finders/sessions.
         _ = self.hash_finder
         with contextlib.suppress(AttributeError):
-            _ = self.hash_cache
+            _ = self.hash_session
         max_workers = min(len(ireqs), 16)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             for ireq, hashes in zip(ireqs, pool.map(self.collect_hashes, ireqs), strict=True):

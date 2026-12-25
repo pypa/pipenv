@@ -4,18 +4,22 @@ import re
 from pathlib import Path
 from typing import NoReturn
 
-from pipenv.project import Project
-from pipenv.utils.dependencies import parse_categories
-from pipenv.utils.internet import is_valid_url
-
 # Use SUPPRESS as default for options shared between the root parser and
 # subparsers.  This prevents subparser defaults from overwriting values
 # already parsed by the root parser (e.g. ``pipenv --python 3.11 sync``).
 _SHARED_DEFAULT = argparse.SUPPRESS
 
 
+def parse_categories(value):
+    from pipenv.utils.dependencies import parse_categories as parse
+
+    return parse(value)
+
+
 class State:
     def __init__(self, chdir=True):
+        from pipenv.project import Project
+
         self.index = None
         self.verbose = False
         self.quiet = False
@@ -86,6 +90,8 @@ def validate_bool_or_none(value):
 
 
 def validate_pypi_mirror(value):
+    from pipenv.utils.internet import is_valid_url
+
     if value and not is_valid_url(value):
         raise ValueError(f"Invalid PyPI mirror URL: {value}")
     return value

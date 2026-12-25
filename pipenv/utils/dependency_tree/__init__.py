@@ -9,10 +9,14 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import cached_property
+from importlib.metadata import Distribution, PathDistribution
 from pathlib import Path
 
-from pipenv.vendor.packaging.requirements import InvalidRequirement, Requirement
-from pipenv.vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+    Requirement,
+)
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
 
 def graph_command(python, mode, *, reverse=False):
@@ -21,6 +25,27 @@ def graph_command(python, mode, *, reverse=False):
     if reverse:
         command.append("--reverse")
     return command
+
+
+@dataclass
+class _GraphDistribution(Distribution):
+    """Share one metadata parse across version, requirements and extras.
+
+    Keep the cache on this temporary view so another build sees new installs.
+    Distribution.requires still handles legacy egg-info requires.txt files.
+    """
+
+    source: PathDistribution
+
+    @cached_property
+    def metadata(self):
+        return self.source.metadata
+
+    def read_text(self, filename):
+        return self.source.read_text(filename)
+
+    def locate_file(self, path):
+        return self.source.locate_file(path)
 
 
 @dataclass(eq=False)
@@ -81,10 +106,17 @@ class PackageDAG:
     @classmethod
     def from_pkgs(cls, pkgs, *, explicit_extras=False):
         packages = {}
-        metadata = {}
-        for dist in pkgs:
+        requirements = {}
+        provided_extras = {}
+        for package in pkgs:
+            dist = (
+                _GraphDistribution(package)
+                if isinstance(package, PathDistribution)
+                else package
+            )
             try:
-                name = dist.metadata.get("Name")
+                info = dist.metadata
+                name = info.get("Name")
             except (TypeError, FileNotFoundError):
                 continue
             if not name:
@@ -92,13 +124,16 @@ class PackageDAG:
             key = canonicalize_name(name)
             if key not in packages:
                 packages[key] = _Package(name, dist.version)
-                metadata[key] = dist
+                # Retain only graph inputs, not entire metadata descriptions.
+                requirements[key] = dist.requires or ()
+                if explicit_extras and "Provides-Extra" in info:
+                    provided_extras[key] = info.get_all("Provides-Extra")
 
         edges = {pkg: [] for pkg in packages.values()}
         optional = defaultdict(list)
         pending = []
         for key, pkg in packages.items():
-            for raw in metadata[key].requires or ():
+            for raw in requirements[key]:
                 try:
                     req = Requirement(raw)
                 except InvalidRequirement:
@@ -120,8 +155,7 @@ class PackageDAG:
             child = pending.pop()
             if child.key not in optional:
                 continue
-            provided = metadata[child.key].metadata.get_all("Provides-Extra") or ()
-            for extra in sorted(provided):
+            for extra in sorted(provided_extras.get(child.key, ())):
                 if (
                     canonicalize_name(extra) not in child.extras
                     or (child.key, extra) in expanded
@@ -130,10 +164,15 @@ class PackageDAG:
                 expanded.add((child.key, extra))
                 seen = set()
                 for req, target in optional[child.key]:
-                    if target.key in seen or not req.marker.evaluate({"extra": extra}):
+                    if not req.marker.evaluate({"extra": extra}):
                         continue
-                    seen.add(target.key)
                     dep = _Package.requirement(req, target, extra)
+                    # One extra can specify separate bounds or request different
+                    # nested extras on the same distribution.
+                    edge = (dep.key, dep.spec, dep.extras)
+                    if edge in seen:
+                        continue
+                    seen.add(edge)
                     edges[packages[child.key]].append(dep)
                     if dep.extras:
                         pending.append(dep)
@@ -154,6 +193,58 @@ class PackageDAG:
         branches = {r.key for deps in self.edges.values() for r in deps}
         return [node for node in self.edges if node.key not in branches]
 
+    def _display_roots(self):
+        """Choose one entry per source component without adding structural roots."""
+        # Kosaraju's algorithm visits strongly connected components in source
+        # order. An ordinary root is a singleton with no incoming edges.
+        nodes = {node.key: node for node in self.edges}
+        parents = defaultdict(list)
+        seen = set()
+        order = []
+
+        def visit(key):
+            seen.add(key)
+            for child in self._children[key]:
+                if child.key not in nodes:
+                    continue
+                parents[child.key].append(key)
+                if child.key not in seen:
+                    visit(child.key)
+            order.append(key)
+
+        for key in nodes:
+            if key not in seen:
+                visit(key)
+
+        while order:
+            key = order.pop()
+            if key not in seen:
+                continue
+            component = {key}
+            pending = [key]
+            source = True
+            while pending:
+                for parent in parents[pending.pop()]:
+                    if parent not in seen:
+                        # An earlier component already reaches this one.
+                        source = False
+                    elif parent not in component:
+                        component.add(parent)
+                        pending.append(parent)
+            seen.difference_update(component)
+            if source:
+                root = nodes[min(component)]
+                if parents[root.key]:
+                    # Entering a cycle skips the incoming requirement that
+                    # activated this package's optional dependencies.
+                    extras = frozenset(
+                        canonicalize_name(c.extra)
+                        for c in self._children[root.key]
+                        if c.extra
+                    )
+                    root = replace(root, extras=extras)
+                yield root
+
     def _children_of(self, node):
         children = self._children.get(node.key, [])
         if node.req and node.req.extra:
@@ -165,6 +256,33 @@ class PackageDAG:
             for c in children
             if not c.extra or canonicalize_name(c.extra) in node.extras
         ]
+
+    def direct_parents(self):
+        """Summarize incoming edges for outdated checks without expanding paths."""
+        versions = {node.name: node.version for node in self.edges}
+        parents = defaultdict(set)
+        constraints = defaultdict(set)
+        for parent, children in self.edges.items():
+            for child in children:
+                if child.key == parent.key:
+                    continue
+                # Missing dependencies still appear with installed version "?".
+                versions.setdefault(child.name, child.version)
+                parents[child.name].add(parent.name)
+                if child.spec:
+                    constraints[child.name].add(child.spec)
+
+        result = {}
+        for name, version in versions.items():
+            required = version
+            if name in parents:
+                required = ",".join(sorted(constraints[name])) or "Any"
+            result[name] = {
+                "installed": version,
+                "required": required,
+                "parents": parents.get(name, ()),
+            }
+        return result
 
     def dependents(self):
         """Keep direct constraints for update, even in graphs with no roots.
@@ -218,7 +336,7 @@ class PackageDAG:
             ]
             return data
 
-        nodes = self._roots() if package is None else self.edges
+        nodes = self._display_roots() if package is None else self.edges
         return [
             visit(node, set())
             for node in sorted(nodes, key=lambda p: p.key)
@@ -227,10 +345,8 @@ class PackageDAG:
 
     def text(self, *, unicode_tree):
         def branches(node, prefix, path):
-            children = self._children_of(node)
+            children = [c for c in self._children_of(node) if c.key not in path]
             for child in children:
-                if child.key in path:
-                    continue
                 if unicode_tree:
                     last = child is children[-1]
                     bullet = "└── " if last else "├── "
@@ -240,6 +356,6 @@ class PackageDAG:
                 yield prefix + bullet + child.render()
                 yield from branches(child, prefix + indent, path | {child.key})
 
-        for root in sorted(self._roots(), key=lambda p: p.key):
+        for root in sorted(self._display_roots(), key=lambda p: p.key):
             yield f"{root.name}=={root.version}"
             yield from branches(root, "", {root.key})

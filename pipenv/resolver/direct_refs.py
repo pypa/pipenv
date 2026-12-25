@@ -41,6 +41,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    Requirement as PackagingRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.tags import parse_tag
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pure_python_metadata import CoreMetadata, _parse_metadata_text
 from pipenv.resolver.pure_python_sdist import (
@@ -49,15 +58,6 @@ from pipenv.resolver.pure_python_sdist import (
     _resolve_build_backend,
     _run_prepare_metadata,
 )
-from pipenv.vendor.packaging.markers import InvalidMarker, Marker
-from pipenv.vendor.packaging.requirements import (
-    InvalidRequirement,
-)
-from pipenv.vendor.packaging.requirements import (
-    Requirement as PackagingRequirement,
-)
-from pipenv.vendor.packaging.tags import parse_tag
-from pipenv.vendor.packaging.utils import canonicalize_name
 
 __all__ = [
     "DirectReference",

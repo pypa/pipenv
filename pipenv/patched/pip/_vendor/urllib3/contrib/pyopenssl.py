@@ -204,7 +204,7 @@ def _dnsname_to_stdlib(name: str) -> str | None:
         that we can't just safely call `idna.encode`: it can explode for
         wildcard names. This avoids that problem.
         """
-        from pipenv.patched.pip._vendor import idna
+        import pipenv.patched.pip._vendor.idna as idna
 
         try:
             for prefix in ["*.", "."]:

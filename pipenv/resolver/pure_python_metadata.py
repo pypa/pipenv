@@ -56,8 +56,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate
-from pipenv.vendor.packaging.utils import canonicalize_name
 
 __all__ = [
     "CoreMetadata",

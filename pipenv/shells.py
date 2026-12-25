@@ -9,9 +9,14 @@ from pathlib import Path
 from shutil import get_terminal_size
 
 from pipenv.utils.shell import temp_environ
-from pipenv.vendor import shellingham
 
-ShellDetectionFailure = shellingham.ShellDetectionFailure
+_SHELL_NAMES = frozenset(
+    "ash bash cmd csh dash elvish fish ksh nu powershell pwsh sh tcsh xonsh zsh".split()
+)
+
+
+class ShellDetectionFailure(OSError):
+    """No configured or running shell could be identified."""
 
 
 def _build_info(value):
@@ -19,21 +24,130 @@ def _build_info(value):
     return (path.stem, value)
 
 
+def _parent_command(pid):
+    """Return the parent PID and argument vector for one POSIX process."""
+    if sys.platform.startswith("linux"):
+        proc = Path("/proc") / str(pid)
+        try:
+            # The command in parentheses can itself contain spaces and ')'.
+            fields = (proc / "stat").read_bytes().rpartition(b")")[2].split()
+            cmdline = (proc / "cmdline").read_bytes().rstrip(b"\0")
+            if len(fields) >= 2 and cmdline:
+                return int(fields[1]), os.fsdecode(cmdline).split("\0")
+        except OSError:
+            pass  # Restricted or unmounted procfs.
+
+    output = subprocess.check_output(
+        ["ps", "-ww", "-p", str(pid), "-o", "ppid=", "-o", "args="],
+        stderr=subprocess.DEVNULL,
+        timeout=1,
+    )
+    parent, command = os.fsdecode(output).strip().split(None, 1)
+    return int(parent), command.split()
+
+
+def _running_shell():
+    """Find the nearest shell, skipping launchers between it and Pipenv."""
+    pid = os.getppid()
+    for _ in range(10):
+        if pid <= 0:
+            break
+        try:
+            pid, args = _parent_command(pid)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            break
+        if not args:
+            continue
+        launcher = os.path.basename(args[0]).lower()
+        if len(args) > 1 and (launcher == "rosetta" or launcher.startswith("qemu-")):
+            args = args[1:]
+        command = args[0].removeprefix("-")
+        name = os.path.basename(command).lower()
+        if name in _SHELL_NAMES:
+            if args[0].startswith("-") and os.environ.get("SHELL"):
+                return _build_info(os.environ["SHELL"])
+            return name, command
+        if re.fullmatch(r"python[0-9.]*", name):
+            for arg in args[1:]:
+                if os.path.basename(arg) == "xonsh" and os.path.isfile(arg):
+                    return "xonsh", arg
+    return None
+
+
+def _windows_shell():
+    """Recover the shell behind a Windows launcher when even COMSPEC is unset."""
+    import ctypes.wintypes
+
+    wintypes = ctypes.wintypes
+
+    # PROCESSENTRY32W from tlhelp32.h. The heap ID is pointer-sized.
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD),
+            ("usage", wintypes.DWORD),
+            ("pid", wintypes.DWORD),
+            ("heap", ctypes.c_size_t),
+            ("module", wintypes.DWORD),
+            ("threads", wintypes.DWORD),
+            ("parent", wintypes.DWORD),
+            ("priority", wintypes.LONG),
+            ("flags", wintypes.DWORD),
+            ("exe", wintypes.WCHAR * wintypes.MAX_PATH),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == wintypes.HANDLE(-1).value:
+        return None
+    processes = {}
+    entry = ProcessEntry(size=ctypes.sizeof(ProcessEntry))
+    handle = wintypes.HANDLE(snapshot)
+    try:
+        more = kernel.Process32FirstW(handle, ctypes.byref(entry))
+        while more:
+            processes[entry.pid] = entry.parent, entry.exe
+            more = kernel.Process32NextW(handle, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+
+    pid = os.getppid()
+    for _ in range(10):
+        if pid not in processes:
+            break
+        parent, exe = processes[pid]
+        name = exe.lower().removesuffix(".exe")
+        if name in _SHELL_NAMES:
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            # PROCESS_QUERY_LIMITED_INFORMATION suffices for the executable path.
+            process = kernel.OpenProcess(0x1000, False, pid)
+            if process:
+                handle = wintypes.HANDLE(process)
+                try:
+                    path = ctypes.create_unicode_buffer(32768)
+                    size = wintypes.DWORD(len(path))
+                    if kernel.QueryFullProcessImageNameW(
+                        handle, 0, path, ctypes.byref(size)
+                    ):
+                        return name, path.value
+                finally:
+                    kernel.CloseHandle(handle)
+        pid = parent
+    return None
+
+
 def detect_info(project):
     if project.s.PIPENV_SHELL_EXPLICIT:
         return _build_info(project.s.PIPENV_SHELL_EXPLICIT)
-    # On Windows, prefer $SHELL over shellingham process-tree detection.
-    # shellingham walks the process tree and can be confused by cmd.exe shims
-    # (e.g. pyenv), returning 'cmd' even when the user is in bash or powershell.
-    # $SHELL is set by POSIX-like environments (Git Bash, MSYS2, WSL) to the
-    # correct interactive shell.
+    # Windows shims can make cmd.exe appear closer than the actual shell.
+    # Settings already considers SHELL, PYENV_SHELL and COMSPEC in order.
     if os.name == "nt" and project.s.PIPENV_SHELL:
         return _build_info(project.s.PIPENV_SHELL)
-    try:
-        return shellingham.detect_shell()
-    except (shellingham.ShellDetectionFailure, TypeError):
-        if project.s.PIPENV_SHELL:
-            return _build_info(project.s.PIPENV_SHELL)
+    running = _windows_shell() if os.name == "nt" else _running_shell()
+    if running:
+        return running
+    if project.s.PIPENV_SHELL:
+        return _build_info(project.s.PIPENV_SHELL)
     raise ShellDetectionFailure
 
 
@@ -376,6 +490,36 @@ def _iter_python(venv):
 
 
 class Bash(Shell):
+    def fork_compat(self, venv, cwd, args, quiet=False):
+        """Let interactive Bash own the terminal and source activation after bashrc."""
+        import shlex
+        from tempfile import TemporaryFile
+
+        if args or os.name != "posix" or not Path("/dev/fd").is_dir():
+            super().fork_compat(venv, cwd, args, quiet=quiet)
+            return
+
+        # An anonymous file survives exec without leaving a startup script on disk.
+        with TemporaryFile(mode="w+", encoding="utf-8") as rc:
+            fd = rc.fileno()
+            path = f"/dev/fd/{fd}"
+            if not os.access(path, os.R_OK):
+                super().fork_compat(venv, cwd, args, quiet=quiet)
+                return
+            activate = shlex.quote(str(Path(venv).absolute() / "bin" / "activate"))
+            rc.write(
+                f"exec {fd}<&-\n"
+                'if [[ -f ~/.bashrc ]]; then source ~/.bashrc; fi\n'
+                f"source {activate} || exit 1\n"
+                f"{_get_deactivate_wrapper_script(self.cmd)}\n"
+            )
+            rc.seek(0)
+            os.set_inheritable(fd, True)
+            with temp_environ():
+                os.environ.pop("COLUMNS", None)
+                os.environ.pop("LINES", None)
+                _handover(self.cmd, ["--rcfile", path, "-i"])
+
     def _format_path(self, python):
         return python.parent.as_posix()
 

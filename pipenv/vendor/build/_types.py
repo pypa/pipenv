@@ -36,7 +36,7 @@ TOMLValue: typing.TypeAlias = (
 TYPE_CHECKING = False
 
 if TYPE_CHECKING:
-    from pipenv.vendor.pyproject_hooks import SubprocessRunner
+    from pipenv.patched.pip._vendor.pyproject_hooks import SubprocessRunner
 else:
     SubprocessRunner = collections.abc.Callable[
         [collections.abc.Sequence[str], str | None, collections.abc.Mapping[str, str] | None], None

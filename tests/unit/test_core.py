@@ -11,7 +11,6 @@ from pipenv.utils.environment import load_dot_env
 from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS
 from pipenv.utils.shell import temp_environ
 from pipenv.utils.virtualenv import warn_in_virtualenv
-from pipenv.vendor import shellingham
 
 
 @pytest.mark.core
@@ -422,7 +421,7 @@ class TestParsePipConfIndexes:
 def test_get_activate_script_windows_full_path():
     """Test that _get_activate_script handles Windows full paths with .exe extension.
 
-    On Windows, shellingham returns the full path to the shell executable, e.g.
+    Windows shell settings can contain a full executable path, e.g.
     'C:\\Program Files\\PowerShell\\7\\pwsh.exe'. The function must correctly
     identify the shell from the path stem, not the endswith check.
     See: https://github.com/pypa/pipenv/issues/6532
@@ -934,8 +933,7 @@ def test_extras_with_dev_categories():
 
 @pytest.mark.core
 def test_detect_info_prefers_shell_env_on_windows():
-    """On Windows, detect_info should prefer $SHELL over shellingham to avoid
-    shellingham returning 'cmd' when pyenv shims are in the process tree.
+    """On Windows, prefer $SHELL to avoid selecting a pyenv cmd shim.
 
     See: https://github.com/pypa/pipenv/issues/5478
     """
@@ -975,43 +973,39 @@ def test_detect_info_explicit_takes_priority_over_shell_env():
 
 
 @pytest.mark.core
-def test_detect_info_falls_through_to_shellingham_on_posix():
-    """On POSIX, shellingham should be used even if $SHELL is set."""
-    from pathlib import PurePosixPath
-
+def test_detect_info_prefers_running_shell_on_posix():
     from pipenv.shells import detect_info
 
-    mock_project = MagicMock()
-    mock_project.s.PIPENV_SHELL_EXPLICIT = None
-    mock_project.s.PIPENV_SHELL = "/bin/bash"
+    project = MagicMock()
+    project.s.PIPENV_SHELL_EXPLICIT = None
+    project.s.PIPENV_SHELL = "/bin/bash"
 
-    with patch("pipenv.shells.os.name", "posix"), \
-         patch("pipenv.shells.Path", PurePosixPath), \
-         patch("pipenv.shells.shellingham.detect_shell", return_value=("zsh", "/bin/zsh")):
-        name, path = detect_info(mock_project)
-        assert name == "zsh"
-        assert path == "/bin/zsh"
+    with (
+        patch("pipenv.shells.os.name", "posix"),
+        patch("pipenv.shells.os.getppid", return_value=42),
+        patch(
+            "pipenv.shells._parent_command", side_effect=[(20, ["uv"]), (1, ["/bin/zsh"])]
+        ) as lookup,
+    ):
+        assert detect_info(project) == ("zsh", "/bin/zsh")
+        lookup.assert_called_with(20)
 
 
 @pytest.mark.core
-def test_detect_info_falls_back_to_shell_env_when_shellingham_fails():
-    """When shellingham fails, detect_info should fall back to PIPENV_SHELL."""
-    from pathlib import PurePosixPath
+def test_detect_info_falls_back_to_shell_env():
+    from pipenv.shells import ShellDetectionFailure, detect_info
 
-    from pipenv.shells import detect_info
-
-    mock_project = MagicMock()
-    mock_project.s.PIPENV_SHELL_EXPLICIT = None
-    mock_project.s.PIPENV_SHELL = "/bin/bash"
-
-    with patch("pipenv.shells.os.name", "posix"), \
-         patch("pipenv.shells.Path", PurePosixPath), \
-         patch("pipenv.shells.shellingham.detect_shell",
-               side_effect=shellingham.ShellDetectionFailure()):
-        name, path = detect_info(mock_project)
-        assert name == "bash"
-        assert path == "/bin/bash"
-
+    project = MagicMock()
+    project.s.PIPENV_SHELL_EXPLICIT = None
+    project.s.PIPENV_SHELL = "/bin/bash"
+    with (
+        patch("pipenv.shells._parent_command", side_effect=OSError),
+        patch("pipenv.shells._windows_shell", return_value=None),
+    ):
+        assert detect_info(project) == ("bash", "/bin/bash")
+        project.s.PIPENV_SHELL = None
+        with pytest.raises(ShellDetectionFailure):
+            detect_info(project)
 
 
 # --- Regression tests for argparse migration (GH-6628, GH-6626) ---

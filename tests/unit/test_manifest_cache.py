@@ -46,6 +46,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.packaging.tags import Tag, parse_tag
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.manifest_cache import (
     CachedManifest,
@@ -55,8 +56,6 @@ from pipenv.resolver.manifest_cache import (
     _datetime_from_iso,
     _datetime_to_iso,
 )
-from pipenv.vendor.packaging.tags import Tag, parse_tag
-
 
 # ---------------------------------------------------------------------------
 # Helpers

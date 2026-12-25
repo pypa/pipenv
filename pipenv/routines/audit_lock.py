@@ -1,8 +1,6 @@
 """Select audit inputs and persist verified replacement locks."""
 
 import re
-import shutil
-import tempfile
 from pathlib import Path
 
 from pipenv.patched.pip._vendor.packaging.markers import Marker
@@ -143,33 +141,6 @@ def resolve_candidate(project, system, pypi_mirror, original):
     if candidate["_meta"]["hash"]["sha256"] != recorded:
         raise ValueError("Pipfile changed during resolution. Run pipenv lock again.")
     return candidate
-
-
-def write_candidate(project, candidate):
-    """Undo the first atomic replacement if the second lock cannot be written."""
-    from pipenv.utils.pylock import PylockError
-
-    lock = project.lockfile
-    if project.settings.lock_format != "both":
-        lock.write(candidate)
-        return
-
-    # Prepare the rollback on the same filesystem before committing either file.
-    path = Path(lock.location)
-    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
-        backup = Path(directory) / path.name
-        existed = path.exists()
-        if existed:
-            shutil.copy2(path, backup, follow_symlinks=False)
-        try:
-            lock.write(candidate)
-        except PylockError:
-            # The writer only enters pylock generation after replacing Pipfile.lock.
-            if existed:
-                backup.replace(path)
-            else:
-                path.unlink(missing_ok=True)
-            raise
 
 
 def show_pin_changes(original, candidate):

@@ -222,7 +222,7 @@ class Url(
 
         .. code-block:: python
 
-            from pipenv.patched.pip._vendor import urllib3
+            import pipenv.patched.pip._vendor.urllib3 as urllib3
 
             U = urllib3.util.parse_url("https://google.com/mail/")
 
@@ -321,6 +321,10 @@ def _encode_invalid_chars(
 
 
 def _remove_path_dot_segments(path: str) -> str:
+    # Fast path: without a '.' or '..' segment there is nothing to remove.
+    if "/." not in path and not path.startswith("."):
+        return path
+
     # See http://tools.ietf.org/html/rfc3986#section-5.2.4 for pseudo-code
     segments = path.split("/")  # Turn the path into a list of segments
     output = []  # Initialize the variable to use to store output
@@ -390,7 +394,15 @@ def _normalize_host(host: str | None, scheme: str | None) -> str | None:
                 else:
                     return host.lower()
             elif not _IPV4_RE.match(host):
+                # Fast path: for an ASCII host without percent-encoding,
+                # IDNA-encoding each label reduces to lower-casing it.
+                if "%" not in host and host.isascii():
+                    return host.lower()
                 if "%" in host:
+                    address, separator, zone = host.partition("%")
+                    if ":" in address and host.isascii() and _IPV6_RE.match(address):
+                        # Native IPv6 zone names may be case-sensitive.
+                        return f"{address.lower()}{separator}{zone}"
                     host = _HOST_PERCENT_RE.sub(_normalize_host_percent_encoding, host)
                 return to_str(
                     b".".join([_idna_encode(label) for label in host.split(".")]),
@@ -432,7 +444,7 @@ def _normalize_zone_id_percent_encoding(
 def _idna_encode(name: str) -> bytes:
     if not name.isascii():
         try:
-            from pipenv.patched.pip._vendor import idna
+            import pipenv.patched.pip._vendor.idna as idna
         except ImportError:
             raise LocationParseError(
                 "Unable to parse URL without the 'idna' module"
@@ -485,7 +497,7 @@ def parse_url(url: str) -> Url:
 
     .. code-block:: python
 
-        from pipenv.patched.pip._vendor import urllib3
+        import pipenv.patched.pip._vendor.urllib3 as urllib3
 
         print( urllib3.util.parse_url('http://google.com/mail/'))
         # Url(scheme='http', host='google.com', port=None, path='/mail/', ...)

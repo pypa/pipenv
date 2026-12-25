@@ -238,4 +238,15 @@ def get_pip_args(
 
 
 def get_trusted_hosts():
-    return os.environ.get("PIP_TRUSTED_HOSTS", "").split(" ")
+    """Read pip and legacy Pipenv trust settings for this invocation only."""
+    hosts = []
+    for var in ("PIP_TRUSTED_HOST", "PIP_TRUSTED_HOSTS"):
+        for host in os.environ.get(var, "").split():
+            # Hostnames are case-insensitive and the comparison sites parse
+            # the index URL with urllib3, which lowercases its host. Leave
+            # ${ENV_VAR} placeholders untouched: their case is significant.
+            if "$" not in host:
+                host = host.lower()
+            if host not in hosts:
+                hosts.append(host)
+    return hosts

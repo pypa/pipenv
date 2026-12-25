@@ -332,10 +332,10 @@ def _parse_spec(
     """Translate one wire-shape spec (a pip-install argument line, as
     produced by ``convert_deps_to_pip``) into a :class:`_Dependency`.
     """
+    from pipenv.patched.pip._vendor.packaging.markers import Marker
+    from pipenv.patched.pip._vendor.packaging.requirements import Requirement
     from pipenv.utils.dependencies import translate_markers
     from pipenv.utils.indexes import parse_indexes
-    from pipenv.vendor.packaging.markers import Marker
-    from pipenv.vendor.packaging.requirements import Requirement
 
     entry = pipfile_entry if isinstance(pipfile_entry, dict) else {}
     index_url, _extra, _trusted, remainder = parse_indexes(spec)
@@ -598,8 +598,8 @@ def _translate(
     index_pins: Mapping[str, str],
     pin_only: frozenset[str] = frozenset(),
 ) -> tuple[LockedRequirement, ...]:
+    from pipenv.patched.pip._vendor.packaging.requirements import Requirement
     from pipenv.utils.dependencies import pep423_name
-    from pipenv.vendor.packaging.requirements import Requirement
 
     top_level = {_canonical(dep.name): dep for dep in deps}
     by_path = {
@@ -778,7 +778,7 @@ def _internal_error(
 
 
 def _canonical(name: str) -> str:
-    from pipenv.vendor.packaging.utils import canonicalize_name
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
     return canonicalize_name(name)
 

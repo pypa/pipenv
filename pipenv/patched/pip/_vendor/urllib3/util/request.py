@@ -125,7 +125,7 @@ def make_headers(
 
     .. code-block:: python
 
-        from pipenv.patched.pip._vendor import urllib3
+        import pipenv.patched.pip._vendor.urllib3 as urllib3
 
         print(urllib3.util.make_headers(keep_alive=True, user_agent="Batman/1.0"))
         # {'connection': 'keep-alive', 'user-agent': 'Batman/1.0'}

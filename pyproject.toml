@@ -31,7 +31,6 @@ dynamic = [
 dependencies = [
   "certifi",
   "filelock>=4.2.1",
-  "packaging>=22",
   "virtualenv>=21.14.9",
 ]
 optional-dependencies.completion = [
@@ -78,7 +77,6 @@ exclude = [ "tests*", "tests.*", "tasks*", "tasks.*", "docs*", "docs.*" ]
   "w64.exe",
   "w64-arm.exe",
 ]
-"pipenv.vendor.ruamel" = [ "yaml" ]
 
 [tool.setuptools.dynamic]
 version = { attr = "pipenv.__version__" }

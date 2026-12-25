@@ -164,8 +164,7 @@ class Hash(DataModel):
     }
 
     def __init__(self, data):
-        self.validate(data)
-        self._data = data
+        super().__init__(data)
         if "name" in data:
             self.name = data["name"]
             try:
