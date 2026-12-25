@@ -74,9 +74,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
 - **validation**:
   - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_graph_*.py tests/integration/test_graph_cycles.py`
   - `python -m pytest -q tests/integration/test_cli.py -k graph`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 57933b721. Four expected failures before correction. 21 graph cases and two CLI cases passed, plus all 512 directed three-node graphs both ways. Unit suite 2993 passed, 14 skipped. Hooks passed.
+- **files edited/created**: news/graph-cycles.bugfix.rst, pipenv/utils/dependency_tree/__init__.py, tests/integration/test_graph_cycles.py, tests/unit/test_dependency_tree.py
 
 ### T4: Canonicalize update lookups · C6 · PR 4
 - **depends_on**: [T1]
