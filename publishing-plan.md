@@ -130,9 +130,26 @@ T12 depends on T8, T9, T10, T11
   duplicate basename rejected, corrupt metadata rejected, empty selection
   rejected. `pipenv` imports without `build`/`twine` installed (helpers are
   stdlib + vendored packaging only).
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Added `pipenv/utils/distributions.py` (stdlib + vendored
+  `packaging` only): `DistributionInfo` dataclass, `inspect_distribution()`
+  (wheel METADATA via `zipfile`; sdist `PKG-INFO` member-by-member from
+  `.tar.gz`/`.zip`, never `extractall`; `.tgz` rejected), filename<->metadata
+  cross-check via `parse_wheel_filename`/`parse_sdist_filename` with hard
+  `DistributionError` on any mismatch or parse failure, `validate_selection()`
+  (non-empty, existence, duplicate path/basename, single normalized
+  `(name, version)`), and streaming `sha256_file()`. `DistributionError`
+  raised for all failure modes - never a traceback. Unit tests in
+  `tests/unit/test_distributions.py` (30 tests) cover wheel, sdist
+  (.tar.gz/.zip), dynamic-version metadata, invalid filenames/versions,
+  mixed-release rejection, duplicate basename/path rejection, corrupt
+  archives/metadata, and empty selection. `pipenv` imports the module
+  without `build`/`twine` installed. Validation:
+  `pipenv run python -m pytest tests/unit/test_distributions.py -q` (30
+  passed) and `-k distribution` over tests/unit (41 passed).
 - **files edited/created**:
+  - `pipenv/utils/distributions.py` (new)
+  - `tests/unit/test_distributions.py` (new)
 
 ### T2: Build-selection state store
 - **depends_on**: []
