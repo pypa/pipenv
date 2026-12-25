@@ -495,9 +495,44 @@ T12 depends on T8, T9, T10, T11
   `--skip-existing` host gating, prompt EOF → exit 2, digest-changed-abort,
   dry-run performs zero network/keyring calls (patch `socket`/`subprocess`
   to assert call count).
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Implemented the execution half of `pipenv publish` in
+  `pipenv/routines/publish.py`. Flow: selection + repository resolution →
+  `--skip-existing` host gate (exit 2 unless the effective host is exactly
+  `upload.pypi.org` or `test.pypi.org`) → print summary (`--json` → stdout,
+  logs → stderr) → `twine check --strict` via the T3 `require_tool("twine",
+  ...)` probe (missing twine → actionable error, exit 1, even in `--dry-run`)
+  → `--dry-run` prints the summary + "Dry run: N file(s) would be uploaded
+  to <display>. No files were uploaded." and exits 0 without any network or
+  credential access → confirmation gate (non-TTY stdin or EOF → exit 2;
+  `n`/EOF → exit 2 "aborted"; `--non-interactive` skips the gate) → digest
+  re-verification of every selected file (sha256 + size drift → exit 1,
+  listing the changed files) → upload argv
+  `[twine, upload, [--skip-existing], [--config-file PATH], (--repository
+  NAME | --repository-url URL), files...]` — `--repository NAME` when the
+  target was resolved via a name (flag/env/pypirc/built-in;
+  `ResolvedRepository` grew an additive `name: str | None = None` field),
+  otherwise `--repository-url URL`. Combined stdout/stderr is captured and
+  scrubbed (all `TWINE_*` env values, URL userinfo, `password=`/`token=`
+  query params) before printing. Per-file classification from twine 7.0
+  output: lines matching `Uploading <basefilename>` mark attempted,
+  `Skipping <basefilename> because it appears to already exist` mark
+  skipped; exit 0 with no per-file lines ⇒ all uploaded; exit != 0 ⇒ the
+  last attempted (non-skipped) file failed, earlier attempted files
+  uploaded, later files unattempted; no per-file lines at all with a
+  non-zero exit ⇒ every file failed (exit 1). twine aborts at the first
+  failure — no retry, no repository fallback. Report prints the four
+  groups (uploaded / skipped / failed / unattempted) with counts; exit 0
+  iff no failed file. Validation: `tests/unit/test_publish_exec.py` (26
+  tests) with a monkeypatched `_run` helper and mocked `require_tool`;
+  publish-related unit tests green (`pytest tests/unit -k publish` → 95
+  passed); `ruff check` and `black` clean. Verified real twine 7.0.0 output
+  format in the venv (`twine/commands/upload.py`, `repository.py`): prints
+  `Uploading <basefilename>` via rich and `Skipping ... already exist` via a
+  WARNING log; `check --strict` prints `Checking <file>: PASSED|FAILED...`
+  and exits non-zero on failure (confirmed by running it on a sample wheel).
+- **files edited/created**: `pipenv/routines/publish.py`,
+  `tests/unit/test_publish_exec.py` (new)
 
 ### T7: `pipenv publish --build` convenience flag
 - **depends_on**: [T4, T6]
