@@ -317,9 +317,54 @@ T12 depends on T8, T9, T10, T11
   `dist/` preserved; stale `.pipenv-build-*` dirs cleaned; state file
   written and re-read; byte-identical pre-existing artifact replaced without
   error; different-bytes conflict aborts the whole move.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Added `pipenv/routines/build.py` with `do_build(args, state) -> int`
+  (exit 0 success / 1 build or validation failure / 2 usage errors, e.g.
+  `--wheel-only` + `--sdist-only`). Staging is `<outdir>/.pipenv-build-<random>`
+  (same filesystem as the output dir; `os.replace` move), stale staging dirs
+  are swept best-effort, and the staging tree is always removed in `finally`.
+  The output directory is created up front (clear error before running
+  anything if that fails) and stale staging dirs are swept before the build
+  starts. The saved selection is invalidated immediately at build start; every failure
+  path reports that the saved selection was discarded. The build subprocess
+  runs as `[sys.executable-or-probed `build` prefix, *flags, --outdir staging]`
+  with `cwd=<project_dir>` and all `TWINE_*` variables scrubbed from the env;
+  build stdout is routed to stderr so `--json` stdout stays clean. Staged
+  artifacts are validated with T1 (`validate_selection`) and inspected with
+  T1 (`inspect_distribution`); pre-existing target files whose bytes differ
+  abort the whole move with every conflict reported (nothing moved);
+  byte-identical targets are replaced silently; unrelated pre-existing files
+  are never touched. After the move, artifacts are re-inspected and the
+  selection is recorded via `write_selection` with the normalized name
+  recorded. `--json` prints the selection as JSON on stdout; the human
+  listing (`filename  size  sha256`, plus normalized name/version) goes to
+  stdout; all diagnostics/logs go to stderr. Plain `print`, no markup.
+  Note: non-reproducible rebuilds (fresh wheel/sdist bytes) always conflict
+  with a previous `dist/` — per spec this aborts rather than overwriting;
+  clean `dist/` before rebuilding. Deviation from the plan text: the plan
+  named `[sys.executable, "-m", "build", ...]`; the routine uses the command
+  prefix returned by `require_tool("build", ...)` (which is
+  `[sys.executable, "-m", "build"]` when available and falls back to a
+  probed `build` entry point) — strictly more robust, same default.
+  Unit tests added in `tests/unit/test_build_routine.py` (10 tests, stubbed
+  subprocess/inspection) cover invalidation, staging/move, conflict abort,
+  identical-bytes replacement, failure paths, JSON output, and env scrubbing.
+  The full T9 fixture matrix (setuptools/hatchling/dynamic-version/broken
+  sdist) is intentionally not duplicated here. Validation: `pipenv run python
+  -m pytest tests/unit -x -q` passes except the pre-existing, unrelated
+  `test_pylock_artifacts.py::test_unreadable_cache_entry_still_warns`
+  (verified failing on the base tree via `git stash -u`); full suite with
+  that one test deselected: 3234 passed. `ruff check` and `black --check`
+  clean. Manual smoke: fresh setuptools fixture in /tmp built successfully
+  via `pipenv build` (exit 0), `--json` output parsed on stdout, saved
+  selection verified via `load_selection`/`verify_selection`; rebuild over
+  different bytes correctly aborted with both conflicts reported. Also note:
+  `pipenv run pipenv build` from a bare directory creates a venv + Pipfile
+  via `pipenv run` itself; invoke via `python -c "from pipenv.cli.command
+  import cli; ..."` or the repo venv interpreter instead. No news fragment
+  added (plan tracks release notes under T12).
+- **files edited/created**: `pipenv/routines/build.py` (new),
+  `tests/unit/test_build_routine.py` (new)
 
 ### T5: `pipenv publish` — selection & destination resolution
 - **depends_on**: [T1, T2, T3]
