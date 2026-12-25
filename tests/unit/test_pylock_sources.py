@@ -6,7 +6,7 @@ import pytest
 from pipenv.project import Project
 from pipenv.routines import install
 from pipenv.routines.context import RoutineContext
-from pipenv.utils.indexes import get_source_list
+from pipenv.utils.indexes import get_project_index, get_source_list, prepare_pip_source_args
 from pipenv.utils.pylock import PylockFile
 
 LOCAL_ENTRIES = {
@@ -254,3 +254,103 @@ def test_convert_relative_vcs_path_from_another_tool(tmp_path, monkeypatch):
         "ref": commit_id,
         "subdirectory": "packages/gitpkg",
     }
+
+
+@pytest.fixture
+def index_project(tmp_path, monkeypatch):
+    monkeypatch.delenv("PIPENV_PYPI_MIRROR", raising=False)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / "Pipfile"))
+    (tmp_path / "Pipfile").write_text(
+        '[[source]]\nname = "pypi"\nurl = "https://pypi.org/simple"\nverify_ssl = true\n'
+        '[[source]]\nname = "private"\nurl = "https://private.example:8443/simple"\n'
+        "verify_ssl = true\n"
+    )
+    return Project(chdir=False)
+
+
+def test_get_source_list_does_not_duplicate_sources(index_project):
+    extra = "https://extra.example/simple"
+    sources = get_source_list(
+        index_project,
+        index="pypi",
+        extra_indexes=["private", "https://private.example:8443/simple", extra, extra],
+    )
+    assert [s["url"] for s in sources] == [
+        "https://pypi.org/simple",
+        "https://private.example:8443/simple",
+        extra,
+    ]
+
+
+@pytest.mark.parametrize("trusted", ["private.example", "private.example:8443"])
+def test_trust_configured_source_without_mutating_it(index_project, trusted):
+    base = index_project.sources.all
+    for index in ("private", base[1], base[1]["url"]):
+        assert get_project_index(index_project, index, [trusted])["verify_ssl"] is False
+
+    sources = get_source_list(
+        index_project, lockfile_sources=base, trusted_hosts=[trusted]
+    )
+    assert sources[1]["verify_ssl"] is False
+    assert base[1]["verify_ssl"] is True
+    assert sources[0]["verify_ssl"] is True
+
+
+@pytest.mark.parametrize("option", ["index", "extra_indexes"])
+def test_trust_only_requested_port(index_project, option):
+    url = "https://private.example:9443/simple"
+    sources = get_source_list(
+        index_project, trusted_hosts=["private.example:9443"], **{option: url}
+    )
+    assert sources[1]["verify_ssl"] is True
+    assert sources[2]["verify_ssl"] is False
+    assert prepare_pip_source_args(sources)[-2:] == [
+        "--trusted-host",
+        "private.example:9443",
+    ]
+
+
+def test_mirror_deduplication_and_trust_use_final_url(index_project):
+    mirror = "https://mirror.example/simple"
+    sources = get_source_list(
+        index_project,
+        pypi_mirror=mirror,
+        extra_indexes=[mirror],
+        trusted_hosts=["pypi.org"],
+    )
+    assert [s["url"] for s in sources] == [mirror, "https://private.example:8443/simple"]
+    assert sources[0]["name"] == "pypi"
+    assert sources[0]["verify_ssl"] is True
+
+    trusted = get_source_list(
+        index_project, pypi_mirror=mirror, trusted_hosts=["mirror.example"]
+    )
+    assert trusted[0]["verify_ssl"] is False
+
+
+@pytest.mark.parametrize("search_all", [True, False])
+def test_install_routes_after_mirror_collision(
+    index_project, tmp_path, monkeypatch, search_all
+):
+    mirror = "https://private.example:8443/simple"
+    if search_all:
+        with (tmp_path / "Pipfile").open("a") as pipfile:
+            pipfile.write("[pipenv]\ninstall_search_all_sources = true\n")
+    monkeypatch.setenv("PIP_TRUSTED_HOSTS", "private.example:8443")
+    index_project._environment = SimpleNamespace(is_satisfied=lambda dep: False)
+    seen = []
+
+    def capture(project, ctx, dependencies, sources, procs, requirements_dir):
+        seen.extend(sources)
+
+    monkeypatch.setattr(install, "batch_install_iteration", capture)
+    install.batch_install(
+        index_project,
+        RoutineContext.from_cli(allow_global=True, skip_lock=True, pypi_mirror=mirror),
+        [(SimpleNamespace(name="six", markers=None), "six")],
+        {"six": {"index": "private"}},
+        [],
+        tmp_path,
+    )
+    expected_name = "pypi" if search_all else "private"
+    assert seen == [{"name": expected_name, "url": mirror, "verify_ssl": False}]
