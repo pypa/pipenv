@@ -143,8 +143,8 @@ T17 final integration ◄── everything
   string start (`7zip` → invalid import name → explicit `--import-name`),
   keywords (`class`, `import`, `async`), Unicode names, names >214 chars,
   round-trip `derive → validate`, mapping output string.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 60b4817ab — pipenv/utils/package_names.py + tests/unit/test_package_names.py (110 tests). Distribution names matched against PEP 503 via vendored canonicalize_name; import-name derivation Unicode-aware; keywords rejected; builtins allowed. PEP 503 (not 508) cited for normalization; 214-char cap is documented as a PyPI sanity bound.
 - **files edited/created**:
 
 ### T2: Version helpers (PEP 440)
@@ -179,8 +179,8 @@ T17 final integration ◄── everything
   `attr: path`, hatch `path`, hatch `source="vcs"`, poetry, and
   `dynamic=["version"]` with no provider → `None` label. `dynamic=["dependencies"]`
   reported.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 26694a966 — pipenv/utils/versions.py + tests/unit/test_versions.py (46 tests). parse_version (any PEP 440), bump (3-part only, no epoch/pre/post/dev/local), detect_dynamic for setuptools attr/file, hatch path/source/vcs, poetry; has_dynamic_dependencies; read_project_version. No backend execution.
 - **files edited/created**:
 
 ### T3: Atomic TOML edit/staging engine
@@ -205,8 +205,8 @@ T17 final integration ◄── everything
   nothing and returns a unified diff; corrupt TOML → clean error, untouched
   file; TOML with comments/blank lines survives a 5-field edit with unrelated
   tables byte-identical.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 77e346740 — pipenv/utils/toml_edit.py + tests/unit/test_toml_edit.py (17 tests). edit_toml (tomlkit round-trip, newline preservation, preview=diff, atomic via atomic_open_for_write), stage()/StagedEdit rollback (byte-restore, delete created files/dirs, never touches unstaged paths).
 - **files edited/created**:
 
 ### T4: CLI scaffolding for new subcommands and flags
@@ -243,8 +243,8 @@ T17 final integration ◄── everything
   unknown flags → exit 2; `--group` + `--optional` → exit 2; `--group` +
   `--dev` → exit 2; root `pipenv --version` unchanged; `pipenv version`
   dispatches to the stub and exits cleanly with the stub message.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: d7b669412 — pipenv/cli/options.py + command.py stubs for new/version/init-package; _add_install_options/_add_uninstall_options/_add_upgrade_options all gain repeatable --group/--optional; dispatch entries added; backend flag constrained so build-backend value (setuptools/hatchling) does not leak into resolver --backend dispatch; init extended via inline subparser + _add_init_package_options; stubs exit 1. Note: on this branch (stacked on #6993) the build/publish subcommands do NOT exist yet; the 'not available' stub pattern was introduced here. 24 CLI tests pass.
 - **files edited/created**:
 
 ### T5: MAINTAINER SIGN-OFF (blocking) — template & tooling defaults
