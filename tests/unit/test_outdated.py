@@ -85,3 +85,18 @@ def test_package_with_local_version_is_up_to_date():
 
     assert not exc_info.value.code
     assert "up to date" in console.print.call_args.args[0]
+
+
+def test_outdated_uses_direct_parents_without_rendering_paths():
+    from pipenv.environment import Environment
+    from pipenv.utils.dependency_tree import PackageDAG
+
+    env = Environment.__new__(Environment)
+    env.get_installed_packages = lambda: [
+        SimpleNamespace(metadata={"Name": name}, version="1.0", requires=requires)
+        for name, requires in (("a", ["b"]), ("b", ["c<3"]), ("c", []))
+    ]
+    with mock.patch.object(PackageDAG, "nested", side_effect=AssertionError):
+        reverse = env.reverse_dependencies()
+    assert reverse["c"]["parents"] == {"b"}
+    assert reverse["c"]["required"] == "<3"

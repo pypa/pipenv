@@ -226,6 +226,33 @@ class PackageDAG:
             if not c.extra or canonicalize_name(c.extra) in node.extras
         ]
 
+    def direct_parents(self):
+        """Summarize incoming edges for outdated checks without expanding paths."""
+        versions = {node.name: node.version for node in self.edges}
+        parents = defaultdict(set)
+        constraints = defaultdict(set)
+        for parent, children in self.edges.items():
+            for child in children:
+                if child.key == parent.key:
+                    continue
+                # Missing dependencies still appear with installed version "?".
+                versions.setdefault(child.name, child.version)
+                parents[child.name].add(parent.name)
+                if child.spec:
+                    constraints[child.name].add(child.spec)
+
+        result = {}
+        for name, version in versions.items():
+            required = version
+            if name in parents:
+                required = ",".join(sorted(constraints[name])) or "Any"
+            result[name] = {
+                "installed": version,
+                "required": required,
+                "parents": parents.get(name, ()),
+            }
+        return result
+
     def dependents(self):
         """Keep direct constraints for update, even in graphs with no roots.
 

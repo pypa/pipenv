@@ -260,3 +260,42 @@ def test_same_target_with_different_nested_extras_expands_both_once():
     (app,) = tree.nested()
     branches = app["dependencies"][0]["dependencies"]
     assert sorted(d["dependencies"][0]["key"] for d in branches) == ["left", "right"]
+
+
+def test_direct_parents_visit_each_edge_once_and_include_cycles():
+    tree = _tree(
+        _dist("root", ["a", "b"]),
+        _dist("a", ["leaf<3"]),
+        _dist("b", ["leaf>=1"]),
+        _dist("leaf", ["a", "missing"]),
+        _dist("isolated"),
+    )
+    visited = []
+
+    def counted(edges):
+        for edge in edges:
+            visited.append(edge.key)
+            yield edge
+
+    tree.edges = {parent: counted(deps) for parent, deps in tree.edges.items()}
+    direct = tree.direct_parents()
+    assert sorted(visited) == ["a", "a", "b", "leaf", "leaf", "missing"]
+    assert direct["leaf"]["parents"] == {"a", "b"}
+    assert SpecifierSet(direct["leaf"]["required"]) == SpecifierSet(">=1,<3")
+    assert direct["a"]["parents"] == {"root", "leaf"}
+    assert direct["missing"]["parents"] == {"leaf"}
+    assert direct["missing"]["installed"] == "?"
+    assert not direct["isolated"]["parents"]
+    assert direct["isolated"]["required"] == "1.0"
+
+
+def test_direct_parents_retain_constraints_from_activated_extras():
+    tree = _tree(
+        _dist("app", ["lib[foo]"]),
+        _dist("lib", ['dep<3; extra == "foo"', 'dep>=1; extra == "foo"'], ["foo"]),
+        _dist("dep"),
+    )
+    direct = tree.direct_parents()
+    assert direct["dep"]["parents"] == {"lib"}
+    assert SpecifierSet(direct["dep"]["required"]) == SpecifierSet(">=1,<3")
+    assert ("app", "Any") in tree.dependents()["dep"]
