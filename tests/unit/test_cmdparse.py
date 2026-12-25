@@ -239,6 +239,28 @@ def test_cmdify_quote_if_paren_in_command():
 
 @pytest.mark.run
 @pytest.mark.script
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ([""], 'python ""'),
+        (["a b\\\n"], 'python "a b\\\n"'),
+        (["a b\\"], 'python "a b\\\\"'),
+        (["C:\\Program Files\\"], 'python "C:\\Program Files\\\\"'),
+        (['a"b'], 'python "a\\"b"'),
+    ],
+)
+def test_cmdify_preserves_empty_trailing_backslash_and_quote_args(args, expected):
+    """cmdify must not drop or mangle these arguments on the Windows shell path.
+
+    An empty argument vanished entirely, a trailing backslash escaped the
+    closing quote CreateProcess-style parsing relies on, and an embedded
+    double quote was left unquoted to toggle quoting mid-argument.
+    """
+    assert Script("python", args).cmdify() == expected
+
+
+@pytest.mark.run
+@pytest.mark.script
 def test_cmdify_quote_if_carets():
     """Ensure arguments are quoted if they contain carets."""
     script = Script("foo^bar", ["baz^rex"])
