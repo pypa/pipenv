@@ -1,0 +1,93 @@
+name: Resolver parity
+on:
+  pull_request:
+  schedule:
+    - cron: "27 4 * * *"
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full release candidate commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PARITY_SHA: ${{ inputs.revision || github.sha }}
+  PARITY_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+  PIPENV_PARITY_CANDIDATE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+  PIPENV_PARITY_SUITE: ${{ github.event_name == 'pull_request' && 'core' || 'extended' }}
+  PYTHONIOENCODING: utf-8
+  PIPENV_NOSPIN: "1"
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(github.event_name == 'pull_request' && '["Linux"]' || '["Linux","Darwin","Windows"]') }}
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.11","3.12","3.13","3.14","3.15"]') }}
+    runs-on: ${{ matrix.host == 'Linux' && 'ubuntu-latest' || matrix.host == 'Darwin' && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 35
+    env:
+      PARITY_REPORT_DIR: test-reports/parity
+      PARITY_HOST: ${{ matrix.host }}
+      PARITY_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PARITY_SHA }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - name: Verify exact revision
+        run: python -c "import os,subprocess,sys; sys.exit(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()!=os.environ['PARITY_SHA'])"
+      - name: Bootstrap the test environment
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -e .
+          pipenv install --deploy --dev --python=${{ matrix.python }}
+          pipenv run python -m pip install -e ".[tests,dev]" --upgrade
+      - name: Verify comparator mutations and report redaction
+        run: pipenv run python -m pytest tests/unit/test_parity_compare.py tests/unit/test_parity_report.py tests/unit/test_parity_ci.py --junitxml=test-reports/junit.xml
+      - name: Exercise offline projects
+        # During calibration only the PR comparison may differ. Missing evidence fails.
+        continue-on-error: ${{ github.event_name == 'pull_request' && vars.PARITY_ENFORCE != '1' }}
+        run: pipenv run python -m pytest tests/integration/test_resolver_parity.py -vv
+      - name: Check evidence before publication
+        id: evidence
+        if: ${{ !cancelled() }}
+        run: pipenv run python -m tests.parity.check_reports --allow-differences
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
+        with:
+          name: parity-${{ matrix.host }}-${{ matrix.python }}-${{ github.run_attempt }}
+          path: test-reports/parity/
+          if-no-files-found: error
+          retention-days: 7
+
+  matrix-evidence:
+    needs: compare
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    env:
+      PARITY_REPORT_DIR: downloaded
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PARITY_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[tests]"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: parity-*-${{ github.run_attempt }}
+          path: downloaded
+      - name: Require complete, green reports and audit all exceptions
+        run: python -m tests.parity.check_reports --matrix

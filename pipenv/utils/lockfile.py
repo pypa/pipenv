@@ -425,6 +425,23 @@ class Lockfile:
             )
             if Path(project.pipfile.location).name == "pyproject.toml":
                 pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
+            # A partial upgrade can leave a stale transitive pin in develop.
+            # Check the combined install before replacing either lock. Avoid
+            # overwriting a dev requirement without resolving its dependents.
+            if content.get("develop") and project.settings.get(
+                "use_default_constraints", True
+            ):
+                seen = set()
+                for package in pylock.get_packages_for_environment(
+                    dependency_groups=pylock.groups_for_categories(["default", "develop"])
+                ):
+                    name = package["name"]
+                    if name in seen:
+                        raise PylockGenerationError(
+                            f"Conflicting entries for {name!r} in the default and "
+                            "development groups. Run pipenv lock to resolve them together."
+                        )
+                    seen.add(name)
             if lock_format == "both":
                 self._write_pair(s, pylock)
             else:

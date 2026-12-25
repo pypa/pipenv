@@ -47,6 +47,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
+from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 from pipenv.patched.pip._vendor.packaging.requirements import (
     Requirement as PackagingRequirement,
@@ -58,6 +59,7 @@ from pipenv.patched.pip._vendor.packaging.specifiers import (
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.resolver.auth import extract_url_credentials
+from pipenv.resolver.backends._pipfile import pipfile_context
 from pipenv.resolver.direct_refs import (
     DirectRefError,
     PreparedDirectRef,
@@ -202,7 +204,24 @@ class PurePythonBackend:
         active_names = []
         skipped_locked: list[LockedRequirement] = []
         direct_prepared: dict[tuple[str, frozenset], PreparedDirectRef] = {}
-        skipped_entries = _skipped_pipfile_entries(getattr(request, "category", None))
+        category = request.category or "packages"
+        entries, foreign = pipfile_context("packages" if category == "default" else category)
+        skipped_entries = {
+            canonicalize_name(name): entry
+            for name, entry in entries.items()
+            if isinstance(entry, dict) and entry.get("skip_resolver") is True
+        }
+        # A pin in another category can constrain a transitive dependency.
+        # Keep the original source URLs (including authentication) for fetches.
+        pins = {canonicalize_name(k): v for k, v in foreign.items()}
+        for name, entry in entries.items():
+            if isinstance(entry, dict) and entry.get("index"):
+                pins[canonicalize_name(name)] = entry["index"]
+        by_name = {source.name: source.url for source in request.sources}
+        restricted: dict[str, tuple[str, ...]] = {
+            name: (by_name[index],) if index in by_name else ()
+            for name, index in pins.items()
+        }
         for name, spec_value in request.packages.specs.items():
             if canonicalize_name(name) in skipped_entries:
                 skipped_locked.append(
@@ -257,6 +276,18 @@ class PurePythonBackend:
                     ),
                     diagnostics=Diagnostics(),
                 )
+            key = canonicalize_name(name)
+            if key not in restricted and len(request_index_urls) > 1:
+                from pipenv.utils.indexes import parse_indexes
+
+                index_url = parse_indexes(line)[0]
+                if index_url:
+                    target = extract_url_credentials(index_url)[0].rstrip("/")
+                    restricted[key] = tuple(
+                        url
+                        for url in request_index_urls
+                        if extract_url_credentials(url)[0].rstrip("/") == target
+                    )
             requirement = Requirement.from_pipfile_entry(name, entry)
             if requirement.marker and not requirement.marker.evaluate(
                 self._resolved_target_env()
@@ -270,8 +301,8 @@ class PurePythonBackend:
         # ---- Step 2: pre-fetch (Q-B) -----------------------------------
         targets = [
             (idx, name)
-            for idx in request_index_urls
             for name in top_level_names
+            for idx in restricted.get(canonicalize_name(name), request_index_urls)
         ]
         # Skip the pre-fetch entirely when every top-level requirement is
         # a direct reference — there is nothing to populate from the
@@ -311,7 +342,7 @@ class PurePythonBackend:
         empty_top_level: list[str] = []
         for name in top_level_names:
             saw_any = False
-            for idx in request_index_urls:
+            for idx in restricted.get(canonicalize_name(name), request_index_urls):
                 manifest = self._cache.get(idx, name)
                 if manifest is None:
                     continue
@@ -357,6 +388,7 @@ class PurePythonBackend:
             metadata_fetcher=_metadata_fetcher,
             target_env=self._resolved_target_env(),
             index_urls=request_index_urls,
+            restricted_indexes=restricted,
             allow_prereleases=bool(request.options.pre),
             constraints=self._default_constraints(request),
             direct_refs=direct_prepared,
@@ -408,13 +440,22 @@ class PurePythonBackend:
         # T_M4 (Initiative G Phase 3b): thread the URL→name map so the
         # translator can emit the source NAME for the ``index`` field
         # instead of the URL (pip-parity).
-        locked = self._translate_mapping(
-            result,
-            request_index_urls,
-            url_to_name,
-            direct_refs=direct_prepared,
-            index_provenance=provider._provenance,
-        )
+        try:
+            locked = self._translate_mapping(
+                result,
+                request_index_urls,
+                url_to_name,
+                direct_refs=direct_prepared,
+                index_provenance=provider._provenance,
+            )
+        except ResolutionFailure as exc:
+            return ResolverResponse(
+                schema_version=SCHEMA_VERSION,
+                result=ResolutionError(
+                    kind="resolution_error", conflicts=(), pip_message=str(exc)
+                ),
+                diagnostics=Diagnostics(),
+            )
         # Like the pip and uv backends, keep inactive top-level entries
         # for other platforms unless already resolved as a dependency.
         if skipped:
@@ -764,19 +805,9 @@ class PurePythonBackend:
           ``None`` when neither source contributes.  See
           :func:`_requires_python_to_marker` and
           :func:`_introducing_marker_for` for the per-source rules.
-        * ``hashes``     ← ``tuple(sorted("<algo>:<value>"))`` unioned
-          from every cache sibling whose ``version`` matches the
-          resolved candidate's, across every configured index URL
-          (T_S5 — pip-parity: lockfile lists hashes for ALL distfiles
-          of the resolved version, not just the chosen candidate).
-          Falls back to ``candidate.hashes`` alone when the cache has
-          no siblings (cold-cache / test-fixture-injected workflows).
-        * ``index``      ← source NAME (e.g. ``"pypi"``) when
-          ``default_index`` (the first URL in ``index_urls``) appears
-          in ``url_to_name``; otherwise the URL is emitted verbatim as
-          a defensive fallback (Phase 3b simplification — Phase 4 will
-          track which configured source actually served each candidate
-          via per-Candidate provenance).
+        * ``hashes`` and ``files`` cover every artifact for the selected
+          version on the selected index, including other platforms.
+        * ``index`` is the source name, falling back to the URL if unmapped.
 
         Backward-compat: callers that hand us a bare ``.mapping`` dict
         (older test fixtures pre-T_M3 used ``_FakeResult(mapping=...)``
@@ -885,72 +916,27 @@ class PurePythonBackend:
                     locked.append(entry)
                 continue
 
-            # Hash translation (T_S5 — Initiative G Phase 3b):
-            # mirror pip's lockfile convention by emitting hashes for
-            # EVERY distfile of the resolved version (wheel + sdist +
-            # any cross-platform wheel variants), not just the chosen
-            # candidate's single hash.  Walk every configured index and
-            # union the ``hashes`` frozensets of cache siblings whose
-            # ``version`` matches the resolved one.
-            #
-            # Dedup is set-driven: identical ``(algo, value)`` pairs
-            # served by multiple indexes collapse to one entry.
-            #
-            # Fallback (defensive): when no sibling-candidate scan
-            # turned up anything (cold cache / a test fixture that
-            # injects candidates straight into the result without
-            # populating the cache), fall back to the resolved
-            # candidate's own ``hashes``.  Preserves Phase 3a
-            # fixture-injected-only workflows.
-            #
-            # The same siblings are reported as ``files`` so the parent
-            # can write ``pylock.toml`` without fetching every package's
-            # Simple API page again (GH-6909).
+            # Identical names and versions on different indexes can describe
+            # different bytes. Both lock formats must use the selected source.
+            source_url = (index_provenance or {}).get(candidate, default_index)
             hashes_iter: set[str] = set()
             files: list[DistributionFile] = []
-            for idx in index_urls:
-                manifest = self._cache.get(idx, cand_name)
-                if manifest is None:
-                    continue
-                for sibling in getattr(manifest, "candidates", ()) or ():
+            manifest = self._cache.get(source_url, cand_name) if source_url else None
+            if source_url and manifest is not None:
+                for sibling in manifest.candidates:
                     if getattr(sibling, "version", None) != cand_version:
                         continue
-                    dist_file = _distribution_file(sibling, idx)
+                    dist_file = _distribution_file(sibling, source_url, self._session)
                     if dist_file is not None:
                         files.append(dist_file)
-                    for h in getattr(sibling, "hashes", frozenset()) or ():
-                        algo = getattr(h, "algo", None)
-                        value = getattr(h, "value", None)
-                        if algo and value:
-                            hashes_iter.add(f"{algo}:{value}")
+                        hashes_iter.update(dist_file.hashes)
+                    else:
+                        hashes_iter.update(_artifact_hashes(sibling))
             if not hashes_iter:
-                for h in getattr(candidate, "hashes", frozenset()) or ():
-                    algo = getattr(h, "algo", None)
-                    value = getattr(h, "value", None)
-                    if algo and value:
-                        hashes_iter.add(f"{algo}:{value}")
+                hashes_iter.update(_artifact_hashes(candidate))
             hashes_tuple = tuple(sorted(hashes_iter))
 
-            # T_M4: emit source NAME for the source that served the
-            # candidate (exact, per-candidate provenance tracked by the
-            # provider); fall back to the first configured source when
-            # the provenance is unknown, or to the raw URL verbatim when
-            # there is no mapping at all.
-            source_url = (index_provenance or {}).get(candidate)
-            if source_url is not None:
-                index_value = (
-                    url_to_name.get(source_url, source_url)
-                    if url_to_name
-                    else source_url
-                )
-            elif default_index is not None:
-                index_value = (
-                    url_to_name.get(default_index, default_index)
-                    if url_to_name
-                    else default_index
-                )
-            else:
-                index_value = None
+            index_value = url_to_name.get(source_url, source_url) if source_url else None
 
             locked.append(
                 LockedRequirement(
@@ -972,7 +958,17 @@ class PurePythonBackend:
 # ---------------------------------------------------------------------------
 
 
-def _distribution_file(candidate: Any, index_url: str) -> DistributionFile | None:
+def _artifact_hashes(candidate: Any) -> list[str]:
+    return sorted(
+        f"{h.algo}:{h.value}"
+        for h in getattr(candidate, "hashes", frozenset()) or ()
+        if getattr(h, "algo", None) and getattr(h, "value", None)
+    )
+
+
+def _distribution_file(
+    candidate: Any, index_url: str, session: Any
+) -> DistributionFile | None:
     """Describe a cached index file for ``pylock.toml`` (GH-6909).
 
     Credentials are removed from both URLs so they never reach the
@@ -982,11 +978,11 @@ def _distribution_file(candidate: Any, index_url: str) -> DistributionFile | Non
     url = getattr(candidate, "url", None)
     if not filename or not url:
         return None
-    hashes = sorted(
-        f"{h.algo}:{h.value}"
-        for h in getattr(candidate, "hashes", frozenset()) or ()
-        if getattr(h, "algo", None) and getattr(h, "value", None)
-    )
+    hashes = _artifact_hashes(candidate)
+    if not hashes:
+        from pipenv.utils.sources import Sources
+
+        hashes.append(Sources.hash_artifact(session, url))
     size = getattr(candidate, "size", None)
     upload_time = getattr(candidate, "upload_time", None)
     return DistributionFile(
@@ -1024,7 +1020,7 @@ def _locked_skipped_direct(direct) -> LockedRequirement:
     markers = str(direct.marker) if direct.marker is not None else None
     return LockedRequirement(
         name=name,
-        version="*",
+        version=None if direct.vcs else "*",
         extras=tuple(sorted(direct.extras)),
         markers=markers,
         hashes=(),
@@ -1044,35 +1040,6 @@ def _locked_skipped_direct(direct) -> LockedRequirement:
         editable=direct.editable,
         subdirectory=direct.subdirectory if not direct.vcs else None,
     )
-
-
-def _skipped_pipfile_entries(category: str | None) -> dict[str, dict]:
-    """Read ``skip_resolver = true`` entries from the project's Pipfile.
-
-    The resolver request does not carry per-entry flags (the pip backend
-    re-reads the Pipfile inside the resolver subprocess, like the uv
-    backend does).  Best effort: no project on disk or an unreadable
-    Pipfile yields an empty mapping (the dependency then resolves like
-    any other).
-    """
-    try:
-        from pipenv.project import Project
-
-        project = Project(chdir=False)
-        if not project.pipfile.exists:
-            return {}
-        section = category if category and category != "default" else "packages"
-        try:
-            entries = project.pipfile.get_section(section) or {}
-        except Exception:
-            return {}
-        return {
-            canonicalize_name(name): entry
-            for name, entry in entries.items()
-            if isinstance(entry, dict) and entry.get("skip_resolver") is True
-        }
-    except Exception:
-        return {}
 
 
 def _locked_skipped_pipfile_entry(name: str, entry: dict) -> LockedRequirement:

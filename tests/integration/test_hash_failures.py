@@ -8,8 +8,9 @@ import pytest
 
 
 @pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
 def test_missing_artifact_aborts_lock(
-    pipenv_instance_file_pypi, local_package_server, existing
+    pipenv_instance_file_pypi, local_package_server, backend, existing, monkeypatch
 ):
     root, url = local_package_server
     directory = root / "simple" / "six"
@@ -32,15 +33,17 @@ def test_missing_artifact_aborts_lock(
         )
         locks = [project.lockfile_path, Path(project.path) / "pylock.toml"]
         if existing:
-            result = project.pipenv("lock --resolver pip")
+            result = project.pipenv(f"lock --resolver {backend}")
             assert result.returncode == 0, result.stderr
             before = [lock.read_bytes() for lock in locks]
 
+        # The index changes inside the manifest cache's freshness window.
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(root.parent / "fresh-cache"))
         page.write_text(
             valid + '<a href="six-1.16.0.tar.gz">six-1.16.0.tar.gz</a>',
             encoding="utf-8",
         )
-        result = project.pipenv("lock --resolver pip")
+        result = project.pipenv(f"lock --resolver {backend}")
         assert result.returncode != 0
         assert "six-1.16.0.tar.gz" in result.stderr
         assert "404" in result.stderr
@@ -51,8 +54,9 @@ def test_missing_artifact_aborts_lock(
             assert not any(lock.exists() for lock in locks)
 
 
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
 def test_lock_downloads_hashes_for_multiple_requirements(
-    pipenv_instance_file_pypi, local_package_server
+    pipenv_instance_file_pypi, local_package_server, backend
 ):
     """Exercise the resolver's worker pool on an index without hash fragments."""
     root, url = local_package_server
@@ -74,7 +78,7 @@ def test_lock_downloads_hashes_for_multiple_requirements(
             '[packages]\nsix = "==1.16.0"\ntomli = "==2.0.1"\n',
             encoding="utf-8",
         )
-        result = project.pipenv("lock --resolver pip")
+        result = project.pipenv(f"lock --resolver {backend}")
         assert result.returncode == 0, result.stderr
         for name, digest in expected.items():
             assert project.lockfile["default"][name]["hashes"] == [digest]

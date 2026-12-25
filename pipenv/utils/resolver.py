@@ -966,6 +966,8 @@ class Resolver:
         link = ireq.link  # Handle VCS and file links first
         if link and (link.is_vcs or (link.is_file and link.is_existing_dir())):
             return set()
+        if link and link.is_file and link.is_wheel and ireq.is_direct:
+            return {self.project.sources.get_hash_from_link(self.hash_session, link)}
         if not is_pinned_requirement(ireq):
             return set()
 
@@ -1062,8 +1064,8 @@ class Resolver:
         if ireq.link and ireq.link.is_vcs:
             vcs = ireq.link.scheme.split("+", 1)[0]
 
-            # Try to get reference from multiple sources
-            ref = determine_vcs_revision_hash(ireq, vcs, ireq.link)
+            # A failed checkout must leave a serializable revision in the lock.
+            ref = determine_vcs_revision_hash(ireq, vcs, entry.get("ref"))
 
             if ref:
                 entry["ref"] = ref
