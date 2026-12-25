@@ -1,3 +1,17 @@
+2026.17.3 (2026-12-25)
+======================
+pipenv 2026.17.3 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Prevent partial upgrades from replacing lock files with a ``pylock.toml``
+  that selects conflicting entries for ``pipenv install --dev``.
+  When default constraints are enabled, Pipenv reports the conflicting package
+  and suggests running ``pipenv lock``.
+
 2026.17.2 (2026-12-25)
 ======================
 pipenv 2026.17.2 (2026-12-25)
