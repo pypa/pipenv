@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Mapping
 
 from pipenv.exceptions import PipenvUsageError
@@ -155,6 +156,23 @@ def get_source_list(
     return sources
 
 
+# Match quoted index options before falling back to ordinary whitespace
+# splitting. Only these options use shell quoting: shlex would strip quotes
+# from environment markers and consume backslashes in Windows paths.
+_INDEX_TOKEN = re.compile(
+    r"""(?:--(?:index-url|extra-index-url|trusted-host)(?:=|\s+)|-i(?:=|\s+)?)"""
+    r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')(?=\s|$)|(?P<plain>\S+)"""
+)
+
+
+def _index_tokens(line):
+    for match in _INDEX_TOKEN.finditer(line):
+        if match["plain"] is not None:
+            yield match[0]
+        else:
+            yield from shlex.split(match[0])
+
+
 def parse_indexes(line, strict=False):
     from argparse import ArgumentParser
 
@@ -178,31 +196,11 @@ def parse_indexes(line, strict=False):
     parser.add_argument("-i", "--index-url", dest="index", action="append")
     parser.add_argument("--extra-index-url", dest="extra_index", action="append")
     parser.add_argument("--trusted-host", dest="trusted_host", action="append")
-    args, remainder = parser.parse_known_args(line.split())
+    args, remainder = parser.parse_known_args(list(_index_tokens(line)))
     # "--index-url=" parses to an empty string, which callers treat as
     # "no index on this line" and silently drop -- the import then
     # proceeds against the default index. It is the same malformed
     # line as "--index-url" with no value, so reject it the same way.
-    # pip tokenizes requirements-file options with shlex.split(), so a
-    # quoted value ('--index-url "https://..."') reaches pip without its
-    # quotes; strip a matching quote pair here too, or the quotes become
-    # part of the registered source URL. Only the option values are
-    # unquoted -- shlexing the whole line would corrupt markers and
-    # Windows paths in the remainder. An empty quoted value ('""') then
-    # falls into the empty check below.
-    def _unquote(values):
-        return [
-            (
-                value[1:-1]
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
-                else value
-            )
-            for value in values or []
-        ]
-
-    args.index = _unquote(args.index)
-    args.extra_index = _unquote(args.extra_index)
-    args.trusted_host = _unquote(args.trusted_host)
     for flag, values in (
         ("--index-url", args.index),
         ("--extra-index-url", args.extra_index),

@@ -296,6 +296,15 @@ def test_parse_indexes_empty_value_raises_value_error(line):
             (None, "https://example.com/simple/", None, []),
         ),
         ('--trusted-host "example.com"', (None, None, "example.com", [])),
+        (
+            '--index-url "file:///tmp/my wheels/simple/" # local',
+            ("file:///tmp/my wheels/simple/", None, None, []),
+        ),
+        (
+            "--extra-index-url='file:///tmp/two  spaces/'",
+            (None, "file:///tmp/two  spaces/", None, []),
+        ),
+        ('-i"file:///C:/my wheels/"', ("file:///C:/my wheels/", None, None, [])),
     ],
 )
 @pytest.mark.utils
@@ -305,6 +314,20 @@ def test_parse_indexes_quoted_value(line, result):
     # here would register a source whose URL literally starts with a
     # quote character.
     assert indexes.parse_indexes(line, strict=True) == result
+
+
+@pytest.mark.utils
+def test_parse_indexes_quoted_value_preserves_remainder():
+    requirement = r'pkg @ file:///C:\wheels\pkg.whl ; python_version < "3.12"'
+    line = f'{requirement} -i "file:///tmp/my wheels/"'
+    assert indexes.parse_indexes(line) == (
+        "file:///tmp/my wheels/",
+        None,
+        None,
+        requirement.split(),
+    )
+    with pytest.raises(ValueError, match="on their own lines"):
+        indexes.parse_indexes(line, strict=True)
 
 
 @pytest.mark.parametrize("line", ['--index-url ""', "--trusted-host=''"])

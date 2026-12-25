@@ -170,6 +170,21 @@ def test_import_requirements_with_path_object(pipenv_instance_file_pypi):
 
 
 @pytest.mark.integration
+def test_import_requirements_quoted_index_with_spaces(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        p.pipfile_path.write_text("[packages]\n")
+        requirements = Path(p.path) / "requirements.txt"
+        requirements.write_text('--index-url "file:///tmp/my wheels/simple/"\nsix\n')
+
+        import_requirements(Project(), r=requirements)
+
+        source = next(
+            s for s in p.pipfile["source"] if s["url"] == "file:///tmp/my wheels/simple/"
+        )
+        assert p.pipfile["packages"]["six"]["index"] == source["name"]
+
+
+@pytest.mark.integration
 def test_import_requirements_preserves_existing_pypi_source(pipenv_instance_file_pypi):
     """Importing a requirements.txt with a `-i <url>` line into an
     ALREADY-EXISTING Pipfile must not delete that project's own,

@@ -1,4 +1,3 @@
-Requirements import now strips quotes around index arguments such as
-``--index-url "https://example.com/simple/"``, matching pip's
-``shlex`` tokenization, instead of registering a source whose URL
-literally starts with a quote character.
+Requirements import now removes surrounding quotes from index URLs
+and trusted hosts and preserves spaces inside quoted values,
+such as ``--index-url "file:///tmp/my wheels/simple/"`` (#7000).
