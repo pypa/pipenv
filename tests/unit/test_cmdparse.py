@@ -267,6 +267,36 @@ def test_cmdify_quote_if_carets():
     assert script.cmdify() == '"foo^bar" "baz^rex"', script
 
 
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (["a&b"], 'echo "a&b"'),
+        (["a|b"], 'echo "a|b"'),
+        (["a>b"], 'echo "a>b"'),
+        (["a<b"], 'echo "a<b"'),
+        (["x&&y"], 'echo "x&&y"'),
+    ],
+)
+def test_cmdify_quotes_shell_operator_args(args, expected):
+    """cmdify must quote shell operators so cmd.exe keeps them as argument text.
+
+    Unquoted, ``echo a&b`` runs ``echo a`` and then tries to run ``b`` as a
+    second command on the ``shell=True`` fallback path, instead of passing
+    ``a&b`` to echo the way the direct CreateProcess path does.
+    """
+    assert Script("echo", args).cmdify() == expected
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_cmdify_quotes_shell_operator_command():
+    """Ensure the command itself is quoted if it contains shell operators."""
+    script = Script("a&b", ["c|d"])
+    assert script.cmdify() == '"a&b" "c|d"', script
+
+
 # ---------------------------------------------------------------------------
 # Inline env var extraction — issue #6083
 # ---------------------------------------------------------------------------
