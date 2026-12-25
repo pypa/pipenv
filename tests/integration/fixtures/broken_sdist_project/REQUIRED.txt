@@ -1,0 +1,1 @@
+This file is required at build time but is excluded from the sdist on purpose.
