@@ -209,6 +209,7 @@ def write_selection(
         try:
             os.unlink(tmp.name)
         except OSError:
+            # Preserve the original write error if temporary file cleanup fails.
             pass
         raise
 
