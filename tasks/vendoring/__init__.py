@@ -425,6 +425,7 @@ def packages_missing_licenses(
         ".".join(lic)
         for lic in itertools.product(("LICENSE", "LICENSE-MIT"), LICENSE_EXTS)
     ]
+    overrides = _pip_vendor_overrides()
     for _, req in enumerate(requirements):
         req = req.strip()
         # Skip blank lines and pip-compile style annotations ("# via ...").
@@ -434,6 +435,13 @@ def packages_missing_licenses(
             pkg = req.strip().split("#egg=")[1]
         else:
             pkg = req.strip().split("=")[0]
+        # revendor_pip copies wheel licenses before this pass. Avoid building
+        # source metadata just to fetch the same extensionless license again.
+        if (
+            pkg in overrides
+            and (vendor_dir / pkg.replace("-", "_") / "LICENSE").is_file()
+        ):
+            continue
         possible_pkgs = [pkg, pkg.replace("-", "_")]
         match_found = False
         if pkg in LIBRARY_DIRNAMES:
@@ -489,6 +497,8 @@ def download_licenses(
         ctx, vendor_dir, requirements_file, package=package
     )
     log(requirements)
+    if not requirements:
+        return
     tmp_dir = vendor_dir / "__tmp__"
     # As of 2026-12-14, blocked on pypa/pip#5739: `pip download --no-binary :all:`
     # cannot build build dependencies with circular build-time requirements
