@@ -186,9 +186,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - `python -X importtime -m pipenv --where`
   - `PYTHONPATH="$PWD" python benchmarks/startup.py`
   - `python -m pytest -q tests/unit/test_cli_startup.py tests/integration/test_cli.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 0203bb6d7. The --where test detected pip requirement imports before the change. Deferred imports in Project, Environment, dependencies and Sources after profiling. 28 CLI checks and 3019 unit tests passed, 4 and 14 skipped respectively. --where median 181.5 to 122.2 ms, repeat 124.5 ms. Eight subprocess comparisons matched, including nested long paths, missing projects, explicit and invalid Pipfiles, dotenv, virtualenv warnings and both completion paths. Normalized traceback paths and line numbers.
+- **files edited/created**: pipenv/environment.py, pipenv/project.py, pipenv/utils/dependencies.py, pipenv/utils/sources.py, tests/unit/test_cli_startup.py
 
 ### T12: Integrate and validate the six PRs
 - **depends_on**: [T5, T7, T10, T11]
