@@ -199,7 +199,7 @@ def test_lock_format_pylock_never_writes_pipfile_lock(pipenv_instance_file_pypi)
         assert installed.returncode == 0, installed.stderr
         assert "Version: 1.16.0" in installed.stdout
 
-        result = project.pipenv("upgrade six")
+        result = project.pipenv("upgrade six==1.17.0")
         assert result.returncode == 0, result.stdout + result.stderr
         assert not project.lockfile_path.exists()
         upgraded = PylockFile.from_path(pylock_path).packages

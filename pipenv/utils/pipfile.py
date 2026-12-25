@@ -82,6 +82,7 @@ import contextlib
 import io
 import itertools
 import os
+import re
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -105,6 +106,7 @@ from pipenv.utils.dependencies import (
     normalize_editable_path_for_pip,
     normalize_vcs_url,
     pep423_name,
+    split_target_and_marker,
 )
 from pipenv.utils.internet import get_url_name, proper_case
 from pipenv.utils.markers import RequirementError
@@ -1051,7 +1053,13 @@ class Pipfile:
             editable = pip_line.startswith("-e")
             # Strip "-e" prefix to get the raw package reference from the install line.
             raw_ref = pip_line[2:].strip() if editable else pip_line.strip()
+            if package.markers:
+                raw_ref, _ = split_target_and_marker(raw_ref)
             raw_ref = raw_ref.strip('"').strip("'")
+            # In "name[extra] @ file:///..." only the part after "@" is the reference.
+            named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
+            if named_file_url:
+                raw_ref = named_file_url.group(1)
             # Use "file" for remote HTTP/HTTPS URLs and explicit file:// URLs;
             # use "path" for plain local filesystem paths (e.g. ".", "./lib").
             is_http_url = path_specifier.startswith(("http:", "https:"))
