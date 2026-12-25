@@ -1,12 +1,9 @@
-# We need to import the patched packages directly from sys.path, so the
-# identity checks can pass.
-import pipenv  # noqa
-
 import datetime
 import sys
 
 import pytest
 import pytz
+
 from pipenv.vendor import tomlkit
 
 

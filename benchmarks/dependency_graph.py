@@ -53,6 +53,7 @@ def installed_graph():
 
 class FixtureEnvironment(Environment):
     def __init__(self, requirements):
+        super().__init__()
         self.packages = []
         for name, requires in requirements.items():
             metadata = Message()

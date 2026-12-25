@@ -76,8 +76,9 @@ def _running_shell():
 
 def _windows_shell():
     """Recover the shell behind a Windows launcher when even COMSPEC is unset."""
-    import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes
+
+    wintypes = ctypes.wintypes
 
     # PROCESSENTRY32W from tlhelp32.h. The heap ID is pointer-sized.
     class ProcessEntry(ctypes.Structure):
@@ -495,14 +496,16 @@ class Bash(Shell):
         from tempfile import TemporaryFile
 
         if args or os.name != "posix" or not Path("/dev/fd").is_dir():
-            return super().fork_compat(venv, cwd, args, quiet=quiet)
+            super().fork_compat(venv, cwd, args, quiet=quiet)
+            return
 
         # An anonymous file survives exec without leaving a startup script on disk.
         with TemporaryFile(mode="w+", encoding="utf-8") as rc:
             fd = rc.fileno()
             path = f"/dev/fd/{fd}"
             if not os.access(path, os.R_OK):
-                return super().fork_compat(venv, cwd, args, quiet=quiet)
+                super().fork_compat(venv, cwd, args, quiet=quiet)
+                return
             activate = shlex.quote(str(Path(venv).absolute() / "bin" / "activate"))
             rc.write(
                 f"exec {fd}<&-\n"
