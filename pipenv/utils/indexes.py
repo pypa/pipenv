@@ -161,16 +161,23 @@ def parse_indexes(line, strict=False):
     comment_re = re.compile(r"(?:^|\s+)#.*$")
     line = comment_re.sub("", line)
     parser = ArgumentParser("indexes", allow_abbrev=False)
-    parser.add_argument("-i", "--index-url", dest="index")
-    parser.add_argument("--extra-index-url", dest="extra_index")
-    parser.add_argument("--trusted-host", dest="trusted_host")
+    # Append so a repeated flag is visible: with the default store action
+    # argparse keeps only the last value, and strict mode could not tell
+    # "--extra-index-url A --extra-index-url B" from a single argument --
+    # the first index was silently dropped during requirements import.
+    parser.add_argument("-i", "--index-url", dest="index", action="append")
+    parser.add_argument("--extra-index-url", dest="extra_index", action="append")
+    parser.add_argument("--trusted-host", dest="trusted_host", action="append")
     args, remainder = parser.parse_known_args(line.split())
-    index = args.index
-    extra_index = args.extra_index
-    trusted_host = args.trusted_host
-    if (
-        strict
-        and sum(bool(arg) for arg in (index, extra_index, trusted_host, remainder)) > 1
+    index = args.index[-1] if args.index else None
+    extra_index = args.extra_index[-1] if args.extra_index else None
+    trusted_host = args.trusted_host[-1] if args.trusted_host else None
+    if strict and (
+        len(args.index or [])
+        + len(args.extra_index or [])
+        + len(args.trusted_host or [])
+        + bool(remainder)
+        > 1
     ):
         raise ValueError("Index arguments must be on their own lines.")
     return index, extra_index, trusted_host, remainder
