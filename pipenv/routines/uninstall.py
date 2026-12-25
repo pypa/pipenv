@@ -140,6 +140,26 @@ def _remove_from_pipfile_sections(
     return package_names
 
 
+def _remove_from_pyproject(manifest_path, pyproject_targets, package_args):
+    """Only uninstall packages actually removed from the selected targets."""
+    package_names = {}
+    for package in package_args:
+        try:
+            name = requirement_name(package)
+        except EditRefusedError as exc:
+            err.print(str(exc))
+            sys.exit(2)
+
+        def edit(target, preview, name=name):
+            return remove_requirement(manifest_path, name, target, preview=preview)
+
+        results = run_edit(lambda: apply_edits(pyproject_targets, edit))
+        print_results(results)
+        if any(result.changed for result in results):
+            package_names[package] = name
+    return package_names
+
+
 def do_uninstall(project: Project, ctx: RoutineContext):
     """Uninstall packages from the project.
 
@@ -252,11 +272,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     failure = False
 
     try:
-        if pyproject_backed:
-            # pyproject.toml-backed projects leave the lock untouched (the stale
-            # hash is what the deploy/freshness check reports); no need to build it.
-            lockfile_content = None
-        elif lockfile_content is None:
+        if not pyproject_backed and lockfile_content is None:
             lockfile_content = project.lockfile.content
 
         if all_dev:
@@ -314,24 +330,22 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             )
 
         if pyproject_backed:
-            # pyproject.toml manifest: remove via the T10 edit engine and
-            # leave the lock untouched (a stale hash is picked up by the
-            # deploy/freshness checks, the same as any other manifest edit).
-            for package in package_args:
-                try:
-                    name = requirement_name(package)
-                except EditRefusedError as exc:
-                    err.print(str(exc))
-                    sys.exit(2)
-
-                def edit(target, preview, name=name):
-                    return remove_requirement(
-                        manifest_path, name, target, preview=preview
-                    )
-
-                results = run_edit(lambda: apply_edits(pyproject_targets, edit))
-                print_results(results)
-                package_names[package] = name
+            package_names = _remove_from_pyproject(
+                manifest_path, pyproject_targets, package_args
+            )
+            # Refresh an existing lock before touching the environment so
+            # a resolution failure rolls back both files. Optional extras
+            # are distribution metadata outside the lock's categories.
+            if (
+                package_names
+                and not sel.optionals
+                and not policy.skip_lock
+                and project.lockfile.any_exists
+            ):
+                do_lock(
+                    project, replace(ctx, package_selection=replace(sel, categories=()))
+                )
+                lock = False
         else:
             assert lockfile_content is not None
             package_names = _remove_from_pipfile_sections(

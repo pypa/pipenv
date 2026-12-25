@@ -443,3 +443,49 @@ def test_install_group_and_extras_exits_2(pyproject_dir, monkeypatch, capsys):
     assert code == 2
     err = capsys.readouterr().err
     assert "--group" in err and "--extras" in err
+
+
+def test_uninstall_dev_only_edits_dev_group(tmp_path, monkeypatch):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB_GROUP_MANIFEST.replace("test =", "dev ="), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_uninstall_pipeline(monkeypatch)
+    assert _run_cli(monkeypatch, ["uninstall", "--dev", "pytest"]) == 0
+    assert "pytest" not in path.read_text()
+    assert "click>=8" in path.read_text()
+
+
+def test_uninstall_missing_group_leaves_environment_alone(tmp_path, monkeypatch):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB_GROUP_MANIFEST, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_uninstall_pipeline(monkeypatch)
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall._uninstall_from_environment",
+        lambda *a, **kw: pytest.fail("uninstalled a package outside the target"),
+    )
+    assert _run_cli(monkeypatch, ["uninstall", "--group", "missing", "click"]) == 0
+    assert path.read_text() == LIB_GROUP_MANIFEST
+
+
+def test_uninstall_rolls_back_failed_relock(tmp_path, monkeypatch):
+    path = tmp_path / "pyproject.toml"
+    path.write_bytes(LIB_MANIFEST.encode())
+    lock = tmp_path / "pylock.toml"
+    original = b'lock-version = "1.0"\n'
+    lock.write_bytes(original)
+    monkeypatch.chdir(tmp_path)
+    _mock_uninstall_pipeline(monkeypatch)
+
+    def fail_lock(project, ctx):
+        assert "click" not in path.read_text()
+        lock.write_bytes(b"partial")
+        raise SystemExit(1)
+
+    monkeypatch.setattr("pipenv.routines.uninstall.do_lock", fail_lock)
+    assert _run_cli(monkeypatch, ["uninstall", "click"]) == 1
+    assert path.read_bytes() == LIB_MANIFEST.encode()
+    assert lock.read_bytes() == original
+    assert _run_cli(monkeypatch, ["uninstall", "--skip-lock", "click"]) == 0
+    assert "click" not in path.read_text()
+    assert lock.read_bytes() == original

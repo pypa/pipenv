@@ -52,6 +52,7 @@ def _run_pipenv(*args, cwd, stdin=subprocess.DEVNULL):
         [sys.executable, "-m", "pipenv", *args],
         cwd=cwd,
         stdin=stdin,
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -73,6 +74,7 @@ def _fresh_venv(path):
 def _pip_install_wheel(venv_python, wheel):
     return subprocess.run(
         [str(venv_python), "-m", "pip", "install", "--no-deps", str(wheel)],
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -86,6 +88,7 @@ def _assert_importable(venv_python, import_name, expected_version="0.1.0"):
             "-c",
             f"import {import_name}; print({import_name}.__version__)",
         ],
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -109,6 +112,7 @@ def _build_project(project_dir):
     result = subprocess.run(
         [sys.executable, "-m", "build", "--no-isolation"],
         cwd=project_dir,
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -136,6 +140,7 @@ def _build_wheel_from_sdist(sdist, wheelhouse):
             str(wheelhouse),
             str(sdist),
         ],
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -233,6 +238,7 @@ def test_application_template(tmp_path):
     result = subprocess.run(
         [sys.executable, "main.py"],
         cwd=project,
+        check=False,
         capture_output=True,
         text=True,
         env=_env(),
@@ -290,7 +296,10 @@ def test_refusal_existing_file_at_target(tmp_path):
     assert not list(tmp_path.glob(".pipenv-new-*"))
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any directory")
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires POSIX directory permissions and a non-root user",
+)
 def test_refusal_unwritable_parent(tmp_path):
     parent = tmp_path / "readonly"
     parent.mkdir()

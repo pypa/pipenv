@@ -6,3 +6,6 @@ metadata in an existing directory with a preview and confirmation) and
 ``--optional`` to edit ``[dependency-groups]`` and
 ``[project.optional-dependencies]`` in ``pyproject.toml`` (PEP 621,
 PEP 735, PEP 440).
+For pyproject.toml projects, uninstalling a direct project or group
+dependency refreshes an existing lock unless ``--skip-lock`` is set.
+See `PR #7029 <https://github.com/pypa/pipenv/pull/7029>`_.

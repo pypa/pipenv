@@ -17,6 +17,7 @@ from pipenv.routines.lock import do_lock
 from pipenv.routines.manifest_routing import (
     apply_edits,
     edit_targets,
+    group_categories,
     is_pyproject_backed,
     print_results,
     requirement_line,
@@ -637,13 +638,14 @@ def do_install(project, ctx: RoutineContext) -> None:
     design doc (``docs/dev/initiative-c-design.md`` sections 2 and 6).
     Post T_C.7, every helper in this module is also on ``RoutineContext``.
     """
+    pyproject_backed = is_pyproject_backed(project)
     validate_selection(
         "install",
         groups=ctx.package_selection.groups,
         optionals=ctx.package_selection.optionals,
         dev=ctx.package_selection.dev,
         extras=ctx.package_selection.extras,
-        pyproject_backed=is_pyproject_backed(project),
+        pyproject_backed=pyproject_backed,
     )
     requirements_directory = fileutils.create_tracked_tempdir(
         suffix="-requirements", prefix="pipenv-"
@@ -661,18 +663,17 @@ def do_install(project, ctx: RoutineContext) -> None:
         package_selection=replace(pkg_sel, editable_packages=editable_normalized),
     )
 
-    # Pin default categories if the user didn't pass any. Matches the
-    # pre-migration ``do_install`` behaviour exactly.
-    if not ctx.package_selection.categories:
-        default_cats = (
-            ("dev-packages",) if ctx.package_selection.dev else ("packages",)
+    categories = pkg_sel.categories
+    if pyproject_backed and (pkg_sel.groups or not categories):
+        targets = edit_targets(
+            project, groups=pkg_sel.groups, optionals=pkg_sel.optionals, dev=pkg_sel.dev
         )
-        ctx = replace(
-            ctx,
-            package_selection=replace(
-                ctx.package_selection, categories=default_cats
-            ),
-        )
+        categories = tuple(group_categories(targets))
+    if not categories:
+        categories = ("dev-packages",) if pkg_sel.dev else ("packages",)
+    ctx = replace(
+        ctx, package_selection=replace(ctx.package_selection, categories=categories)
+    )
 
     # Local working copies of the flags / selections used below.
     target = ctx.target_env

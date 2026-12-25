@@ -238,6 +238,7 @@ class TestCliResolverRouting:
             packages=[],
             editables=[],
             lock_only=False,
+            skip_lock=False,
             dev=False,
             extra_pip_args=(),
             groups=[],

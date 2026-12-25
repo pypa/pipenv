@@ -24,9 +24,8 @@ Behaviour
   unresolved input.
 - Rendering happens into a staging directory next to the target
   (``<parent>/.pipenv-new-*``), then a rename moves it into place. On any
-  failure the staging tree is discarded and the rename target is removed
-  via :func:`pipenv.utils.toml_edit.stage` — pre-existing content is never
-  touched.
+  failure only the staging tree is discarded. An empty target removed
+  for the rename is recreated if the rename fails.
 """
 
 import os
@@ -47,7 +46,6 @@ from pipenv.utils.package_names import (
     validate_import_name,
 )
 from pipenv.utils.templates import render_template
-from pipenv.utils.toml_edit import stage
 
 _DEFAULT_VERSION = "0.1.0"
 _DEFAULT_REQUIRES_PYTHON = ">=3.11"
@@ -203,6 +201,7 @@ def do_new(args, state=None):
 
     parent = Path.cwd()
     target = parent / raw_name
+    existing = target.is_dir()
     preflight = _preflight(parent, target)
     if preflight:
         return _report_problems(preflight)
@@ -227,7 +226,7 @@ def do_new(args, state=None):
         return 1
 
     try:
-        written = render_template(
+        render_template(
             template,
             staging,
             dist_name=name,
@@ -240,22 +239,23 @@ def do_new(args, state=None):
         err.print(f"[bold red]Failed to render template {template}: {exc}[/bold red]")
         return 1
 
-    operations = [target / path.relative_to(staging) for path in written]
-    staged = stage(operations)
+    # Windows cannot rename over an existing directory. rmdir also
+    # checks that the target is still empty after rendering.
+    removed = False
     try:
+        if existing:
+            target.rmdir()
+            removed = True
         staging.rename(target)
     except OSError as exc:
-        try:
-            staged.rollback()
-        except Exception as rollback_exc:
-            err.print(
-                f"[bold red]Rollback after a failed rename also failed: "
-                f"{rollback_exc}[/bold red]"
-            )
         shutil.rmtree(staging, ignore_errors=True)
+        if removed:
+            try:
+                target.mkdir(exist_ok=True)
+            except OSError as restore_error:
+                err.print(f"Could not restore empty directory {target}: {restore_error}")
         err.print(f"[bold red]Failed to create {target}: {exc}[/bold red]")
         return 1
-    staged.commit()
 
     console.print(
         f"[bold green]Created {rich_escape(str(target))} ({template})[/bold green]"

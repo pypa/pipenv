@@ -18,6 +18,7 @@ from pipenv.routines.lock import do_lock, overwrite_with_default
 from pipenv.routines.manifest_routing import (
     apply_edits,
     edit_targets,
+    group_categories,
     is_pyproject_backed,
     print_results,
     run_edit,
@@ -857,7 +858,8 @@ def upgrade(
         resolver=resolver,
     )
 
-    # Prepare categories
+    if pyproject_targets:
+        categories = group_categories(pyproject_targets) or categories
     categories = _prepare_categories(categories, dev, packages)
 
     # Get current dependency graph

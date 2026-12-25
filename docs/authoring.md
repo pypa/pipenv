@@ -274,13 +274,14 @@ rewritten beyond the targeted array.
 
 ### Lock freshness
 
-Manifest edits are ordinary edits to `pyproject.toml`. They do **not** touch
-`Pipfile.lock` or `pylock.toml`. The dependency sets are part of the content
-hash pipenv records for the lock, so after such an edit
-`pipenv install --deploy` and the stale-lock notice will report the lock as
-out of date until you re-lock — exactly as if you had edited the file by
-hand. Two edits are invisible to the hash: `[project.optional-dependencies]`
-and PEP 735 include lines.
+When `pipenv uninstall` removes a direct project or group dependency, it
+refreshes an existing lock before uninstalling from the environment.
+Use `--skip-lock` to leave the lock unchanged. If resolution fails,
+Pipenv restores the original manifest and lock.
+
+Edits made with `--skip-lock` can leave the lock out of date. Run
+`pipenv lock` before `pipenv install --deploy`. The content hash currently
+excludes `[project.optional-dependencies]` and PEP 735 include lines.
 
 ### Per-command behaviour
 

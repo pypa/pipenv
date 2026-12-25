@@ -55,3 +55,29 @@ def test_group_install_makes_pylock_stale(pipenv_instance_file_pypi):
         output = " ".join((deploy.stdout + deploy.stderr).split())
         assert deploy.returncode != 0, output
         assert "out of date" in output
+
+
+@pytest.mark.install
+@pytest.mark.parametrize(
+    ("manifest", "selector", "group"),
+    [(PYPROJECT, "--group test", "test"), ("[dependency-groups]\napp = []\n", "", "app")],
+)
+def test_group_install_and_upgrade(pipenv_instance_file_pypi, manifest, selector, group):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        source = f'[[tool.pipenv.source]]\nname="local"\nurl="{p.index_url}"\nverify_ssl=true\n'
+        (root / "pyproject.toml").write_text(manifest + source, encoding="utf-8")
+        result = p.pipenv(f"install {selector} six==1.16.0")
+        assert result.returncode == 0, result.stdout + result.stderr
+        lock = root / "pylock.toml"
+        [package] = PylockFile.from_path(lock).packages
+        assert package["version"] == "1.16.0"
+        assert f"'{group}' in dependency_groups" in package["marker"]
+        result = p.pipenv('run python -c "import six; print(six.__version__)"')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "1.16.0" in result.stdout
+        result = p.pipenv(f"upgrade {selector} six==1.17.0")
+        assert result.returncode == 0, result.stdout + result.stderr
+        [package] = PylockFile.from_path(lock).packages
+        assert package["version"] == "1.17.0"
+        assert f"'{group}' in dependency_groups" in package["marker"]

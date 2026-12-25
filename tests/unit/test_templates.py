@@ -6,7 +6,6 @@ Rendering uses plain string replacement (no Jinja) and is deterministic.
 """
 
 import tomllib
-from pathlib import Path
 
 import pytest
 

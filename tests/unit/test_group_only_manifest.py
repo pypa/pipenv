@@ -202,3 +202,18 @@ def test_read_manifest_include_only_group_is_empty(tmp_path):
     doc = _doc('[dependency-groups]\ntest = [{include-group = "base"}]\n')
     data = read_manifest(doc).unwrap()
     assert data["test"] == {}
+
+
+def test_app_round_trip_preserves_comments_and_default_additions(tmp_path):
+    doc = _doc('[dependency-groups]\napp = [\n    "click", # keep me\n]\n')
+    data = read_manifest(doc)
+    data["packages"]["requests"] = ">=2"
+    rendered = write_manifest(doc, data, tmp_path)
+    assert '"click", # keep me' in rendered
+    assert read_manifest(_doc(rendered))["app"] == {"click": "*", "requests": ">=2"}
+
+
+def test_project_dependencies_cannot_include_groups():
+    doc = _doc('[project]\ndependencies = [{include-group = "test"}]\n')
+    with pytest.raises(PipenvUsageError, match="project.dependencies"):
+        read_manifest(doc)

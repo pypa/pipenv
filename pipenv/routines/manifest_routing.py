@@ -132,6 +132,17 @@ def edit_targets(project, *, groups, optionals, dev=False):
     return [EditTarget("project", None)]
 
 
+def group_categories(targets):
+    """Use the same groups for resolving and installing as for manifest edits."""
+    return list(
+        dict.fromkeys(
+            "dev-packages" if _normalize_group_name(target.name) == "dev" else target.name
+            for target in targets
+            if target.kind == "group"
+        )
+    )
+
+
 def requirement_line(arg):
     """Normalize a CLI requirement argument to a PEP 508 line for storage.
 

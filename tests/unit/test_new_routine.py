@@ -125,6 +125,21 @@ def test_empty_target_dir_is_accepted(tmp_path, monkeypatch):
     assert (target / "pyproject.toml").is_file()
 
 
+def test_failed_rename_restores_empty_target(tmp_path, monkeypatch):
+    target = tmp_path / "my-library"
+    target.mkdir()
+
+    def fail_rename(self, destination):
+        assert destination == target
+        assert not target.exists()
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(new_module.Path, "rename", fail_rename)
+    assert _run(tmp_path, monkeypatch, "my-library") == 1
+    assert list(target.iterdir()) == []
+    assert not list(tmp_path.glob(".pipenv-new-*"))
+
+
 def test_leading_digit_import_name_needs_explicit_flag(tmp_path, monkeypatch, capsys):
     code = _run(tmp_path, monkeypatch, "7zlib")
 

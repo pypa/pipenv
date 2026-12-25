@@ -31,7 +31,7 @@ BASE_DOC = (
 
 def _write(path, text, encoding="utf-8"):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding=encoding)
+    path.write_text(text, encoding=encoding, newline="")
 
 
 def test_edit_toml_adds_table_untouched_sections_byte_identical(tmp_path):

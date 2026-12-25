@@ -489,7 +489,7 @@ def test_upgrade_replaces_specifier_in_place(tmp_path):
 def test_group_entries_are_requirement_strings(tmp_path):
     path = _write(tmp_path, INCLUDE_BEFORE)
     add_requirement(path, "httpx>=0.27", _group("test"))
-    import tomlkit
+    from pipenv.vendor import tomlkit
 
     doc = tomlkit.parse(path.read_text())
     entries = doc["dependency-groups"]["test"]

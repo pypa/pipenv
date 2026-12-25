@@ -335,14 +335,15 @@ line-length = 100
 """
 
 
-def test_group_edit_preserves_unrelated_bytes(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_group_edit_preserves_unrelated_bytes(tmp_path, monkeypatch, capsys, newline):
     """`pipenv install --group test pytest` edit must not disturb comments
     or [tool.*] tables. The pip-facing pipeline is stubbed out (no index is
     consulted); the manifest edit itself runs for real."""
     from pipenv.cli import cli
 
     pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text(_DIFF_FIXTURE, encoding="utf-8")
+    pyproject.write_text(_DIFF_FIXTURE, encoding="utf-8", newline=newline)
     before = pyproject.read_bytes()
 
     monkeypatch.setattr("pipenv.routines.install.ensure_project", lambda *a, **k: None)
@@ -360,9 +361,9 @@ def test_group_edit_preserves_unrelated_bytes(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
 
     after = pyproject.read_bytes()
-    keep_me_line = b"# keep me\n"
+    keep_me_line = f"# keep me{newline}".encode()
     assert keep_me_line in after, "comment line above [dependency-groups] was lost"
-    black_block = b"[tool.black]\nline-length = 100\n"
+    black_block = f"[tool.black]{newline}line-length = 100{newline}".encode()
     assert black_block in before and black_block in after
     # The whole [tool.black] section (from its header to EOF) is untouched.
     assert (

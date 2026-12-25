@@ -107,7 +107,7 @@ def test_mixed_pipfile_and_pyproject_pipfile_unchanged(tmp_path, monkeypatch, ca
     monkeypatch.chdir(tmp_path)
     pipfile = '[packages]\nrequests = "==2.31.0"\n'
     (tmp_path / "Pipfile").write_text(pipfile, encoding="utf-8")
-    pipfile_digest = hashlib.sha256(pipfile.encode()).hexdigest()
+    pipfile_digest = _sha256(tmp_path / "Pipfile")
     (tmp_path / "pyproject.toml").write_text(
         "[tool.black]\nline-length = 88\n", encoding="utf-8"
     )
@@ -176,9 +176,7 @@ def test_existing_project_different_values_refused_without_yes(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
-    original = (
-        '[project]\nname = "mypkg"\nversion = "9.9.9"\n' 'requires-python = ">=3.8"\n'
-    )
+    original = '[project]\nname = "mypkg"\nversion = "9.9.9"\nrequires-python = ">=3.8"\n'
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
 
@@ -193,9 +191,7 @@ def test_existing_project_different_values_overwritten_with_yes(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
-    original = (
-        '[project]\nname = "mypkg"\nversion = "9.9.9"\n' 'requires-python = ">=3.8"\n'
-    )
+    original = '[project]\nname = "mypkg"\nversion = "9.9.9"\nrequires-python = ">=3.8"\n'
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
 

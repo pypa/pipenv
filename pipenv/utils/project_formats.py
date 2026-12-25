@@ -129,13 +129,17 @@ def _entry(line):
     return req.name, version if set(entry) == {"version"} else entry
 
 
-def _dependencies(lines):
+def _dependencies(lines, *, group=False):
     if not isinstance(lines, list):
         raise PipenvUsageError("Expected a list of pyproject.toml dependencies.")
     result = {}
     seen = set()
     for line in lines:
         if isinstance(line, dict):
+            if not group:
+                raise PipenvUsageError(
+                    "project.dependencies must contain requirement strings."
+                )
             # PEP 735 {include-group = "name"}: resolved at the lock layer
             # (pipenv/utils/pylock.py uses DependencyGroupResolver). Includes
             # are invisible to the requirement view and to the content hash,
@@ -198,7 +202,9 @@ def read_manifest(doc):
             "build-system",
         }:
             raise PipenvUsageError(f"Reserved dependency group name: {name}")
-        data["dev-packages" if normalized == "dev" else name] = _dependencies(lines)
+        data["dev-packages" if normalized == "dev" else name] = _dependencies(
+            lines, group=True
+        )
     if not isinstance(overrides, dict):
         raise PipenvUsageError("Expected a tool.pipenv.overrides table.")
     for category, entries in overrides.items():
@@ -325,6 +331,12 @@ def write_manifest(doc, data, directory):
     spec = _python_spec(data.get("requires", {}))
     if spec and project is not None and project.get("requires-python") != spec:
         project["requires-python"] = spec
+    # read_manifest returns both an empty packages section and the app
+    # group. Write that array just once, retaining comments and additions
+    # made through the default packages section.
+    if project is None and APPLICATION_GROUP in data and "packages" in data:
+        data = dict(data)
+        data[APPLICATION_GROUP] = {**data[APPLICATION_GROUP], **data.pop("packages")}
     overrides = {}
     for category, deps in data.items():
         if category == "dev":
