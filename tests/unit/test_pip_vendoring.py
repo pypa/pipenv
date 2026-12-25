@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import invoke
@@ -18,6 +19,19 @@ def test_revendor_pip(tmp_path, monkeypatch, latest):
     (package / "obsolete.py").touch()
     manifest = vendor / "vendor.txt"
     manifest.write_text("packaging==26.3\nrequests==2.34.2\n")
+    bom = vendor / "bom.cdx.json"
+    old_ref = "pkg:pypi/packaging@26.3"
+    bom.write_text(
+        json.dumps(
+            {
+                "components": [{"name": "packaging", "bom-ref": old_ref}],
+                "dependencies": [
+                    {"ref": "pip", "dependsOn": [old_ref]},
+                    {"ref": old_ref},
+                ],
+            }
+        )
+    )
     version = "27.0" if latest else "26.4"
 
     def install(args, check):
@@ -39,6 +53,10 @@ def test_revendor_pip(tmp_path, monkeypatch, latest):
 
     assert pins.read_text() == f"packaging=={version}\n"
     assert manifest.read_text() == f"packaging=={version}\nrequests==2.34.2\n"
+    inventory = json.loads(bom.read_text())
+    ref = f"pkg:pypi/packaging@{version}"
+    assert inventory["components"][0]["purl"] == ref
+    assert inventory["dependencies"] == [{"ref": "pip", "dependsOn": [ref]}, {"ref": ref}]
     assert not (package / "obsolete.py").exists()
     assert (package / "LICENSE").read_text() == "license"
     assert (package / "__init__.py").read_text() == (
@@ -54,3 +72,11 @@ def test_build_shares_pip_backend_hooks():
     assert not (
         Path(vendoring.__file__).parents[2] / "pipenv/vendor/pyproject_hooks"
     ).exists()
+
+
+def test_pip_urllib3_uses_bundled_idna(monkeypatch):
+    from pipenv.patched.pip._vendor import idna, urllib3
+
+    monkeypatch.setattr(idna, "encode", lambda *args, **kwargs: b"bundled")
+    assert urllib3.util.parse_url("https://bücher.de").host == "bundled.de"
+    assert "br" not in urllib3.util.request.ACCEPT_ENCODING.split(",")

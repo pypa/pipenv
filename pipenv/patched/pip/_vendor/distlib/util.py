@@ -33,7 +33,7 @@ import time
 from . import DistlibException
 from .compat import (string_types, text_type, shutil, raw_input, StringIO, cache_from_source, urlopen, urljoin, httplib,
                      xmlrpclib, HTTPHandler, BaseConfigurator, valid_ident, Container, configparser, URLError, ZipFile,
-                     fsdecode, unquote, urlparse)
+                     fsdecode, unquote, urlparse, text_open)
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,8 @@ logger = logging.getLogger(__name__)
 #
 
 IDENTIFIER = re.compile(r'^([\w\.-]+)\s*')
-VERSION_IDENTIFIER = re.compile(r'^([\w\.*+-]+)\s*')
+VERSION_IDENTIFIER = re.compile(r'^([\w\.*+!-]+)\s*')
+UNICODE_VERSION_IDENTIFIER = re.compile(VERSION_IDENTIFIER.pattern, re.UNICODE)
 COMPARE_OP = re.compile(r'^(<=?|>=?|={2,3}|[~!]=)\s*')
 MARKER_OP = re.compile(r'^((<=?)|(>=?)|={2,3}|[~!]=|in|not\s+in)\s*')
 OR = re.compile(r'^or\b\s*')
@@ -100,7 +101,7 @@ def parse_marker(marker_string):
     def marker_expr(remaining):
         if remaining and remaining[0] == '(':
             result, remaining = marker(remaining[1:].lstrip())
-            if remaining[0] != ')':
+            if not remaining or remaining[0] != ')':
                 raise SyntaxError('unterminated parenthesis: %s' % remaining)
             remaining = remaining[1:].lstrip()
         else:
@@ -113,6 +114,9 @@ def parse_marker(marker_string):
                 remaining = remaining[m.end():]
                 rhs, remaining = marker_var(remaining)
                 lhs = {'op': op, 'lhs': lhs, 'rhs': rhs}
+            if not isinstance(lhs, dict):
+                # A variable or a string alone is not a marker expression.
+                raise SyntaxError('expected a comparison: %s' % lhs)
             result = lhs
         return result, remaining
 
@@ -159,7 +163,7 @@ def parse_requirement(req):
         i = remaining.find(']', 1)
         if i < 0:
             raise SyntaxError('unterminated extra: %s' % remaining)
-        s = remaining[1:i]
+        s = remaining[1:i].lstrip(' \t')
         remaining = remaining[i + 1:].lstrip()
         extras = []
         while s:
@@ -188,10 +192,13 @@ def parse_requirement(req):
             # is a bit crude. See bpo-20271, bpo-23505. Python doesn't
             # always parse invalid URLs correctly - it should raise
             # exceptions for malformed URLs
-            if not (t.scheme and t.netloc):
+            # A file URL usually has an empty netloc, as in file:///path
+            if not (t.scheme and (t.netloc or t.scheme == 'file' and t.path)):
                 raise SyntaxError('Invalid URL: %s' % uri)
             remaining = remaining[m.end():].lstrip()
         else:
+            # Python 2 needs an explicit flag for Unicode word characters in text.
+            version_identifier = UNICODE_VERSION_IDENTIFIER if isinstance(req, text_type) else VERSION_IDENTIFIER
 
             def get_versions(ver_remaining):
                 """
@@ -205,7 +212,7 @@ def parse_requirement(req):
                     while True:
                         op = m.groups()[0]
                         ver_remaining = ver_remaining[m.end():]
-                        m = VERSION_IDENTIFIER.match(ver_remaining)
+                        m = version_identifier.match(ver_remaining)
                         if not m:
                             raise SyntaxError('invalid version: %s' % ver_remaining)
                         v = m.groups()[0]
@@ -231,22 +238,22 @@ def parse_requirement(req):
                 i = remaining.find(')', 1)
                 if i < 0:
                     raise SyntaxError('unterminated parenthesis: %s' % remaining)
-                s = remaining[1:i]
+                s = remaining[1:i].lstrip(' \t')
                 remaining = remaining[i + 1:].lstrip()
                 # As a special diversion from PEP 508, allow a version number
                 # a.b.c in parentheses as a synonym for ~= a.b.c (because this
                 # is allowed in earlier PEPs)
                 if COMPARE_OP.match(s):
-                    versions, _ = get_versions(s)
+                    versions, s = get_versions(s)
                 else:
-                    m = VERSION_IDENTIFIER.match(s)
+                    m = version_identifier.match(s)
                     if not m:
                         raise SyntaxError('invalid constraint: %s' % s)
                     v = m.groups()[0]
                     s = s[m.end():].lstrip()
-                    if s:
-                        raise SyntaxError('invalid constraint: %s' % s)
                     versions = [('~=', v)]
+                if s:
+                    raise SyntaxError('invalid constraint: %s' % s)
 
     if remaining:
         if remaining[0] != ';':
@@ -372,6 +379,7 @@ def read_exports(stream):
             cp.readfp(stream)
 
     cp = configparser.ConfigParser()
+    cp.optionxform = str  # entry point names are case-sensitive
     try:
         read_stream(cp, stream)
     except configparser.MissingSectionHeaderError:
@@ -397,6 +405,7 @@ def write_exports(exports, stream):
         # needs to be a text stream
         stream = codecs.getwriter('utf-8')(stream)
     cp = configparser.ConfigParser()
+    cp.optionxform = str  # entry point names are case-sensitive
     for k, v in exports.items():
         # TODO check k, v for valid values
         cp.add_section(k)
@@ -543,7 +552,7 @@ class FileOperator(object):
             if encoding is None:
                 outstream = open(outfile, 'wb')
             else:
-                outstream = codecs.open(outfile, 'w', encoding=encoding)
+                outstream = text_open(outfile, 'w', encoding=encoding)
             try:
                 shutil.copyfileobj(instream, outstream)
             finally:
@@ -602,17 +611,19 @@ class FileOperator(object):
                 else:
                     assert path.startswith(prefix)
                     diagpath = path[len(prefix):]
-            compile_kwargs = {}
-            if hashed_invalidation and hasattr(py_compile, 'PycInvalidationMode'):
-                if not isinstance(hashed_invalidation, py_compile.PycInvalidationMode):
-                    hashed_invalidation = py_compile.PycInvalidationMode.CHECKED_HASH
-                compile_kwargs['invalidation_mode'] = hashed_invalidation
-            py_compile.compile(path, dpath, diagpath, True, **compile_kwargs)  # raise error
+                compile_kwargs = {}
+                if sys.version_info[0] >= 3:
+                    compile_kwargs['optimize'] = int(bool(optimize))
+                if hashed_invalidation and hasattr(py_compile, 'PycInvalidationMode'):
+                    if not isinstance(hashed_invalidation, py_compile.PycInvalidationMode):
+                        hashed_invalidation = py_compile.PycInvalidationMode.CHECKED_HASH
+                    compile_kwargs['invalidation_mode'] = hashed_invalidation
+                py_compile.compile(path, dpath, diagpath, True, **compile_kwargs)  # raise error
         self.record_as_written(dpath)
         return dpath
 
     def ensure_removed(self, path):
-        if os.path.exists(path):
+        if os.path.lexists(path):
             if os.path.isdir(path) and not os.path.islink(path):
                 logger.debug('Removing directory tree at %s', path)
                 if not self.dry_run:
@@ -876,7 +887,7 @@ def is_string_sequence(seq):
 
 PROJECT_NAME_AND_VERSION = re.compile('([a-z0-9_]+([.-][a-z_][a-z0-9_]*)*)-'
                                       '([a-z0-9_.+-]+)', re.I)
-PYTHON_VERSION = re.compile(r'-py(\d\.?\d?)')
+PYTHON_VERSION = re.compile(r'-py(\d\.?\d*)')
 
 
 def split_filename(filename, project_name=None):
@@ -1476,6 +1487,7 @@ class Progress(object):
 RICH_GLOB = re.compile(r'\{([^}]*)\}')
 _CHECK_RECURSIVE_GLOB = re.compile(r'[^/\\,{]\*\*|\*\*[^/\\,}]')
 _CHECK_MISMATCH_SET = re.compile(r'^[^{]*\}|\{[^}]*$')
+_GLOB_MAGIC = re.compile(r'[*?[]')
 
 
 def iglob(path_glob):
@@ -1511,10 +1523,12 @@ def _iglob(path_glob):
                 # we support both
                 radical = radical.lstrip('/')
                 radical = radical.lstrip('\\')
-            for path, dir, files in os.walk(prefix):
-                path = os.path.normpath(path)
-                for fn in _iglob(os.path.join(path, radical)):
-                    yield fn
+            # the directories before ** may have wildcards, as in src/*/**
+            for base in std_iglob(prefix) if _GLOB_MAGIC.search(prefix) else (prefix, ):
+                for path, dir, files in os.walk(base):
+                    path = os.path.normpath(path)
+                    for fn in _iglob(os.path.join(path, radical)):
+                        yield fn
 
 
 if ssl:
@@ -1793,7 +1807,7 @@ class Configurator(BaseConfigurator):
         """Default converter for the inc:// protocol."""
         if not os.path.isabs(value):
             value = os.path.join(self.base, value)
-        with codecs.open(value, 'r', encoding='utf-8') as f:
+        with text_open(value, 'r', encoding='utf-8') as f:
             result = json.load(f)
         return result
 
