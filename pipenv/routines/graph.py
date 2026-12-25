@@ -38,17 +38,12 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
         )
         sys.exit(1)
 
-    # Build command arguments list (run_command forces UTF-8, so pass the encoding we print with)
-    cmd_args = graph_command(python_path, "--encoding", console.encoding)
-
-    # Add flags as needed - multiple flags now supported
-    if json:
-        cmd_args.append("--json")
-    if json_tree:
-        cmd_args.append("--json-tree")
-    if reverse:
-        cmd_args.append("--reverse")
-
+    if json or json_tree:
+        mode = "json" if json else "json-tree"
+    else:
+        # run_command forces UTF-8 in the worker, even for a legacy terminal.
+        mode = "unicode" if console.encoding in {"utf-8", "utf-16", "utf-32"} else "ascii"
+    cmd_args = graph_command(python_path, mode, reverse=reverse)
     c = run_command(cmd_args, is_verbose=project.s.is_verbose())
 
     # Run dep-tree.

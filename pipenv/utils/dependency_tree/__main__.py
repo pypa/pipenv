@@ -9,11 +9,10 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "mode", choices=("ascii", "unicode", "json", "json-tree", "dependents")
+    )
     parser.add_argument("--reverse", action="store_true")
-    parser.add_argument("--dependents", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--json-tree", action="store_true")
-    parser.add_argument("--encoding", default="utf-8")
     args = parser.parse_args()
 
     # Capture the project paths before making Pipenv's own installation visible.
@@ -24,15 +23,15 @@ def main():
     from pipenv.utils.dependency_tree import PackageDAG
 
     tree = PackageDAG.from_pkgs(distributions(path=paths), explicit_extras=True)
-    if args.dependents:
+    if args.mode == "dependents":
         print(json.dumps(tree.dependents()))
         return
     if args.reverse:
         tree = tree.reverse()
-    if args.json or args.json_tree:
-        print(json.dumps(tree.flat() if args.json else tree.nested(), indent=4))
+    if args.mode in {"json", "json-tree"}:
+        print(json.dumps(tree.flat() if args.mode == "json" else tree.nested(), indent=4))
     else:
-        print("\n".join(tree.text(args.encoding)))
+        print("\n".join(tree.text(unicode_tree=args.mode == "unicode")))
 
 
 if __name__ == "__main__":
