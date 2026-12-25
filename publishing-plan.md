@@ -557,9 +557,44 @@ T12 depends on T8, T9, T10, T11
   positional paths → exit 2; `--build --non-interactive` → exit 2; happy path
   with the build routine mocked (build called, then publish proceeds on the
   fresh selection); upload-env contains `TWINE_*`, build env does not.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Implemented in `pipenv/routines/publish.py`. `do_publish` now
+  handles `--build` before anything else: rejected (exit 2, before the
+  build runs, before any selection/network work) with `--dry-run` (a dry
+  run must not build), positional paths (mutually exclusive with
+  `--build`), and `--non-interactive` (a combined build+publish runs
+  project-controlled code and requires an interactive confirmation; CI must
+  run `pipenv build` and `pipenv publish --non-interactive` as separate
+  jobs — stricter than the PRD minimum, as planned). On acceptance, a
+  fresh `argparse.Namespace` (wheel-only/sdist-only/no-isolation all false,
+  `json` passed through from publish's `--json`) is handed to
+  `pipenv.routines.build.do_build` in-process; the build always uses its
+  own default `dist/` output (publish gains no `--outdir`). On non-zero
+  build exit, publish prints a short note that nothing was uploaded and
+  that the build discarded the previous saved selection (T4 already prints
+  that discard notice), then returns the build's exit code. On success the
+  normal T5/T6 flow runs unchanged; `select_files` reads the fresh
+  selection written by the build (verified end-to-end in tests with a
+  stale pre-existing selection present — the fresh files are uploaded,
+  never the stale ones). The confirmation prompt is extended only when
+  `--build` is set: it states the build backend executed
+  project-controlled code and lists the exact absolute paths to be
+  uploaded; the non-`--build` prompt is unchanged. Credential separation
+  verified by test: the upload subprocess runs with no `env` override
+  (inherits the process environment, including `TWINE_*`); the build
+  subprocess env is scrubbed of `TWINE_*` by T4's `_build_env()` (tested
+  directly). `--json` pass-through means `pipenv publish --build --json`
+  prints the build JSON payload followed by the publish JSON summary on
+  stdout. `pipenv/routines/build.py` was not modified. Unit tests:
+  `tests/unit/test_publish_build.py` (13 tests: rejection matrix,
+  happy-path fresh-selection upload, build failure exit-code propagation,
+  prompt wording, env separation, build-before-twine ordering).
+  `pytest tests/unit -k publish` → 108 passed; `-k "publish or build"` →
+  192 passed. `ruff check` and `black` clean.
 - **files edited/created**:
+  - `pipenv/routines/publish.py` (extended: `--build` handling in
+    `do_publish`, extended `_confirm_upload`, docstring updated)
+  - `tests/unit/test_publish_build.py` (new)
 
 ### T8: Unit tests for build/publish logic
 - **depends_on**: [T6, T7]
