@@ -67,9 +67,10 @@ from .dependencies import (
     prepare_constraint_file,
     translate_markers,
 )
-from .indexes import parse_indexes, prepare_pip_source_args
+from .indexes import apply_trusted_hosts, parse_indexes, prepare_pip_source_args
 from .internet import is_pypi_url, write_credentials_netrc
 from .locking import prepare_lockfile
+from .pip import get_trusted_hosts
 from .shell import make_posix, subprocess_run, temp_environ
 
 
@@ -510,7 +511,9 @@ class Resolver:
     def prepare_pip_args(self, use_pep517=None, build_isolation=True):
         pip_args = []
         if self.sources:
-            pip_args = prepare_pip_source_args(self.sources, pip_args)
+            trusted_hosts = get_trusted_hosts()
+            sources = [apply_trusted_hosts(src, trusted_hosts) for src in self.sources]
+            pip_args = prepare_pip_source_args(sources, pip_args)
         if use_pep517 is False:
             pip_args.append("--no-use-pep517")
         if build_isolation is False:

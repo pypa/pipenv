@@ -113,7 +113,13 @@ def _parse_pip_conf_indexes(
         # hostnames.  Pip may return a single string (possibly containing
         # whitespace/newline-separated hostnames) or a list.
         try:
-            trusted_hosts_raw = configuration.get_value(f"{section}.trusted-host")
+            # pip exposes environment overrides as a synthetic section.
+            # Do not copy invocation-specific trust into a new Pipfile.
+            trusted_hosts_raw = (
+                None
+                if section == ":env:"
+                else configuration.get_value(f"{section}.trusted-host")
+            )
             if isinstance(trusted_hosts_raw, str):
                 trusted_hosts = trusted_hosts_raw.split()
             else:

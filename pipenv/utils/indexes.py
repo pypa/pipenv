@@ -32,18 +32,34 @@ def get_insecure_source_host(url, verify_ssl):
     """
     if verify_ssl:
         return None
+    host, port = _source_host_port(url)
+    if not host:
+        return None
+    return f"{host}:{port}" if port is not None else host
+
+
+def _source_host_port(url):
     url_parts = parse_url(url)
     host = url_parts.host
     if not host:
-        return None
+        return None, None
     if "$" in host:
         # parse_url lowercases the host, which breaks a ${ENV_VAR} placeholder.
         authority = url.partition("//")[2].partition("/")[0]
         start = authority.lower().rfind(host)
         if start != -1:
             host = authority[start : start + len(host)]
-    port = f":{url_parts.port}" if url_parts.port else ""
-    return f"{host}{port}"
+    return host, url_parts.port
+
+
+def is_trusted_host(url, trusted_hosts):
+    """Match a complete hostname and, if specified, the exact port."""
+    if not trusted_hosts:
+        return False
+    host, port = _source_host_port(url)
+    return host is not None and (
+        host in trusted_hosts or (port is not None and f"{host}:{port}" in trusted_hosts)
+    )
 
 
 def prepare_pip_source_args(sources, pip_args=None):
@@ -85,15 +101,14 @@ def prepare_pip_source_args(sources, pip_args=None):
     return pip_args
 
 
-def _apply_trusted_hosts(source, trusted_hosts):
+def apply_trusted_hosts(source, trusted_hosts):
     """Apply per-call trust to the selected endpoint without editing stored sources."""
-    if trusted_hosts and source.get("url") and source.get("verify_ssl", True):
-        url = parse_url(source["url"])
-        if url.host and (
-            url.host in trusted_hosts
-            or (url.port is not None and f"{url.host}:{url.port}" in trusted_hosts)
-        ):
-            return {**source, "verify_ssl": False}
+    if (
+        source.get("url")
+        and source.get("verify_ssl", True)
+        and is_trusted_host(source["url"], trusted_hosts)
+    ):
+        return {**source, "verify_ssl": False}
     return source
 
 
@@ -107,7 +122,7 @@ def get_project_index(
 
     if isinstance(index, Mapping):
         source = project.sources.find_source(index.get("url"))
-        return _apply_trusted_hosts(source, trusted_hosts)
+        return apply_trusted_hosts(source, trusted_hosts)
     try:
         source = project.sources.find_source(index)
     except SourceNotFound:
@@ -123,7 +138,7 @@ def get_project_index(
             )
         src_name = project.sources.src_name_from_url(index)
         source = {"url": index, "verify_ssl": True, "name": src_name}
-    return _apply_trusted_hosts(source, trusted_hosts)
+    return apply_trusted_hosts(source, trusted_hosts)
 
 
 def get_source_list(
@@ -157,7 +172,7 @@ def get_source_list(
         key = (source.get("url"), source.get("name") if preserve_names else None)
         if key not in seen:
             seen.add(key)
-            result.append(_apply_trusted_hosts(source, trusted_hosts))
+            result.append(apply_trusted_hosts(source, trusted_hosts))
     return result
 
 
