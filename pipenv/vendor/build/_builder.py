@@ -21,7 +21,7 @@ import sys
 import warnings
 import zipfile
 
-import pipenv.vendor.pyproject_hooks as pyproject_hooks
+import pipenv.patched.pip._vendor.pyproject_hooks as pyproject_hooks
 
 from . import _ctx, env
 from ._compat import tomllib

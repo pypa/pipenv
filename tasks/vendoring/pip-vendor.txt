@@ -1,1 +1,2 @@
 packaging==26.4
+pyproject-hooks==1.3.3

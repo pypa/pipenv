@@ -13,7 +13,7 @@ __lazy_modules__ = {
 import pathlib
 import tempfile
 
-import pipenv.vendor.pyproject_hooks as pyproject_hooks
+import pipenv.patched.pip._vendor.pyproject_hooks as pyproject_hooks
 
 from . import ProjectBuilder
 from ._compat import importlib

@@ -44,3 +44,13 @@ def test_revendor_pip(tmp_path, monkeypatch, latest):
     assert (package / "__init__.py").read_text() == (
         "from pipenv.patched.pip._vendor.packaging.version import Version\n"
     )
+
+
+def test_build_shares_pip_backend_hooks():
+    from pipenv.patched.pip._vendor import pyproject_hooks
+    from pipenv.vendor.build import _builder
+
+    assert _builder.pyproject_hooks is pyproject_hooks
+    assert not (
+        Path(vendoring.__file__).parents[2] / "pipenv/vendor/pyproject_hooks"
+    ).exists()

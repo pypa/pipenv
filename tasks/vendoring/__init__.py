@@ -46,6 +46,7 @@ FILE_WHITE_LIST = (
 PATCHED_RENAMES = {}
 
 LIBRARY_RENAMES = {
+    "pyproject_hooks": "pipenv.patched.pip._vendor.pyproject_hooks",
     "packaging": "pipenv.patched.pip._vendor.packaging",
     "pip": "pipenv.patched.pip",
     "requests": "pipenv.patched.pip._vendor.requests",
@@ -324,8 +325,10 @@ def apply_patches(ctx, patched=False, pre=False):
 
 
 def vendor(ctx, vendor_dir, package=None, rewrite=True):
-    if package and re.split(r"[=<>~!]", package)[0].lower() == "packaging":
-        raise ValueError("Use inv vendoring.revendor-pip --latest packaging")
+    if package:
+        name = re.split(r"[=<>~!]", package)[0].lower().replace("_", "-")
+        if name in _pip_vendor_overrides():
+            raise ValueError(f"Use inv vendoring.revendor-pip --latest {name}")
     log("Reinstalling vendored libraries")
     is_patched = vendor_dir.name == "patched"
     install(ctx, vendor_dir, package=package)
@@ -644,14 +647,18 @@ def generate_patch(ctx, package_path, patch_description, base="HEAD"):
         ctx.run(command)
 
 
+def _pip_vendor_overrides():
+    return dict(line.split("==") for line in PIP_VENDOR_PINS.read_text().splitlines())
+
+
 @invoke.task
 def revendor_pip(ctx, latest=None):
     """Reapply pip vendor overrides or refresh one pin with --latest packaging."""
     vendor_dir = _get_patched_dir(ctx) / "pip" / "_vendor"
     manifest = vendor_dir / "vendor.txt"
-    overrides = dict(
-        line.split("==") for line in PIP_VENDOR_PINS.read_text().splitlines()
-    )
+    overrides = _pip_vendor_overrides()
+    if latest:
+        latest = latest.replace("_", "-")
     if latest and latest not in overrides:
         raise ValueError(f"No pip vendor override for {latest!r}")
 
@@ -659,11 +666,12 @@ def revendor_pip(ctx, latest=None):
         if latest and name != latest:
             continue
         # Only opt in pure Python packages with a single, matching import root.
-        target = vendor_dir / name
+        module = name.replace("-", "_")
+        target = vendor_dir / module
         pattern = rf"(?m)^([ \t]*){re.escape(name)}==[^\s]+$"
         contents = manifest.read_text()
         if (
-            not name.isidentifier()
+            not module.isidentifier()
             or not target.is_dir()
             or not re.search(pattern, contents)
         ):
@@ -690,7 +698,7 @@ def revendor_pip(ctx, latest=None):
             if "Root-Is-Purelib: true" not in (dist_info / "WHEEL").read_text():
                 raise ValueError(f"Expected a pure Python wheel for {name}")
             version = Distribution.at(dist_info).version
-            source = root / name
+            source = root / module
             licenses = dist_info / "licenses"
             if (
                 not (source / "__init__.py").is_file()
@@ -699,7 +707,7 @@ def revendor_pip(ctx, latest=None):
                 raise ValueError(f"Unexpected wheel layout for {name}")
             for license_file in licenses.glob("LICENSE*"):
                 shutil.copy2(license_file, source)
-            rewrite_imports(source, {name: f"pipenv.patched.pip._vendor.{name}"})
+            rewrite_imports(source, {module: f"pipenv.patched.pip._vendor.{module}"})
             # Keep the old tree until the staged package is ready.
             previous = root / "previous"
             target.rename(previous)
