@@ -1,0 +1,1 @@
+``parse_indexes`` no longer prints argparse usage and exits the process on a malformed index line (missing flag value) or a ``-h``/``--help`` token; it raises ``ValueError`` / returns the token as remainder instead.
