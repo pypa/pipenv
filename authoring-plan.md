@@ -40,7 +40,7 @@ after #6993 lands). Do not branch from `main`.
   different concept; `default` is off the table.) Final call is T5.
 - New libraries start at **0.1.0**. `requires-python` is prompted/shown
   independently of the local interpreter. Default for `--yes` /
-  `--non-interactive`: **`>=3.9`** (documented; overridable by
+  `--non-interactive`: **`>=3.11`** (documented; overridable by
   `--requires-python`).
 - Distribution-name validation per PEP 503/508 name regex; import name
   derived per T1 rules; ambiguous/invalid names require explicit
@@ -89,7 +89,7 @@ $ pipenv upgrade --group test pytest
 
 Exit codes everywhere: `0` ok, `1` failure, `2` usage/refusal. `--non-interactive`
 never prompts; when a required input is missing or ambiguous it exits `2` listing
-**all** unresolved inputs. Documented defaults (e.g. `requires-python >=3.9`,
+**all** unresolved inputs. Documented defaults (e.g. `requires-python >=3.11`,
 `0.1.0`, setuptools) never count as "unresolved" — they are used silently.
 
 Selector rules: `--group` and `--optional` are mutually exclusive (usage error,
@@ -260,7 +260,7 @@ T17 final integration ◄── everything
      default is pre-authorized — without sign-off, T6/T7 do not start.**
   3. New-library start version `0.1.0`.
   4. `requires-python` behavior: prompt interactively; non-interactive/`--yes`
-     default is `>=3.9` (documented, overridable via `--requires-python`);
+     default is `>=3.11` (documented, overridable via `--requires-python`);
      never silently derived from the running interpreter.
   5. App entry file: `main.py` with `def main(): ...`.
   6. Minimal `.gitignore` in templates (propose: included).
@@ -371,7 +371,7 @@ T17 final integration ◄── everything
     created; pre-existing content untouched.
   - **Fully offline** — no network, no subprocess to pip/PyPI, no lockfile
     written. Final message: `cd <dir>` + `pipenv install`.
-  - Interactive: prompt `requires-python` (default `>=3.9`, shown, never
+  - Interactive: prompt `requires-python` (default `>=3.11`, shown, never
     silently pinned), confirm backend (default per T5). `--yes` /
     `--non-interactive`: documented defaults, zero prompts, zero guessing.
   - Library: 0.1.0; `--backend {setuptools|hatchling}`; `--import-name`;
@@ -727,7 +727,7 @@ Revised after subagent review. Highlights:
   no epoch/pre/post/dev/local); attribution fixes (PEP 503, not 508/214).
 - Lock-freshness description corrected: it is automatic via
   `pipfile.calculate_hash()`; no new helper.
-- Non-interactive `requires-python` default pinned (`>=3.9`); the earlier
+- Non-interactive `requires-python` default pinned (`>=3.11`); the earlier
   "list of unresolved inputs" wording no longer contradicts it.
 - Acceptance additions: app manifest stays `[project]`-free after
   `pipenv install` (T14), byte-identity and `--no-isolation` for builds,
