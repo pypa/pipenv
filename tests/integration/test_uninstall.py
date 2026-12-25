@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,34 @@ def test_uninstall_requests(pipenv_instance_file_pypi):
         assert c.returncode == 0
         assert "requests" not in p.pipfile["packages"]
         assert "requests" not in p.lockfile["default"]
+
+
+@pytest.mark.uninstall
+@pytest.mark.install
+def test_failed_uninstall_keeps_pipfile_and_lock(pipenv_instance_pypi, tmp_path):
+    index = tmp_path / "simple"
+    for name in ("okleaf", "goneleaf"):
+        add_to_index(index, name, "1.0.0")
+
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("okleaf", "==1.0.0")
+        p._pipfile.install("goneleaf", "==1.0.0")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        pipfile_before = p.pipfile_path.read_bytes()
+        lock_before = p.lockfile_path.read_bytes()
+
+        # Removing okleaf resolves goneleaf again, which the index no longer has.
+        shutil.rmtree(index / "goneleaf")
+        result = p.pipenv("uninstall okleaf")
+        assert result.returncode != 0
+        assert "Removed okleaf from Pipfile." in result.stdout
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert p.lockfile_path.read_bytes() == lock_before
+        assert "Restoring the Pipfile and lockfiles..." in result.stderr
+
+        result = p.pipenv("verify")
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.uninstall

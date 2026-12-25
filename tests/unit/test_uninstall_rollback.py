@@ -1,0 +1,219 @@
+"""``pipenv uninstall`` leaves the project files in step when it fails."""
+
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from pipenv.project import Project
+from pipenv.routines.context import RoutineContext
+from pipenv.routines.uninstall import do_uninstall
+from pipenv.utils.pylock import PylockError
+
+PIPFILE = b"""\
+# Keep this comment
+[packages]
+six = "*"
+idna = "*"
+
+[dev-packages]
+pytest = "*"
+
+[docs]
+sphinx = "*"
+"""
+LOCK = b"""\
+{
+  "_meta": {"hash": {"sha256": "before"}},
+  "default": {"six": {"version": "==1.0"}, "idna": {"version": "==1.0"}},
+  "develop": {"pytest": {"version": "==1.0"}},
+  "docs": {"sphinx": {"version": "==1.0"}}
+}
+"""
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "Pipfile").write_bytes(PIPFILE)
+    (tmp_path / "Pipfile.lock").write_bytes(LOCK)
+    monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.Mock())
+    return Project(chdir=False)
+
+
+@pytest.fixture
+def pip_uninstall(monkeypatch):
+    pip_uninstall = mock.Mock(return_value=True)
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall._uninstall_from_environment", pip_uninstall
+    )
+    return pip_uninstall
+
+
+@pytest.fixture
+def resolve(monkeypatch):
+    resolve = mock.Mock(side_effect=lambda deps, **kwargs: dict(deps))
+    monkeypatch.setattr("pipenv.routines.uninstall.venv_resolve_deps", resolve)
+    return resolve
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("no index"), KeyboardInterrupt()])
+@pytest.mark.parametrize(
+    "flags, results",
+    [
+        ({"packages": ("six",)}, []),
+        ({"packages": ("six", "idna")}, []),
+        ({"packages": ("six",), "categories": ("packages", "docs")}, [{"idna": {}}]),
+    ],
+    ids=["one", "two-packages", "second-category"],
+)
+def test_failed_resolution_restores_files(
+    project, resolve, pip_uninstall, flags, results, failure
+):
+    resolve.side_effect = [*results, failure]
+
+    with pytest.raises(type(failure)) as caught:
+        do_uninstall(project, RoutineContext.from_cli(**flags))
+
+    assert caught.value is failure
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+    pip_uninstall.assert_not_called()
+
+
+def test_packages_that_do_not_resolve_are_removed_together(
+    project, resolve, pip_uninstall
+):
+    def fail_on_either(deps, **kwargs):
+        if {"six", "idna"} & set(deps):
+            raise RuntimeError("no index")
+        return dict(deps)
+
+    resolve.side_effect = fail_on_either
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six", "idna")))
+
+    assert caught.value.code == 0
+    assert project.pipfile.get_section("packages") == {}
+    lock = project.lockfile.load()
+    assert lock["default"] == {}
+    assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
+
+
+def test_failed_resolution_removes_the_lock_it_created(project, resolve, pip_uninstall):
+    Path("Pipfile.lock").unlink()
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert not Path("Pipfile.lock").exists()
+
+
+def test_failed_diagnostic_read_does_not_prevent_rollback(
+    project, resolve, pip_uninstall, monkeypatch
+):
+    Path("Pipfile.lock").unlink()
+    failure = RuntimeError("no index")
+    resolve.side_effect = failure
+    monkeypatch.setattr(
+        project.pipfile,
+        "snapshot",
+        mock.Mock(side_effect=[PIPFILE, OSError("cannot read Pipfile")]),
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value is failure
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert not Path("Pipfile.lock").exists()
+    pip_uninstall.assert_not_called()
+
+
+def test_failed_resolution_removes_the_pipfile_it_created(
+    project, resolve, pip_uninstall, monkeypatch
+):
+    Path("Pipfile").unlink()
+    Path("Pipfile.lock").unlink()
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall.ensure_project",
+        lambda *args, **kwargs: Path("Pipfile").write_bytes(PIPFILE),
+    )
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert not Path("Pipfile").exists()
+    assert not Path("Pipfile.lock").exists()
+
+
+def test_failed_package_keeps_finished_all_dev(project, resolve, pip_uninstall):
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",), all_dev=True))
+
+    # pip already removed the dev packages, so the files must not list them.
+    assert [call.args[1] for call in pip_uninstall.call_args_list] == ["pytest"]
+    assert project.pipfile.get_section("dev-packages") == {}
+    assert set(project.pipfile.get_section("packages")) == {"six", "idna"}
+    lock = project.lockfile.load()
+    assert lock["develop"] == {}
+    assert set(lock["default"]) == {"six", "idna"}
+    assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
+
+
+@pytest.mark.parametrize("flags", [{"packages": ("six",)}, {"all_dev": True}])
+def test_failed_lock_write_restores_files(
+    project, resolve, pip_uninstall, monkeypatch, flags
+):
+    monkeypatch.setattr(
+        "pipenv.utils.lockfile.atomic_open_for_write",
+        mock.Mock(side_effect=OSError("disk full")),
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        do_uninstall(project, RoutineContext.from_cli(**flags))
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+def test_failed_pylock_write_restores_both_files(
+    project, resolve, pip_uninstall, monkeypatch
+):
+    pipfile = b'[pipenv]\nlock_format = "both"\n\n' + PIPFILE
+    Path("Pipfile").write_bytes(pipfile)
+    monkeypatch.setattr(
+        "pipenv.utils.lockfile.PylockFile.from_lockfile",
+        mock.Mock(side_effect=PylockError("no files")),
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value.code == 1
+    assert Path("Pipfile").read_bytes() == pipfile
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+    assert not Path("pylock.toml").exists()
+
+
+@pytest.mark.parametrize("removed, code", [(True, 0), (False, 1)])
+def test_files_stay_updated_once_the_lock_is_written(
+    project, resolve, pip_uninstall, removed, code
+):
+    pip_uninstall.return_value = removed
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value.code == code
+    assert set(project.pipfile.get_section("packages")) == {"idna"}
+    lock = project.lockfile.load()
+    assert set(lock["default"]) == {"idna"}
+    assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()

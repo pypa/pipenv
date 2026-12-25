@@ -560,6 +560,33 @@ def _read_lock_bytes(path: Path) -> bytes | None:
         return None
 
 
+def snapshot_locks(project) -> dict[Path, bytes | None]:
+    """Return the bytes of each lock file that a lock write replaces."""
+    lock_paths = [Path(project.lockfile.location)]
+    if project.settings.use_pylock:
+        lock_paths.append(Path(project.lockfile.pylock_output_path))
+    return {path: _read_lock_bytes(path) for path in lock_paths}
+
+
+def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
+    """Put the Pipfile and the lock files back after a failed command."""
+    try:
+        project.pipfile.restore(pipfile_snapshot)
+    except OSError as error:
+        _LOGGER.warning("Could not restore the Pipfile: %s", error)
+    for path, content in lock_snapshots.items():
+        try:
+            if _read_lock_bytes(path) == content:
+                continue
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                with atomic_open_for_write(path, binary=True) as f:
+                    f.write(content)
+        except OSError as error:
+            _LOGGER.warning("Could not restore %s: %s", path, error)
+
+
 def do_install(project, ctx: RoutineContext) -> None:
     """Install user-requested packages and/or apply the Pipfile.
 
@@ -611,10 +638,7 @@ def do_install(project, ctx: RoutineContext) -> None:
         # Setup can create the Pipfile and the first lock before the upgrade.
         pipfile_snapshot = project.pipfile.snapshot()
     if adding_packages and not policy.skip_lock:
-        lock_paths = [Path(project.lockfile.location)]
-        if project.settings.use_pylock:
-            lock_paths.append(Path(project.lockfile.pylock_output_path))
-        lock_snapshots = {path: _read_lock_bytes(path) for path in lock_paths}
+        lock_snapshots = snapshot_locks(project)
 
     try:
         ensure_project(
@@ -660,21 +684,7 @@ def do_install(project, ctx: RoutineContext) -> None:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
         if restore_pipfile:
-            try:
-                project.pipfile.restore(pipfile_snapshot)
-            except OSError as error:
-                _LOGGER.warning("Could not restore the Pipfile: %s", error)
-        for path, content in lock_snapshots.items():
-            try:
-                if _read_lock_bytes(path) == content:
-                    continue
-                if content is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    with atomic_open_for_write(path, binary=True) as f:
-                        f.write(content)
-            except OSError as error:
-                _LOGGER.warning("Could not restore %s: %s", path, error)
+            restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
     sys.exit(0)
