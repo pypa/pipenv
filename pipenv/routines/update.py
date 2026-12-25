@@ -4,6 +4,7 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 
 from pipenv.exceptions import JSONParseError
@@ -11,6 +12,7 @@ from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.routines.context import RoutineContext
+from pipenv.routines.install import restore_files_on_failure
 from pipenv.routines.lock import do_lock, overwrite_with_default
 from pipenv.routines.outdated import do_outdated
 from pipenv.routines.sync import do_sync
@@ -70,59 +72,70 @@ def do_update(project, ctx: RoutineContext):
         project.s.PIPENV_USE_SYSTEM = True
         os.environ["PIPENV_USE_SYSTEM"] = "1"
 
-    ensure_project(
-        project,
-        python=target.python,
-        pypi_mirror=target.pypi_mirror,
-        warn=(not exec_opts.quiet),
-        site_packages=target.site_packages,
-        clear=policy.clear,
-        system=system,
-    )
+    # Without a package nothing is added to the Pipfile, nor with --lock-only unless
+    # there is an index to add, so there is no entry to undo. Setup can create the
+    # Pipfile, so it runs after the snapshots; the sync after the upgrade is outside.
+    changes_pipfile = (packages or editable) and (sel.index or not policy.lock_only)
+    with (
+        restore_files_on_failure(project)
+        if changes_pipfile and not outdated
+        else nullcontext()
+    ):
+        ensure_project(
+            project,
+            python=target.python,
+            pypi_mirror=target.pypi_mirror,
+            warn=(not exec_opts.quiet),
+            site_packages=target.site_packages,
+            clear=policy.clear,
+            system=system,
+        )
+
+        if not outdated:
+            # Build a ctx for do_sync that mirrors the pre-T_C.9 keyword
+            # forwarding: the do_update ctx's target_env (with the possibly
+            # PIPENV_USE_SYSTEM-overridden ``system``), policy.clear,
+            # selection (dev + categories), and execution (bare +
+            # extra_pip_args). All other fields default appropriately;
+            # do_sync itself pins ignore_pipfile/skip_lock via replace().
+            sync_ctx = replace(
+                ctx,
+                target_env=replace(target, system=system, allow_global=system),
+            )
+            if not packages and not editable:
+                # Documented behavior of `pipenv update` (no args) is `lock + sync`:
+                # re-resolve every package against the Pipfile, then sync. The
+                # partial-upgrade path in `upgrade()` only re-resolves Pipfile
+                # entries whose locked version no longer satisfies the spec, which
+                # silently skips picking up newer allowed releases (gh-6672).
+                lock_ctx = replace(
+                    sync_ctx,
+                    package_selection=replace(
+                        sel,
+                        categories=_prepare_categories(categories, sel.dev, packages=[]),
+                    ),
+                )
+                do_lock(project, lock_ctx)
+            else:
+                # Sync before inspecting the installed dependency graph.
+                if project.lockfile.any_exists:
+                    do_sync(project, sync_ctx)
+                upgrade(
+                    project,
+                    pre=policy.pre,
+                    system=system,
+                    packages=packages,
+                    editable_packages=editable,
+                    pypi_mirror=target.pypi_mirror,
+                    categories=categories,
+                    index_url=sel.index,
+                    dev=sel.dev,
+                    lock_only=policy.lock_only,
+                    extra_pip_args=extra_pip_args,
+                    resolver=exec_opts.resolver,
+                )
 
     if not outdated:
-        # Build a ctx for do_sync that mirrors the pre-T_C.9 keyword
-        # forwarding: the do_update ctx's target_env (with the possibly
-        # PIPENV_USE_SYSTEM-overridden ``system``), policy.clear,
-        # selection (dev + categories), and execution (bare +
-        # extra_pip_args). All other fields default appropriately;
-        # do_sync itself pins ignore_pipfile/skip_lock via replace().
-        sync_ctx = replace(
-            ctx,
-            target_env=replace(target, system=system, allow_global=system),
-        )
-        if not packages and not editable:
-            # Documented behavior of `pipenv update` (no args) is `lock + sync`:
-            # re-resolve every package against the Pipfile, then sync. The
-            # partial-upgrade path in `upgrade()` only re-resolves Pipfile
-            # entries whose locked version no longer satisfies the spec, which
-            # silently skips picking up newer allowed releases (gh-6672).
-            lock_ctx = replace(
-                sync_ctx,
-                package_selection=replace(
-                    sel,
-                    categories=_prepare_categories(categories, sel.dev, packages=[]),
-                ),
-            )
-            do_lock(project, lock_ctx)
-        else:
-            # Sync before inspecting the installed dependency graph.
-            if project.lockfile.any_exists:
-                do_sync(project, sync_ctx)
-            upgrade(
-                project,
-                pre=policy.pre,
-                system=system,
-                packages=packages,
-                editable_packages=editable,
-                pypi_mirror=target.pypi_mirror,
-                categories=categories,
-                index_url=sel.index,
-                dev=sel.dev,
-                lock_only=policy.lock_only,
-                extra_pip_args=extra_pip_args,
-                resolver=exec_opts.resolver,
-            )
         # Finally sync packages after lock/upgrade
         do_sync(project, sync_ctx)
     else:

@@ -90,7 +90,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
-from pipenv.exceptions import RequirementsIndexError
+from pipenv.exceptions import PipenvException, RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console, err, pipfile_models
 from pipenv.utils.constants import VCS_LIST
@@ -584,6 +584,11 @@ class Pipfile:
         self._newlines = DEFAULT_NEWLINES
         self._parsed_cache = None
         self._parsed_mtime_ns = None
+        # What the snapshot or a later write of pipenv left in the file.
+        self._known_content = None
+        self.guard_writes = False
+        # Set when a failed command left an edit of somebody else in place.
+        self.keeps_edit = False
 
     # ---- location / existence / name -------------------------------------
 
@@ -869,14 +874,40 @@ class Pipfile:
         is_pipfile = Path(path).resolve() == Path(self.location).resolve()
         newlines = self._newlines if is_pipfile else DEFAULT_NEWLINES
         formatted_data = cleanup_toml(formatted_data)
-        with open(path, "w", encoding="utf-8", newline=newlines) as f:
-            f.write(formatted_data)
+        guarded = is_pipfile and self.guard_writes
+        if guarded:
+            expected = formatted_data.replace("\n", newlines).encode("utf-8")
+            if self.edited_since_snapshot():
+                raise PipenvException(
+                    "The Pipfile was edited before pipenv could write it."
+                )
+        try:
+            with open(path, "w", encoding="utf-8", newline=newlines) as f:
+                f.write(formatted_data)
+        except BaseException:
+            # A failed write can leave just a prefix on disk.
+            if guarded:
+                with contextlib.suppress(OSError):
+                    partial = self._read_bytes()
+                    if partial is not None and expected.startswith(partial):
+                        self._known_content = partial
+            raise
+        if guarded:
+            self._known_content = expected
         if is_pipfile:
             self._parsed_cache = None
             self._parsed_mtime_ns = None
 
     def snapshot(self) -> bytes | None:
         """Return the Pipfile's raw bytes (``None`` if it doesn't exist)."""
+        self._known_content = self._read_bytes()
+        return self._known_content
+
+    def edited_since_snapshot(self) -> bool:
+        """``True`` if something other than pipenv changed the file since."""
+        return self._read_bytes() != self._known_content
+
+    def _read_bytes(self) -> bytes | None:
         try:
             return Path(self.location).read_bytes()
         except FileNotFoundError:
@@ -884,12 +915,16 @@ class Pipfile:
 
     def restore(self, content: bytes | None) -> None:
         """Put back exactly what :meth:`snapshot` returned."""
+        self._parsed_cache = None
+        self._parsed_mtime_ns = None
+        # Do not truncate a file that needs no change: the disk can be full.
+        with contextlib.suppress(OSError):
+            if self._read_bytes() == content:
+                return
         if content is None:
             Path(self.location).unlink(missing_ok=True)
         else:
             Path(self.location).write_bytes(content)
-        self._parsed_cache = None
-        self._parsed_mtime_ns = None
 
     # ---- key lookup / casing --------------------------------------------
 
