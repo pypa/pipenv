@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.project import Project
 from pipenv.utils.dependencies import (
     _file_url_to_relative_path,
     determine_package_name,
@@ -107,6 +108,39 @@ def test_archive_url_keeps_subdirectory():
         determine_path_specifier(package)
         == "https://example.com/archive.zip#subdirectory=examples/demo"
     )
+
+
+@pytest.mark.parametrize("fragment", ["", "#subdirectory=examples/demo"])
+@pytest.mark.parametrize(
+    "template, extra_keys",
+    [
+        ("{url}", {}),
+        ("demo @ {url}", {}),
+        ("demo@{url}", {}),
+        ("demo[cli] @ {url}", {"extras": ["cli"]}),
+        ("-e demo @ {url}", {"editable": True}),
+        (
+            "demo @ {url} ; python_version > '3'",
+            {"markers": 'python_version > "3"'},
+        ),
+        ("{url} ; python_version > '3'", {"markers": 'python_version > "3"'}),
+    ],
+)
+def test_pipfile_entry_keeps_file_url(
+    tmp_path, monkeypatch, template, extra_keys, fragment
+):
+    archive = _write_archive(tmp_path / "demo.zip", {**_PYPROJECT, **_NESTED})
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    url = f"{Path(archive).as_uri()}{fragment}"
+    line = template.format(url=url)
+
+    _, _, entry = Project(chdir=False).pipfile.generate_entry(
+        line, line, category="packages"
+    )
+
+    assert entry == {"file": url, **extra_keys}
 
 
 def test_lock_keeps_file_url_with_subdirectory():

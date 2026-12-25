@@ -82,6 +82,7 @@ import contextlib
 import io
 import itertools
 import os
+import re
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -1052,6 +1053,10 @@ class Pipfile:
             # Strip "-e" prefix to get the raw package reference from the install line.
             raw_ref = pip_line[2:].strip() if editable else pip_line.strip()
             raw_ref = raw_ref.strip('"').strip("'")
+            # In "name[extra] @ file:///..." only the part after "@" is the reference.
+            named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
+            if named_file_url:
+                raw_ref = named_file_url.group(1)
             # Use "file" for remote HTTP/HTTPS URLs and explicit file:// URLs;
             # use "path" for plain local filesystem paths (e.g. ".", "./lib").
             is_http_url = path_specifier.startswith(("http:", "https:"))
@@ -1059,7 +1064,8 @@ class Pipfile:
             key = "file" if (is_http_url or is_file_url) else "path"
             if is_file_url:
                 # Preserve the original file:// URL exactly as the user typed it.
-                entry[key] = unquote(raw_ref)
+                # The marker after "; " has its own key.
+                entry[key] = unquote(raw_ref.split("; ", 1)[0].strip())
             else:
                 entry[key] = unquote(
                     normalize_editable_path_for_pip(path_specifier)
