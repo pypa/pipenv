@@ -609,9 +609,10 @@ T12 depends on T8, T9, T10, T11
   saved-selection error message includes `PIPENV_CACHE_DIR` path.
   `tests/integration/` cases stay in T9.
 - **validation**: `python -m pytest tests/unit -x -k "publish or build or distribution"` green. Coverage is reported but not gated (no new tooling added).
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Implemented as a new unit-test module `tests/unit/test_publish_branchcoverage.py` (26 tests; existing T5/T6/T7 files untouched). Covers saved-selection rejection paths that pass digest verification but fail later stages (corrupt wheel failing inspection despite matching sha, duplicate entries, mixed releases), the `PIPENV_CACHE_DIR`-derived state-file path in the no-selection error message (via `do_publish`), the corrupt-state warning path (UserWarning captured explicitly because `pipenv/__init__.py` filters `UserWarning`), the `--skip-existing` host gate (rejected on `example.com` and `http://127.0.0.1:8080/`, accepted on `upload.pypi.org` / `test.pypi.org` / via `TWINE_REPOSITORY`), exit-code taxonomy through `do_publish` (conflicting flags -> 2 without invoking twine, twine `OSError` on both check and upload -> 1), `--json` stdout/stderr separation on success, failure and check-failure, `twine check` output echoed to stderr on success, `_changed_files` size-drift and sha-drift branches (direct unit tests) plus unreadable-file -> exit 1, URL query/fragment handling (query kept in the URL, fragment dropped, display is `scheme://host/path`), IPv6 loopback userinfo stripping, config-file-is-a-directory rejection, empty-config fallback to builtin/default, and the `--build` + `--dry-run` + positional-paths matrix row. Validation: `python -m pytest tests/unit -x -k "publish or build or distribution or build_state"` -> 258 passed (was 232). `ruff check` and `black --check` clean. No production code changed; no behavioral changes. Note (not fixed, out of scope): `pipenv/__init__.py` globally ignores `UserWarning`, which hides the corrupt-selection warning from end users.
 - **files edited/created**:
+  - `tests/unit/test_publish_branchcoverage.py` (new)
 
 ### T9: Integration tests + fixtures
 - **depends_on**: [T4, T6, T7]
