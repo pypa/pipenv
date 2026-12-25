@@ -538,6 +538,13 @@ class TestFindMatchesRequiresPythonFilter:
     candidate with no ``requires_python`` advertisement remains.
     """
 
+    def test_python_compatibility_cache_distinguishes_targets_and_constraints(self):
+        supports = _make_provider()._supports_python
+        assert supports(">=3.12", "3.12")
+        assert not supports(">=3.12", "3.11")
+        assert supports(">=3.11", "3.11")
+        assert supports(">=3.12", "3.12")
+
     def test_requires_python_incompatible_excluded(self):
         cands = [
             _cand(name="django", version="5.0.0", requires_python=">=4.0"),

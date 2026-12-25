@@ -849,6 +849,18 @@ class TestCandidateSerialization:
 
 
 class TestSerialisationHelpers:
+    def test_reuse_parsed_tags_across_cached_wheels(self):
+        from pipenv.resolver.manifest_cache import _parse_cached_tag
+
+        payload = _candidate_to_json(_make_wheel_candidate())
+        payload["wheel_tags"] = ["py2.py3-none-any"]
+        first = _candidate_from_json(payload)
+        hits = _parse_cached_tag.cache_info().hits
+        payload["filename"] = "pkg-2.0-py2.py3-none-any.whl"
+        second = _candidate_from_json(payload)
+        assert first.wheel_tags == second.wheel_tags == parse_tag("py2.py3-none-any")
+        assert _parse_cached_tag.cache_info().hits == hits + 1
+
     def test_datetime_to_iso_aware_round_trips(self):
         dt = datetime(2026, 1, 15, 12, 30, 45, tzinfo=timezone.utc)
         s = _datetime_to_iso(dt)
