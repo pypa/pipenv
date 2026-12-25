@@ -1,0 +1,482 @@
+"""``pipenv upgrade`` and ``pipenv update`` leave the project files in step when they fail."""
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+from pipenv.cli import command
+from pipenv.exceptions import PipenvException
+from pipenv.project import Project
+from pipenv.routines.context import RoutineContext
+from pipenv.routines.install import do_install
+from pipenv.routines.update import do_update
+from pipenv.utils.pylock import PylockError
+
+PIPFILE = b"""\
+# Keep this comment
+[packages]
+six = "*"
+idna = "*"
+
+[docs]
+sphinx = "*"
+"""
+LOCK = b"""\
+{
+  "_meta": {"hash": {"sha256": "before"}},
+  "default": {"six": {"version": "==1.0"}, "idna": {"version": "==1.0"}},
+  "develop": {},
+  "docs": {"sphinx": {"version": "==1.0"}}
+}
+"""
+INDEX = "https://example.org/simple"
+
+
+def run_upgrade(
+    project, packages=(), editables=(), categories=(), lock_only=False, index=None
+):
+    installstate = SimpleNamespace(
+        all_categories=False,
+        categories=list(categories),
+        pre=False,
+        packages=list(packages),
+        editables=list(editables),
+        lock_only=lock_only,
+        dev=False,
+        extra_pip_args=[],
+    )
+    state = SimpleNamespace(
+        project=project,
+        installstate=installstate,
+        index=index,
+        python=None,
+        pypi_mirror=None,
+        quiet=False,
+        site_packages=None,
+        clear=False,
+        system=False,
+        resolver=None,
+    )
+    command.cmd_upgrade(SimpleNamespace(), state)
+
+
+def run_update(project, packages=(), editables=(), **flags):
+    ctx = RoutineContext.from_cli(
+        packages=tuple(packages), editable_packages=tuple(editables), **flags
+    )
+    do_update(project, ctx)
+
+
+both_commands = pytest.mark.parametrize(
+    "run", [run_upgrade, run_update], ids=["upgrade", "update"]
+)
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    setup = mock.Mock()
+    monkeypatch.setattr("pipenv.utils.project.ensure_project", setup)
+    monkeypatch.setattr("pipenv.routines.update.ensure_project", setup)
+    return setup
+
+
+@pytest.fixture
+def sync(monkeypatch):
+    sync = mock.Mock()
+    monkeypatch.setattr("pipenv.routines.update.do_sync", sync)
+    return sync
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch, setup, sync):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    monkeypatch.setenv("PIPENV_NO_INHERIT", "1")
+    monkeypatch.setattr(command, "apply_default_categories", mock.Mock())
+    monkeypatch.setattr(
+        "pipenv.routines.update.get_reverse_dependencies", mock.Mock(return_value={})
+    )
+    (tmp_path / "Pipfile").write_bytes(PIPFILE)
+    (tmp_path / "Pipfile.lock").write_bytes(LOCK)
+    return Project(chdir=False)
+
+
+@pytest.fixture
+def resolve(monkeypatch):
+    resolve = mock.Mock(
+        side_effect=lambda deps, **kwargs: {name: {"version": "==2.0"} for name in deps}
+    )
+    monkeypatch.setattr("pipenv.routines.update.venv_resolve_deps", resolve)
+    return resolve
+
+
+def fail_in(category, failure):
+    def resolve(deps, *, pipfile_category, **kwargs):
+        if pipfile_category == category:
+            raise failure
+        return {name: {"version": "==2.0"} for name in deps}
+
+    return resolve
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "failure", [RuntimeError("no index"), KeyboardInterrupt(), SystemExit(1)]
+)
+@pytest.mark.parametrize(
+    "flags, failing",
+    [
+        ({"packages": ["six==2.0"]}, "packages"),
+        ({"packages": ["new"]}, "packages"),
+        ({"packages": ["six==2.0", "idna==2.0"]}, "packages"),
+        ({"packages": ["new"], "categories": ["packages", "docs"]}, "docs"),
+        ({"packages": ["six==2.0"], "index": INDEX}, "packages"),
+        ({"packages": ["six==2.0"], "index": INDEX, "lock_only": True}, "packages"),
+    ],
+    ids=["pin", "new", "two-packages", "second-category", "index", "index-lock-only"],
+)
+def test_failed_resolution_restores_files(
+    project, resolve, sync, run, flags, failing, failure
+):
+    resolve.side_effect = fail_in(failing, failure)
+
+    with pytest.raises(type(failure)) as caught:
+        run(project, **flags)
+
+    assert caught.value is failure
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@both_commands
+def test_failure_leaves_no_lock_where_there_was_none(project, resolve, run):
+    Path("Pipfile.lock").unlink()
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert not Path("Pipfile.lock").exists()
+
+
+@both_commands
+def test_failure_removes_the_pipfile_it_created(project, resolve, setup, run):
+    Path("Pipfile").unlink()
+    Path("Pipfile.lock").unlink()
+    setup.side_effect = lambda *args, **kwargs: project.pipfile.write_toml(
+        {"packages": {"six": "*"}}
+    )
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six==2.0"])
+
+    assert not Path("Pipfile").exists()
+    assert not Path("Pipfile.lock").exists()
+
+
+def test_unusable_pylock_removes_the_pipfile_it_created(project, setup, sync):
+    Path("Pipfile").unlink()
+    setup.side_effect = lambda *args, **kwargs: project.pipfile.write_toml(
+        {"packages": {"six": "*"}}
+    )
+
+    def fail(*args, **kwargs):
+        try:
+            raise PylockError("Invalid pylock.toml file")
+        except PylockError as e:
+            raise PipenvException("pylock.toml can't be installed") from e
+
+    sync.side_effect = fail
+
+    with pytest.raises(PipenvException):
+        run_update(project, packages=["six==2.0"])
+
+    assert not Path("Pipfile").exists()
+
+
+@both_commands
+def test_failed_pylock_write_keeps_the_new_entry(project, resolve, monkeypatch, run):
+    """The error can say to run ``pipenv lock``, which needs the entry."""
+    pipfile = b'[pipenv]\nlock_format = "both"\n\n' + PIPFILE
+    Path("Pipfile").write_bytes(pipfile)
+    monkeypatch.setattr(
+        "pipenv.utils.lockfile.PylockFile.from_lockfile",
+        mock.Mock(side_effect=PylockError("no files")),
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        run(project, packages=["six==2.0"])
+
+    assert caught.value.code == 1
+    assert project.pipfile.get_section("packages")["six"] == "==2.0"
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@both_commands
+@pytest.mark.parametrize("lock", [LOCK, None], ids=["lock", "no-lock"])
+def test_interrupt_after_the_lock_is_written_restores_both_files(
+    project, resolve, monkeypatch, run, lock
+):
+    if lock is None:
+        Path("Pipfile.lock").unlink()
+    write = project.lockfile.write
+
+    def write_then_interrupt(content):
+        write(content)
+        assert Path("Pipfile.lock").read_bytes() != lock
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(project.lockfile, "write", write_then_interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    left = Path("Pipfile.lock").read_bytes() if Path("Pipfile.lock").exists() else None
+    assert left == lock
+
+
+def test_failed_sync_after_the_upgrade_keeps_the_new_files(project, resolve, sync):
+    sync.side_effect = [None, RuntimeError("no download")]
+
+    with pytest.raises(RuntimeError, match="no download"):
+        run_update(project, packages=["six==2.0"])
+
+    assert project.pipfile.get_section("packages")["six"] == "==2.0"
+    lock = project.lockfile.load()
+    assert lock["default"]["six"] == {"version": "==2.0"}
+    assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
+
+
+@pytest.mark.parametrize(
+    "run, flags",
+    [
+        (run_upgrade, {"editables": ["./lib"]}),
+        (run_update, {"editables": ["./lib"]}),
+        (run_upgrade, {"index": INDEX}),
+    ],
+    ids=["upgrade-editable", "update-editable", "upgrade-index-only"],
+)
+def test_failure_without_a_named_package_restores_the_pipfile(
+    project, monkeypatch, run, flags
+):
+    def fail(*args, **kwargs):
+        project.pipfile.add_entry("new", "new", "*", category="packages")
+        raise RuntimeError("no index")
+
+    monkeypatch.setattr("pipenv.routines.update.upgrade", fail)
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, **flags)
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+
+
+without_new_entry = pytest.mark.parametrize(
+    "run, flags",
+    [
+        (run_upgrade, {"categories": ["packages"]}),
+        (run_update, {"categories": ["packages"]}),
+        (run_update, {"categories": ["packages"], "index": INDEX}),
+        (run_upgrade, {"packages": ["six==3.0"], "lock_only": True}),
+        (run_update, {"packages": ["six==3.0"], "lock_only": True}),
+    ],
+    ids=[
+        "upgrade-no-packages",
+        "update-no-packages",
+        "update-index-only",
+        "upgrade-lock-only",
+        "update-lock-only",
+    ],
+)
+
+
+@without_new_entry
+def test_failure_of_a_command_that_does_not_write_the_pipfile(
+    project, resolve, monkeypatch, run, flags
+):
+    """An edit that something else saves meanwhile stays."""
+    edited = PIPFILE.replace(b'six = "*"', b'six = "==2.0"')
+    Path("Pipfile").write_bytes(edited)
+
+    def fail(*args, **kwargs):
+        Path("Pipfile").write_bytes(edited + b"# saved meanwhile\n")
+        raise RuntimeError("no index")
+
+    resolve.side_effect = fail
+    monkeypatch.setattr("pipenv.routines.update.do_lock", fail)
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, **flags)
+
+    assert Path("Pipfile").read_bytes() == edited + b"# saved meanwhile\n"
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@without_new_entry
+def test_failure_without_a_new_entry_keeps_the_pipfile_it_created(
+    project, setup, monkeypatch, run, flags
+):
+    Path("Pipfile").unlink()
+    Path("Pipfile.lock").unlink()
+    setup.side_effect = lambda *args, **kwargs: project.pipfile.write_toml(
+        {"packages": {"six": "*"}}
+    )
+    fail = mock.Mock(side_effect=RuntimeError("no index"))
+    monkeypatch.setattr("pipenv.routines.update.upgrade", fail)
+    monkeypatch.setattr("pipenv.routines.update.do_lock", fail)
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, **flags)
+
+    assert project.pipfile.get_section("packages") == {"six": "*"}
+
+
+@both_commands
+@pytest.mark.parametrize("moment", ["setup", "resolution"])
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"packages": ["six==3.0"]},
+        {"packages": ["six"]},
+        {"packages": ["six==3.0"], "index": INDEX, "lock_only": True},
+    ],
+    ids=["pin", "name-only", "index-lock-only"],
+)
+def test_failure_keeps_an_edit_that_something_else_saved(
+    project, resolve, setup, caplog, run, flags, moment
+):
+    edit = b'saved = "meanwhile"'
+    Path("Pipfile").write_bytes(PIPFILE.replace(b'six = "*"', b'six = "==2.0"'))
+
+    def save(*args, **kwargs):
+        with Path("Pipfile").open("ab") as f:
+            f.write(b"\n[scripts]\n" + edit + b"\n")
+        # Some file systems give two quick writes the same time.
+        os.utime("Pipfile", (1e9, 1e9))
+
+    def fail(*args, **kwargs):
+        if moment == "resolution":
+            save()
+        raise RuntimeError("no index")
+
+    caplog.set_level("WARNING", logger="pipenv")
+    if moment == "setup":
+        setup.side_effect = save
+    resolve.side_effect = fail
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, **flags)
+
+    assert edit in Path("Pipfile").read_bytes()
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+    assert "The Pipfile was edited while pipenv was running" in caplog.text
+
+
+def test_failed_install_keeps_an_edit_saved_while_it_resolves(
+    project, resolve, monkeypatch
+):
+    for name in ("ensure_project", "do_install_validations", "do_init"):
+        monkeypatch.setattr(f"pipenv.routines.install.{name}", mock.Mock())
+
+    def fail(*args, **kwargs):
+        with Path("Pipfile").open("ab") as f:
+            f.write(b"# saved meanwhile\n")
+        raise RuntimeError("no index")
+
+    resolve.side_effect = fail
+
+    with pytest.raises(RuntimeError, match="no index"):
+        do_install(project, RoutineContext.from_cli(packages=("six==3.0",)))
+
+    assert Path("Pipfile").read_bytes().endswith(b"# saved meanwhile\n")
+
+
+@both_commands
+def test_interrupt_after_an_edit_keeps_the_written_lock(
+    project, resolve, monkeypatch, run
+):
+    write = project.lockfile.write
+
+    def write_then_interrupt(content):
+        write(content)
+        with Path("Pipfile").open("ab") as f:
+            f.write(b"# saved meanwhile\n")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(project.lockfile, "write", write_then_interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes().endswith(b"# saved meanwhile\n")
+    assert project.lockfile.load()["default"]["six"] == {"version": "==2.0"}
+
+
+@both_commands
+def test_failure_keeps_a_lock_that_something_else_wrote(project, resolve, run):
+    new_lock = LOCK.replace(b"1.0", b"3.0")
+
+    def fail(*args, **kwargs):
+        Path("Pipfile.lock").write_bytes(new_lock)
+        raise RuntimeError("no index")
+
+    resolve.side_effect = fail
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == new_lock
+
+
+@both_commands
+def test_failure_does_not_rewrite_an_unchanged_pipfile(project, resolve, run):
+    os.utime("Pipfile", (10**9, 10**9))
+    resolve.side_effect = RuntimeError("no index")
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six"])
+
+    assert Path("Pipfile").stat().st_mtime == 10**9
+
+
+@both_commands
+def test_half_written_pipfile_is_restored(project, resolve, monkeypatch, run):
+    def full_disk(path, mode="r", **kwargs):
+        if mode == "w":
+            Path(path).write_bytes(b"[pack")
+            raise OSError("No space left on device")
+        return open(path, mode, **kwargs)
+
+    monkeypatch.setattr("pipenv.utils.pipfile.open", full_disk, raising=False)
+
+    with pytest.raises(OSError, match="No space left"):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+@both_commands
+def test_failed_look_at_the_pipfile_does_not_prevent_the_rollback(
+    project, resolve, monkeypatch, run
+):
+    def fail(*args, **kwargs):
+        monkeypatch.setattr(
+            project.pipfile, "edited_since_snapshot", mock.Mock(side_effect=OSError)
+        )
+        raise RuntimeError("no index")
+
+    resolve.side_effect = fail
+
+    with pytest.raises(RuntimeError, match="no index"):
+        run(project, packages=["six==2.0"])
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK

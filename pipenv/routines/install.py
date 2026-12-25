@@ -5,6 +5,7 @@ import shutil
 import sys
 import warnings
 from collections import defaultdict
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -580,6 +581,41 @@ def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
             _LOGGER.warning("Could not restore %s: %s", path, error)
 
 
+@contextmanager
+def restore_files_on_failure(project):
+    """Put the Pipfile and the lock files back if the block does not finish.
+
+    If something else saved the Pipfile meanwhile, leave all of them: the snapshot
+    does not have that edit. Leave them too if pylock.toml could not be generated or
+    written: the error can say to run `pipenv lock`, which needs the new entry.
+    """
+    pipfile_snapshot = project.pipfile.snapshot()
+    lock_snapshots = snapshot_locks(project)
+    project.lockfile.written = False
+    try:
+        yield
+    except BaseException as error:
+        if isinstance(error, SystemExit) and isinstance(error.__context__, PylockError):
+            raise
+        edited = False
+        # A failed read must not prevent the rollback.
+        with suppress(OSError):
+            edited = project.pipfile.edited_since_snapshot()
+        if edited:
+            project.pipfile.keeps_edit = True
+            _LOGGER.warning(
+                "The Pipfile was edited while pipenv was running, so pipenv did not "
+                "restore it or the lock file. Check the Pipfile before you run "
+                "pipenv lock."
+            )
+        else:
+            # Without a write of ours, a lock that differs is somebody else's.
+            if not project.lockfile.written:
+                lock_snapshots = {}
+            restore_project_files(project, pipfile_snapshot, lock_snapshots)
+        raise
+
+
 def do_install(project, ctx: RoutineContext) -> None:
     """Install user-requested packages and/or apply the Pipfile.
 
@@ -672,7 +708,8 @@ def do_install(project, ctx: RoutineContext) -> None:
     except BaseException as exc:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
-        if restore_pipfile:
+        # do_update leaves the files alone when the Pipfile was edited meanwhile.
+        if restore_pipfile and project.pipfile.keeps_edit is not True:
             restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 

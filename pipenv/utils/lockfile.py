@@ -91,6 +91,8 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
+        # Whether write() ran since somebody last set this to False.
+        self.written = False
 
     # ---- location / existence ---------------------------------------------
 
@@ -391,6 +393,7 @@ class Lockfile:
         alone, or both (GH-6910).
         """
         project = self._project
+        self.written = True
         lock_format = project.settings.lock_format
         # Resolver files belong to the lock being written now; take them so a
         # later write() in the same process cannot reuse them (GH-6909).

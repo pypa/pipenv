@@ -319,3 +319,23 @@ six = "*"
             assert f.read().strip() == contents
         assert p.lockfile["default"]["requests"]["version"] == "==2.18.4"
         assert p.lockfile["default"]["requests"]["extras"] == ["socks"]
+
+
+@pytest.mark.upgrade
+@pytest.mark.parametrize("command", ["upgrade", "update"])
+def test_failed_upgrade_keeps_pipfile_and_lock_in_step(
+    pipenv_instance_file_pypi, command
+):
+    with pipenv_instance_file_pypi() as p:
+        c = p.pipenv("install six==1.12.0")
+        assert c.returncode == 0, c.stderr
+        pipfile = p.pipfile_path.read_bytes()
+        lockfile = p.lockfile_path.read_bytes()
+
+        c = p.pipenv(f"{command} six==99.0")
+        assert c.returncode != 0
+
+        assert p.pipfile_path.read_bytes() == pipfile
+        assert p.lockfile_path.read_bytes() == lockfile
+        c = p.pipenv("install --deploy")
+        assert c.returncode == 0, c.stderr
