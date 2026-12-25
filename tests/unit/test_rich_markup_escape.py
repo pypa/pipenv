@@ -331,6 +331,8 @@ def test_discard_pipfile_preserves_brackets_in_path(capsys):
 
 BRACKETED_PATH = "/opt/[/x]/python"
 BRACKETED_REQUIREMENT = "requests[socks]==2.0"
+# ``:100:`` is an emoji code for Rich.
+COMPILER_ERROR = "src/foo.c:100:5: error in [/x]"
 
 
 @pytest.fixture
@@ -616,7 +618,9 @@ def test_resolver_traceback_preserves_brackets(capsys, in_process):
 
     text = "no match for requests[socks] in /tmp/[/x]/lib"
     response = mock.Mock(
-        result=schema.InternalError(kind="internal_error", traceback=text)
+        result=schema.InternalError(
+            kind="internal_error", message=COMPILER_ERROR, traceback=text
+        )
     )
     with (
         mock.patch("pipenv.resolver.core.resolve_for_pipenv", return_value=response),
@@ -627,7 +631,9 @@ def test_resolver_traceback_preserves_brackets(capsys, in_process):
         else:
             resolver._dispatch_resolver_response(response, mock.Mock())
 
-    assert text in _plain(capsys.readouterr().err)
+    output = _plain(capsys.readouterr().err)
+    assert COMPILER_ERROR in output
+    assert text in output
 
 
 @pytest.mark.parametrize("in_process", [True, False])
@@ -638,7 +644,7 @@ def test_resolution_error_shows_no_markup(capsys, in_process, from_exception):
     from pipenv.resolver import core, schema
     from pipenv.utils import resolver
 
-    text = "no match for requests[socks] in /tmp/[/x]/lib"
+    text = f"no match for requests[socks]: {COMPILER_ERROR}"
     if from_exception:
         with mock.patch.object(
             core, "resolve_packages", side_effect=ResolutionFailure(text)
@@ -684,7 +690,7 @@ def test_failed_pip_install_preserves_brackets(capsys, verbose):
     project = mock.MagicMock()
     project.s.is_verbose.return_value = verbose
     process = mock.Mock(returncode=1, deps={})
-    process.communicate.return_value = ("", BRACKETED)
+    process.communicate.return_value = ("", COMPILER_ERROR)
     procs = queue.Queue()
     procs.put(process)
     with pytest.raises(InstallError) as exc_info:
@@ -692,8 +698,45 @@ def test_failed_pip_install_preserves_brackets(capsys, verbose):
     shown = io.StringIO()
     exc_info.value.show(file=shown)
 
-    assert (BRACKETED in _plain(capsys.readouterr().out)) is verbose
-    assert BRACKETED in _plain(shown.getvalue())
+    assert (COMPILER_ERROR in _plain(capsys.readouterr().out)) is verbose
+    assert COMPILER_ERROR in _plain(shown.getvalue())
+
+
+def _show(exc):
+    shown = io.StringIO()
+    exc.show(file=shown)
+    return " ".join(_plain(shown.getvalue()).split())
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("PipenvException", f"ERROR: {COMPILER_ERROR}"),
+        ("PipenvUsageError", f"ERROR:: {COMPILER_ERROR}"),
+        ("PipenvFileError", f"ERROR: {COMPILER_ERROR} not found!"),
+        ("PipfileNotFound", f"ERROR: {COMPILER_ERROR} not found! Aborting!"),
+        ("LockfileNotFound", f"ERROR: {COMPILER_ERROR} not found! You need to run"),
+    ],
+)
+def test_exception_text_has_no_markup(name, expected):
+    """A traceback prints ``str()``; ``show()`` prints the same text with colors."""
+    from pipenv import exceptions
+
+    exc = getattr(exceptions, name)(COMPILER_ERROR)
+
+    assert str(exc).startswith(expected)
+    assert "[bold" not in str(exc)
+    assert _show(exc) == str(exc)
+
+
+def test_command_output_in_exceptions_is_not_changed():
+    from pipenv.exceptions import JSONParseError, PipenvCmdError
+
+    shown = _show(PipenvCmdError("make", out=COMPILER_ERROR, err=COMPILER_ERROR))
+    assert f"OUTPUT: {COMPILER_ERROR} STDERR: {COMPILER_ERROR}" in shown
+
+    shown = _show(JSONParseError(COMPILER_ERROR, COMPILER_ERROR))
+    assert shown.count(COMPILER_ERROR) == 2
 
 
 def test_missing_index_message_preserves_extras(capsys):

@@ -112,7 +112,20 @@ def handle_exception(exc_type, exception, traceback, hook=sys.excepthook):
 sys.excepthook = handle_exception
 
 
-class PipenvException(_ClickException):
+class _MarkupMessageMixin:
+    """``message`` is Rich markup for ``show()``.
+
+    Tracebacks and resolver responses use ``str()`` and need the plain text.
+    """
+
+    def __str__(self):
+        try:
+            return Text.from_markup(self.message, emoji=False).plain
+        except MarkupError:
+            return self.message
+
+
+class PipenvException(_MarkupMessageMixin, _ClickException):
     message = "[bold][red]ERROR[/red][/bold]: {}"
 
     def __init__(self, message=None, _markup=False, **kwargs):
@@ -131,18 +144,10 @@ class PipenvException(_ClickException):
         self.extra = extra
         super().__init__(self.message)
 
-    def __str__(self):
-        # ``message`` is Rich markup for ``show()``. Tracebacks and resolver
-        # responses use ``str()`` and need the plain text.
-        try:
-            return Text.from_markup(self.message, emoji=False).plain
-        except MarkupError:
-            return self.message
-
     def show(self, file=None):
         if file is None:
             file = sys.stderr
-        console = Console(file=file)
+        console = Console(file=file, emoji=False)
         if self.extra:
             if isinstance(self.extra, str):
                 self.extra = [self.extra]
@@ -161,7 +166,7 @@ class PipenvCmdError(PipenvException):
         PipenvException.__init__(self, message)
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         console.print(
             f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]"
         )
@@ -178,7 +183,7 @@ class JSONParseError(PipenvException):
         PipenvException.__init__(self, contents)
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         console.print(
             f"[bold][red]Failed parsing JSON results:[/red][/bold]: {rich_escape(self.contents)}"
         )
@@ -188,7 +193,7 @@ class JSONParseError(PipenvException):
             )
 
 
-class PipenvUsageError(_UsageError):
+class PipenvUsageError(_MarkupMessageMixin, _UsageError):
     def __init__(self, message=None, ctx=None, **kwargs):
         formatted_message = "{0}: {1}"
         msg_prefix = "[bold red]ERROR:[/bold red]"
@@ -209,7 +214,7 @@ class PipenvUsageError(_UsageError):
                 stderr=True, file=file, highlight=False, force_terminal=self.ctx.color
             )
             console.print(self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False)
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         console.print(self.message)
 
 
@@ -219,7 +224,7 @@ class RequirementsIndexError(PipenvUsageError):
     exit_code = 2
 
 
-class PipenvFileError(_FileError):
+class PipenvFileError(_MarkupMessageMixin, _FileError):
     formatted_message = "{} {{}} {{}}".format("[bold red]ERROR:[/bold red]")
 
     def __init__(self, filename, message=None, **kwargs):
@@ -233,7 +238,7 @@ class PipenvFileError(_FileError):
         self.extra = extra
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         if self.extra:
             if isinstance(self.extra, str):
                 self.extra = [self.extra]
