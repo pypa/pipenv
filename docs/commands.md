@@ -6,7 +6,8 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 
 | Command | Description |
 |---------|-------------|
-| `init` | Create a Pipfile for a new project, prompting for its settings |
+| `new` | Scaffold a new library or application project |
+| `init` | Create a Pipfile for a new project, prompting for its settings (or adopt `pyproject.toml` with `--package`) |
 | `install` | Install packages or create/update virtual environment |
 | `uninstall` | Remove packages from virtual environment and Pipfile |
 | `lock` | Generate Pipfile.lock with dependencies and hashes |
@@ -23,6 +24,36 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 | `requirements` | Generate a requirements.txt from Pipfile.lock |
 | `scripts` | List scripts defined in the environment |
 | `open` | Open a Python module in your editor |
+| `version` | Show or set the `[project].version` in `pyproject.toml` |
+
+## new
+
+The `new` command scaffolds a new project in `<cwd>/<NAME>`. It is fully offline, never writes a lock file, and refuses to touch a non-empty existing directory (a lone `.git` counts as non-empty).
+
+```bash
+$ pipenv new my-library                  # library (default), setuptools backend
+$ pipenv new my-library --backend hatchling
+$ pipenv new my-service --app            # application, dependency-group based
+```
+
+Libraries get a `src/` layout, a `[project]` table (version `0.1.0`), and a
+`[dependency-groups]` `test` group with pytest. Applications get no
+`[project]` table at all — only `[dependency-groups] app = []`, a `main.py`,
+and a README. `NAME` is validated as a [PEP 503](https://peps.python.org/pep-0503/)
+distribution name; the import name is derived from it (or set with
+`--import-name`). Nothing about the project is inferred from your local git
+config, and no license or author metadata is written. See
+[authoring](authoring.md) for the full guide.
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--app` | Scaffold an application (dependency-group based, no distribution metadata or import name) |
+| `--backend setuptools\|hatchling` | Build backend for a library project (default: `setuptools`) |
+| `--import-name NAME` | Import package name (default: derived from NAME) |
+| `--requires-python SPEC` | `requires-python` specifier (default: `>=3.11`) |
+| `-y`, `--yes` | Accept all defaults without prompting. Implied when stdin is not a terminal. |
 
 ## init
 
@@ -60,6 +91,18 @@ $ pipenv init --yes --install --python 3.12
 ```
 
 Packages given by path, URL or VCS reference aren't accepted in the dialog; add those afterwards with `pipenv install`.
+
+### `init --package`
+
+`pipenv init --package` instead adopts `pyproject.toml` distribution metadata in the current directory: it previews a unified diff of the proposed `[project]`/`[build-system]` changes, asks for confirmation, and applies them. An existing `[build-system]` is kept verbatim (a `--backend` is only used when none exists); an existing `[project]` table is only rewritten on confirmation (`--yes` in non-interactive mode). If a `Pipfile` is present it remains the dependency-edit target — pins are never copied into `[project.dependencies]`. With `--non-interactive`, every input must come from a flag and every problem is listed before exiting with code 2. See [authoring](authoring.md) for the full behavior matrix.
+
+```bash
+# Add [project] and [build-system] to an existing (tool-only) pyproject.toml
+$ pipenv init --package
+
+# Non-interactive with explicit values
+$ pipenv init --package --non-interactive --name mypkg --requires-python '>=3.9'
+```
 
 ## install
 
@@ -119,6 +162,13 @@ $ pipenv install -r requirements.txt
 | `--python` | Specify which Python version to use |
 | `--requirements, -r` | Import a requirements.txt file |
 | `--extra-pip-args` | Pass additional arguments to pip |
+| `--group NAME` | Dependency group to operate on (repeatable). On pyproject.toml projects, writes to `[dependency-groups]`; mutually exclusive with `--optional`/`--dev` |
+| `--optional NAME` | Optional dependency (extra) to operate on (repeatable). On pyproject.toml projects, writes to `[project.optional-dependencies]`; mutually exclusive with `--group`/`--dev` |
+
+On pyproject.toml-backed projects, `pipenv install requests` writes to
+`[project] dependencies` (libraries) or to the `app` group in
+`[dependency-groups]` (applications). `--group` and `--optional` select
+another target; `--dev` maps to the `dev` group. See [authoring](authoring.md).
 
 ### Important Note
 
@@ -254,6 +304,10 @@ $ pipenv uninstall ruff --dev
 | `--dev` | Uninstall package from dev-packages section |
 | `--categories` | Specify which categories to uninstall from |
 | `--skip-lock` | Don't update Pipfile.lock after uninstalling |
+| `--group NAME` | Dependency group to operate on (repeatable). On pyproject.toml projects, removes from `[dependency-groups]`; mutually exclusive with `--optional`/`--dev`/`--extras` |
+| `--optional NAME` | Optional dependency (extra) to operate on (repeatable). On pyproject.toml projects, removes from `[project.optional-dependencies]`; mutually exclusive with `--group`/`--dev`/`--extras` |
+
+On pyproject.toml-backed projects, `--group`/`--optional` select the manifest table to edit; entries provided only via a PEP 735 `{include-group = ...}` are never removed (the owning group is named in the error). See [authoring](authoring.md).
 
 ## lock
 
@@ -362,6 +416,10 @@ $ pipenv upgrade "requests>=2.32"
 |--------|-------------|
 | `--dev` | Upgrade development packages |
 | `--categories` | Upgrade packages in specified categories |
+| `--group NAME` | Dependency group to operate on (repeatable). On pyproject.toml projects, rewrites entries in `[dependency-groups]`; mutually exclusive with `--optional`/`--dev`/`--extras` |
+| `--optional NAME` | Optional dependency (extra) to operate on (repeatable). On pyproject.toml projects, rewrites entries in `[project.optional-dependencies]`; mutually exclusive with `--group`/`--dev`/`--extras` |
+
+On pyproject.toml-backed projects, a bare name rewrites the requirement in place, keeping the existing specifier; a name with a specifier (`requests>=2.32`) replaces it. See [authoring](authoring.md).
 
 ## check
 
@@ -614,3 +672,25 @@ $ pipenv open requests
 ```
 
 **Note**: This command uses the `EDITOR` environment variable to determine which editor to use.
+
+## version
+
+The `version` command shows or sets the `[project].version` in `pyproject.toml`.
+
+### Basic Usage
+
+```bash
+$ pipenv version           # print the current version
+$ pipenv version patch     # bump 0.1.0 -> 0.1.1
+$ pipenv version minor     # bump 0.1.0 -> 0.2.0
+$ pipenv version major     # bump 0.1.0 -> 1.0.0
+$ pipenv version 1.4.2     # set an explicit version (normalized per PEP 440)
+```
+
+### Behavior
+
+- Only `./pyproject.toml` is read/written; nothing else is located or modified, and no build backend is run.
+- `patch`/`minor`/`major` require a plain three-part version (no epoch, pre/post/dev segment, or local part); anything else exits with an error — pass an explicit version instead.
+- If the version is dynamic (`[project] dynamic = ["version"]`), the read form prints `version: dynamic (provider: ...)` and all write forms are refused with an error naming the provider.
+- A `pyproject.toml` with no `[project]` table, or a `Pipfile`-only project, is an error.
+- Does not tag, commit, or upload anything. See [authoring](authoring.md).

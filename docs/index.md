@@ -106,6 +106,7 @@ shell
 docker
 scripts
 pylock
+authoring
 advanced
 diagnose
 changelog
