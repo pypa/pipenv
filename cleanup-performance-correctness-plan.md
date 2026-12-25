@@ -1,11 +1,36 @@
 # Plan: Pipenv correctness, performance and code cleanup
 
 **Generated**: 2026-12-25
-**Mode**: Swarm-ready dependency plan
+**Mode**: Local execution record
 
 ## Overview
 
-Implement the [PRD](docs/dev/cleanup-performance-correctness-prd.md) in six independently reviewable changes. Protect locks first, correct graph and update results, then optimize measured costs. The PTY inventory is advisory. This document schedules future work only.
+Implement the [PRD](docs/dev/cleanup-performance-correctness-prd.md) in six independently reviewable changes. Protect locks first, correct graph and update results, then optimize measured costs. The PTY inventory is advisory. The execution logs below track local commits. The separate vendoring repair on main is included in the integration base.
+
+## Integrated measurements
+
+Linux x86_64, Python 3.11.14. The reference was `23353e415` and the integrated
+revision was `b9f68f02d`. Timings are local medians. The download benchmark
+measures Python allocations for generated responses, excluding network and
+operating system buffers.
+
+| Workload | Reference | Integrated |
+| --- | ---: | ---: |
+| Graph construction, 137 distributions | 53.225 ms | 24.691 ms |
+| Metadata reads per graph | 413 | 137 |
+| Parent lookup, 28 nodes | 333.404 ms | 0.256 ms |
+| Incorrect parent sets, 28 nodes | 24 | 0 |
+| Parent lookup, 56 nodes | Unmeasured | 0.574 ms |
+| 128 MiB download, one worker | 128.023 MiB | 0.133 MiB |
+| 128 MiB downloads, two workers | 256.046 MiB | 0.203 MiB |
+| CLI `--where` | 160.4 ms | 124.6 ms |
+| CLI `--help` | 45.8 ms | 47.7 ms |
+| CLI `--version` | 16.1 ms | 16.0 ms |
+
+Graph output matched the corrected T8 snapshot byte for byte. The reference
+missed the upper bound in the combined update check. With both active constraints
+on `Foo.Bar` and `foo_bar`, the integrated worker warned for versions 0 and 4
+and accepted version 2.
 
 ## Assumptions
 
@@ -204,9 +229,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - `PYTHONPATH="$PWD" python benchmarks/hash_streaming.py`
   - `PYTHONPATH="$PWD" python benchmarks/startup.py`
   - `git diff --check`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Merged T7, T10 and T11 at 516b22bc9, 024bc9f36 and b9f68f02d. The combined suite passed 107 integration tests, skipping three safety tests and a shared cache clear. Review found pip-specific connection exceptions bypassed the artifact error handler. Two failing tests passed after PR 5 follow-up a6c495235, integrated in 0cade0bd4. A real connection refusal named the failed wheel and created neither lock. Reran all 61 hash, lock and pylock integration cases successfully. Final unit suite with the project virtualenv active passed 3037 tests including the live resolver, skipping 13 Windows-only cases. Pre-commit and diff checks passed. Standalone Ruff and Black matched the reference findings (42 diagnostics and 161 files). No vendor changes. Native macOS and Windows cleanup tests remain unverified.
+- **files edited/created**: cleanup-performance-correctness-plan.md, pipenv/utils/sources.py, tests/unit/test_sources.py (PR 5 follow-up)
 
 ## Parallel Execution Groups
 
