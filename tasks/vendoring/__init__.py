@@ -3,6 +3,7 @@
 """"Vendoring script, python 3.6>= needed"""
 
 import itertools
+import json
 import re
 import shutil
 import subprocess
@@ -655,6 +656,44 @@ def _pip_vendor_overrides():
     return dict(line.split("==") for line in PIP_VENDOR_PINS.read_text().splitlines())
 
 
+def _prepare_pip_override(source, target):
+    module = source.name
+    # Keep pip's subset of distlib (script generation and Windows launchers).
+    if module == "distlib":
+        for path in source.glob("*.py"):
+            if not (target / path.name).is_file():
+                path.unlink()
+    imports = {module: f"pipenv.patched.pip._vendor.{module}"}
+    if module == "urllib3":
+        imports["idna"] = "pipenv.patched.pip._vendor.idna"
+    rewrite_imports(source, imports)
+    if module == "urllib3":
+        # Preserve pip's import and Brotli patches for the CVE-2026-141414 fix.
+        patch = Path(__file__).parent / "patches/patched/overrides/urllib3.patch"
+        root = Path(__file__).resolve().parents[2]
+        subprocess.run(
+            ["git", "apply", f"--directory={source.relative_to(root)}", str(patch)],
+            cwd=root,
+            check=True,
+        )
+
+
+def _update_pip_bom(path, overrides):
+    bom = json.loads(path.read_text())
+    refs = {}
+    for component in bom["components"]:
+        name = component["name"]
+        if name in overrides:
+            ref = f"pkg:pypi/{name}@{overrides[name]}"
+            refs[component["bom-ref"]] = ref
+            component.update({"bom-ref": ref, "purl": ref, "version": overrides[name]})
+    for dep in bom["dependencies"]:
+        dep["ref"] = refs.get(dep["ref"], dep["ref"])
+        if "dependsOn" in dep:
+            dep["dependsOn"] = [refs.get(r, r) for r in dep["dependsOn"]]
+    path.write_text(json.dumps(bom, indent=2))
+
+
 @invoke.task
 def revendor_pip(ctx, latest=None):
     """Reapply pip vendor overrides or refresh one pin with --latest packaging."""
@@ -691,6 +730,9 @@ def revendor_pip(ctx, latest=None):
                     "--no-deps",
                     "--only-binary=:all:",
                     "--no-compile",
+                    "--platform=any",
+                    "--abi=none",
+                    "--implementation=py",
                     "--target",
                     tmp,
                     requirement,
@@ -704,14 +746,13 @@ def revendor_pip(ctx, latest=None):
             version = Distribution.at(dist_info).version
             source = root / module
             licenses = dist_info / "licenses"
-            if (
-                not (source / "__init__.py").is_file()
-                or not (licenses / "LICENSE").is_file()
+            if not (source / "__init__.py").is_file() or not any(
+                f.is_file() for f in licenses.glob("LICENSE*")
             ):
                 raise ValueError(f"Unexpected wheel layout for {name}")
             for license_file in licenses.glob("LICENSE*"):
                 shutil.copy2(license_file, source)
-            rewrite_imports(source, {module: f"pipenv.patched.pip._vendor.{module}"})
+            _prepare_pip_override(source, target)
             # Keep the old tree until the staged package is ready.
             previous = root / "previous"
             target.rename(previous)
@@ -722,6 +763,8 @@ def revendor_pip(ctx, latest=None):
                 raise
         manifest.write_text(re.sub(pattern, rf"\g<1>{name}=={version}", contents))
         overrides[name] = version
+    refreshed = {latest: overrides[latest]} if latest else overrides
+    _update_pip_bom(vendor_dir / "bom.cdx.json", refreshed)
     if latest:
         PIP_VENDOR_PINS.write_text("".join(f"{k}=={v}\n" for k, v in overrides.items()))
 
