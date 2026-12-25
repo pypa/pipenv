@@ -1,4 +1,6 @@
+import json
 import os
+import sys
 
 import pytest
 
@@ -265,6 +267,59 @@ def test_cmdify_quote_if_carets():
     """Ensure arguments are quoted if they contain carets."""
     script = Script("foo^bar", ["baz^rex"])
     assert script.cmdify() == '"foo^bar" "baz^rex"', script
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (["a&b"], 'echo "a&b"'),
+        (["a|b"], 'echo "a|b"'),
+        (["a>b"], 'echo "a>b"'),
+        (["a<b"], 'echo "a<b"'),
+        (["x&&y"], 'echo "x&&y"'),
+    ],
+)
+def test_cmdify_quotes_shell_operator_args(args, expected):
+    """cmdify must quote shell operators so cmd.exe keeps them as argument text.
+
+    Unquoted, ``echo a&b`` runs ``echo a`` and then tries to run ``b`` as a
+    second command on the ``shell=True`` fallback path, instead of passing
+    ``a&b`` to echo the way the direct CreateProcess path does.
+    """
+    assert Script("echo", args).cmdify() == expected
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_cmdify_quotes_shell_operator_command():
+    """Ensure the command itself is quoted if it contains shell operators."""
+    script = Script("a&b", ["c|d"])
+    assert script.cmdify() == '"a&b" "c|d"', script
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.skipif(os.name != "nt", reason="Requires cmd.exe")
+def test_windows_shell_fallback_preserves_operator_args(tmp_path, monkeypatch):
+    from pipenv.routines import shell
+
+    # Force the fallback while still running the real shell and child process.
+    monkeypatch.setattr(shell, "system_which", lambda command, path: None)
+    monkeypatch.chdir(tmp_path)
+    probe = tmp_path / "argv.py"
+    probe.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "Path('argv.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    args = ["a&b", "a|b", "a>b", "a<b", "x&&y"]
+    script = Script(sys.executable, [probe.name, *args])
+    with shell._launch_windows_subprocess(script, os.environ) as child:
+        assert child.wait(timeout=30) == 0
+    assert json.loads((tmp_path / "argv.json").read_text(encoding="utf-8")) == args
 
 
 # ---------------------------------------------------------------------------
