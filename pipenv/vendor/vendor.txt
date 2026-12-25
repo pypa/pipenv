@@ -3,5 +3,4 @@ pexpect==4.9.0
 ptyprocess==0.7.0
 python-dotenv==1.2.4
 pythonfinder==3.0.4
-shellingham==1.5.4
 tomlkit==0.15.3
