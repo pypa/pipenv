@@ -14,6 +14,16 @@ from pipenv import environments, exceptions
 from pipenv.patched.pip._internal.exceptions import PipError
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
+from pipenv.routines.manifest_routing import (
+    apply_edits,
+    edit_targets,
+    is_pyproject_backed,
+    print_results,
+    requirement_line,
+    requirement_name,
+    run_edit,
+    validate_selection,
+)
 from pipenv.utils import console, err, fileutils
 from pipenv.utils.dependencies import (
     add_index_to_pipfile_with_trust_check,
@@ -30,6 +40,7 @@ from pipenv.utils.dependencies import (
 from pipenv.utils.indexes import get_source_list
 from pipenv.utils.internet import download_file, is_valid_url
 from pipenv.utils.locking import Lockfile, atomic_open_for_write
+from pipenv.utils.manifest_edits import EditRefusedError, add_requirement
 from pipenv.utils.pip import (
     get_trusted_hosts,
     pip_install_deps,
@@ -269,6 +280,13 @@ def handle_new_packages(
         getattr(exec_opts, "config_settings", ()), extra_pip_args
     )
     index = sel.index
+    pyproject_backed = is_pyproject_backed(project)
+    manifest_path = Path(project.pipfile.location) if pyproject_backed else None
+    pyproject_targets = (
+        edit_targets(project, groups=sel.groups, optionals=sel.optionals, dev=sel.dev)
+        if pyproject_backed
+        else None
+    )
 
     new_packages = []
     if packages or editable_packages:
@@ -319,7 +337,30 @@ def handle_new_packages(
                         pkg_requirement.name if pkg_requirement else None,
                         extra_pip_args,
                     )
-                    if pipfile_categories:
+                    if pyproject_backed:
+                        try:
+                            line = requirement_line(pkg_line)
+                        except EditRefusedError as exc:
+                            err.print(str(exc))
+                            sys.exit(2)
+
+                        def edit(target, preview, line=line):
+                            return add_requirement(
+                                manifest_path, line, target, preview=preview
+                            )
+
+                        results = run_edit(lambda: apply_edits(pyproject_targets, edit))
+                        print_results(results)
+                        normalized_name = requirement_name(line)
+                        assert pyproject_targets is not None
+                        for tgt, result in zip(
+                            pyproject_targets, results, strict=True
+                        ):
+                            if result.changed:
+                                new_packages.append(
+                                    (normalized_name, tgt.name or "project")
+                                )
+                    elif pipfile_categories:
                         for category in pipfile_categories:
                             added, cat, normalized_name = project.pipfile.add_package(
                                 pkg_requirement,
@@ -380,6 +421,8 @@ def handle_new_packages(
             dev=sel.dev,
             index=index,
             extra_pip_args=tuple(extra_pip_args),
+            groups=tuple(sel.groups),
+            optionals=tuple(sel.optionals),
         )
         # On failure, do_install restores the Pipfile from its snapshot.
         do_update(project, update_ctx)
@@ -594,6 +637,13 @@ def do_install(project, ctx: RoutineContext) -> None:
     design doc (``docs/dev/initiative-c-design.md`` sections 2 and 6).
     Post T_C.7, every helper in this module is also on ``RoutineContext``.
     """
+    validate_selection(
+        "install",
+        groups=ctx.package_selection.groups,
+        optionals=ctx.package_selection.optionals,
+        dev=ctx.package_selection.dev,
+        pyproject_backed=is_pyproject_backed(project),
+    )
     requirements_directory = fileutils.create_tracked_tempdir(
         suffix="-requirements", prefix="pipenv-"
     )

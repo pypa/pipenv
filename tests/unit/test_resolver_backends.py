@@ -240,6 +240,9 @@ class TestCliResolverRouting:
             lock_only=False,
             dev=False,
             extra_pip_args=(),
+            groups=[],
+            optionals=[],
+            extras=None,
         )
         return SimpleNamespace(
             resolver="custom",

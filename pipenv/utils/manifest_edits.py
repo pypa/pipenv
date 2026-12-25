@@ -53,6 +53,7 @@ import re
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
+from pipenv.patched.pip._vendor.packaging.dependency_groups import DependencyGroupResolver
 from pipenv.patched.pip._vendor.packaging.requirements import (
     InvalidRequirement,
     Requirement,
@@ -60,7 +61,6 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils.toml_edit import edit_toml
 from pipenv.vendor import tomlkit
-from pipenv.vendor.packaging.dependency_groups import DependencyGroupResolver
 
 __all__ = [
     "EditError",

@@ -2,6 +2,7 @@ import shutil
 import sys
 from contextlib import suppress
 from dataclasses import replace
+from pathlib import Path
 
 from pipenv import exceptions
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
@@ -10,6 +11,15 @@ from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import restore_project_files, snapshot_locks
 from pipenv.routines.lock import do_lock
+from pipenv.routines.manifest_routing import (
+    apply_edits,
+    edit_targets,
+    is_pyproject_backed,
+    print_results,
+    requirement_name,
+    run_edit,
+    validate_selection,
+)
 from pipenv.utils import console, err
 from pipenv.utils.dependencies import (
     BAD_PACKAGES,
@@ -18,6 +28,7 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.manifest_edits import EditRefusedError, remove_requirement
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
 from pipenv.utils.pylock import PylockError, PylockFile
@@ -74,10 +85,24 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     sel = ctx.package_selection
     exec_opts = ctx.execution_options
 
-    packages = list(sel.packages) if sel.packages else []
-    editable_packages = (
-        list(sel.editable_packages) if sel.editable_packages else []
+    pyproject_backed = is_pyproject_backed(project)
+    validate_selection(
+        "uninstall",
+        groups=sel.groups,
+        optionals=sel.optionals,
+        dev=sel.dev,
+        extras=sel.extras,
+        pyproject_backed=pyproject_backed,
     )
+    manifest_path = Path(project.pipfile.location) if pyproject_backed else None
+    pyproject_targets = (
+        edit_targets(project, groups=sel.groups, optionals=sel.optionals, dev=sel.dev)
+        if pyproject_backed
+        else None
+    )
+
+    packages = list(sel.packages) if sel.packages else []
+    editable_packages = list(sel.editable_packages) if sel.editable_packages else []
     system = target.system
     pypi_mirror = target.pypi_mirror
     pre = policy.pre
@@ -153,10 +178,22 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     failure = False
 
     try:
-        if lockfile_content is None:
+        if pyproject_backed:
+            # pyproject.toml-backed projects leave the lock untouched (the stale
+            # hash is what the deploy/freshness check reports); no need to build it.
+            lockfile_content = None
+        elif lockfile_content is None:
             lockfile_content = project.lockfile.content
 
         if all_dev:
+            if pyproject_backed:
+                err.print(
+                    "pipenv uninstall --all-dev is a Pipfile-era flag; on "
+                    "pyproject.toml-backed projects, remove dev packages with "
+                    "'pipenv uninstall --group dev <package>' instead."
+                )
+                sys.exit(2)
+            assert lockfile_content is not None
             console.print(
                 "Un-installing all [yellow]\\[dev-packages][/yellow]...",
                 style="bold",
@@ -202,64 +239,85 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 project, python=target.python, system=system, pypi_mirror=pypi_mirror
             )
 
-        # Determine packages and their dependencies for removal
-        for category in categories:
-            category = get_lockfile_section_using_pipfile_category(
-                category
-            )  # In case they passed pipfile category
-            pipfile_category = get_pipfile_category_using_lockfile_section(category)
+        if pyproject_backed:
+            # pyproject.toml manifest: remove via the T10 edit engine and
+            # leave the lock untouched (a stale hash is picked up by the
+            # deploy/freshness checks, the same as any other manifest edit).
+            for package in package_args:
+                try:
+                    name = requirement_name(package)
+                except EditRefusedError as exc:
+                    err.print(str(exc))
+                    sys.exit(2)
 
-            for package in package_args[:]:
-                install_req, _ = expansive_install_req_from_line(package, expand_env=True)
-                name, normalized_name, _ = project.pipfile.generate_entry(
-                    install_req, package, category=pipfile_category
+                def edit(target, preview, name=name):
+                    return remove_requirement(
+                        manifest_path, name, target, preview=preview
+                    )
+
+                results = run_edit(lambda: apply_edits(pyproject_targets, edit))
+                print_results(results)
+                package_names[package] = name
+        else:
+            assert lockfile_content is not None
+            # Determine packages and their dependencies for removal
+            for category in categories:
+                category = get_lockfile_section_using_pipfile_category(
+                    category
+                )  # In case they passed pipfile category
+                pipfile_category = get_pipfile_category_using_lockfile_section(category)
+
+                for package in package_args[:]:
+                    install_req, _ = expansive_install_req_from_line(package, expand_env=True)
+                    name, normalized_name, _ = project.pipfile.generate_entry(
+                        install_req, package, category=pipfile_category
+                    )
+                    # pip uninstall accepts distribution names, not editable install arguments.
+                    package_names[package] = normalized_name
+
+                    # Remove the package from the Pipfile
+                    if project.pipfile.remove_package(
+                        normalized_name, category=pipfile_category
+                    ):
+                        console.print(f"Removed {normalized_name} from Pipfile.")
+
+                if not package_args:
+                    continue
+
+                # Resolve once, after every named package is gone from the Pipfile: one of
+                # them may be the reason why the others do not resolve.
+                updated_packages = project.pipfile.get_section(pipfile_category)
+                resolved_lock_data = venv_resolve_deps(
+                    updated_packages,
+                    which=project.venv_locator._which,
+                    project=project,
+                    lockfile={},
+                    pipfile_category=pipfile_category,
+                    pre=pre,
+                    allow_global=system,
+                    pypi_mirror=pypi_mirror,
+                    resolver_backend=resolver,
                 )
-                # pip uninstall accepts distribution names, not editable install arguments.
-                package_names[package] = normalized_name
 
-                # Remove the package from the Pipfile
-                if project.pipfile.remove_package(
-                    normalized_name, category=pipfile_category
-                ):
-                    console.print(f"Removed {normalized_name} from Pipfile.")
+                # Determine which dependencies are no longer needed
+                try:
+                    current_lock_data = lockfile_content[category]
+                    if current_lock_data:
+                        deps_to_remove = [
+                            dep for dep in current_lock_data if dep not in resolved_lock_data
+                        ]
+                        # Remove unnecessary dependencies from Pipfile and lockfile
+                        for dep in deps_to_remove:
+                            if (
+                                category in lockfile_content
+                                and dep in lockfile_content[category]
+                            ):
+                                del lockfile_content[category][dep]
+                except KeyError:
+                    pass  # No lockfile data for this category
 
-            if not package_args:
-                continue
-
-            # Resolve once, after every named package is gone from the Pipfile: one of
-            # them may be the reason why the others do not resolve.
-            updated_packages = project.pipfile.get_section(pipfile_category)
-            resolved_lock_data = venv_resolve_deps(
-                updated_packages,
-                which=project.venv_locator._which,
-                project=project,
-                lockfile={},
-                pipfile_category=pipfile_category,
-                pre=pre,
-                allow_global=system,
-                pypi_mirror=pypi_mirror,
-                resolver_backend=resolver,
-            )
-
-            # Determine which dependencies are no longer needed
-            try:
-                current_lock_data = lockfile_content[category]
-                if current_lock_data:
-                    deps_to_remove = [
-                        dep for dep in current_lock_data if dep not in resolved_lock_data
-                    ]
-                    # Remove unnecessary dependencies from Pipfile and lockfile
-                    for dep in deps_to_remove:
-                        if (
-                            category in lockfile_content
-                            and dep in lockfile_content[category]
-                        ):
-                            del lockfile_content[category][dep]
-            except KeyError:
-                pass  # No lockfile data for this category
-
-        # The dev-only path already committed the lock above.
-        if package_args:
+        # The dev-only path already committed the lock above via write_lock.
+        if lockfile_content is not None and package_args:
             write_lock(lockfile_content)
     except BaseException:
         if can_restore:

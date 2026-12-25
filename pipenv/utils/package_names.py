@@ -32,7 +32,7 @@ input yields ASCII output.
 import keyword
 import re
 
-from pipenv.vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
 MAX_DISTRIBUTION_NAME_LENGTH = 214
 _ALLOWED_CHARS = re.compile(r"^[A-Za-z0-9._-]+$")

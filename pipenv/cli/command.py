@@ -103,6 +103,8 @@ def cmd_install(args, state):
         dev=state.installstate.dev,
         index=state.index,
         requirementstxt=state.installstate.requirementstxt,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         config_settings=state.installstate.config_settings,
@@ -218,6 +220,9 @@ def cmd_upgrade(args, state):
         lock_only=state.installstate.lock_only,
         extra_pip_args=state.installstate.extra_pip_args,
         resolver=state.resolver,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
     )
 
 
@@ -246,6 +251,9 @@ def cmd_uninstall(args, state):
         categories=state.installstate.categories,
         all_dev=args.all_dev,
         all=args.all,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         resolver=state.resolver,
     )
@@ -464,6 +472,9 @@ def cmd_update(args, state):
         categories=state.installstate.categories,
         dev=state.installstate.dev,
         index=state.index,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         bare=args.bare,

@@ -81,6 +81,8 @@ class TestProcessPackageArgsSignature:
             "category",
             "has_package_args",
             "requested_packages",
+            "pyproject_targets",
+            "manifest_path",
         ]
         # Everything after ctx is keyword-only.
         for name in params[2:]:

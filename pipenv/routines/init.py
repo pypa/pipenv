@@ -257,7 +257,7 @@ def _resolve_name(args, root, interactive, problems):
 def _resolve_requires_python(args, problems):
     raw = getattr(args, "requires_python", None)
     if raw:
-        from pipenv.vendor.packaging.specifiers import (
+        from pipenv.patched.pip._vendor.packaging.specifiers import (
             InvalidSpecifier,
             SpecifierSet,
         )

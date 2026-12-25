@@ -71,7 +71,7 @@ def _report_problems(problems, headline="Cannot create the project:"):
 
 
 def _validate_specifier(spec):
-    from pipenv.vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
+    from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 
     try:
         SpecifierSet(spec)

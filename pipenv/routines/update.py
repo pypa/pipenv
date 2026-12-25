@@ -5,14 +5,25 @@ import sys
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Dict, Set, Tuple
 
 from pipenv.exceptions import JSONParseError
+from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock, overwrite_with_default
+from pipenv.routines.manifest_routing import (
+    apply_edits,
+    edit_targets,
+    is_pyproject_backed,
+    print_results,
+    run_edit,
+    split_requirement_arg,
+    validate_selection,
+)
 from pipenv.routines.outdated import do_outdated
 from pipenv.routines.sync import do_sync
 from pipenv.utils import err
@@ -24,6 +35,7 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
 )
 from pipenv.utils.dependency_tree import graph_command
+from pipenv.utils.manifest_edits import EditRefusedError, upgrade_requirement
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
 from pipenv.utils.resolver import venv_resolve_deps
@@ -52,6 +64,15 @@ def do_update(project, ctx: RoutineContext):
     policy = ctx.install_policy
     sel = ctx.package_selection
     exec_opts = ctx.execution_options
+
+    validate_selection(
+        "update",
+        groups=sel.groups,
+        optionals=sel.optionals,
+        dev=sel.dev,
+        extras=sel.extras,
+        pyproject_backed=is_pyproject_backed(project),
+    )
 
     packages = [p for p in (sel.packages or []) if p]
     editable = [p for p in (sel.editable_packages or []) if p]
@@ -123,6 +144,9 @@ def do_update(project, ctx: RoutineContext):
                 lock_only=policy.lock_only,
                 extra_pip_args=extra_pip_args,
                 resolver=exec_opts.resolver,
+                groups=sel.groups,
+                optionals=sel.optionals,
+                extras=sel.extras,
             )
         # Finally sync packages after lock/upgrade
         do_sync(project, sync_ctx)
@@ -405,6 +429,78 @@ def _detect_conflicts(package_args, reverse_deps, lockfile):
     return conflicts_found
 
 
+def _process_package_args_pyproject(
+    project,
+    *,
+    package_args,
+    lock_only,
+    explicitly_requested,
+    category,
+    has_package_args,
+    reverse_deps,
+    requested_packages,
+    pipfile_category,
+    pyproject_targets,
+    manifest_path,
+):
+    """pyproject.toml equivalent of the manifest-write step of
+    ``_process_package_args``.
+
+    Requirement lines are rewritten in place via the T10 edit engine
+    (``upgrade_requirement``); entries keep existing specifiers unless the
+    user passed one explicitly (``pipenv upgrade pytest`` leaves the
+    specifier as-is while the lock still re-resolves). Cross-category
+    contamination guards do not apply: the targets are explicit
+    (``--group`` / ``--optional`` / the default target).
+    """
+    parsed = []
+    for package in package_args:
+        try:
+            name, specifier_line = split_requirement_arg(package)
+        except EditRefusedError as exc:
+            err.print(str(exc))
+            sys.exit(2)
+        parsed.append((package, name, specifier_line))
+
+    for _package, normalized_name, specifier_line in parsed:
+        specifier = "*"
+        if specifier_line is not None:
+            spec = Requirement(specifier_line).specifier
+            specifier = str(spec) if spec else "*"
+
+        if (
+            not lock_only
+            and has_package_args
+            and (
+                normalized_name not in explicitly_requested
+                or category in explicitly_requested.get(normalized_name, [])
+            )
+        ):
+
+            def edit(target, preview, name=normalized_name, line=specifier_line):
+                return upgrade_requirement(
+                    manifest_path, name, line, target, preview=preview
+                )
+
+            results = run_edit(lambda: apply_edits(pyproject_targets, edit))
+            print_results(results)
+
+        requested_packages[pipfile_category][normalized_name] = specifier
+
+        # Handle reverse dependencies
+        if normalized_name in reverse_deps:
+            for dependency, _ in reverse_deps[normalized_name]:
+                pipfile_entry = project.pipfile.get_entry(
+                    dependency, category=pipfile_category
+                )
+                if not pipfile_entry:
+                    requested_packages[pipfile_category][dependency] = {
+                        normalized_name: "*"
+                    }
+                    continue
+                requested_packages[pipfile_category][dependency] = pipfile_entry
+
+
 def _process_package_args(
     project,
     ctx: RoutineContext,
@@ -417,6 +513,8 @@ def _process_package_args(
     category,
     has_package_args,
     requested_packages,
+    pyproject_targets=None,
+    manifest_path=None,
 ):
     """Process package arguments and update requested_packages.
 
@@ -428,6 +526,26 @@ def _process_package_args(
     as keyword-only direct params (design doc section 3, "other" group).
     """
     lock_only = ctx.install_policy.lock_only
+
+    if pyproject_targets is not None:
+        # pyproject.toml-backed project: rewrite the requirement lines via
+        # the T10 engine instead of Pipfile-style entries. The resolution
+        # still runs below, so the lock is refreshed from the edited manifest.
+        _process_package_args_pyproject(
+            project,
+            package_args=package_args,
+            lock_only=lock_only,
+            explicitly_requested=explicitly_requested,
+            category=category,
+            has_package_args=has_package_args,
+            reverse_deps=reverse_deps,
+            requested_packages=requested_packages,
+            pipfile_category=pipfile_category,
+            pyproject_targets=pyproject_targets,
+            manifest_path=manifest_path,
+        )
+        return
+
     for package in package_args[:]:
         install_req, _ = expansive_install_req_from_line(package, expand_env=True)
 
@@ -675,6 +793,9 @@ def upgrade(
     lock_only=False,
     extra_pip_args=None,
     resolver=None,
+    groups=None,
+    optionals=None,
+    extras=None,
 ):
     """Enhanced upgrade command with dependency conflict detection.
 
@@ -684,10 +805,37 @@ def upgrade(
     consume :class:`RoutineContext`; ``upgrade`` constructs a ctx from
     its own params and threads it through.
 
+    ``groups``/``optionals`` are the T12 ``--group``/``--optional``
+    selectors for pyproject.toml-backed projects; they are validated and
+    routed to the T10 edit engine (the manifest is edited in place
+    instead of the Pipfile). They are ignored for Pipfile-backed
+    projects only in the sense that passing them there exits 2.
+
+    Requirement-line semantics for pyproject.toml-backed projects:
+    the user's argument is stored verbatim when it carries a specifier
+    (``pytest>=8``); a bare name keeps the existing specifier (or none).
+    The lock is re-resolved either way by the normal upgrade flow.
+
     TODO(swarm): A follow-up task can migrate ``upgrade`` itself once
     ``cmd_upgrade`` is updated to construct ``RoutineContext`` from
     ``state``.
     """
+    pyproject_backed = is_pyproject_backed(project)
+    validate_selection(
+        "upgrade",
+        groups=groups,
+        optionals=optionals,
+        dev=dev,
+        extras=extras,
+        pyproject_backed=pyproject_backed,
+    )
+    pyproject_targets = (
+        edit_targets(project, groups=groups, optionals=optionals, dev=dev)
+        if pyproject_backed
+        else None
+    )
+    manifest_path = Path(project.pipfile.location) if pyproject_backed else None
+
     lockfile = project.lockfile.as_dict()
     # Store the original lockfile for comparison later
     original_lockfile = {
@@ -734,8 +882,14 @@ def upgrade(
         package_name = _requirement_name(package)
         explicitly_requested[package_name] = categories[:]  # Copy the original categories
 
-    # Find additional categories where packages exist
-    additional_categories = _find_additional_categories(packages, lockfile, categories)
+    # Find additional categories where packages exist (Pipfile-era behaviour;
+    # pyproject.toml-backed projects target explicit --group/--optional
+    # selections only).
+    additional_categories = (
+        []
+        if pyproject_backed
+        else _find_additional_categories(packages, lockfile, categories)
+    )
     categories.extend(additional_categories)
 
     # Installed requirements can change when dependents are upgraded together.
@@ -775,6 +929,8 @@ def upgrade(
                 category=category,
                 has_package_args=has_package_args,
                 requested_packages=requested_packages,
+                pyproject_targets=pyproject_targets,
+                manifest_path=manifest_path,
             )
 
         # For non-default categories, pass resolved default deps as constraints

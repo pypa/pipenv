@@ -55,6 +55,9 @@ class InstallState:
         self.categories = []
         self.skip_lock = False
         self.all_categories = False
+        self.groups = []
+        self.optionals = []
+        self.extras = None
 
 
 class LockOptions:
@@ -417,8 +420,9 @@ def _add_group_optional_options(p):
         action="append",
         default=[],
         metavar="NAME",
-        help="Dependency group to operate on (repeatable). "
-        "Mutually exclusive with --optional and with --dev/--extras.",
+        help="Dependency group to operate on (repeatable). Only valid for "
+        "pyproject.toml-backed projects; writes to [dependency-groups]. "
+        "Mutually exclusive with --optional, --dev and --extras.",
     )
     p.add_argument(
         "--optional",
@@ -426,8 +430,10 @@ def _add_group_optional_options(p):
         action="append",
         default=[],
         metavar="NAME",
-        help="Optional dependency group to operate on (repeatable). "
-        "Mutually exclusive with --group and with --dev/--extras.",
+        help="Optional dependencies to operate on (repeatable). Only valid for "
+        "pyproject.toml-backed projects; writes to "
+        "[project.optional-dependencies]. Mutually exclusive with --group and "
+        "with --dev/--extras.",
     )
 
 
@@ -1255,6 +1261,9 @@ def build_state(args):
 
     state.installstate.packages = list(getattr(args, "packages", []))
     state.installstate.editables = list(getattr(args, "editables", None) or [])
+    state.installstate.groups = list(getattr(args, "groups", None) or [])
+    state.installstate.optionals = list(getattr(args, "optionals", None) or [])
+    state.installstate.extras = getattr(args, "extras", None)
 
     raw_categories = getattr(args, "categories", None)
     if raw_categories:
