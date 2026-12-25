@@ -1,3 +1,16 @@
+2026.17.2 (2026-12-25)
+======================
+pipenv 2026.17.2 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Avoid repeated cache warnings on the first upgrade after GH-7020.
+  Pipenv refreshes responses cached with different HTTP request headers
+  and still warns when it cannot decode cache metadata.
+
 2026.17.1 (2026-12-25)
 ======================
 pipenv 2026.17.1 (2026-12-25)
