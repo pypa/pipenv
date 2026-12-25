@@ -5,7 +5,7 @@ import io
 import os
 import sys
 import warnings
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Iterator, Optional
@@ -189,13 +189,12 @@ def _open_remote(url, session, stream):
         from pipenv.patched.pip._internal.network.download import PipSession
 
         session = PipSession(cache=USER_CACHE_DIR)
-    response = session.get(url, headers={"Accept-Encoding": "identity"}, stream=stream)
-    try:
+    with closing(
+        session.get(url, headers={"Accept-Encoding": "identity"}, stream=stream)
+    ) as response:
         if response.status_code != 200:
             raise HTTPError(f"HTTP {response.status_code}", response=response)
         yield response
-    finally:
-        response.close()
 
 
 def iter_file_chunks(link, session, chunk_size=64 * 1024):
