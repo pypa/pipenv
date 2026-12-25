@@ -158,9 +158,19 @@ def get_source_list(
 def parse_indexes(line, strict=False):
     from argparse import ArgumentParser
 
+    class _IndexArgumentParser(ArgumentParser):
+        # This scans requirement lines inside a running pipenv process,
+        # it is not a CLI: a malformed line (e.g. "--extra-index-url"
+        # with no value) must surface as a ValueError for the caller,
+        # not print argparse usage to stderr and SystemExit the process.
+        def error(self, message):
+            raise ValueError(message)
+
     comment_re = re.compile(r"(?:^|\s+)#.*$")
     line = comment_re.sub("", line)
-    parser = ArgumentParser("indexes", allow_abbrev=False)
+    # add_help=False for the same reason: "-h"/"--help" on a scanned line
+    # is remainder text, not a request to print help and exit(0).
+    parser = _IndexArgumentParser("indexes", allow_abbrev=False, add_help=False)
     # Append so a repeated flag is visible: with the default store action
     # argparse keeps only the last value, and strict mode could not tell
     # "--extra-index-url A --extra-index-url B" from a single argument --

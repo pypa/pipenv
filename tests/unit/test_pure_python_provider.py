@@ -333,6 +333,23 @@ class TestIdentifyRoundTripEquality:
 _INDEX = "https://pypi.org/simple"
 
 
+def test_provenance_only_needed_to_distinguish_indexes():
+    mirror = "https://mirror.example/simple"
+    shared = _cand(version="4.2")
+    private = _cand(version="4.3")
+    cache = _FakeCache({
+        (_INDEX, "django"): (shared,),
+        (mirror, "django"): (shared, private),
+    })
+    single = _make_provider(cache=cache, index_urls=[_INDEX])
+    assert single._collect_cached_candidates("django") == [shared]
+    assert single._provenance == {}
+
+    multiple = _make_provider(cache=cache, index_urls=[_INDEX, mirror])
+    multiple._collect_cached_candidates("django")
+    assert multiple._provenance == {shared: _INDEX, private: mirror}
+
+
 class TestFindMatchesSpecifierFilter:
     """Bullet 1: with 5 cached candidates and a ``>=4.0`` specifier,
     only the candidates with version ≥ 4.0 are returned, ordered
@@ -471,6 +488,23 @@ class TestFindMatchesResultMemoization:
             )
         ]
 
+    def test_release_filter_keeps_file_specific_constraints(self, monkeypatch):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        first = _cand(name="protobuf", version="5.0", requires_python=">=4")
+        second = replace(
+            first, filename="protobuf-5.0-py311-none-any.whl", requires_python=">=3"
+        )
+        cache = _FakeCache({(_INDEX, "protobuf"): (first, second)})
+        provider = _make_provider(cache=cache, target_env={"python_version": "3.12"})
+        check = Mock(wraps=provider._candidate_satisfies_requirements)
+        monkeypatch.setattr(provider, "_candidate_satisfies_requirements", check)
+
+        assert self._versions(provider, [">=5"]) == ["5.0"]
+        assert check.call_count == 1
+        assert self._versions(provider, [">=5"], rejected=[second]) == []
+
     def test_repeated_unsatisfiable_query_is_filtered_once(self, monkeypatch):
         provider, _cands, calls = self._provider(monkeypatch)
         specs = [">=5.27.3,<6", ">=6.33.5,<8"]
@@ -537,6 +571,13 @@ class TestFindMatchesRequiresPythonFilter:
     ``requires_python=">=4.0"`` so it should be dropped.  A second
     candidate with no ``requires_python`` advertisement remains.
     """
+
+    def test_python_compatibility_cache_distinguishes_targets_and_constraints(self):
+        supports = _make_provider()._supports_python
+        assert supports(">=3.12", "3.12")
+        assert not supports(">=3.12", "3.11")
+        assert supports(">=3.11", "3.11")
+        assert supports(">=3.12", "3.12")
 
     def test_requires_python_incompatible_excluded(self):
         cands = [

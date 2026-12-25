@@ -5,10 +5,9 @@ import sys
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Dict, Set, Tuple
 
-from pipenv.exceptions import JSONParseError, PipenvCmdError
+from pipenv.exceptions import JSONParseError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -25,10 +24,10 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
 from pipenv.utils.resolver import venv_resolve_deps
-from pipenv.vendor import pipdeptree
 
 
 def do_update(project, ctx: RoutineContext):
@@ -109,7 +108,7 @@ def do_update(project, ctx: RoutineContext):
             )
             do_lock(project, lock_ctx)
         else:
-            # Pre-sync packages for pipdeptree resolution to avoid conflicts
+            # Sync before inspecting the installed dependency graph.
             if project.lockfile.any_exists:
                 do_sync(project, sync_ctx)
             upgrade(
@@ -138,57 +137,18 @@ def do_update(project, ctx: RoutineContext):
 
 
 def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
-    """Get reverse dependencies using pipdeptree."""
-    pipdeptree_path = Path(pipdeptree.__file__).parent
-    python_path = project.venv_locator.python()
-    cmd_args = [
-        python_path,
-        str(pipdeptree_path),
-        "--python",
-        python_path,
-        "-l",
-        "--reverse",
-        "--json-tree",
-    ]
-
-    c = run_command(cmd_args, is_verbose=project.s.is_verbose())
-    if c.returncode != 0:
-        raise PipenvCmdError(c.err, c.out, c.returncode)
+    """Get reverse dependencies from the project interpreter's installed metadata."""
+    cmd_args = graph_command(project.venv_locator.python(), "dependents")
+    result = run_command(cmd_args, is_verbose=project.s.is_verbose())
     try:
-        dep_tree = json.loads(c.stdout.strip())
-    except json.JSONDecodeError:
-        raise JSONParseError(c.stdout, c.stderr)
+        dependents = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise JSONParseError(result.stdout, result.stderr) from exc
 
-    # Build reverse dependency map: package -> set of (dependent_package, required_version)
-    reverse_deps = defaultdict(set)
-
-    def process_tree_node(n, parents=None):
-        if parents is None:
-            parents = []
-
-        # pipdeptree reports the distribution's metadata name (e.g. "Django"),
-        # while callers look packages up by their normalized lockfile name.
-        package_name = pep423_name(n["package_name"])
-        required_version = n.get("required_version", "Any")
-
-        # Add the current node to its parents' reverse dependencies
-        for parent in parents:
-            reverse_deps[parent].add((package_name, required_version))
-
-        # Process dependencies recursively, keeping track of parent path
-        for dep in n.get("dependencies", []):
-            process_tree_node(dep, parents + [package_name])
-
-    # Start processing the tree from the root nodes
-    for node in dep_tree:
-        try:
-            process_tree_node(node)
-        except Exception as e:  # noqa: PERF203
-            err.print(
-                f"[red bold]Warning[/red bold]: Unable to analyze dependencies: {str(e)}"
-            )
-
-    return reverse_deps
+    return {
+        name: {(dependent, spec) for dependent, spec in entries}
+        for name, entries in dependents.items()
+    }
 
 
 def check_version_conflicts(
@@ -439,8 +399,9 @@ def _detect_conflicts(package_args, reverse_deps, lockfile):
         if conflicts:
             conflicts_found = True
             err.print(
-                f"[red bold]Error[/red bold]: Updating [bold]{name}[/bold] "
-                f"to version {version} would create conflicts with: {', '.join(sorted(conflicts))}"
+                f"[yellow bold]Warning[/yellow bold]: [bold]{name}[/bold] {version} "
+                f"conflicts with the installed versions of {', '.join(sorted(conflicts))}. "
+                "The resolver will look for compatible versions."
             )
 
     return conflicts_found
@@ -784,16 +745,9 @@ def upgrade(
     additional_categories = _find_additional_categories(packages, lockfile, categories)
     categories.extend(additional_categories)
 
-    # Early conflict detection
-    conflicts_found = _detect_conflicts(package_args, reverse_deps, lockfile)
-    if conflicts_found:
-        err.print(
-            "\nTo resolve conflicts, try:\n"
-            "1. Explicitly upgrade conflicting packages together\n"
-            "2. Use compatible versions\n"
-            "3. Remove version constraints from Pipfile"
-        )
-        sys.exit(1)
+    # Installed requirements can change when dependents are upgraded together.
+    # Only the resolver can decide whether the Pipfile permits that upgrade.
+    _detect_conflicts(package_args, reverse_deps, lockfile)
 
     # Flag for tracking if we have package arguments
     has_package_args = bool(package_args)

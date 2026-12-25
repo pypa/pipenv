@@ -40,6 +40,7 @@ matrix.
 from __future__ import annotations
 
 from dataclasses import replace as _dataclass_replace
+from functools import lru_cache
 from typing import Any, Iterable, Mapping, Sequence
 
 from pipenv.patched.pip._vendor.resolvelib.providers import AbstractProvider
@@ -52,6 +53,11 @@ from pipenv.vendor.packaging.utils import canonicalize_name
 from pipenv.vendor.packaging.version import InvalidVersion, Version
 
 __all__ = ["PurePythonProvider", "_SdistEncountered", "_drive_resolver"]
+
+
+# Wheels for one release share an immutable version across platforms,
+# candidate filtering, sorting and backtracking.
+_parsed_version = lru_cache(maxsize=4096)(Version)
 
 
 def _strip_extra_clauses(marker: Marker) -> Marker | None:
@@ -517,13 +523,18 @@ class PurePythonProvider(AbstractProvider):
 
         def _filter_pass(strict_prereleases: bool) -> list[Any]:
             out: list[Any] = []
+            # All wheels for a release share the version predicate. Rebuild
+            # this memo for the relaxed pass and keep file checks below.
+            matches_version: dict[str, bool] = {}
             for cand in unique:
                 cand_key = (cand.name, cand.version, cand.filename)
                 if cand_key in rejected:
                     continue
-                if not self._candidate_satisfies_requirements(
-                    cand, reqs, strict_prereleases=strict_prereleases
-                ):
+                if cand.version not in matches_version:
+                    matches_version[cand.version] = self._candidate_satisfies_requirements(
+                        cand, reqs, strict_prereleases=strict_prereleases
+                    )
+                if not matches_version[cand.version]:
                     continue
                 if not self._candidate_requires_python_ok(cand, target_python):
                     continue
@@ -555,7 +566,7 @@ class PurePythonProvider(AbstractProvider):
         # is a bug upstream (PEP 691 parser should have rejected it)
         # and we want loud failure here.
         filtered.sort(
-            key=lambda c: (Version(c.version), bool(c.is_wheel)),
+            key=lambda c: (_parsed_version(c.version), bool(c.is_wheel)),
             reverse=True,
         )
 
@@ -607,9 +618,7 @@ class PurePythonProvider(AbstractProvider):
         candidates, ``target_env`` and ``allow_prereleases`` are fixed
         for the provider's lifetime.
         """
-        spec_key = frozenset(
-            (str(req.specifier), req.specifier.prereleases) for req in reqs
-        )
+        spec_key = frozenset(req.match_key for req in reqs)
         return (identifier, spec_key, rejected)
 
     def _collect_cached_candidates(self, name: str) -> list[Any]:
@@ -623,8 +632,11 @@ class PurePythonProvider(AbstractProvider):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
-            for cand in manifest.candidates:
-                self._provenance.setdefault(cand, index_url)
+            # With one source the lock translator already defaults to
+            # that index. Avoid hashing every artifact just to repeat it.
+            if len(self._index_urls) > 1:
+                for cand in manifest.candidates:
+                    self._provenance.setdefault(cand, index_url)
             # ``manifest.candidates`` is a tuple per
             # :class:`CachedManifest`; extend rather than append.
             out.extend(manifest.candidates)
@@ -681,7 +693,7 @@ class PurePythonProvider(AbstractProvider):
         stable below.
         """
         try:
-            version_obj = Version(candidate.version)
+            version_obj = _parsed_version(candidate.version)
         except InvalidVersion:
             # Same loud-failure rationale as the sort step — the cache
             # should never carry an unparseable version.
@@ -723,6 +735,11 @@ class PurePythonProvider(AbstractProvider):
             return True
         if not target_python:
             return True
+        return self._supports_python(requires_python, target_python)
+
+    @staticmethod
+    @lru_cache(maxsize=1024)
+    def _supports_python(requires_python: str, target_python: str) -> bool:
         try:
             spec = SpecifierSet(requires_python)
         except InvalidSpecifier:
@@ -762,7 +779,7 @@ class PurePythonProvider(AbstractProvider):
         if not getattr(candidate, "yanked", False):
             return False
         try:
-            cand_ver = Version(candidate.version)
+            cand_ver = _parsed_version(candidate.version)
         except InvalidVersion:
             # Unparseable version — defer to the version-sort step's
             # loud-failure path; don't second-guess here.
@@ -1198,7 +1215,7 @@ class PurePythonProvider(AbstractProvider):
         """
         # ------------ Check 1: version ------------
         try:
-            version_obj = Version(candidate.version)
+            version_obj = _parsed_version(candidate.version)
         except InvalidVersion:
             # Same loud-failure stance as T4: an unparseable version in
             # the cache is an upstream bug, and silently admitting it
