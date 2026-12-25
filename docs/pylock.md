@@ -183,7 +183,10 @@ Pipenv can read dependencies from `pyproject.toml` files following PEP 621 and P
 - `[project.optional-dependencies]` - Optional dependencies (extras)
 - `[dependency-groups]` - Dependency groups (PEP 735)
 
-This allows you to use `pyproject.toml` as your primary dependency specification while generating standardized pylock.toml files. `pipenv pylock --from-pyproject` writes only an unresolved skeleton (names and markers, with no versions or files); run `pipenv lock` to produce an installable lock.
+Use `pipenv pylock --from-pyproject --output pylock.draft.toml` to preview
+the dependency names and markers. This command refuses to overwrite an
+existing file with a skeleton. Running `pipenv lock` without options reads
+the Pipfile and does not resolve this preview.
 
 ## Installing a pipenv pylock.toml with other tools
 
