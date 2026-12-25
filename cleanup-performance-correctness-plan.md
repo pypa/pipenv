@@ -101,9 +101,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
 - **validation**:
   - `rg -n 'pexpect|ptyprocess|fork_compat|/dev/fd|SIGWINCH|SIGTSTP|SIGCONT' pipenv/shells.py pipenv/routines/shell.py pipenv/vendor/vendor.txt`
   - `python -m pytest -q tests/unit/test_shells.py tests/unit/test_shell.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Read-only inventory, source checks and 16 shell plus 4 Bash/compatibility tests passed on Linux. Retain both dependencies. See the terminal support matrix below.
+- **files edited/created**: Plan report only, no source edits.
 
 ### T6: Preserve simultaneous extra constraints · C3 · PR 2
 - **depends_on**: [T3]
@@ -246,3 +246,14 @@ These are capacity-aware launch groups. Start eligible tasks early when a slot o
 
 - Independent plan review confirmed the dependency ordering and same-wave ownership. Revised T8 to produce corrected snapshots for T10 and to exercise C4 through the worker and CLI. Pinned benchmark imports to the checkout, added mixed artifact failures and shuffled cycle ordering, and excluded new optimizations from final integration.
 - Local review found that the existing prerelease CLI test checks only the exit code. T9 now requires evidence of the selected version.
+
+## T5 terminal support matrix
+
+| Scenario | Current behavior | Coverage required before removal |
+| --- | --- | --- |
+| POSIX Bash without arguments and usable `/dev/fd` | Bash owns the terminal and exit status. The startup file closes its descriptor and activates after bashrc. | Verify prompt, echo and descriptor cleanup on Linux and macOS. |
+| Other POSIX compatibility shells, Bash arguments or unavailable `/dev/fd` | pexpect and ptyprocess relay activation, arguments, deactivation, resizing and stop/resume signals. | Exercise real non-Bash terminals, inaccessible descriptors, resize, suspend, resume, signal exits and failure cleanup. |
+| Windows, fancy mode, pwsh environment selection or POSH_THEME | Bypasses the compatibility relay. Windows returns the subprocess status and POSIX hands over with exec. | Check Windows activation, quoting and status on a native runner. |
+
+Retain both dependencies. In the relay, child close lacks a surrounding finally
+and a signal exit may leave exitstatus unset. Investigate those cases separately.
