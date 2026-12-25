@@ -124,6 +124,13 @@ def cmd_migrate(args, state):
 
 
 def cmd_init(args, state):
+    if getattr(args, "package", False):
+        err.print(
+            "pipenv init --package is not available in this installation yet",
+            markup=False,
+        )
+        sys.exit(1)
+
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.init import do_project_init
 
@@ -133,6 +140,30 @@ def cmd_init(args, state):
         clear=state.clear,
     )
     do_project_init(state.project, ctx, yes=args.yes, install=args.install)
+
+
+def cmd_new(args, state):
+    try:
+        from pipenv.routines.new import do_new
+    except ImportError:
+        err.print(
+            "pipenv new is not available in this installation yet.",
+            markup=False,
+        )
+        sys.exit(1)
+    sys.exit(do_new(args, state))
+
+
+def cmd_version(args, state):
+    try:
+        from pipenv.routines.version import do_version
+    except ImportError:
+        err.print(
+            "pipenv version is not available in this installation yet.",
+            markup=False,
+        )
+        sys.exit(1)
+    sys.exit(do_version(args, state))
 
 
 def cmd_remove(args, state):
@@ -777,6 +808,8 @@ def cmd_pylock(args, state):
 
 _DISPATCH = {
     "init": cmd_init,
+    "new": cmd_new,
+    "version": cmd_version,
     "migrate": cmd_migrate,
     "install": cmd_install,
     "remove": cmd_remove,
