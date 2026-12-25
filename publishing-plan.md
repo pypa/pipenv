@@ -234,9 +234,41 @@ T12 depends on T8, T9, T10, T11
   unknown flags error; both commands dispatch and fail with the actionable
   error when `build`/`twine` are absent (test by running with a PATH/env
   that hides them); `pipenv build` works from a directory with no Pipfile.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Added `build`/`publish` subparsers via `_add_build_subparser()` /
+  `_add_publish_subparser()` (same `add_help=False` + explicit `-h/--help`
+  pattern as the other subcommands). `cmd_build`/`cmd_publish` in
+  `cli/command.py` do pipenv-level mutual exclusion (`--wheel-only` +
+  `--sdist-only`; `--repository` + `--repository-url`) with `err.print` +
+  `sys.exit(2)`, then lazily `importlib.import_module("pipenv.routines.build")`
+  / `("pipenv.routines.publish")` and call `do_build(args, state)` /
+  `do_publish(args, state)` — T4/T5 implement those callables; both take the
+  parsed argparse namespace and the `State` and return an int exit code,
+  which the wrappers pass to `sys.exit()`. Call signature (consumed by T4/T5):
+  `do_build(args, state) -> int` / `do_publish(args, state) -> int`; args
+  carries `wheel_only`, `sdist_only`, `outdir`, `no_isolation`, `json` (build)
+  and `paths`, `repository`, `repository_url`, `config_file`, `dry_run`,
+  `skip_existing`, `non_interactive`, `build`, `json` (publish). If the
+  routine module does not exist yet, the wrapper prints a one-line
+  "not available in this installation yet" error and exits 1 (ModuleNotFoundError
+  with a non-matching `.name` is re-raised). `pipenv/utils/publish_tools.py`
+  adds `require_tool(module, purpose)` and `ToolUnavailableError`;
+  `require_tool` probes `sys.executable -m <module> --version` first, then
+  falls back to `shutil.which(module)` + `--version`, never installs, and
+  returns the winning command prefix (e.g. `[sys.executable, "-m", "build"]`
+  or `["/path/to/twine"]`). Mutual exclusion exits 2 per the CLI-surface
+  table. Both commands run without a Pipfile/virtualenv (Project(chdir=True)
+  cwd fallback); no `require_pipfile` gating added. Verified: `build --help` /
+  `publish --help` render (in-tree and from a Pipfile-less cwd), unknown
+  flags exit 2, both mutual-exclusion pairs exit 2, `pipenv build` from a
+  Pipfile-less directory exits 1 with the “not available yet” message in this
+  pre-T4 tree. 11 unit tests in `tests/unit/test_cli_build_publish.py`
+  (help rendering, mutual exclusion, parse defaults, `require_tool` probe
+  fallback + missing-tool error); `pytest -k "build or publish"` → 86 passed.
+  Note: no news fragment added per task instructions (explicit file list).
+- **files edited/created**: `pipenv/cli/options.py`, `pipenv/cli/command.py`,
+  `pipenv/utils/publish_tools.py` (new),
+  `tests/unit/test_cli_build_publish.py` (new)
 
 ### T4: `pipenv build` — routine implementation
 - **depends_on**: [T1, T2, T3]
