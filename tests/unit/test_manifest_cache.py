@@ -860,6 +860,10 @@ class TestSerialisationHelpers:
         second = _candidate_from_json(payload)
         assert first.wheel_tags == second.wheel_tags == parse_tag("py2.py3-none-any")
         assert _parse_cached_tag.cache_info().hits == hits + 1
+        assert first.wheel_tags is second.wheel_tags
+
+        payload["wheel_tags"] = ["py2-none-any", "py3-none-any"]
+        assert _candidate_from_json(payload).wheel_tags == first.wheel_tags
 
     def test_datetime_to_iso_aware_round_trips(self):
         dt = datetime(2026, 1, 15, 12, 30, 45, tzinfo=timezone.utc)
