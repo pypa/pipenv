@@ -97,6 +97,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     # Reading a missing Pipfile.lock creates it, so take the snapshots first.
     pipfile_snapshot = project.pipfile.snapshot()
     lock_snapshots = snapshot_locks(project)
+    can_restore = True
     failure = False
 
     try:
@@ -122,9 +123,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             except PylockError:
                 sys.exit(1)
             # The dev packages are now gone from the environment and from both files,
-            # so a later failure must not bring them back.
+            # so a later failure must not bring them back. Until both snapshots are
+            # taken again there is nothing to restore.
+            can_restore = False
             pipfile_snapshot = project.pipfile.snapshot()
             lock_snapshots = snapshot_locks(project)
+            can_restore = True
 
         if all:
             console.print(
@@ -211,11 +215,13 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         except PylockError:
             sys.exit(1)
     except BaseException:
-        # A failed diagnostic read or write must not prevent rollback.
-        with suppress(OSError):
-            if project.pipfile.snapshot() != pipfile_snapshot:
-                err.print("Restoring the Pipfile and lockfiles...", style="yellow")
-        restore_project_files(project, pipfile_snapshot, lock_snapshots)
+        if can_restore:
+            # A failed diagnostic read or write must not prevent rollback. Rich raises
+            # SystemExit when stderr is a closed pipe.
+            with suppress(BaseException):
+                if project.pipfile.snapshot() != pipfile_snapshot:
+                    err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+            restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
     # Perform uninstallation of packages and dependencies
