@@ -1,18 +1,28 @@
 name: Upload Python Package
 
+# PyPI trusted publishing (OIDC) replaces token-based auth.
+# Manual prerequisite before this workflow can publish: register the trusted
+# publisher on PyPI at https://pypi.org/manage/project/pipenv/settings/publishing/
+# with: owner `pypa`, repository `pipenv`, workflow `pypi_upload.yml`.
+# A tag push before registration completes FAILS at the publish step with 403 by design.
+# Stage against TestPyPI first via the workflow_dispatch trigger (see RELEASING.md).
+
 on:
   push:
     # Sequence of patterns matched against refs/tags
     tags:
       - v[0-9]+.[0-9]+.*  # add .* to allow dev releases
+  workflow_dispatch:
+    inputs:
+      repository-url:
+        description: 'Publish target URL. Defaults to TestPyPI (staging). Leave empty to publish to PyPI.'
+        required: false
+        default: 'https://test.pypi.org/legacy/'
+        type: string
 
-permissions:
-  id-token: write  # Required for trusted publishing
-  contents: write  # Required for release creation
 jobs:
-  deploy:
-
-    name: pipenv PyPI Upload
+  build:
+    name: Build distributions
     runs-on: ubuntu-latest
     env:
       CI: "1"
@@ -21,6 +31,61 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v6
 
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip setuptools build wheel
+        python -m pip install -e .
+      env:
+        PIPENV_DEFAULT_PYTHON_VERSION: "3.11"
+
+    - name: Build wheels
+      run: |
+        python -m build
+
+    - name: Upload dist artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: dist
+        path: dist/
+
+  publish:
+    name: Publish to package index
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # OIDC trusted publishing; only job with this permission
+
+    steps:
+    - name: Download dist artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: dist
+        path: dist/
+
+    # No user/password: OIDC trusted publishing. Attestations are left at
+    # their default (enabled). Empty repository-url => action default (PyPI);
+    # workflow_dispatch passes https://test.pypi.org/legacy/ by default.
+    - name: Publish a Python distribution
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        packages-dir: dist/
+        repository-url: ${{ inputs.repository-url || '' }}
+        verbose: true
+
+  release:
+    name: Create GitHub release
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/')  # staging runs must not cut a release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # Required for release creation; nothing else
+
+    steps:
     - name: Create Release
       id: create_release
       uses: ncipollo/release-action@v1
@@ -30,38 +95,3 @@ jobs:
         draft: false
         prerelease: false
         token: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v6
-      with:
-        python-version: "3.11"
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade --upgrade-strategy=eager pip setuptools build wheel twine
-        python -m pip install -e . --upgrade
-        python -m pipenv install --dev
-      env:
-        PIPENV_DEFAULT_PYTHON_VERSION: "3.11"
-
-    - name: Build wheels
-      run: |
-        python -m build
-
-    # Publish to PyPI using token authentication
-    # Note: To use Trusted Publishers in the future, you need to set up a publisher on PyPI:
-    # Visit: https://pypi.org/manage/project/pipenv/settings/publishing/
-    # And add a publisher with:
-    #   - Provider: GitHub
-    #   - Owner: pypa
-    #   - Repository: pipenv
-    #   - Workflow filename: pypi_upload.yml
-    - name: Publish a Python distribution to PyPI
-      uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        user: __token__
-        password: ${{ secrets.PYPI_TOKEN }}
-        packages-dir: dist/
-        verbose: true
-        # Uncomment the following line to publish to Test PyPI instead
-        # repository-url: https://test.pypi.org/legacy/
