@@ -26,11 +26,26 @@ def test_release_can_resume_existing_version(monkeypatch, tmp_path):
 
     release_tasks.release.body(ctx, resume=True)
 
+    assert ctx.config.run.in_stream is False
     bump_version.assert_not_called()
     commands = [call.args[0] for call in ctx.run.call_args_list]
     assert "towncrier build --version 2026.7.0 --yes" in commands
     assert 'git commit -m "Release v2026.7.0"' in commands
     assert any(command.startswith("git tag -a v2026.7.0") for command in commands)
+
+
+def test_bump_version_prompts_without_forwarding_stdin(monkeypatch, tmp_path):
+    ctx = invoke.Context()
+    version_file = tmp_path / "__version__.py"
+    version_file.write_text('__version__ = "2026.15.0"\n')
+    monkeypatch.setattr(release_tasks, "get_version_file", lambda ctx: version_file)
+    monkeypatch.setattr("builtins.input", lambda prompt: "minor")
+
+    def run(command):
+        assert ctx.config.run.in_stream is False
+
+    monkeypatch.setattr(ctx, "run", run)
+    assert release_tasks.bump_version(ctx) == "2026.16.0"
 
 
 def test_generate_changelog_removes_consumed_fragments(monkeypatch):
