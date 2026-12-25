@@ -1,3 +1,0 @@
-When an update conflicts with an installed dependency,
-Pipenv now warns and lets the resolver try compatible upgrades
-before reporting a failure.
