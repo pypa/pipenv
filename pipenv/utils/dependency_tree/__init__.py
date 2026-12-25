@@ -133,10 +133,15 @@ class PackageDAG:
                 expanded.add((child.key, extra))
                 seen = set()
                 for req, target in optional[child.key]:
-                    if target.key in seen or not req.marker.evaluate({"extra": extra}):
+                    if not req.marker.evaluate({"extra": extra}):
                         continue
-                    seen.add(target.key)
                     dep = _Package.requirement(req, target, extra)
+                    # One extra can specify separate bounds or request different
+                    # nested extras on the same distribution.
+                    edge = (dep.key, dep.spec, dep.extras)
+                    if edge in seen:
+                        continue
+                    seen.add(edge)
                     edges[packages[child.key]].append(dep)
                     if dep.extras:
                         pending.append(dep)

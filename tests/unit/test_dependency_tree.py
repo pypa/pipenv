@@ -205,3 +205,58 @@ def test_rooted_cycle_and_shared_descendant_need_no_additional_roots():
     (root,) = tree.nested()
     assert root["key"] == "root"
     assert [d["dependencies"][0]["key"] for d in root["dependencies"]] == ["leaf", "leaf"]
+
+
+def test_active_extra_retains_each_distinct_constraint_for_requesting_parents():
+    constraints = ['dep>=1; extra == "foo"', 'dep<3; extra == "foo"']
+    for ordered in (constraints, constraints[::-1]):
+        tree = _tree(
+            _dist("app", ["lib[foo]"]),
+            _dist("client", ["lib[foo]"]),
+            _dist("other", ["lib"]),
+            _dist(
+                "lib",
+                [
+                    *ordered,
+                    ordered[0],
+                    'dep!=2; extra == "inactive"',
+                    'missing; extra == "foo"',
+                ],
+                ["foo", "inactive"],
+            ),
+            _dist("dep"),
+        )
+        deps = tree.dependents()
+        assert deps["dep"] == [
+            ("app", "Any"),
+            ("client", "Any"),
+            ("lib", "<3"),
+            ("lib", ">=1"),
+        ]
+        assert "missing" not in deps
+        app, client, other = tree.nested()
+        for parent in (app, client):
+            children = parent["dependencies"][0]["dependencies"]
+            assert sorted(d["required_version"] for d in children) == ["<3", ">=1"]
+        assert not other["dependencies"][0]["dependencies"]
+
+
+def test_same_target_with_different_nested_extras_expands_both_once():
+    tree = _tree(
+        _dist("app", ["lib[foo]"]),
+        _dist("lib", ['dep[x]; extra == "foo"', 'dep[y]; extra == "foo"'], ["foo"]),
+        _dist(
+            "dep",
+            ['left; extra == "x"', 'right; extra == "y"', 'lib[foo]; extra == "y"'],
+            ["x", "y"],
+        ),
+        _dist("left"),
+        _dist("right"),
+    )
+    deps = tree.dependents()
+    assert (
+        deps["left"] == deps["right"] == [("app", "Any"), ("dep", "Any"), ("lib", "Any")]
+    )
+    (app,) = tree.nested()
+    branches = app["dependencies"][0]["dependencies"]
+    assert sorted(d["dependencies"][0]["key"] for d in branches) == ["left", "right"]
