@@ -30,9 +30,7 @@ _ensure_modules()
 
 from pipenv.__version__ import __version__  # noqa
 from pipenv.cli import cli  # noqa
-from pipenv.patched.pip._vendor.urllib3.exceptions import DependencyWarning  # noqa
 
-warnings.filterwarnings("ignore", category=DependencyWarning)
 warnings.filterwarnings("ignore", category=ResourceWarning)
 warnings.filterwarnings("ignore", category=UserWarning)
 
