@@ -1542,7 +1542,7 @@ def expansive_install_req_from_line(
             name_extras = {e.strip() for e in extras.split(",")} - {""}
             pip_line = pip_line_parts[1].strip()
     if pip_line.startswith("-e "):  # Editable requirements
-        target, marker = _split_editable_target_and_marker(pip_line[3:])
+        target, marker = split_target_and_marker(pip_line[3:])
         install_req = install_req_from_editable(target, line_source)
         if marker:
             install_req.markers = Marker(marker)
@@ -1573,6 +1573,11 @@ def expansive_install_req_from_line(
                 user_supplied=user_supplied,
             )
             return install_req, name
+    if pip_line.startswith("file:"):
+        # pip expects a space after the semicolon for URL markers.
+        target, marker = split_target_and_marker(pip_line)
+        if marker:
+            pip_line = f"{target} ; {marker}"
     if urlparse(pip_line).scheme in ("http", "https", "file") or any(
         pip_line.endswith(s) for s in INSTALLABLE_EXTENSIONS
     ):
@@ -1607,7 +1612,7 @@ def normalize_editable_path_for_pip(path_str):
     return path_str.replace(os.path.sep, "/")
 
 
-def _split_editable_target_and_marker(target):
+def split_target_and_marker(target):
     # The path and the marker's quoted values can both contain semicolons.
     for separator in re.finditer(";", target):
         marker = target[separator.end() :].strip()
@@ -1639,7 +1644,7 @@ def quote_editable_line_for_requirements_file(line):
     if target.startswith(("'", '"')):
         return line
 
-    target, marker = _split_editable_target_and_marker(target)
+    target, marker = split_target_and_marker(target)
     if re.search(r"""[\s'"\\]""", target):
         escaped = target.replace("\\", "\\\\").replace('"', '\\"')
         target = f'"{escaped}"'

@@ -124,6 +124,8 @@ def test_archive_url_keeps_subdirectory():
             {"markers": 'python_version > "3"'},
         ),
         ("{url} ; python_version > '3'", {"markers": 'python_version > "3"'}),
+        ("{url} ;python_version > '3'", {"markers": 'python_version > "3"'}),
+        ("demo @ {url} ;python_version > '3'", {"markers": 'python_version > "3"'}),
     ],
 )
 def test_pipfile_entry_keeps_file_url(

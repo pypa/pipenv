@@ -106,6 +106,7 @@ from pipenv.utils.dependencies import (
     normalize_editable_path_for_pip,
     normalize_vcs_url,
     pep423_name,
+    split_target_and_marker,
 )
 from pipenv.utils.internet import get_url_name, proper_case
 from pipenv.utils.markers import RequirementError
@@ -1052,6 +1053,8 @@ class Pipfile:
             editable = pip_line.startswith("-e")
             # Strip "-e" prefix to get the raw package reference from the install line.
             raw_ref = pip_line[2:].strip() if editable else pip_line.strip()
+            if package.markers:
+                raw_ref, _ = split_target_and_marker(raw_ref)
             raw_ref = raw_ref.strip('"').strip("'")
             # In "name[extra] @ file:///..." only the part after "@" is the reference.
             named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
@@ -1064,8 +1067,7 @@ class Pipfile:
             key = "file" if (is_http_url or is_file_url) else "path"
             if is_file_url:
                 # Preserve the original file:// URL exactly as the user typed it.
-                # The marker after "; " has its own key.
-                entry[key] = unquote(raw_ref.split("; ", 1)[0].strip())
+                entry[key] = unquote(raw_ref)
             else:
                 entry[key] = unquote(
                     normalize_editable_path_for_pip(path_specifier)
