@@ -30,8 +30,10 @@ def test_malformed_index_fails_requirements_import(
         result = p.pipenv(command)
 
         assert result.returncode == 2
-        assert "requirements.txt:2" in result.stderr
-        assert "--extra-index-url" in result.stderr
+        # Rich can wrap a long absolute path in the middle of the filename.
+        diagnostic = "".join(result.stderr.splitlines())
+        assert "requirements.txt:2" in diagnostic
+        assert "--extra-index-url" in diagnostic
         assert 'File "' not in result.stderr
         assert "Traceback" not in result.stdout + result.stderr
 

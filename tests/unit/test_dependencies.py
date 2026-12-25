@@ -96,6 +96,17 @@ def test_clean_resolved_dep_preserves_skipped_version_specifier():
     assert clean_resolved_dep(None, dep)["demo"]["version"] == ">=1.16.0"
 
 
+def test_clean_resolved_dep_deduplicates_differently_quoted_os_name():
+    dep = {
+        "name": "demo",
+        "markers": 'os_name == "nt"',
+        "os_name": "== 'nt'",
+        "hashes": ["sha256:abc"],
+    }
+    locked = clean_resolved_dep(None, dep, is_top_level=True)
+    assert locked["demo"]["markers"] == "os_name == 'nt'"
+
+
 def test_clean_resolved_dep_with_vcs_url():
     project = {}  # Mock project object, adjust as needed
     dep = {
