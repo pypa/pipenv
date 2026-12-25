@@ -153,8 +153,11 @@ def _prefetch_index_manifests_if_enabled(
             packages = {}
         if not packages:
             continue
-        for package_name in packages.keys():
+        for package_name, entry in packages.items():
+            pin = entry.get("index") if isinstance(entry, dict) else None
             for source in sources:
+                if pin and source.get("name") != pin:
+                    continue
                 index_url = source.get("url", "")
                 if not index_url:
                     continue

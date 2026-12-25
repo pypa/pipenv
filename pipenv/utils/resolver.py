@@ -966,6 +966,8 @@ class Resolver:
         link = ireq.link  # Handle VCS and file links first
         if link and (link.is_vcs or (link.is_file and link.is_existing_dir())):
             return set()
+        if link and link.is_file and link.is_wheel and ireq.is_direct:
+            return {self.project.sources.get_hash_from_link(self.hash_session, link)}
         if not is_pinned_requirement(ireq):
             return set()
 

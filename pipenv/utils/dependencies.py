@@ -877,7 +877,7 @@ def dependency_as_pip_install_line(
         include_vcs = "" if f"{vcs}+" in dep[vcs] else f"{vcs}+"
         vcs_url = dep[vcs]
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
-        if is_editable_path(dep[vcs]) or "file://" in dep[vcs]:
+        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(vcs_url)):
             # The ref belongs to the URL path, before any fragment the URL
             # already carries (``#egg=``); appended after it, it ends up in
             # the egg name and pip rejects the line with InvalidEggFragment.
@@ -901,7 +901,7 @@ def dependency_as_pip_install_line(
             git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
-                git_req = f'{git_req}; {dep["markers"]}'
+                git_req = f'{git_req} ; {dep["markers"]}'
 
         line.append(git_req)
 
@@ -2340,11 +2340,7 @@ def requirement_from_lockfile(
             subdirectory = package_info.get("subdirectory", "")
             include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
             egg_fragment = "" if "#egg=" in vcs_url else f"#egg={package_name}"
-            if (
-                is_editable_path(vcs_url)
-                or "file://" in vcs_url
-                or package_info.get("editable", False)
-            ):
+            if package_info.get("editable"):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
                 pip_line = f"-e {include_vcs}{vcs_url}{egg_fragment}"
@@ -2491,11 +2487,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
 
-            if (
-                is_editable_path(vcs_url)
-                or "file://" in vcs_url
-                or package_spec.get("editable", False)
-            ):
+            if package_spec.get("editable"):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
                 line = f"-e {export_url}{egg_fragment}"

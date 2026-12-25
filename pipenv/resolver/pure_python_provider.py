@@ -232,6 +232,7 @@ class PurePythonProvider(AbstractProvider):
         metadata_fetcher: Any,
         target_env: Any,
         index_urls: Sequence[str] = ("https://pypi.org/simple",),
+        restricted_indexes: Mapping[str, tuple[str, ...]] | None = None,
         allow_prereleases: bool = False,
         constraints: Mapping[str, Requirement] | None = None,
         direct_refs: dict[Identifier, PreparedDirectRef] | None = None,
@@ -258,6 +259,7 @@ class PurePythonProvider(AbstractProvider):
         # matters — earlier indexes win on duplicate ``(name, version,
         # filename)`` keys (mirrors pip's --index-url precedence).
         self._index_urls: tuple[str, ...] = tuple(index_urls)
+        self._restricted_indexes = restricted_indexes or {}
         # T4: ``allow_prereleases`` flips the default
         # ``SpecifierSet.contains(prereleases=...)`` flag.  When
         # ``False`` (default), prereleases are admitted only when the
@@ -432,16 +434,8 @@ class PurePythonProvider(AbstractProvider):
         invoked.  Returning all artifacts here keeps the layering
         clean.
 
-        Cache-key caveat
-        ----------------
-        The :class:`ParsedManifestCache` is keyed on
-        ``(index_url, package_name)`` — the provider doesn't know which
-        index served a given cached candidate, so we iterate every
-        configured ``index_url`` and concatenate hits.  Mirrors pip's
-        ``PackageFinder``'s multi-index walk.  T5/T6 follow-up: if the
-        index identity ever becomes load-bearing for an ordering
-        decision, widen ``Candidate`` with an ``index_url`` field
-        rather than threading it through here.
+        Apply source restrictions before candidate deduplication, including
+        on a warm cache populated by an earlier category.
         """
         name, _extras = identifier
         reqs: list[Requirement] = list(requirements.get(identifier, []))
@@ -460,7 +454,7 @@ class PurePythonProvider(AbstractProvider):
         if not cached:
             populate = getattr(self._fetcher, "populate", None)
             if populate is not None:
-                populate([(idx, name) for idx in self._index_urls])
+                populate([(idx, name) for idx in self._indexes_for(name)])
             cached = self._collect_cached_candidates(name)
         if not cached:
             return []
@@ -596,9 +590,13 @@ class PurePythonProvider(AbstractProvider):
         # ``psycopg[binary]``) — pp's lock was missing
         # ``psycopg-binary``.
         if _extras:
-            filtered = [
-                _dataclass_replace(cand, extras=_extras) for cand in filtered
-            ]
+            expanded = []
+            for cand in filtered:
+                clone = _dataclass_replace(cand, extras=_extras)
+                if cand in self._provenance:
+                    self._provenance[clone] = self._provenance[cand]
+                expanded.append(clone)
+            filtered = expanded
         self._find_matches_memo[memo_key] = tuple(filtered)
         return filtered
 
@@ -623,14 +621,17 @@ class PurePythonProvider(AbstractProvider):
         spec_key = frozenset(req.match_key for req in reqs)
         return (identifier, spec_key, rejected)
 
+    def _indexes_for(self, name):
+        return self._restricted_indexes.get(name, self._index_urls)
+
     def _collect_cached_candidates(self, name: str) -> list[Any]:
-        """Walk every configured index URL, concatenating non-empty
+        """Walk the allowed index URLs, concatenating non-empty
         cache hits.  Returns ``[]`` when every index misses."""
         memo = self._cached_candidates.get(name)
         if memo is not None:
             return memo
         out: list[Any] = []
-        for index_url in self._index_urls:
+        for index_url in self._indexes_for(name):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
