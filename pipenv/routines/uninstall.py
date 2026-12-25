@@ -91,6 +91,19 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     if not any([packages, editable_packages, all_dev, all]):
         raise exceptions.PipenvUsageError("No package provided!")
 
+    if all_dev:
+        if not project.pipfile.exists:
+            raise exceptions.PipfileNotFound
+        # A lock can still have packages from a section that was deleted by hand.
+        # Read it without the repair, which would write a missing Pipfile.lock.
+        if project.pipfile.parsed.get("dev-packages") is None and not (
+            project.lockfile.load_primary(repair=False).get("develop")
+        ):
+            console.print("No \\[dev-packages] to uninstall.")
+            all_dev = False
+            if not any([packages, editable_packages, all]):
+                return
+
     if not categories:
         categories = ["default"]
 
