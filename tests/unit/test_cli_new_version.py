@@ -139,16 +139,13 @@ def test_init_backend_rejects_unknown_choice():
     assert exc_info.value.code == 2
 
 
-def test_init_package_stub_prints_message_and_exits(monkeypatch, capsys, tmp_path):
+def test_init_package_dispatches_to_package_init(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["pipenv", "init", "--package"])
     with pytest.raises(SystemExit) as exc_info:
         cli()
-    assert exc_info.value.code == 1
-    captured = capsys.readouterr()
-    assert (
-        "pipenv init --package is not available in this installation yet" in captured.err
-    )
+    assert exc_info.value.code == 0
+    assert (tmp_path / "pyproject.toml").is_file()
 
 
 def test_init_existing_flags_still_parse():

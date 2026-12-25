@@ -125,11 +125,9 @@ def cmd_migrate(args, state):
 
 def cmd_init(args, state):
     if getattr(args, "package", False):
-        err.print(
-            "pipenv init --package is not available in this installation yet",
-            markup=False,
-        )
-        sys.exit(1)
+        from pipenv.routines.init import do_package_init
+
+        sys.exit(do_package_init(args, state))
 
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.init import do_project_init
