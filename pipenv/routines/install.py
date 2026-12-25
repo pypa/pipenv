@@ -231,7 +231,7 @@ def _pip_args_for_dependency(dependency, lockfile_section, pip_line=None):
             return ()
         pip_args = entry.get("pip_args", ())
         if isinstance(pip_args, str):
-            return (pip_args,)
+            pip_args = (pip_args,)
         if isinstance(pip_args, (list, tuple)) and all(
             isinstance(arg, str) for arg in pip_args
         ):

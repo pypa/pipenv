@@ -2210,6 +2210,7 @@ def _files_from_resolver(supplied, index_url, hashes):
             try:
                 entry["upload-time"] = _utc_datetime(item.upload_time)
             except (ValueError, TypeError, AttributeError):
+                # Keep the verified file even if its optional timestamp is invalid.
                 pass
         files.append(entry)
     if not wanted <= seen:

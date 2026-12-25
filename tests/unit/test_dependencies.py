@@ -720,6 +720,16 @@ class TestConfigSettingsPipArgs:
             ["--no-build-isolation"],
         )
 
+    def test_single_pip_arg_stays_one_argument(self):
+        from pipenv.routines.install import _pip_args_for_dependency
+
+        dependency = MagicMock()
+        dependency.name = "demo"
+        arg = "--config-settings=message=hello world"
+        lockfile = {"demo": {"pip_args": arg}}
+
+        assert _pip_args_for_dependency(dependency, lockfile) == (arg,)
+
     def test_package_args_match_normalized_lockfile_name(self):
         from pipenv.routines.install import _pip_args_for_dependency
 
@@ -1652,6 +1662,11 @@ def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
     assert "six==1.16.0" in lines
 
 
+def _raise_in_python_version(path):
+    with HackedPythonVersion(path):
+        raise ValueError("boom")
+
+
 class TestHackedPythonVersion:
     """PIP_PYTHON_PATH must be scoped to the ``with`` block."""
 
@@ -1670,15 +1685,13 @@ class TestHackedPythonVersion:
     def test_exception_inside_with_restores_prior_value(self, monkeypatch):
         monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
         with pytest.raises(ValueError, match="boom"):
-            with HackedPythonVersion("/new/python"):
-                raise ValueError("boom")
+            _raise_in_python_version("/new/python")
         assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
 
     def test_exception_inside_with_unsets_var_when_unset_on_entry(self, monkeypatch):
         monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
         with pytest.raises(ValueError, match="boom"):
-            with HackedPythonVersion("/new/python"):
-                raise ValueError("boom")
+            _raise_in_python_version("/new/python")
         assert "PIP_PYTHON_PATH" not in os.environ
 
     def test_falsy_python_path_is_noop_and_preserves_existing_var(self, monkeypatch):
@@ -1696,8 +1709,7 @@ class TestHackedPythonVersion:
     def test_falsy_python_path_exit_is_noop_even_with_exception(self, monkeypatch):
         monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
         with pytest.raises(ValueError, match="boom"):
-            with HackedPythonVersion(None):
-                raise ValueError("boom")
+            _raise_in_python_version(None)
         assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
 
     def test_restore_same_value_case(self, monkeypatch):
