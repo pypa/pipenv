@@ -1037,3 +1037,61 @@ def test_raise_for_malformed_fields(tmp_path, overrides, match):
     pylock = PylockFile(tmp_path / "pylock.toml", data)
     with pytest.raises(PylockFormatError, match=match):
         pylock.raise_for_malformed_fields()
+
+
+@pytest.mark.parametrize(
+    "package,match",
+    [
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "abc123",
+                },
+                "directory": {"path": "./demo"},
+            },
+            "vcs, directory, and archive are mutually exclusive",
+        ),
+        (
+            _indexed_package(
+                vcs={
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "commit-id": "abc123",
+                }
+            ),
+            "cannot be combined with wheels or sdist",
+        ),
+        ({"name": "demo"}, "exactly one of vcs, directory, or archive"),
+        ({"name": "demo", "version": None}, "exactly one of vcs"),
+        (_indexed_package(version=""), "version must not be empty"),
+        (
+            {
+                "name": "demo",
+                "vcs": {
+                    "type": "git",
+                    "url": "https://example.org/demo.git",
+                    "requested-revision": 123,
+                },
+            },
+            r"vcs\.requested-revision must be a string",
+        ),
+    ],
+)
+def test_convert_rejects_ambiguous_package_sources(tmp_path, package, match):
+    # Conversion picks the first direct source and merges distribution
+    # hashes into it, so these shapes would silently drop a source,
+    # pin the entry to the wrong artifact, or convert to an unpinned
+    # ``*``/``==`` entry instead of failing with a format error.
+    pylock = PylockFile(tmp_path / "pylock.toml", _pylock(packages=[package]))
+    with pytest.raises(PylockFormatError, match=match):
+        pylock.convert_to_pipenv_lockfile()
+
+
+def test_validate_rejects_empty_version(tmp_path):
+    errors = _errors(
+        tmp_path, _pylock(packages=[_indexed_package(version="")])
+    )
+    assert errors == ["packages[0] (demo): version must not be empty"]
