@@ -423,6 +423,8 @@ pipeline {
 }
 ```
 
+For publishing packages to PyPI or TestPyPI from CI, see [Publishing](publishing.md) for how `pipenv publish` resolves credentials via keyring, `.pypirc`, or `TWINE_*` environment variables, and how to use OIDC trusted publishing instead of stored tokens.
+
 ## Troubleshooting
 
 ### Common Issues
