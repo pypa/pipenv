@@ -90,7 +90,6 @@ This guide provides solutions for common issues you might encounter when using P
 5. Install virtualenv separately if needed:
    ```bash
    $ pip install virtualenv
-   $ export PIPENV_VIRTUALENV=$(which virtualenv)
    $ pipenv install
    ```
 
