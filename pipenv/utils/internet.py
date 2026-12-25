@@ -25,6 +25,8 @@ def get_requests_session(
     )
     from pipenv.patched.pip._internal.locations import USER_CACHE_DIR
     from pipenv.patched.pip._internal.network.download import PipSession
+    from pipenv.patched.pip._vendor.cachecontrol.adapter import CacheControlAdapter
+    from pipenv.utils.http_cache import VariantCacheController
 
     if cache_dir is None:
         cache_dir = USER_CACHE_DIR
@@ -36,6 +38,9 @@ def get_requests_session(
         index_urls=index_urls,
         ssl_context=_create_truststore_ssl_context(),
     )
+    for adapter in requests_session.adapters.values():
+        if isinstance(adapter, CacheControlAdapter):
+            adapter.controller = VariantCacheController(adapter.cache)
     if pip_client_cert:
         requests_session.cert = pip_client_cert
     if verify_ssl is False:
