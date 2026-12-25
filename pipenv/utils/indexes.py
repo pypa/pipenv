@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Mapping
 
 from pipenv.exceptions import PipenvUsageError
@@ -155,6 +156,23 @@ def get_source_list(
     return sources
 
 
+# Match quoted index options before falling back to ordinary whitespace
+# splitting. Only these options use shell quoting: shlex would strip quotes
+# from environment markers and consume backslashes in Windows paths.
+_INDEX_TOKEN = re.compile(
+    r"""(?:--(?:index-url|extra-index-url|trusted-host)(?:=|\s+)|-i(?:=|\s+)?)"""
+    r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')(?=\s|$)|(?P<plain>\S+)"""
+)
+
+
+def _index_tokens(line):
+    for match in _INDEX_TOKEN.finditer(line):
+        if match["plain"] is not None:
+            yield match[0]
+        else:
+            yield from shlex.split(match[0])
+
+
 def parse_indexes(line, strict=False):
     from argparse import ArgumentParser
 
@@ -178,7 +196,7 @@ def parse_indexes(line, strict=False):
     parser.add_argument("-i", "--index-url", dest="index", action="append")
     parser.add_argument("--extra-index-url", dest="extra_index", action="append")
     parser.add_argument("--trusted-host", dest="trusted_host", action="append")
-    args, remainder = parser.parse_known_args(line.split())
+    args, remainder = parser.parse_known_args(list(_index_tokens(line)))
     # "--index-url=" parses to an empty string, which callers treat as
     # "no index on this line" and silently drop -- the import then
     # proceeds against the default index. It is the same malformed
