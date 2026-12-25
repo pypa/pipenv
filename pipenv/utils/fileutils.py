@@ -13,8 +13,6 @@ from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 from urllib.parse import quote
 
-from pipenv.utils import err
-
 if TYPE_CHECKING:
     # Only needed for the ``Optional["PipSession"]`` annotation on
     # :func:`open_file`; eagerly importing it at module load pulls in
@@ -148,7 +146,7 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
     :param pipenv.patched.pip._internal.index.Link link: A link object from resolving dependencies with
         pip, or else a URL.
     :param Optional[PipSession] session: A :class:`~PipSession` instance
-    :param bool stream: Whether to stream the content if remote, default True
+    :param bool stream: Whether to stream the content if remote, default False
     :raises ValueError: If link points to a local directory.
     :return: a context manager to the opened file-like object
     """
@@ -182,18 +180,18 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
         # internal imports until we actually need them.
         from pipenv.patched.pip._internal.locations import USER_CACHE_DIR
         from pipenv.patched.pip._internal.network.download import PipSession
+        from pipenv.patched.pip._vendor.requests.exceptions import HTTPError
 
         headers = {"Accept-Encoding": "identity"}
         if not session:
             session = PipSession(cache=USER_CACHE_DIR)
         resp = session.get(link, headers=headers, stream=stream)
-        if resp.status_code != 200:
-            err.print(f"HTTP error {resp.status_code} while getting {link}")
-            yield None
-        else:
-            # Creating a buffer-like object
-            buffer = io.BytesIO(resp.content)
-            yield buffer
+        try:
+            if resp.status_code != 200:
+                raise HTTPError(f"HTTP {resp.status_code}", response=resp)
+            yield io.BytesIO(resp.content)
+        finally:
+            resp.close()
 
 
 @contextmanager
