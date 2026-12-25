@@ -39,6 +39,7 @@ created-by = 'pipenv'
 [[packages]]
 name = 'requests'
 version = '2.28.1'
+marker = "'default' in dependency_groups"
 requires-python = '>=3.7'
 index = 'https://pypi.org/simple/'
 
@@ -87,7 +88,7 @@ With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when run
 
 `use_pylock = true` is the older spelling of `lock_format = "both"` and keeps working. When both are set, `lock_format` wins. Any other value is an error.
 
-To make `pylock.toml` your project's only lock file:
+Pipenv plans to make `pylock.toml` the default lock format in 2027. To use it as your project’s only lock file today, set the following in your Pipfile.
 
 ```toml
 [pipenv]
@@ -192,7 +193,14 @@ Pipenv-generated pylock.toml files follow PEP 751, but other installers differ i
 | --- | --- | --- |
 | Pipenv | `pipenv sync` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, and markers. |
 | pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Unpinned marker-excluded packages are omitted when Pipenv generates `pylock.toml`. |
-| uv | `uv pip install -r pylock.toml` | Default packages are not installed by default ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
+| uv | `uv pip install -r pylock.toml` | Use [uv 0.12.20](https://github.com/astral-sh/uv/releases/tag/0.12.20) or later. Earlier versions can silently skip default packages ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
+
+To install `[packages]` with uv, omit `--group`. Pipenv lists `default` in
+[`default-groups`](https://peps.python.org/pep-0751/#default-groups) and marks
+runtime packages with `'default' in dependency_groups`. This keeps runtime-only
+packages out of a docs-only install. The name `default` is absent from the
+selectable `dependency-groups` list, so `--group default` can install nothing.
+Use `--group dev` to select just the development group.
 
 A pylock.toml with a git dependency works with `pipenv sync` but not with `pip install -r pylock.toml`.
 
