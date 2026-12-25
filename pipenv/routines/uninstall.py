@@ -66,6 +66,80 @@ def _uninstall_from_environment(project: Project, package, system=False):
     return True
 
 
+def _remove_from_pipfile_sections(
+    project,
+    lockfile_content,
+    package_args,
+    categories,
+    *,
+    pre,
+    system,
+    pypi_mirror,
+    resolver,
+):
+    """Remove named packages from the Pipfile and their stale lock entries.
+
+    Returns a mapping of the raw CLI package argument to the normalized name.
+    """
+    package_names = {}
+    for category in categories:
+        category = get_lockfile_section_using_pipfile_category(
+            category
+        )  # In case they passed pipfile category
+        pipfile_category = get_pipfile_category_using_lockfile_section(category)
+
+        for package in package_args[:]:
+            install_req, _ = expansive_install_req_from_line(package, expand_env=True)
+            name, normalized_name, _ = project.pipfile.generate_entry(
+                install_req, package, category=pipfile_category
+            )
+            # pip uninstall accepts distribution names, not editable install arguments.
+            package_names[package] = normalized_name
+
+            # Remove the package from the Pipfile
+            if project.pipfile.remove_package(
+                normalized_name, category=pipfile_category
+            ):
+                console.print(f"Removed {normalized_name} from Pipfile.")
+
+        if not package_args:
+            continue
+
+        # Resolve once, after every named package is gone from the Pipfile: one of
+        # them may be the reason why the others do not resolve.
+        updated_packages = project.pipfile.get_section(pipfile_category)
+        resolved_lock_data = venv_resolve_deps(
+            updated_packages,
+            which=project.venv_locator._which,
+            project=project,
+            lockfile={},
+            pipfile_category=pipfile_category,
+            pre=pre,
+            allow_global=system,
+            pypi_mirror=pypi_mirror,
+            resolver_backend=resolver,
+        )
+
+        # Determine which dependencies are no longer needed
+        try:
+            current_lock_data = lockfile_content[category]
+            if current_lock_data:
+                deps_to_remove = [
+                    dep for dep in current_lock_data if dep not in resolved_lock_data
+                ]
+                # Remove unnecessary dependencies from Pipfile and lockfile
+                for dep in deps_to_remove:
+                    if (
+                        category in lockfile_content
+                        and dep in lockfile_content[category]
+                    ):
+                        del lockfile_content[category][dep]
+        except KeyError:
+            pass  # No lockfile data for this category
+
+    return package_names
+
+
 def do_uninstall(project: Project, ctx: RoutineContext):
     """Uninstall packages from the project.
 
@@ -260,61 +334,16 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 package_names[package] = name
         else:
             assert lockfile_content is not None
-            # Determine packages and their dependencies for removal
-            for category in categories:
-                category = get_lockfile_section_using_pipfile_category(
-                    category
-                )  # In case they passed pipfile category
-                pipfile_category = get_pipfile_category_using_lockfile_section(category)
-
-                for package in package_args[:]:
-                    install_req, _ = expansive_install_req_from_line(package, expand_env=True)
-                    name, normalized_name, _ = project.pipfile.generate_entry(
-                        install_req, package, category=pipfile_category
-                    )
-                    # pip uninstall accepts distribution names, not editable install arguments.
-                    package_names[package] = normalized_name
-
-                    # Remove the package from the Pipfile
-                    if project.pipfile.remove_package(
-                        normalized_name, category=pipfile_category
-                    ):
-                        console.print(f"Removed {normalized_name} from Pipfile.")
-
-                if not package_args:
-                    continue
-
-                # Resolve once, after every named package is gone from the Pipfile: one of
-                # them may be the reason why the others do not resolve.
-                updated_packages = project.pipfile.get_section(pipfile_category)
-                resolved_lock_data = venv_resolve_deps(
-                    updated_packages,
-                    which=project.venv_locator._which,
-                    project=project,
-                    lockfile={},
-                    pipfile_category=pipfile_category,
-                    pre=pre,
-                    allow_global=system,
-                    pypi_mirror=pypi_mirror,
-                    resolver_backend=resolver,
-                )
-
-                # Determine which dependencies are no longer needed
-                try:
-                    current_lock_data = lockfile_content[category]
-                    if current_lock_data:
-                        deps_to_remove = [
-                            dep for dep in current_lock_data if dep not in resolved_lock_data
-                        ]
-                        # Remove unnecessary dependencies from Pipfile and lockfile
-                        for dep in deps_to_remove:
-                            if (
-                                category in lockfile_content
-                                and dep in lockfile_content[category]
-                            ):
-                                del lockfile_content[category][dep]
-                except KeyError:
-                    pass  # No lockfile data for this category
+            package_names = _remove_from_pipfile_sections(
+                project,
+                lockfile_content,
+                package_args,
+                categories,
+                pre=pre,
+                system=system,
+                pypi_mirror=pypi_mirror,
+                resolver=resolver,
+            )
 
         # The dev-only path already committed the lock above via write_lock.
         if lockfile_content is not None and package_args:
