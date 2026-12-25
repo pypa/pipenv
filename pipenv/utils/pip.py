@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import err
 from pipenv.utils.fileutils import create_tracked_tempdir, normalize_path
 from pipenv.utils.indexes import prepare_pip_source_args
@@ -49,7 +50,9 @@ def pip_install_deps(
 
         if project.s.is_verbose():
             err.print(
-                f"Writing supplied requirement line to temporary file: {pip_line!r}"
+                f"Writing supplied requirement line to temporary file: {pip_line!r}",
+                markup=False,
+                emoji=False,
             )
         target = editable_requirements if ignore_hash else standard_requirements
         target.write(quote_editable_line_for_requirements_file(pip_line).encode())
@@ -78,7 +81,7 @@ def pip_install_deps(
     _valid_exists_actions = {"s", "i", "w", "b", "a"}
     if exists_action not in _valid_exists_actions:
         err.print(
-            f"[yellow]Warning:[/yellow] PIP_EXISTS_ACTION=[cyan]{exists_action!r}[/cyan] "
+            f"[yellow]Warning:[/yellow] PIP_EXISTS_ACTION=[cyan]{rich_escape(repr(exists_action))}[/cyan] "
             f"is not a valid pip exists-action. "
             f"Valid values are: {', '.join(sorted(_valid_exists_actions))}. "
             "Falling back to [cyan]'w'[/cyan] (wipe)."
@@ -139,7 +142,7 @@ def pip_install_deps(
             base_pip_config["NETRC"] = netrc_path
     if src_dir:
         if project.s.is_verbose():
-            err.print(f"Using source directory: {src_dir!r}")
+            err.print(f"Using source directory: {src_dir!r}", markup=False, emoji=False)
         base_pip_config.update({"PIP_SRC": src_dir})
 
     for file in files:
@@ -177,8 +180,18 @@ def pip_install_deps(
             msg = f"Install Phase: {phase} Requirements"
             err.print(msg, style="bold")
             for pip_line in deps:
-                err.print(f"Preparing Installation of {pip_line!r}", style="bold")
-            err.print(f"$ {cmd_list_to_shell(pip_command)}", style="cyan")
+                err.print(
+                    f"Preparing Installation of {pip_line!r}",
+                    style="bold",
+                    markup=False,
+                    emoji=False,
+                )
+            err.print(
+                f"$ {cmd_list_to_shell(pip_command)}",
+                style="cyan",
+                markup=False,
+                emoji=False,
+            )
         pip_config = dict(base_pip_config)
         c = subprocess_run(pip_command, block=False, capture_output=True, env=pip_config)
         c.env = pip_config
@@ -201,9 +214,9 @@ def pip_install_deps(
                 if not line:
                     break
                 if "Ignoring" in line:
-                    err.print(line, style="red")
+                    err.print(line, style="red", markup=False, emoji=False)
                 elif line:
-                    err.print(line, style="yellow")
+                    err.print(line, style="yellow", markup=False, emoji=False)
     return cmds
 
 

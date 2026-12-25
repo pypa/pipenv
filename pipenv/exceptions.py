@@ -131,6 +131,14 @@ class PipenvException(_ClickException):
         self.extra = extra
         super().__init__(self.message)
 
+    def __str__(self):
+        # ``message`` is Rich markup for ``show()``. Tracebacks and resolver
+        # responses use ``str()`` and need the plain text.
+        try:
+            return Text.from_markup(self.message, emoji=False).plain
+        except MarkupError:
+            return self.message
+
     def show(self, file=None):
         if file is None:
             file = sys.stderr

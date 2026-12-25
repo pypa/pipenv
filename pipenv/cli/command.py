@@ -263,7 +263,7 @@ def cmd_shell(args, state):
         venv_name = os.environ.get("VIRTUAL_ENV", "UNKNOWN_VIRTUAL_ENVIRONMENT")
         if not args.anyway:
             err.print(
-                f"Shell for [green bold]{venv_name}[/green bold] "
+                f"Shell for [green bold]{rich_escape(venv_name)}[/green bold] "
                 "[bold]already activated[/bold].\n"
                 "New shell not activated to avoid nested environments."
             )

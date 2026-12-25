@@ -92,6 +92,7 @@ from urllib.parse import unquote, urlparse
 from pipenv import environments
 from pipenv.exceptions import PipenvException, RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import console, err, pipfile_models
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
@@ -222,8 +223,9 @@ def ensure_pipfile(
             requirements_dir_path = requirements_path.parent
 
             console.print(
-                f"[bold]requirements.txt[/bold] found in [bold yellow]{requirements_dir_path}"
-                "[/bold yellow] instead of [bold]Pipfile[/bold]! Converting..."
+                f"[bold]requirements.txt[/bold] found in "
+                f"[bold yellow]{rich_escape(str(requirements_dir_path))}[/bold yellow] "
+                "instead of [bold]Pipfile[/bold]! Converting..."
             )
             # Create a Pipfile...
             project.create_pipfile(python=python)

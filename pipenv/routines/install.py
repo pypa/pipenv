@@ -13,6 +13,7 @@ from typing import Any
 
 from pipenv import environments, exceptions
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
 from pipenv.utils import console, err, fileutils
@@ -811,6 +812,8 @@ def do_install_validations(
             err.print(
                 f"Unable to find requirements file at {requirements_url}.",
                 style="red",
+                markup=False,
+                emoji=False,
             )
             sys.exit(1)
         # Replace the url with the temporary requirements file
@@ -841,8 +844,8 @@ def do_install_validations(
             traceback = e
         finally:
             if error and traceback:
-                console.print(error, style="red")
-                err.print(str(traceback), style="yellow")
+                console.print(error, style="red", markup=False, emoji=False)
+                err.print(str(traceback), style="yellow", markup=False, emoji=False)
                 sys.exit(1)
 
 
@@ -1314,6 +1317,8 @@ def batch_install(
                     console.print(
                         f"Unable to find {index_name} in sources, please check dependencies: {missing_dependencies}",
                         style="bold red",
+                        markup=False,
+                        emoji=False,
                     )
                     sys.exit(1)
     finally:
@@ -1333,7 +1338,9 @@ def _cleanup_procs(project, procs):
             out, err = c.stdout, c.stderr
         failed = c.returncode != 0
         if project.s.is_verbose():
-            console.print(out.strip() or err.strip(), style="yellow")
+            console.print(
+                out.strip() or err.strip(), style="yellow", markup=False, emoji=False
+            )
         # The Installation failed...
         if failed:
             # The Installation failed...
@@ -1343,7 +1350,9 @@ def _cleanup_procs(project, procs):
             err_lines = [line for message in [out, err] for line in message]
             deps = getattr(c, "deps", {}).copy()
             # Return the subprocess' return code.
-            raise exceptions.InstallError(deps, extra=err_lines)
+            raise exceptions.InstallError(
+                deps, extra=[rich_escape(line) for line in err_lines]
+            )
 
 
 def do_init(project, ctx: RoutineContext):

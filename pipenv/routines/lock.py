@@ -481,10 +481,10 @@ def do_lock(project, ctx: RoutineContext):
             # The resolver already printed pip's message; a traceback for
             # an unresolvable requirement is just noise.
             if project.s.is_verbose():
-                err.print(traceback.format_exc())
+                err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
         except Exception:
-            err.print(traceback.format_exc())
+            err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
 
         # After resolving default, capture the resolved pins for constraining

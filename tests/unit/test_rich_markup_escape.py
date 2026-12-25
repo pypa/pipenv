@@ -327,3 +327,435 @@ def test_discard_pipfile_preserves_brackets_in_path(capsys):
     init._discard_pipfile(Path("pipenv-[x]-Pipfile"))
 
     assert "pipenv-[x]-Pipfile" in _plain(capsys.readouterr().err)
+
+
+BRACKETED_PATH = "/opt/[/x]/python"
+BRACKETED_REQUIREMENT = "requests[socks]==2.0"
+
+
+@pytest.fixture
+def python_project():
+    project = mock.MagicMock()
+    project.s.PIPENV_PYTHON = None
+    project.s.PIPENV_USE_SYSTEM = False
+    project.s.PIPENV_DONT_USE_PYENV = True
+    project.s.PIPENV_DONT_USE_ASDF = True
+    project.s.PIPENV_DONT_USE_PYMANAGER = True
+    project.s.PIPENV_SPINNER = "dots"
+    project.s.is_verbose.return_value = False
+    return project
+
+
+def test_create_virtualenv_preserves_brackets_in_python_path(capsys, python_project):
+    from pipenv.utils import virtualenv
+
+    with (
+        mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
+        mock.patch.object(virtualenv, "_create_virtualenv_cmd", side_effect=SystemExit),
+        pytest.raises(SystemExit),
+    ):
+        virtualenv.do_create_virtualenv(python_project, python=BRACKETED_PATH)
+
+    assert BRACKETED_PATH in _plain(capsys.readouterr().err)
+
+
+def test_ensure_python_verbose_preserves_brackets_in_paths(capsys, python_project):
+    from pipenv.utils import virtualenv
+
+    python_project.s.is_verbose.return_value = True
+    found = "/usr/[/y]/python"
+    with mock.patch.object(virtualenv, "find_a_system_python", return_value=found):
+        assert virtualenv.ensure_python(python_project, BRACKETED_PATH) == found
+
+    output = _plain(capsys.readouterr().err)
+    assert f"Using python: {BRACKETED_PATH}" in output
+    assert f"Path to python: {found}" in output
+
+
+def test_ensure_python_not_found_preserves_brackets(capsys, python_project):
+    from pipenv.utils import virtualenv
+
+    with (
+        mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        pytest.raises(SystemExit),
+    ):
+        virtualenv.ensure_python(python_project, BRACKETED_PATH)
+
+    assert f"Python {BRACKETED_PATH} was not found" in _plain(capsys.readouterr().err)
+
+
+def test_ensure_python_specifier_match_preserves_brackets(capsys, python_project):
+    from pipenv.utils import virtualenv
+
+    python_project.pipfile.required_python_version = ">=3.8"
+    with mock.patch.object(
+        virtualenv, "_find_python_for_specifier", return_value=BRACKETED_PATH
+    ):
+        assert virtualenv.ensure_python(python_project) == BRACKETED_PATH
+
+    assert f">=3.8: {BRACKETED_PATH}" in _plain(capsys.readouterr().err)
+
+
+def test_ensure_python_py_launcher_preserves_brackets(capsys, python_project):
+    from pipenv.utils import virtualenv
+
+    python_project.s.is_verbose.return_value = True
+    with (
+        mock.patch.object(virtualenv, "os", SimpleNamespace(name="nt", sep="\\")),
+        mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        mock.patch.object(
+            virtualenv, "find_python_from_py_launcher", return_value=BRACKETED_PATH
+        ),
+    ):
+        assert virtualenv.ensure_python(python_project, "3.12") == BRACKETED_PATH
+
+    assert BRACKETED_PATH in _plain(capsys.readouterr().err)
+
+
+def test_ensure_python_installer_messages_preserve_brackets(capsys, python_project):
+    from pipenv import installers
+    from pipenv.utils import virtualenv
+
+    python_project.s.PIPENV_DONT_USE_PYENV = False
+    installer = mock.MagicMock(cmd="/opt/[/x]/pyenv")
+    failure = SimpleNamespace(stdout="", stderr="failed in /tmp/[/x]/build")
+    installer.find_version_to_install.side_effect = [
+        "3.12.1",
+        installers.InstallerError("failed", failure),
+    ]
+    with (
+        mock.patch.object(installers, "Pyenv", return_value=installer),
+        mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
+    ):
+        installer.install.return_value = SimpleNamespace(stdout="")
+        virtualenv.ensure_python(python_project, "3.12")
+        assert "with /opt/[/x]/pyenv" in _plain(capsys.readouterr().out)
+
+        with pytest.raises(SystemExit):
+            virtualenv.ensure_python(python_project, "3.12")
+        assert "failed in /tmp/[/x]/build" in _plain(capsys.readouterr().err)
+
+
+def test_wrong_python_warning_preserves_brackets(capsys, python_project, monkeypatch):
+    from pipenv.utils import project as project_utils
+
+    monkeypatch.setenv("PIP_PYTHON_PATH", "")
+    python_project.pipfile.required_python_version = "3.12"
+    python_project.venv_locator._which.return_value = "python[x]"
+    python_project.venv_locator.python.return_value = "python"
+    with mock.patch.object(project_utils, "python_version", return_value="3.9.0"):
+        project_utils.ensure_project(python_project, lockfile_only=True)
+
+    assert "python[x]" in _plain(capsys.readouterr().err)
+
+
+def test_missing_dotenv_warning_preserves_brackets(capsys, python_project):
+    from pipenv.utils.environment import load_dot_env
+
+    python_project.s.PIPENV_DONT_LOAD_ENV = False
+    python_project.s.PIPENV_DOTENV_LOCATION = "/tmp/[/x]/.env"
+    load_dot_env(python_project)
+
+    assert "/tmp/[/x]/.env" in _plain(capsys.readouterr().err)
+
+
+def test_requirements_found_message_preserves_brackets(capsys, python_project):
+    from pipenv.utils.pipfile import ensure_pipfile
+
+    python_project.pipfile.requirements_location = "proj-[x]-dir/requirements.txt"
+    python_project.create_pipfile.side_effect = SystemExit
+    with pytest.raises(SystemExit):
+        ensure_pipfile(python_project)
+
+    assert "found in proj-[x]-dir" in _plain(capsys.readouterr().out)
+
+
+def test_pip_install_verbose_preserves_brackets(
+    capsys, python_project, monkeypatch, tmp_path
+):
+    from pipenv.utils import pip
+
+    monkeypatch.setenv("PIP_SRC", "/src/[/x]")
+    python_project.s.is_verbose.return_value = True
+    python_project.s.PIPENV_CACHE_DIR = str(tmp_path)
+    python_project.s.PIPENV_KEYRING_PROVIDER = None
+    python_project.s.PIP_EXISTS_ACTION = "[x]"
+    pip_output = "Collecting requests[socks]\nIgnoring /tmp/[/x]/lib\n"
+    process = SimpleNamespace(stdout=io.StringIO(pip_output))
+    with (
+        mock.patch.object(pip, "subprocess_run", return_value=process),
+        mock.patch.object(pip, "project_python", return_value=BRACKETED_PATH),
+        mock.patch.object(pip, "get_runnable_pip", return_value="pip"),
+        mock.patch.object(pip, "get_pip_args", return_value=[]),
+    ):
+        pip.pip_install_deps(
+            python_project, [BRACKETED_REQUIREMENT], [], requirements_dir=str(tmp_path)
+        )
+
+    output = _plain(capsys.readouterr().err)
+    assert output.count(BRACKETED_REQUIREMENT) == 2
+    assert "PIP_EXISTS_ACTION='[x]'" in output
+    assert "'/src/[/x]'" in output
+    assert BRACKETED_PATH in output
+    assert "Collecting requests[socks]" in output
+    assert "Ignoring /tmp/[/x]/lib" in output
+
+
+def test_nested_shell_message_preserves_brackets(capsys, monkeypatch):
+    from pipenv.cli import command
+
+    monkeypatch.setenv("PIPENV_ACTIVE", "1")
+    monkeypatch.setenv("VIRTUAL_ENV", "/tmp/[/x]/venv")
+    with pytest.raises(SystemExit):
+        command.cmd_shell(SimpleNamespace(anyway=False), mock.Mock())
+
+    assert "/tmp/[/x]/venv" in _plain(capsys.readouterr().err)
+
+
+def test_upgrade_preserves_extras(capsys):
+    from pipenv.routines import update
+
+    with mock.patch.object(update, "venv_resolve_deps", return_value=None):
+        update._resolve_and_update_lockfile(
+            mock.MagicMock(),
+            RoutineContext.from_cli(),
+            requested_packages={"packages": {"requests": "*"}},
+            pipfile_category="packages",
+            category="default",
+            package_args=["requests[socks]"],
+            lockfile={},
+        )
+
+    assert "Upgrading requests[socks] in [default] dependencies." in _plain(
+        capsys.readouterr().err
+    )
+
+
+def test_init_rejected_requirement_preserves_brackets(capsys):
+    from pipenv.routines import init
+
+    with (
+        mock.patch.object(init.Prompt, "ask", return_value=""),
+        mock.patch.object(
+            init, "parse_package_list", side_effect=[({}, ["./[/x]"]), ({}, [])]
+        ),
+    ):
+        init._ask_packages("Packages?", interactive=True)
+
+    assert "Not a plain requirement: ./[/x]." in _plain(capsys.readouterr().err)
+
+
+def test_invalid_requirements_file_preserves_brackets(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.path_to.return_value = "/tmp/[/x]/requirements.txt"
+    with (
+        mock.patch.object(
+            install,
+            "import_requirements",
+            side_effect=UnicodeDecodeError("utf-8", b"x", 0, 1, "bad byte in [/x]"),
+        ),
+        pytest.raises(SystemExit),
+    ):
+        install.do_install_validations(
+            project,
+            RoutineContext.from_cli(requirementstxt="requirements.txt"),
+            requirements_directory=None,
+        )
+
+    captured = capsys.readouterr()
+    assert "/tmp/[/x]/requirements.txt" in _plain(captured.out)
+    assert "bad byte in [/x]" in _plain(captured.err)
+
+
+def test_missing_remote_requirements_file_preserves_brackets(capsys, tmp_path):
+    from pipenv.routines import install
+
+    url = "https://example.com/[/x]/reqs.txt"
+    with (
+        mock.patch.object(install, "download_file", side_effect=OSError),
+        pytest.raises(SystemExit),
+    ):
+        install.do_install_validations(
+            mock.MagicMock(),
+            RoutineContext.from_cli(requirementstxt=url),
+            requirements_directory=str(tmp_path),
+        )
+
+    assert url in _plain(capsys.readouterr().err)
+
+
+def test_vcs_revision_error_preserves_brackets(capsys):
+    from pipenv.utils import dependencies
+
+    with mock.patch.object(
+        dependencies, "get_vcs_backend", side_effect=RuntimeError("no /tmp/[/x]/repo")
+    ):
+        assert dependencies.determine_vcs_revision_hash("pkg", "git", "main") == "main"
+
+    assert "no /tmp/[/x]/repo" in _plain(capsys.readouterr().err)
+
+
+def test_skipped_requirement_preserves_extras(capsys):
+    from pipenv.utils.resolver import Resolver
+
+    req = mock.MagicMock()
+    req.__str__.return_value = BRACKETED_REQUIREMENT
+    req.markers.evaluate.return_value = False
+
+    assert Resolver.check_if_package_req_skipped(mock.Mock(), req)
+    assert BRACKETED_REQUIREMENT in _plain(capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("in_process", [True, False])
+def test_resolver_traceback_preserves_brackets(capsys, in_process):
+    from pipenv.resolver import schema
+    from pipenv.utils import resolver
+
+    text = "no match for requests[socks] in /tmp/[/x]/lib"
+    response = mock.Mock(
+        result=schema.InternalError(kind="internal_error", traceback=text)
+    )
+    with (
+        mock.patch("pipenv.resolver.core.resolve_for_pipenv", return_value=response),
+        pytest.raises(RuntimeError),
+    ):
+        if in_process:
+            resolver._resolve_in_process(mock.Mock(), mock.Mock())
+        else:
+            resolver._dispatch_resolver_response(response, mock.Mock())
+
+    assert text in _plain(capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("in_process", [True, False])
+@pytest.mark.parametrize("from_exception", [True, False])
+def test_resolution_error_shows_no_markup(capsys, in_process, from_exception):
+    """The pip backend sends ``str(ResolutionFailure)``, the uv backend raw text."""
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.resolver import core, schema
+    from pipenv.utils import resolver
+
+    text = "no match for requests[socks] in /tmp/[/x]/lib"
+    if from_exception:
+        with mock.patch.object(
+            core, "resolve_packages", side_effect=ResolutionFailure(text)
+        ):
+            response = core.resolve_for_pipenv(
+                schema.ResolverRequest(
+                    schema_version=schema.SCHEMA_VERSION,
+                    category="default",
+                    packages=schema.PackageSpecs(specs={}),
+                    options=schema.ResolverOptions(),
+                    sources=(),
+                )
+            )
+    else:
+        response = mock.Mock(
+            result=schema.ResolutionError(kind="resolution_error", pip_message=text)
+        )
+    with (
+        mock.patch("pipenv.resolver.core.resolve_for_pipenv", return_value=response),
+        pytest.raises(ResolutionFailure) as exc_info,
+    ):
+        if in_process:
+            resolver._resolve_in_process(mock.Mock(), mock.Mock())
+        else:
+            resolver._dispatch_resolver_response(response, mock.Mock())
+    shown = io.StringIO()
+    exc_info.value.show(file=shown)
+
+    for output in (capsys.readouterr().err, shown.getvalue()):
+        output = " ".join(_plain(output).split())
+        assert text in output
+        assert "[bold]" not in output
+        assert "\\[" not in output
+
+
+@pytest.mark.parametrize("verbose", [True, False])
+def test_failed_pip_install_preserves_brackets(capsys, verbose):
+    import queue
+
+    from pipenv.exceptions import InstallError
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.s.is_verbose.return_value = verbose
+    process = mock.Mock(returncode=1, deps={})
+    process.communicate.return_value = ("", BRACKETED)
+    procs = queue.Queue()
+    procs.put(process)
+    with pytest.raises(InstallError) as exc_info:
+        install._cleanup_procs(project, procs)
+    shown = io.StringIO()
+    exc_info.value.show(file=shown)
+
+    assert (BRACKETED in _plain(capsys.readouterr().out)) is verbose
+    assert BRACKETED in _plain(shown.getvalue())
+
+
+def test_missing_index_message_preserves_extras(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.settings.get.return_value = False
+    project.environment.is_satisfied.return_value = False
+    dependency = SimpleNamespace(name="requests", markers=None)
+    with (
+        mock.patch.object(install, "get_source_list", return_value=[{"name": "pypi"}]),
+        mock.patch.object(install, "_pip_args_for_dependency", return_value=()),
+        pytest.raises(SystemExit),
+    ):
+        install.batch_install(
+            project,
+            RoutineContext.from_cli(),
+            [(dependency, BRACKETED_REQUIREMENT)],
+            {"requests": {"index": "private"}},
+            procs=None,
+            requirements_dir="reqs",
+        )
+
+    assert f"['{BRACKETED_REQUIREMENT}']" in _plain(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("error", ["ResolutionFailure", "ValueError"])
+def test_lock_traceback_preserves_brackets(capsys, monkeypatch, error):
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.routines.lock import do_lock
+
+    exc_type = {"ResolutionFailure": ResolutionFailure, "ValueError": ValueError}[error]
+    project = mock.MagicMock()
+    project.settings.get.return_value = None
+    project.pipfile.get_package_categories.return_value = ["packages"]
+    project.pipfile.parsed = {"packages": {"requests": "*"}}
+    project.lockfile.as_dict.return_value = {"default": {}, "_meta": {}}
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", mock.Mock()
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.venv_resolve_deps",
+        mock.Mock(side_effect=exc_type(BRACKETED)),
+    )
+    with pytest.raises(SystemExit):
+        do_lock(project, RoutineContext.from_cli(write=True))
+
+    output = " ".join(_plain(capsys.readouterr().err).split())
+    assert "Traceback" in output
+    assert BRACKETED in output
+    assert "[bold]" not in output
+
+
+def test_verbose_resolver_output_preserves_brackets(capsys):
+    from pipenv.utils import resolver
+
+    project = mock.MagicMock()
+    project.s.is_verbose.return_value = True
+    process = mock.Mock(args=["python"], stdout=io.StringIO(BRACKETED))
+    process.stderr = io.StringIO("")
+    process.poll.return_value = 0
+    with mock.patch.object(resolver, "subprocess_run", return_value=process):
+        resolver.resolve(["python"], mock.Mock(), project, deadline_seconds=1)
+
+    assert BRACKETED in _plain(capsys.readouterr().err)

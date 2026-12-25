@@ -371,6 +371,8 @@ class Resolver:
             err.print(
                 f"Could not find a matching version of {req}; {req.markers} for your environment, "
                 "its dependencies will be skipped.",
+                markup=False,
+                emoji=False,
             )
             return True
         return False
@@ -1461,7 +1463,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
     # ``ResolutionFailure("Failed to lock Pipfile.lock!")`` with the
     # real error message stranded inside the response file.
     if is_verbose:
-        err.print(out.strip())
+        err.print(out.strip(), markup=False, emoji=False)
     return subprocess.CompletedProcess(c.args, returncode, out, errors)
 
 
@@ -1851,7 +1853,7 @@ def _dispatch_resolver_response(response, st):
         st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         pip_message = result.pip_message or "Failed to lock Pipfile.lock!"
         if pip_message:
-            err.print(pip_message)
+            err.print(pip_message, markup=False, emoji=False)
         exc = ResolutionFailure(pip_message or "Failed to lock Pipfile.lock!")
         # Attach structured detail so callers / future UI can iterate
         # ``conflicts`` without re-parsing pip's English.
@@ -1862,7 +1864,7 @@ def _dispatch_resolver_response(response, st):
         if result.message:
             err.print(rich_escape(result.message))
         if result.traceback:
-            err.print(result.traceback)
+            err.print(result.traceback, markup=False, emoji=False)
         raise RuntimeError(result.message or "Resolver subprocess internal error.")
     raise RuntimeError(f"Unknown ResolverResponse variant: {type(result).__name__}")
 
@@ -1955,7 +1957,7 @@ def _resolve_in_process(request, st, project=None):
     st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
     if kind == "resolution_error":
         message = response.result.pip_message or "Failed to lock Pipfile.lock!"
-        err.print(message)
+        err.print(message, markup=False, emoji=False)
         exc = ResolutionFailure(message)
         exc.conflicts = response.result.conflicts
         raise exc
@@ -1963,7 +1965,7 @@ def _resolve_in_process(request, st, project=None):
     if response.result.message:
         err.print(rich_escape(response.result.message))
     if response.result.traceback:
-        err.print(response.result.traceback)
+        err.print(response.result.traceback, markup=False, emoji=False)
     raise RuntimeError(
         response.result.message or "Resolver internal error in PARENT_PYTHON branch."
     )
