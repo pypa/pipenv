@@ -1,3 +1,96 @@
+2026.17.0 (2026-12-25)
+======================
+pipenv 2026.17.0 (2026-12-25)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Speed up standalone ``--help`` and ``--version`` by skipping project and resolver initialization.  `#cli-startup <https://github.com/pypa/pipenv/issues/cli-startup>`_
+- Start interactive Bash directly on POSIX systems with ``/dev/fd`` so Bash controls the terminal during activation.  `#native-bash <https://github.com/pypa/pipenv/issues/native-bash>`_
+
+Bug Fixes
+---------
+
+- Honor ``PIP_TRUSTED_HOST`` and the legacy ``PIP_TRUSTED_HOSTS`` for pip installs
+  and resolution without saving environment trust in the Pipfile (#7009).
+- Preserve both lockfiles if generating or publishing the second format fails
+  with ``lock_format = "both"`` or ``use_pylock = true`` (GH-6910).
+- Requirements import now removes surrounding quotes from index URLs
+  and trusted hosts and preserves spaces inside quoted values,
+  such as ``--index-url "file:///tmp/my wheels/simple/"`` (#7000).
+- When searching multiple indexes, Pipenv passes each URL to pip once,
+  even if a PyPI mirror points to another configured index.
+  Trusted hosts now apply to the final index URL and respect explicit ports (#7002).
+- ``pipenv uninstall --all-dev`` no longer stops with a ``NonExistentKey`` traceback
+  when the Pipfile has no ``[dev-packages]`` section.
+  It uses the primary lockfile, keeps unresolved Pipfile changes out of date,
+  and reports unreadable pylock files without a traceback (#7018).
+- Fix locking VCS dependencies with platform markers after GH-7019.
+  Keep marker whitespace out of the revision passed to Git
+  and preserve the requested ref if checkout fails for a skipped dependency.  `#7019 <https://github.com/pypa/pipenv/issues/7019>`_
+- Show disconnected dependency cycles in ``pipenv graph`` and ``pipenv graph --reverse``
+  when rendering text or JSON trees.  `#graph-cycles <https://github.com/pypa/pipenv/issues/graph-cycles>`_
+- Preserve separate version constraints and nested extras for the same dependency
+  when rendering the installed graph and checking for update conflicts.  `#graph-extras <https://github.com/pypa/pipenv/issues/graph-extras>`_
+- Report direct dependency constraints from all immediate parents during
+  ``pipenv update --outdated`` without expanding every path through the installed graph.  `#graph-parents <https://github.com/pypa/pipenv/issues/graph-parents>`_
+- Fail locking when a release artifact cannot be hashed and no matching fallback succeeds.
+  Report the artifact and cause without exposing the download URL,
+  and preserve existing lockfiles.  `#hash-download <https://github.com/pypa/pipenv/issues/hash-download>`_
+- Respect ``--pre`` and the Pipfile's ``allow_prereleases`` setting when reporting
+  available versions in ``pipenv update --outdated`` and ``pipenv update --dry-run``.  `#outdated-pre <https://github.com/pypa/pipenv/issues/outdated-pre>`_
+- Explain that ``pipenv pylock --from-pyproject`` generates an unresolved preview
+  and prevent it from replacing an existing lock file (#6911).  `#pylock-skeleton <https://github.com/pypa/pipenv/issues/pylock-skeleton>`_
+- Fix resolver differences found by the parity suite in #7017.
+  The pure-Python resolver respects package index pins when selecting releases and hashes,
+  downloads artifacts that lack a digest, and aborts locking if it cannot hash them.
+  The pip resolver records hashes for direct local wheels.
+  Local Git dependencies now install non-editably unless explicitly marked editable.  `#resolver-parity <https://github.com/pypa/pipenv/issues/resolver-parity>`_
+- Match equivalent package names during updates and upgrades so that dots,
+  underscores and repeated separators no longer hide installed conflicts
+  or cause Pipenv to skip dependent packages.  `#update-names <https://github.com/pypa/pipenv/issues/update-names>`_
+- Fix a ``NameError`` when Pipenv uses virtualenv to prepare source distribution metadata.
+  Remove Pipenv's direct runtime requirement on ``packaging``,
+  which was added for a setuptools compatibility issue in #6205.  `#vendor-build-packaging <https://github.com/pypa/pipenv/issues/vendor-build-packaging>`_
+
+Vendored Libraries
+------------------
+
+- Pipenv now maintains the Pipfile and Pipfile.lock model classes in
+  ``pipenv.utils.pipfile_models``. The classes are trimmed to what
+  Pipenv actually uses, and the upstream model package is no
+  longer vendored.
+  The in-tree models preserve script validation and exclude
+  ``[scripts]`` and ``[pipfile]`` from the hash when repairing
+  missing lockfile metadata (#7001).  `#7001 <https://github.com/pypa/pipenv/issues/7001>`_
+- Update pip's bundled urllib3 to 2.8.1 to address CVE-2026-141414.
+  Refresh distlib to 0.4.5, idna to 3.22, platformdirs to 4.16.0 and tomli to 2.5.0.  `#refresh-pip-deps <https://github.com/pypa/pipenv/issues/refresh-pip-deps>`_
+- Remove the bundled shellingham dependency.
+  Pipenv now detects the shell for ``pipenv shell`` and ``pipenv activate`` directly.  `#remove-shellingham <https://github.com/pypa/pipenv/issues/remove-shellingham>`_
+- Share the bundled pip copy of ``pyproject-hooks`` with the source distribution builder.  `#share-hooks <https://github.com/pypa/pipenv/issues/share-hooks>`_
+- Pipenv and its bundled pip now share one copy of ``packaging`` 26.4
+  for requirement parsing, version comparisons and wheel compatibility (#7003).  `#shared-packaging <https://github.com/pypa/pipenv/issues/shared-packaging>`_
+
+Improved Documentation
+----------------------
+
+- Document five proposals for the 2027 roadmap in GH-6896 covering publishing,
+  package authoring, workspaces, supply chain security and developer diagnostics.
+- Document the proposed offline resolver comparison and release checks
+  for the default backend change in GH-6894.
+- Document the proposed fixes and performance targets for artifact hashing,
+  dependency graphs, update checks and CLI startup.  `#cleanup-performance-correctness <https://github.com/pypa/pipenv/issues/cleanup-performance-correctness>`_
+
+Relates to dev process changes
+------------------------------
+
+- Compare pip and pure-python locks against offline fixtures
+  and publish sanitized parity reports for the default resolver change in GH-6894.
+- Recognize extensionless license files during vendoring so the platformdirs
+  update in #7010 no longer triggers a redundant source build.
+
 2026.16.0 (2026-12-25)
 ======================
 pipenv 2026.16.0 (2026-12-25)

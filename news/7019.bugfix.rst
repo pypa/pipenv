@@ -1,3 +1,0 @@
-Fix locking VCS dependencies with platform markers after GH-7019.
-Keep marker whitespace out of the revision passed to Git
-and preserve the requested ref if checkout fails for a skipped dependency.
