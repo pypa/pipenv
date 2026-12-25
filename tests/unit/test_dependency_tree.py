@@ -299,3 +299,54 @@ def test_direct_parents_retain_constraints_from_activated_extras():
     assert direct["dep"]["parents"] == {"lib"}
     assert SpecifierSet(direct["dep"]["required"]) == SpecifierSet(">=1,<3")
     assert ("app", "Any") in tree.dependents()["dep"]
+
+
+def test_read_distribution_metadata_once_per_build(tmp_path):
+    from importlib.metadata import PathDistribution
+
+    class CountedDistribution(PathDistribution):
+        reads = 0
+
+        def read_text(self, filename):
+            if filename == "METADATA":
+                self.reads += 1
+            return super().read_text(filename)
+
+    path = tmp_path / "lib-1.0.dist-info"
+    path.mkdir()
+    metadata = path / "METADATA"
+    lib = CountedDistribution(path)
+    inputs = (_dist("app", ["lib[foo]"]), lib, _dist("dep"))
+    for reads, version in enumerate(("1.0", "2.0"), start=1):
+        metadata.write_text(
+            f"Name: lib\nVersion: {version}\nProvides-Extra: foo\n"
+            f'Requires-Dist: dep>={version}; extra == "foo"\n'
+        )
+        graph = _tree(*inputs)
+        (app,) = graph.nested()
+        (library,) = app["dependencies"]
+        assert library["installed_version"] == version
+        assert library["dependencies"][0]["required_version"] == f">={version}"
+        assert lib.reads == reads
+
+
+def test_graph_reads_egg_info_requirements_and_skips_missing_names(tmp_path):
+    from importlib.metadata import PathDistribution
+
+    legacy = tmp_path / "legacy.egg-info"
+    legacy.mkdir()
+    (legacy / "PKG-INFO").write_text("Name: legacy\nVersion: 1.0\n")
+    (legacy / "requires.txt").write_text("dep>=1\n")
+    invalid = tmp_path / "invalid.dist-info"
+    invalid.mkdir()
+    (invalid / "METADATA").write_text("Version: 1.0\n")
+    tree = _tree(
+        PathDistribution(invalid),
+        PathDistribution(legacy),
+        _dist("legacy", version="2.0"),
+        _dist("dep"),
+    )
+    (root,) = tree.nested()
+    assert root["key"] == "legacy"
+    assert root["installed_version"] == "1.0"
+    assert tree.dependents() == {"dep": [("legacy", ">=1")]}

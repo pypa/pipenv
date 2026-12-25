@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from functools import cached_property
+from importlib.metadata import Distribution, PathDistribution
 from pathlib import Path
 
 from pipenv.patched.pip._vendor.packaging.requirements import (
@@ -24,6 +25,27 @@ def graph_command(python, mode, *, reverse=False):
     if reverse:
         command.append("--reverse")
     return command
+
+
+@dataclass
+class _GraphDistribution(Distribution):
+    """Share one metadata parse across version, requirements and extras.
+
+    Keep the cache on this temporary view so another build sees new installs.
+    Distribution.requires still handles legacy egg-info requires.txt files.
+    """
+
+    source: PathDistribution
+
+    @cached_property
+    def metadata(self):
+        return self.source.metadata
+
+    def read_text(self, filename):
+        return self.source.read_text(filename)
+
+    def locate_file(self, path):
+        return self.source.locate_file(path)
 
 
 @dataclass(eq=False)
@@ -84,10 +106,17 @@ class PackageDAG:
     @classmethod
     def from_pkgs(cls, pkgs, *, explicit_extras=False):
         packages = {}
-        metadata = {}
-        for dist in pkgs:
+        requirements = {}
+        provided_extras = {}
+        for package in pkgs:
+            dist = (
+                _GraphDistribution(package)
+                if isinstance(package, PathDistribution)
+                else package
+            )
             try:
-                name = dist.metadata.get("Name")
+                info = dist.metadata
+                name = info.get("Name")
             except (TypeError, FileNotFoundError):
                 continue
             if not name:
@@ -95,13 +124,16 @@ class PackageDAG:
             key = canonicalize_name(name)
             if key not in packages:
                 packages[key] = _Package(name, dist.version)
-                metadata[key] = dist
+                # Retain only graph inputs, not entire metadata descriptions.
+                requirements[key] = dist.requires or ()
+                if explicit_extras and "Provides-Extra" in info:
+                    provided_extras[key] = info.get_all("Provides-Extra")
 
         edges = {pkg: [] for pkg in packages.values()}
         optional = defaultdict(list)
         pending = []
         for key, pkg in packages.items():
-            for raw in metadata[key].requires or ():
+            for raw in requirements[key]:
                 try:
                     req = Requirement(raw)
                 except InvalidRequirement:
@@ -123,8 +155,7 @@ class PackageDAG:
             child = pending.pop()
             if child.key not in optional:
                 continue
-            provided = metadata[child.key].metadata.get_all("Provides-Extra") or ()
-            for extra in sorted(provided):
+            for extra in sorted(provided_extras.get(child.key, ())):
                 if (
                     canonicalize_name(extra) not in child.extras
                     or (child.key, extra) in expanded
