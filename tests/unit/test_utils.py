@@ -238,6 +238,14 @@ def test_parse_indexes(line, result):
         "-i https://example.com/simple/ --extra-index-url=https://extra.com/simple/",
         "--extra-index-url https://example.com/simple/ --trusted-host=example.com",
         "requests -i https://example.com/simple/",
+        # A repeated flag is still two index arguments on one line; strict
+        # mode must reject it instead of silently keeping only the last.
+        (
+            "--extra-index-url https://a.example/simple/"
+            " --extra-index-url https://b.example/simple/"
+        ),
+        "--trusted-host a.example --trusted-host b.example",
+        "-i https://a.example/simple/ -i https://b.example/simple/",
     ],
 )
 @pytest.mark.utils
