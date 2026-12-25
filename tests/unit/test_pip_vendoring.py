@@ -80,3 +80,16 @@ def test_pip_urllib3_uses_bundled_idna(monkeypatch):
     monkeypatch.setattr(idna, "encode", lambda *args, **kwargs: b"bundled")
     assert urllib3.util.parse_url("https://bücher.de").host == "bundled.de"
     assert "br" not in urllib3.util.request.ACCEPT_ENCODING.split(",")
+
+
+def test_wheel_licenses_skip_source_download(tmp_path, monkeypatch):
+    ctx = invoke.Context()
+    (tmp_path / "vendor.txt").write_text("platformdirs==4.16.0\nidna==3.22\n")
+    for package, filename in (("platformdirs", "LICENSE"), ("idna", "LICENSE.md")):
+        (tmp_path / package).mkdir()
+        (tmp_path / package / filename).write_text("license")
+    monkeypatch.setattr(ctx, "run", pytest.fail)
+    vendoring.download_licenses(ctx, tmp_path)
+
+    (tmp_path / "platformdirs" / "LICENSE").unlink()
+    assert vendoring.packages_missing_licenses(ctx, tmp_path) == ["platformdirs==4.16.0"]
