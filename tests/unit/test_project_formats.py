@@ -169,3 +169,103 @@ def test_migrate_preserves_tool_comments_and_paths(root):
     assert doc["project"]["dependencies"] == []
     assert read_manifest(doc)["packages"]["local"]["editable"] is True
     assert (root / "Pipfile.bak").is_file()
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        '[tool.poetry]\nname = "sample"\n[tool.poetry.dependencies]\nrequests = "^2"',
+        (
+            '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+            '[tool.hatch.build.targets.wheel]\npackages = ["src/sample"]'
+        ),
+        '[tool.setuptools.packages.find]\nwhere = ["src"]',
+        "[tool.ruff]\nline-length = 90 # keep",
+        (
+            '[project]\nname = "sample"\nversion = "1"\n'
+            '[project.optional-dependencies]\ndocs = ["sphinx"]'
+        ),
+    ],
+)
+def test_nested_migration_preserves_packaging_config(root, monkeypatch, config):
+    parent = root / "Pipfile"
+    parent.write_text('[packages]\nparent="*"\n')
+    child = root / "services" / "api"
+    child.mkdir(parents=True)
+    monkeypatch.chdir(child)
+    (child / "Pipfile").write_text('[packages]\nsix="*"\n')
+    dest = child / "pyproject.toml"
+    dest.write_text(config + "\n")
+    migrate(Project(chdir=False))
+    result = tomlkit.parse(dest.read_text())
+    for table, entries in tomlkit.parse(config).items():
+        for key, value in entries.items():
+            assert result[table][key] == value
+    assert result["project"]["dependencies"] == ["six"]
+    assert parent.read_text() == '[packages]\nparent="*"\n'
+    assert not (root / "pyproject.toml").exists()
+    assert Path(Project(chdir=False).pipfile.location) == dest
+
+
+@pytest.mark.parametrize(
+    "changed", ["Pipfile", "Pipfile.lock", "pyproject.toml", "pylock.toml"]
+)
+def test_migration_rejects_concurrent_edit(root, monkeypatch, changed):
+    from pipenv.utils.pylock import PylockFile
+
+    (root / "Pipfile").write_text("[packages]\n")
+    project = Project(chdir=False)
+    project.lockfile.write(
+        {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+    )
+    before = {p: p.read_bytes() for p in root.iterdir()}
+    write = PylockFile.write
+
+    def edit_during_staging(self):
+        write(self)
+        (root / changed).write_bytes(b"concurrent change")
+
+    monkeypatch.setattr(PylockFile, "write", edit_during_staging)
+    with pytest.raises(PipenvUsageError, match="changed during migration"):
+        migrate(project)
+    before[root / changed] = b"concurrent change"
+    assert {p: p.read_bytes() for p in root.iterdir()} == before
+
+
+@pytest.mark.parametrize("failure", ["pylock.toml", "Pipfile.bak", "Pipfile.lock.bak"])
+def test_interrupted_migration_restores_all_files(root, monkeypatch, failure):
+    (root / "Pipfile").write_text("[packages]\n")
+    (root / "pyproject.toml").write_bytes(b"[tool.ruff]\r\nline-length = 90\r\n")
+    project = Project(chdir=False)
+    project.lockfile.write(
+        {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+    )
+    before = {p: p.read_bytes() for p in root.iterdir()}
+    replace = Path.replace
+
+    def interrupt(self, target):
+        if target == root / failure:
+            raise KeyboardInterrupt
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        migrate(project)
+    assert {p: p.read_bytes() for p in root.iterdir()} == before
+
+
+@pytest.mark.parametrize("lock_format", ["both", "pylock"])
+def test_standard_lock_records_manifest_for_each_output_mode(root, lock_format):
+    from pipenv.utils.pylock import PylockFile
+
+    (root / "pyproject.toml").write_text(
+        '[project]\nname="example"\nversion="1"\ndependencies=[]\n'
+        f'[tool.pipenv]\nlock_format="{lock_format}"\n'
+    )
+    project = Project(chdir=False)
+    project.lockfile.write(
+        {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+    )
+    assert (root / "Pipfile.lock").exists() == (lock_format == "both")
+    lock = PylockFile.from_path(root / "pylock.toml")
+    assert lock.tool["pipenv"]["generated_from"] == "pyproject.toml"
