@@ -1064,8 +1064,8 @@ class Resolver:
         if ireq.link and ireq.link.is_vcs:
             vcs = ireq.link.scheme.split("+", 1)[0]
 
-            # Try to get reference from multiple sources
-            ref = determine_vcs_revision_hash(ireq, vcs, ireq.link)
+            # A failed checkout must leave a serializable revision in the lock.
+            ref = determine_vcs_revision_hash(ireq, vcs, entry.get("ref"))
 
             if ref:
                 entry["ref"] = ref

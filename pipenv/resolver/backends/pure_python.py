@@ -1020,7 +1020,7 @@ def _locked_skipped_direct(direct) -> LockedRequirement:
     markers = str(direct.marker) if direct.marker is not None else None
     return LockedRequirement(
         name=name,
-        version="*",
+        version=None if direct.vcs else "*",
         extras=tuple(sorted(direct.extras)),
         markers=markers,
         hashes=(),

@@ -1570,7 +1570,7 @@ def expansive_install_req_from_line(
             if "; " in vcs_part:
                 vcs_url, markers_str = vcs_part.split("; ", 1)
                 vcs_markers = Marker(markers_str.strip())
-                vcs_part = vcs_url
+                vcs_part = vcs_url.rstrip()
             link = get_link_from_line(vcs_part)
             install_req = InstallRequirement(
                 None,
