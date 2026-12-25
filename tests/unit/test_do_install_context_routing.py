@@ -123,6 +123,26 @@ class TestDoInstallFlagRouting:
         )
         assert deps_ctx.package_selection.dev is True
 
+    def test_dev_installs_selected_categories_too(
+        self, project_stub, patch_install_pipeline
+    ):
+        from pipenv.routines.install import do_install
+
+        ctx = RoutineContext.from_cli(dev=True, categories=("dev-packages", "web"))
+        do_install(project_stub, ctx)
+
+        def categories(helper):
+            helper_ctx = patch_install_pipeline[helper].call_args.args[1]
+            return helper_ctx.package_selection.categories
+
+        assert categories("do_install_dependencies") == (
+            "packages",
+            "dev-packages",
+            "web",
+        )
+        # A new package must not be added to [packages].
+        assert categories("handle_new_packages") == ("dev-packages", "web")
+
     def test_explicit_categories_override_default(
         self, project_stub, patch_install_pipeline
     ):
