@@ -449,8 +449,19 @@ def test_missing_sha256_is_reported_before_index_lookup():
         _files_for_lockfile_hashes("six", "https://index.example/simple", ["sha512:abcd"])
 
 
+@pytest.fixture
+def cache_warning():
+    # Other CLI tests may reconfigure root logging before these tests run.
+    from unittest.mock import patch
+
+    from pipenv.patched.pip._vendor.cachecontrol import controller
+
+    with patch.object(controller.logger, "warning") as warning:
+        yield warning
+
+
 @pytest.mark.parametrize("legacy", [False, True])
-def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog, legacy):
+def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, cache_warning, legacy):
     """An index varying on Accept must serve both clients from one cache entry."""
     from email.utils import formatdate
     from io import BytesIO
@@ -512,11 +523,11 @@ def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog, legac
         files = _files_for_lockfile_hashes("six", index, [f"sha256:{SDIST_HASH}"])
         assert files[0]["name"] == filename
 
-    assert "Cache entry deserialization failed" not in caplog.text
+    cache_warning.assert_not_called()
     assert requests == [index + "six/"]
 
 
-def test_unreadable_cache_entry_still_warns(tmp_path, caplog):
+def test_unreadable_cache_entry_still_warns(tmp_path, cache_warning):
     from pipenv.patched.pip._vendor.requests import Request
     from pipenv.utils.internet import get_requests_session
 
@@ -527,4 +538,6 @@ def test_unreadable_cache_entry_still_warns(tmp_path, caplog):
         adapter.cache.set_body(url, b"unused")
         request = session.prepare_request(Request("GET", url))
         assert not adapter.controller.cached_request(request)
-    assert "Cache entry deserialization failed" in caplog.text
+    cache_warning.assert_called_once_with(
+        "Cache entry deserialization failed, entry ignored"
+    )
