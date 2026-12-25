@@ -60,9 +60,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - `python -m pytest -q tests/unit/test_sources.py tests/unit/test_resolver_regressions.py tests/integration/test_hash_failures.py`
   - `python -m pytest -q tests/integration/test_lock.py::test_lock_includes_hashes_for_all_platforms`
   - `python -m pytest -q tests/unit/test_locking_no_mutation.py tests/unit/test_pylock_artifacts.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 9fcc69d01. Five unit and two CLI failures reproduced. Fixed the local index directory fallback during validation. 79 targeted and 2996 unit tests passed, 14 skipped. Verified unchanged existing locks and absent new locks on failure.
+- **files edited/created**: news/hash-download.bugfix.rst, pipenv/project.py, pipenv/utils/fileutils.py, pipenv/utils/resolver.py, pipenv/utils/sources.py, tests/integration/test_hash_failures.py, tests/unit/test_resolver_regressions.py, tests/unit/test_sources.py
 
 ### T3: Render disconnected cycles · C2 · PR 2
 - **depends_on**: [T1]
@@ -114,9 +114,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - For App → Lib[foo], separately declared dep>=1 and dep<3 both apply in either order. Version 4 warns and 2 passes. Unrelated parents do not acquire foo. Test exact duplicates, inactive markers, missing distributions and multiple requesting parents.
 - **validation**:
   - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_update.py tests/integration/test_graph_extras.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 27c5e3f61. Four failures reproduced for lost bounds and distinct nested extras. 63 targeted and 2995 unit tests passed, 14 skipped. Hooks passed.
+- **files edited/created**: news/graph-extras.bugfix.rst, pipenv/utils/dependency_tree/__init__.py, tests/integration/test_graph_extras.py, tests/unit/test_dependency_tree.py
 
 ### T7: Bound memory during hashing · PR 5
 - **depends_on**: [T2]
