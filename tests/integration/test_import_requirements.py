@@ -11,6 +11,34 @@ from pipenv.utils.dependencies import import_requirements
 
 
 @pytest.mark.cli
+@pytest.mark.parametrize(
+    ("command", "existing_pipfile"),
+    [
+        ("install --skip-lock", False),
+        ("install -r requirements.txt --skip-lock", True),
+        ("init -y", False),
+    ],
+)
+def test_malformed_index_fails_requirements_import(
+    pipenv_instance_file_pypi, command, existing_pipfile
+):
+    with pipenv_instance_file_pypi(pipfile=existing_pipfile) as p:
+        if existing_pipfile:
+            p.pipfile_path.write_text("[packages]\n")
+        (Path(p.path) / "requirements.txt").write_text("six==1.16.0\n--extra-index-url\n")
+
+        result = p.pipenv(command)
+
+        assert result.returncode == 2
+        # Rich can wrap a long absolute path in the middle of the filename.
+        diagnostic = "".join(result.stderr.splitlines())
+        assert "requirements.txt:2" in diagnostic
+        assert "--extra-index-url" in diagnostic
+        assert 'File "' not in result.stderr
+        assert "Traceback" not in result.stdout + result.stderr
+
+
+@pytest.mark.cli
 @pytest.mark.deploy
 @pytest.mark.system
 @mock.patch(
@@ -139,6 +167,21 @@ def test_import_requirements_with_path_object(pipenv_instance_file_pypi):
                 os.unlink(req_file_path)
             if os.path.exists("Pipfile"):
                 os.unlink("Pipfile")
+
+
+@pytest.mark.integration
+def test_import_requirements_quoted_index_with_spaces(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        p.pipfile_path.write_text("[packages]\n")
+        requirements = Path(p.path) / "requirements.txt"
+        requirements.write_text('--index-url "file:///tmp/my wheels/simple/"\nsix\n')
+
+        import_requirements(Project(), r=requirements)
+
+        source = next(
+            s for s in p.pipfile["source"] if s["url"] == "file:///tmp/my wheels/simple/"
+        )
+        assert p.pipfile["packages"]["six"]["index"] == source["name"]
 
 
 @pytest.mark.integration

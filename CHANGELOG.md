@@ -1,3 +1,87 @@
+2026.16.0 (2026-12-25)
+======================
+pipenv 2026.16.0 (2026-12-25)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Skip the redundant parent prefetch for the pure-Python resolver on standard PyPI.
+  Verbose locks omit the parent prefetch summary unless explicitly enabled.  `#backend-prefetch <https://github.com/pypa/pipenv/issues/backend-prefetch>`_
+
+Bug Fixes
+---------
+
+- Malformed index options in requirements files now stop ``pipenv install`` and ``pipenv init``
+  with a usage error identifying the file and line number (#6992).
+  ``parse_indexes`` raises ``ValueError`` for missing values
+  and returns ``-h`` and ``--help`` as unparsed tokens.
+- Preserve empty arguments, trailing backslashes, and embedded double quotes when quoting Pipfile scripts for the Windows shell path.
+  A backslash immediately before a final newline now stays single (PR #6986).
+- Preserve multiline arguments in Pipfile ``call`` scripts so that ``pipenv run`` does not call the return value.
+- Quote Pipfile script arguments containing shell operators (``&``, ``|``, ``<``, ``>``) for the Windows shell path, so cmd.exe passes them to the program instead of treating them as command separators or redirections.
+- Reject a requirements line that repeats an index argument (``--extra-index-url``,
+  ``--trusted-host``, or ``-i``) instead of silently keeping only the last value
+  during requirements import.
+- Requirements import now rejects empty index arguments such as
+  ``--index-url=`` instead of silently dropping them and importing
+  against the default index.
+- Restore the Pipfile and lockfiles when ``pipenv uninstall <package>`` fails before the new lock is written,
+  for example when the remaining packages cannot be resolved.
+  The package was already gone from the Pipfile but still in ``Pipfile.lock``,
+  so the next ``pipenv install --deploy`` failed.
+  Several packages named in one command are now removed before the rest is resolved,
+  so packages that no longer resolve can be uninstalled together.
+- Restore the Pipfile and lockfiles when ``pipenv uninstall <package>`` stops because its output is a closed pipe,
+  for example ``pipenv uninstall requests 2>&1 | head -1``.
+  The package was gone from the Pipfile but still in ``Pipfile.lock``.
+- Take the package name of a source archive from the project in its root,
+  or from the one in ``#subdirectory=``,
+  which the Pipfile and the lock file now keep.
+  ``pipenv install`` could use the name of a nested project instead,
+  such as ``examples/celery/pyproject.toml`` in the GitHub archive of Flask,
+  and then failed to lock.
+  Keep environment markers separate from file URLs even when
+  there is no space after the semicolon (PR #6985).
+- When an update conflicts with an installed dependency,
+  Pipenv now warns and lets the resolver try compatible upgrades
+  before reporting a failure.  `#6784 <https://github.com/pypa/pipenv/issues/6784>`_
+- Keep the version specifier, extras, markers, index and VCS source of a ``Pipfile`` entry
+  when ``pipenv upgrade <package>`` or ``pipenv update <package>`` names only the package.
+  The entry used to be replaced with ``"*"``.  `#6980 <https://github.com/pypa/pipenv/issues/6980>`_
+- ``pipenv lock`` no longer crashes when a resolved package advertises a
+  pre-release ``Requires-Python`` bound such as ``>=3.12rc1``; the bound is
+  converted to a ``python_full_version`` marker keeping its suffix.  `#marker-prerelease-requires-python <https://github.com/pypa/pipenv/issues/marker-prerelease-requires-python>`_
+- Direct ``pylock.toml`` conversion now rejects ambiguous package source
+  shapes -- multiple direct sources, a direct source combined with
+  wheels/sdist, an empty version, and a package with no source, distribution, or version -- instead of
+  silently dropping a source or converting to an unpinned entry.  `#pylock-ambiguous-sources <https://github.com/pypa/pipenv/issues/pylock-ambiguous-sources>`_
+
+Vendored Libraries
+------------------
+
+- Pipenv now maintains the Python dependency graph code used by
+  ``graph``, ``update`` and ``outdated`` in ``pipenv.utils``.
+  These commands continue to work without installing pipdeptree in the project.  `#6784 <https://github.com/pypa/pipenv/issues/6784>`_
+
+Improved Documentation
+----------------------
+
+- Remove unsupported ``PIPENV_INSTALL_DEPENDENCIES`` and ``PIPENV_VIRTUALENV`` settings from the documentation.
+- Document how to install default packages from a Pipenv-generated ``pylock.toml``
+  with uv 0.12.20 or later (#6907).  `#6907 <https://github.com/pypa/pipenv/issues/6907>`_
+- Remove unsupported options from the CLI reference for ``install``, ``lock`` and ``upgrade``.  `#cli-remove-nonexistent-flags <https://github.com/pypa/pipenv/issues/cli-remove-nonexistent-flags>`_
+- Place ``--verbose`` before ``run`` in the script troubleshooting example.  `#scripts-verbose-flag-position <https://github.com/pypa/pipenv/issues/scripts-verbose-flag-position>`_
+
+Relates to dev process changes
+------------------------------
+
+- Check in the benchmark requirements so a fresh CI checkout can run setup
+  without downloading them from GitHub, as seen in PR #6986.
+- Prevent Invoke from crashing on Python 3.14 when releasing from a terminal.
+- Use pytest work stealing to distribute long-running integration tests across CI workers.
+
 2026.15.0 (2026-12-24)
 ======================
 pipenv 2026.15.0 (2026-12-24)

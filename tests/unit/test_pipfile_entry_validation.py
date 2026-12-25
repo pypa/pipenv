@@ -2,17 +2,16 @@ import pytest
 
 from pipenv.exceptions import PipenvUsageError
 from pipenv.utils.dependencies import install_req_from_pipfile
-from pipenv.vendor.plette.models.base import DataValidationError
-from pipenv.vendor.plette.models.packages import PackageSpecfiers
+from pipenv.utils.pipfile_models import DataValidationError, PackageSpecfiers
 
 
-def test_plette_accepts_skip_resolver():
+def test_package_specifiers_accept_skip_resolver():
     PackageSpecfiers.validate(
         {"path": ".", "editable": True, "skip_resolver": True}
     )
 
 
-def test_plette_accepts_per_package_pip_args():
+def test_package_specifiers_accept_per_package_pip_args():
     PackageSpecfiers.validate(
         {
             "path": ".",
@@ -43,7 +42,7 @@ def test_install_requirement_accepts_per_package_pip_args():
     assert requirement == "-e ."
 
 
-def test_plette_rejects_unrecognized_key():
+def test_package_specifiers_reject_unrecognized_key():
     with pytest.raises(DataValidationError, match=r"Unrecognized.*commit"):
         PackageSpecfiers.validate({"git": "https://example.test/repo.git", "commit": "abc"})
 

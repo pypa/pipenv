@@ -1,8 +1,8 @@
 import tomllib as toml
-from typing import Any, Dict, Union
+from typing import Any, Dict, Union, cast
 
+from pipenv.utils.pipfile_models import Package, PackageCollection
 from pipenv.vendor import tomlkit
-from pipenv.vendor.plette.models import Package, PackageCollection
 from pipenv.vendor.tomlkit.container import Container, OutOfOrderTableProxy
 from pipenv.vendor.tomlkit.items import AoT, Array, Bool, InlineTable, Item, String, Table
 from pipenv.vendor.tomlkit.toml_document import TOMLDocument
@@ -135,7 +135,7 @@ def tomlkit_dict_to_python(toml_dict: TOML_DICT_TYPES) -> Dict:
         "InlineTable",
         "Table",
     ):
-        converted = toml_dict.value
+        converted = cast(Any, toml_dict).value
     elif isinstance(toml_dict, (Package, PackageCollection)) or value_type in (
         "Package, PackageCollection"
     ):

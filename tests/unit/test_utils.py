@@ -254,6 +254,99 @@ def test_parse_indexes_individual_lines(line):
         indexes.parse_indexes(line, strict=True)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--extra-index-url",
+        "-i",
+        "--trusted-host --extra-index-url https://example.com/simple/",
+    ],
+)
+@pytest.mark.utils
+def test_parse_indexes_missing_value_raises_value_error(line):
+    # A malformed index line is a parse error for the caller to report,
+    # not a reason for argparse to print usage and exit the process.
+    with pytest.raises(ValueError):
+        indexes.parse_indexes(line, strict=True)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["--index-url=", "-i=", "--extra-index-url=", "--trusted-host="],
+)
+@pytest.mark.utils
+def test_parse_indexes_empty_value_raises_value_error(line):
+    # "--index-url=" is the same malformed line as "--index-url" with no
+    # value: argparse accepts the empty string, the import loop's
+    # truthiness check then drops it, and the import silently proceeds
+    # against the default index instead of reporting the bad line.
+    with pytest.raises(ValueError, match="expected one argument"):
+        indexes.parse_indexes(line, strict=True)
+
+
+@pytest.mark.parametrize(
+    "line,result",
+    [
+        (
+            '--index-url "https://example.com/simple/"',
+            ("https://example.com/simple/", None, None, []),
+        ),
+        (
+            "--extra-index-url='https://example.com/simple/'",
+            (None, "https://example.com/simple/", None, []),
+        ),
+        ('--trusted-host "example.com"', (None, None, "example.com", [])),
+        (
+            '--index-url "file:///tmp/my wheels/simple/" # local',
+            ("file:///tmp/my wheels/simple/", None, None, []),
+        ),
+        (
+            "--extra-index-url='file:///tmp/two  spaces/'",
+            (None, "file:///tmp/two  spaces/", None, []),
+        ),
+        ('-i"file:///C:/my wheels/"', ("file:///C:/my wheels/", None, None, [])),
+    ],
+)
+@pytest.mark.utils
+def test_parse_indexes_quoted_value(line, result):
+    # pip tokenizes requirements-file options with shlex.split(), so a
+    # quoted index value reaches pip without its quotes. Keeping them
+    # here would register a source whose URL literally starts with a
+    # quote character.
+    assert indexes.parse_indexes(line, strict=True) == result
+
+
+@pytest.mark.utils
+def test_parse_indexes_quoted_value_preserves_remainder():
+    requirement = r'pkg @ file:///C:\wheels\pkg.whl ; python_version < "3.12"'
+    line = f'{requirement} -i "file:///tmp/my wheels/"'
+    assert indexes.parse_indexes(line) == (
+        "file:///tmp/my wheels/",
+        None,
+        None,
+        requirement.split(),
+    )
+    with pytest.raises(ValueError, match="on their own lines"):
+        indexes.parse_indexes(line, strict=True)
+
+
+@pytest.mark.parametrize("line", ['--index-url ""', "--trusted-host=''"])
+@pytest.mark.utils
+def test_parse_indexes_empty_quoted_value_raises_value_error(line):
+    with pytest.raises(ValueError, match="expected one argument"):
+        indexes.parse_indexes(line, strict=True)
+
+
+@pytest.mark.parametrize("line", ["-h", "--help", "requests --help"])
+@pytest.mark.utils
+def test_parse_indexes_help_flag_is_remainder(line):
+    # parse_indexes scans requirement lines, it is not a CLI: -h/--help
+    # must not print help and exit(0) mid-import.
+    index, extra_index, trusted_host, remainder = indexes.parse_indexes(line)
+    assert (index, extra_index, trusted_host) == (None, None, None)
+    assert remainder == line.split()
+
+
 class TestUtils:
     """Test utility functions in pipenv"""
 
@@ -632,7 +725,7 @@ twine = "*"
                 ],
             ),
             # A hostless file:// source has no host for --trusted-host to
-            # name, regardless of verify_ssl's value - plette's Source
+            # name, regardless of verify_ssl's value - the Source model's
             # schema has no way to express "not applicable" for a
             # non-HTTP scheme (verify_ssl is a plain bool), so this must
             # be handled on the consuming side rather than relying on

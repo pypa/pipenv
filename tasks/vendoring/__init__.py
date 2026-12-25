@@ -27,7 +27,6 @@ LIBRARY_DIRNAMES = {
 # from time to time, remove the no longer needed ones
 HARDCODED_LICENSE_URLS = {
     "pythonfinder": "https://raw.githubusercontent.com/techalchemy/pythonfinder/master/LICENSE.txt",
-    "pipdeptree": "https://raw.githubusercontent.com/tox-dev/pipdeptree/main/LICENSE",
 }
 
 FILE_WHITE_LIST = (
@@ -287,7 +286,6 @@ def post_install_cleanup(ctx, vendor_dir):
         (
             vendor_dir / "dotenv" / "cli.py",
             vendor_dir / "dotenv" / "__main__.py",
-            vendor_dir / "plette" / "__main__.py",
             vendor_dir / "pythonfinder" / "__main__.py",
             vendor_dir / "pythonfinder" / "cli.py",
         )

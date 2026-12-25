@@ -134,6 +134,27 @@ def test_failed_diagnostic_read_does_not_prevent_rollback(
     pip_uninstall.assert_not_called()
 
 
+@pytest.mark.parametrize("error", [SystemExit(1), KeyboardInterrupt()])
+def test_failed_diagnostic_message_does_not_prevent_rollback(
+    project, resolve, pip_uninstall, monkeypatch, error
+):
+    Path("Pipfile.lock").unlink()
+    failure = RuntimeError("no index")
+    resolve.side_effect = failure
+    # Rich raises SystemExit(1) when stderr is a closed pipe.
+    err = mock.Mock()
+    err.print.side_effect = error
+    monkeypatch.setattr("pipenv.routines.uninstall.err", err)
+
+    # KeyboardInterrupt is named so that a failure here cannot stop the test session.
+    with pytest.raises((RuntimeError, SystemExit, KeyboardInterrupt)) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert not Path("Pipfile.lock").exists()
+    assert caught.value is failure
+
+
 def test_failed_resolution_removes_the_pipfile_it_created(
     project, resolve, pip_uninstall, monkeypatch
 ):
@@ -165,6 +186,22 @@ def test_failed_package_keeps_finished_all_dev(project, resolve, pip_uninstall):
     lock = project.lockfile.load()
     assert lock["develop"] == {}
     assert set(lock["default"]) == {"six", "idna"}
+    assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
+
+
+def test_failed_read_after_all_dev_keeps_it(project, pip_uninstall, monkeypatch):
+    before = {Path(project.lockfile.location): LOCK}
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall.snapshot_locks",
+        mock.Mock(side_effect=[before, OSError("cannot read the lock")]),
+    )
+
+    with pytest.raises(OSError, match="cannot read the lock"):
+        do_uninstall(project, RoutineContext.from_cli(all_dev=True))
+
+    assert project.pipfile.get_section("dev-packages") == {}
+    lock = project.lockfile.load()
+    assert lock["develop"] == {}
     assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
 
 

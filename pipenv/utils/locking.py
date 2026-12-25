@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from json import JSONDecodeError
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Union, cast
 
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.resolver.schema import LockedRequirement
+from pipenv.utils import pipfile_models
 from pipenv.utils.dependencies import (
     clean_resolved_dep,
     expansive_install_req_from_line,
@@ -26,7 +27,6 @@ from pipenv.utils.exceptions import (
     PipfileNotFound,
 )
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, ProjectFile
-from pipenv.vendor.plette import lockfiles
 
 
 def merge_markers(entry, markers):
@@ -220,7 +220,7 @@ def atomic_open_for_write(
 
 @dataclass
 class Lockfile:
-    lockfile: lockfiles.Lockfile
+    lockfile: pipfile_models.Lockfile
     path: Path = field(
         default_factory=lambda: Path(os.curdir).joinpath("Pipfile.lock").absolute()
     )
@@ -298,12 +298,12 @@ class Lockfile:
 
     @classmethod
     def read_projectfile(cls, path):
-        pf = ProjectFile.read(path, lockfiles.Lockfile, invalid_ok=True)
+        pf = ProjectFile.read(path, pipfile_models.Lockfile, invalid_ok=True)
         return pf
 
     @classmethod
     def lockfile_from_pipfile(cls, pipfile_path):
-        from pipenv.utils.pipfile import PlettePipfile
+        from pipenv.utils.pipfile import LegacyPipfile
 
         # Convert to Path object
         path = Path(pipfile_path)
@@ -314,8 +314,8 @@ class Lockfile:
                 path = path.resolve()
 
             # Load the Pipfile from the parent directory
-            pipfile = PlettePipfile.load(path.parent)
-            return lockfiles.Lockfile.with_meta_from(pipfile.pipfile)
+            pipfile = LegacyPipfile.load(path.parent)
+            return pipfile_models.Lockfile.with_meta_from(pipfile.pipfile)
 
         raise PipfileNotFound(pipfile_path)
 
@@ -338,13 +338,13 @@ class Lockfile:
                 pipfile = project_path.joinpath("Pipfile")
                 lf = cls.lockfile_from_pipfile(pipfile)
             else:
-                lf = lockfiles.Lockfile(data)
+                lf = pipfile_models.Lockfile(data)
             projectfile.model = lf
         else:
             if data:
                 raise ValueError("Cannot pass data when loading existing lockfile")
             with open(lockfile_path.as_posix(), encoding="utf-8-sig") as f:
-                projectfile.model = lockfiles.Lockfile.load(f)
+                projectfile.model = pipfile_models.Lockfile.load(f)
         return projectfile
 
     @classmethod
@@ -377,7 +377,7 @@ class Lockfile:
             lockfile = cls.lockfile_from_pipfile(pipfile_path)
             lockfile.update(data)
         else:
-            lockfile = lockfiles.Lockfile(data)
+            lockfile = pipfile_models.Lockfile(data)
 
         projectfile = ProjectFile(
             line_ending=DEFAULT_NEWLINES,
@@ -422,7 +422,7 @@ class Lockfile:
 
         return cls(
             projectfile=projectfile,
-            lockfile=projectfile.model,
+            lockfile=cast("pipfile_models.Lockfile", projectfile.model),
             newlines=projectfile.line_ending,
             path=lockfile_path,
         )

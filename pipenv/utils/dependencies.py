@@ -24,7 +24,7 @@ from typing import (
 )
 from urllib.parse import unquote, urlparse, urlsplit, urlunparse, urlunsplit
 
-from pipenv.exceptions import PipenvUsageError
+from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 
 # Lazy: ``pipenv.patched.pip._internal.commands.install.InstallCommand``
 # pulls in ~79 ms of pip-internal command/network/cli machinery on
@@ -1802,7 +1802,7 @@ def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
     This catches common mistakes such as writing ``commit = "hash"`` instead
     of ``ref = "hash"`` for VCS dependencies.
     """
-    from pipenv.vendor.plette.models.packages import KNOWN_PACKAGE_KEYS
+    from pipenv.utils.pipfile_models import KNOWN_PACKAGE_KEYS
 
     unknown = set(pipfile_dict.keys()) - KNOWN_PACKAGE_KEYS
     if unknown:
@@ -2187,8 +2187,11 @@ def import_requirements(
     indexes = []
     primary_index = None
     trusted_hosts = []
-    for line in contents.split("\n"):
-        index, extra_index, trusted_host, _ = parse_indexes(line.strip(), strict=True)
+    for lineno, line in enumerate(contents.split("\n"), start=1):
+        try:
+            index, extra_index, trusted_host, _ = parse_indexes(line.strip(), strict=True)
+        except ValueError as exc:
+            raise RequirementsIndexError(f"{r}:{lineno}: {exc}") from exc
         if index:
             indexes = [index]
             primary_index = index

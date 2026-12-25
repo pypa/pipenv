@@ -35,7 +35,8 @@ from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
 from pipenv.utils.venv_locator import VenvLocator
-from pipenv.vendor import plette, tomlkit
+from pipenv.utils import pipfile_models
+from pipenv.vendor import tomlkit
 
 if is_type_checking():
     from typing import Dict, List, Union
@@ -193,7 +194,7 @@ class Project:
             default_sources_toml += f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_index)}"
         for pip_conf_extra_index in pip_conf_extra_indexes:
             default_sources_toml += f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_extra_index)}"
-        plette.pipfiles.DEFAULT_SOURCE_TOML = default_sources_toml
+        pipfile_models.DEFAULT_SOURCE_TOML = default_sources_toml
 
         if chdir:
             with contextlib.suppress(TypeError, AttributeError):
@@ -248,9 +249,9 @@ class Project:
         into :class:`pipenv.utils.pipfile.Pipfile` per
         ``docs/dev/initiative-d-inventory.md``.
 
-        Naming-collision note: the legacy plette-wrapper class
+        Naming-collision note: the legacy wrapper class
         previously named ``Pipfile`` in
-        :mod:`pipenv.utils.pipfile` was renamed to ``PlettePipfile`` in
+        :mod:`pipenv.utils.pipfile` was renamed to ``LegacyPipfile`` in
         T_D.6; only :meth:`pipenv.utils.locking.Lockfile.lockfile_from_pipfile`
         references it.
         """

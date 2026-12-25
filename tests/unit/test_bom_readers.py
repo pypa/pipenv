@@ -10,9 +10,9 @@ import json
 import pytest
 
 from pipenv.project import Project
+from pipenv.utils import pipfile_models
 from pipenv.utils.pipfile import ProjectFile
 from pipenv.utils.pylock import PylockFile
-from pipenv.vendor import plette
 
 PIPFILE = """\
 [[source]]
@@ -66,7 +66,7 @@ def write_bom(path, text):
 @pytest.mark.utils
 def test_project_file_reads_pipfile_with_bom(tmp_path):
     path = write_bom(tmp_path / "Pipfile", PIPFILE)
-    project_file = ProjectFile.read(path, plette.Pipfile)
+    project_file = ProjectFile.read(path, pipfile_models.Pipfile)
     assert "requests" in project_file.model.packages
 
 

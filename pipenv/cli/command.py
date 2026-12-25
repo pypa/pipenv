@@ -10,6 +10,7 @@ from pipenv.cli.options import (
     build_parser,
     build_state,
 )
+from pipenv.exceptions import RequirementsIndexError
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
@@ -979,7 +980,11 @@ def cli():
     if cmd == "run":
         handler(args, state, extra_args=remaining)
     else:
-        handler(args, state)
+        try:
+            handler(args, state)
+        except RequirementsIndexError as exc:
+            exc.show()
+            sys.exit(exc.exit_code)
     return 0
 
 

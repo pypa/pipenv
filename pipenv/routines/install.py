@@ -1155,6 +1155,7 @@ def batch_install(
         trusted_hosts=get_trusted_hosts(),
         pypi_mirror=target.pypi_mirror,
         lockfile_sources=lockfile_sources,
+        preserve_names=not search_all_sources,
     )
 
     # Parallel wheel pre-fetch — fan out the wheel downloads across a

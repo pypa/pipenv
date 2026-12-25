@@ -229,13 +229,13 @@ def test_run_script_parse_error_preserves_brackets(capsys):
 
 def test_invalid_requirement_message_preserves_brackets(capsys):
     from pipenv.environment import Environment
-    from pipenv.vendor.pipdeptree._models.package import InvalidRequirementError
+    from pipenv.vendor.packaging.requirements import InvalidRequirement
 
     environment = Environment.__new__(Environment)
     environment.get_installed_packages = list
     with mock.patch(
         "pipenv.environment.PackageDAG.from_pkgs",
-        side_effect=InvalidRequirementError("bad [/x] requirement"),
+        side_effect=InvalidRequirement("bad [/x] requirement"),
     ):
         environment.get_package_requirements()
 

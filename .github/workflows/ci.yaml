@@ -122,7 +122,7 @@ jobs:
           PYTHONIOENCODING: "utf-8"
           GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new -o CheckHostIP=no
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+          pipenv run pytest -ra -n auto --dist worksteal -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
       - name: Upload smoke test report
         if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
         uses: actions/upload-artifact@v7
@@ -189,7 +189,7 @@ jobs:
           PYTHONIOENCODING: "utf-8"
           GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new -o CheckHostIP=no
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+          pipenv run pytest -ra -n auto --dist worksteal -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
       - name: Upload matrix test report
         if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
         uses: actions/upload-artifact@v7
@@ -250,7 +250,7 @@ jobs:
           # parent-side CLI / Pipfile chain falls through.
           PIPENV_RESOLVER: pure-python
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+          pipenv run pytest -ra -n auto --dist worksteal -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
       - name: Upload pure-Python test report
         if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
         uses: actions/upload-artifact@v7
