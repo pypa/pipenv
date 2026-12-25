@@ -18,6 +18,10 @@ import pytest
 
 from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._internal.exceptions.network import (
+    ConnectionFailedError,
+    ConnectionTimeoutError,
+)
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.requests.exceptions import (
@@ -396,6 +400,16 @@ def test_version_page_downloads_only_matching_files(project_single):
     [
         (mock.Mock(status_code=404), "404"),
         (Timeout("https://user:secret@host"), "Timeout"),
+        (
+            ConnectionFailedError("https://user:secret@host", "host", OSError("secret")),
+            "ConnectionFailedError",
+        ),
+        (
+            ConnectionTimeoutError(
+                "https://user:secret@host", "host", kind="read", timeout=1
+            ),
+            "ConnectionTimeoutError",
+        ),
         (ChunkedEncodingError("secret"), "ChunkedEncodingError"),
     ],
 )
