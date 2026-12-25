@@ -157,9 +157,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
 - **validation**:
   - `python -m pytest -q tests/unit/test_outdated.py tests/unit/test_update.py tests/integration/test_update.py`
   - `python -m pytest -q tests/integration/test_cli.py -k outdated`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 736003590. Both resolver CLI cases failed initially. 93 focused checks plus three CLI tests passed, 3018 unit tests passed, 14 skipped. Verified stable and prerelease choices and unchanged Pipfile, lock and installed versions with both --outdated and --dry-run.
+- **files edited/created**: news/outdated-pre.bugfix.rst, pipenv/environment.py, pipenv/routines/outdated.py, tests/integration/test_cli.py, tests/unit/test_outdated.py
 
 ### T10: Reuse metadata within a graph build · PR 3
 - **depends_on**: [T8]
