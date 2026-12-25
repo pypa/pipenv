@@ -1420,18 +1420,6 @@ class Pipfile:
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
-        _PIPFILE_SECTIONS = frozenset(
-            (
-                "source",
-                "packages",
-                "dev-packages",
-                "requires",
-                "scripts",
-                "pipfile",
-                "pipenv",
-            )
-        )
-
         def _normalize_section(section):
             """Return a new dict with all keys canonicalized (PEP 503)."""
             return {canonicalize_name(k): v for k, v in section.items()}
@@ -1449,11 +1437,7 @@ class Pipfile:
             "develop": _normalize_section(raw.get("dev-packages", {})),
         }
         for category, values in raw.items():
-            if category in _PIPFILE_SECTIONS or category in (
-                "default",
-                "develop",
-                "pipenv",
-            ):
+            if category in pipfile_models.HASH_EXCLUDED_SECTIONS:
                 continue
             data[category] = _normalize_section(values)
 

@@ -409,6 +409,11 @@ PIPFILE_SECTIONS = {
 }
 
 
+# These sections are reserved even when they have no model wrapper.
+RESERVED_SECTIONS = frozenset(PIPFILE_SECTIONS) | {"scripts", "pipfile"}
+HASH_EXCLUDED_SECTIONS = RESERVED_SECTIONS | {"default", "develop"}
+
+
 class Pipfile(DataModel):
     """Representation of a Pipfile."""
 
@@ -425,12 +430,14 @@ class Pipfile(DataModel):
                 continue
             klass.validate(data[key])
 
-        # "scripts" and "pipfile" are not package categories; pipenv
-        # parses scripts itself (pipenv.cmdparse) and never validates
-        # the [pipenv] table through this path.
-        package_categories = set(data.keys()) - set(PIPFILE_SECTIONS.keys())
-        package_categories -= {"scripts", "pipfile"}
-        for category in package_categories:
+        # Validate the original script forms without parsing commands here.
+        for script in data.get("scripts", {}).values():
+            if not script:
+                raise DataValidationError("Script cannot be empty")
+            if not isinstance(script, (str, list, dict)):
+                raise DataValidationError(f"Invalid type for script: {type(script)}")
+
+        for category in set(data) - RESERVED_SECTIONS:
             PackageCollection.validate(data[category])
 
     @classmethod
@@ -473,11 +480,7 @@ class Pipfile(DataModel):
             "develop": self._data.get("dev-packages", {}),
         }
         for category, values in self._data.items():
-            if category in PIPFILE_SECTIONS or category in (
-                "default",
-                "develop",
-                "pipenv",
-            ):
+            if category in HASH_EXCLUDED_SECTIONS:
                 continue
             data[category] = values
         content = json.dumps(data, sort_keys=True, separators=(",", ":"))
