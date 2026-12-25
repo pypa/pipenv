@@ -55,3 +55,55 @@ def test_distlib_https_context(ca_certs, check_domain):
     wrap.assert_called_once_with(
         context, connect.return_value, server_hostname="example.org"
     )
+
+
+@pytest.mark.parametrize(
+    ("system_minimum", "expected"),
+    [
+        (ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2),
+        (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+    ],
+)
+def test_truststore_tls_floor(system_minimum, expected):
+    from pipenv.patched.pip._internal.cli.index_command import (
+        _create_truststore_ssl_context,
+    )
+    from pipenv.patched.pip._vendor import truststore
+
+    with patch.object(truststore, "SSLContext") as factory:
+        factory.return_value.minimum_version = system_minimum
+        # Bypass the cache without changing other sessions' contexts.
+        context = _create_truststore_ssl_context.__wrapped__()
+    assert context.minimum_version == expected
+
+
+@pytest.mark.parametrize(
+    ("system_minimum", "requested", "expected"),
+    [
+        (ssl.TLSVersion.MINIMUM_SUPPORTED, None, ssl.TLSVersion.TLSv1_2),
+        (
+            ssl.TLSVersion.TLSv1_2,
+            ssl.TLSVersion.MINIMUM_SUPPORTED,
+            ssl.TLSVersion.TLSv1_2,
+        ),
+        (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_1, ssl.TLSVersion.TLSv1_2),
+        (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+        (ssl.TLSVersion.TLSv1_3, None, ssl.TLSVersion.TLSv1_3),
+        (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3),
+    ],
+)
+def test_urllib3_tls_floor(system_minimum, requested, expected):
+    from pipenv.patched.pip._vendor.urllib3.util import ssl_
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = system_minimum
+    with patch.object(ssl_, "SSLContext", return_value=context):
+        result = ssl_.create_urllib3_context(ssl_minimum_version=requested)
+    assert result.minimum_version == expected
+
+
+def test_urllib3_rejects_legacy_tls_ceiling():
+    from pipenv.patched.pip._vendor.urllib3.util.ssl_ import create_urllib3_context
+
+    with pytest.raises(ValueError, match="TLS 1.2"):
+        create_urllib3_context(ssl_maximum_version=ssl.TLSVersion.TLSv1_1)
