@@ -270,6 +270,20 @@ def test_parse_indexes_missing_value_raises_value_error(line):
         indexes.parse_indexes(line, strict=True)
 
 
+@pytest.mark.parametrize(
+    "line",
+    ["--index-url=", "-i=", "--extra-index-url=", "--trusted-host="],
+)
+@pytest.mark.utils
+def test_parse_indexes_empty_value_raises_value_error(line):
+    # "--index-url=" is the same malformed line as "--index-url" with no
+    # value: argparse accepts the empty string, the import loop's
+    # truthiness check then drops it, and the import silently proceeds
+    # against the default index instead of reporting the bad line.
+    with pytest.raises(ValueError, match="expected one argument"):
+        indexes.parse_indexes(line, strict=True)
+
+
 @pytest.mark.parametrize("line", ["-h", "--help", "requests --help"])
 @pytest.mark.utils
 def test_parse_indexes_help_flag_is_remainder(line):
