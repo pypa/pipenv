@@ -632,8 +632,11 @@ class PurePythonProvider(AbstractProvider):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
-            for cand in manifest.candidates:
-                self._provenance.setdefault(cand, index_url)
+            # With one source the lock translator already defaults to
+            # that index. Avoid hashing every artifact just to repeat it.
+            if len(self._index_urls) > 1:
+                for cand in manifest.candidates:
+                    self._provenance.setdefault(cand, index_url)
             # ``manifest.candidates`` is a tuple per
             # :class:`CachedManifest`; extend rather than append.
             out.extend(manifest.candidates)

@@ -333,6 +333,23 @@ class TestIdentifyRoundTripEquality:
 _INDEX = "https://pypi.org/simple"
 
 
+def test_provenance_only_needed_to_distinguish_indexes():
+    mirror = "https://mirror.example/simple"
+    shared = _cand(version="4.2")
+    private = _cand(version="4.3")
+    cache = _FakeCache({
+        (_INDEX, "django"): (shared,),
+        (mirror, "django"): (shared, private),
+    })
+    single = _make_provider(cache=cache, index_urls=[_INDEX])
+    assert single._collect_cached_candidates("django") == [shared]
+    assert single._provenance == {}
+
+    multiple = _make_provider(cache=cache, index_urls=[_INDEX, mirror])
+    multiple._collect_cached_candidates("django")
+    assert multiple._provenance == {shared: _INDEX, private: mirror}
+
+
 class TestFindMatchesSpecifierFilter:
     """Bullet 1: with 5 cached candidates and a ``>=4.0`` specifier,
     only the candidates with version ≥ 4.0 are returned, ordered

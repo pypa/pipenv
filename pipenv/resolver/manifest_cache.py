@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from pipenv.resolver.candidate import Candidate, Hash
-from pipenv.vendor.packaging.tags import Tag, parse_tag
+from pipenv.vendor.packaging.tags import parse_tag
 from pipenv.vendor.packaging.utils import canonicalize_name
 
 
@@ -466,11 +466,14 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
     cached_is_wheel = data.get("is_wheel")
 
     if cached_wheel_tags is not None:
-        wheel_tags: frozenset[Tag] | None = frozenset(
-            tag
-            for tag_str in cached_wheel_tags
-            for tag in _parse_cached_tag(tag_str)
-        )
+        # The parser already returns an immutable set, including when a
+        # single compressed tag expands into several platform tags.
+        if isinstance(cached_wheel_tags, list) and len(cached_wheel_tags) == 1:
+            wheel_tags = _parse_cached_tag(cached_wheel_tags[0])
+        else:
+            wheel_tags = frozenset(
+                tag for text in cached_wheel_tags for tag in _parse_cached_tag(text)
+            )
         is_wheel = (
             bool(cached_is_wheel)
             if cached_is_wheel is not None
