@@ -32,8 +32,13 @@ from pathlib import Path
 
 import pytest
 
-import pipenv.routines.publish as publish_mod
-from pipenv.routines.publish import do_publish, resolve_repository, select_files
+from pipenv.routines.publish import (
+    PublishUsageError,
+    _changed_files,
+    do_publish,
+    resolve_repository,
+    select_files,
+)
 from pipenv.utils.build_state import selection_path, write_selection
 
 WHEEL_METADATA = """\
@@ -173,7 +178,6 @@ def test_saved_selection_file_fails_inspection_despite_matching_digest(
         project_dir, [_selection_info(bogus, kind="wheel")], cache_dir=tmp_path / "cache"
     )
     args = make_args()
-    from pipenv.routines.publish import PublishUsageError
 
     with pytest.raises(PublishUsageError, match="not a readable wheel"):
         select_files(args, FakeState(project_dir), cache_dir=tmp_path / "cache")
@@ -191,7 +195,6 @@ def test_saved_selection_duplicate_entries_rejected(tmp_path, project_dir):
         _selection_info(wheel_b, kind="wheel"),
     ]
     write_selection(project_dir, infos, cache_dir=tmp_path / "cache")
-    from pipenv.routines.publish import PublishUsageError
 
     with pytest.raises(PublishUsageError, match="duplicate filename"):
         select_files(make_args(), FakeState(project_dir), cache_dir=tmp_path / "cache")
@@ -208,7 +211,6 @@ def test_saved_selection_mixed_release_rejected(tmp_path, project_dir):
         ],
         cache_dir=tmp_path / "cache",
     )
-    from pipenv.routines.publish import PublishUsageError
 
     with pytest.raises(PublishUsageError, match="mixed releases"):
         select_files(make_args(), FakeState(project_dir), cache_dir=tmp_path / "cache")
@@ -263,8 +265,6 @@ def test_corrupt_saved_selection_via_env_cache_dir_is_exit_2(
 
 
 def test_url_query_is_not_passed_to_twine_or_logged():
-    from pipenv.routines.publish import PublishUsageError
-
     with pytest.raises(PublishUsageError, match="query") as exc:
         resolve_repository(make_args(repository_url="https://example.com/?token=abc"))
     assert "abc" not in str(exc.value)
@@ -279,8 +279,6 @@ def test_userinfo_stripped_for_ipv6_loopback(capsys):
 
 
 def test_config_file_pointing_at_directory_rejected(tmp_path):
-    from pipenv.routines.publish import PublishUsageError
-
     with pytest.raises(PublishUsageError, match="not a regular file"):
         resolve_repository(make_args(repository="pypi", config_file=str(tmp_path)))
 
@@ -524,7 +522,7 @@ def test_changed_files_reports_size_drift(tmp_path):
         size=wheel.stat().st_size - 1,  # wrong on purpose; sha still matches
         sha256=real_sha,
     )
-    problems = publish_mod._changed_files([info])
+    problems = _changed_files([info])
     assert problems == [f"{wheel.name}: size changed since selection"]
 
     info2 = DistributionInfo(
@@ -537,7 +535,7 @@ def test_changed_files_reports_size_drift(tmp_path):
         size=wheel.stat().st_size,
         sha256="0" * 64,
     )
-    problems = publish_mod._changed_files([info2])
+    problems = _changed_files([info2])
     assert problems == [f"{wheel.name}: sha256 changed since selection"]
 
 

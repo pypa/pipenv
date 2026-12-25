@@ -8,6 +8,7 @@ real network access.
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -124,7 +125,7 @@ def test_publish_dry_run_selects_only_new_files(tmp_path, local_pypi_index_root)
     assert result.returncode == 0, _output(result)
 
     result = _run_pipenv(
-        ["publish", "--dry-run", "--repository", "testpypi"],
+        ["publish", "--dry-run", "--json", "--repository", "testpypi"],
         project,
         tmp_path,
         extra_env={
@@ -136,12 +137,13 @@ def test_publish_dry_run_selects_only_new_files(tmp_path, local_pypi_index_root)
             "HTTPS_PROXY": "http://127.0.0.1:1/",
         },
     )
-    output = _output(result)
-    assert result.returncode == 0, output
-    assert "samplepkg-1.0.0-py3-none-any.whl" in output
-    assert "samplepkg-1.0.0.tar.gz" in output
-    assert "0.9.0" not in output
-    assert "test.pypi.org" in output
+    assert result.returncode == 0, _output(result)
+    summary = json.loads(result.stdout)
+    assert summary["target"] == "https://test.pypi.org/legacy/"
+    assert sorted(item["filename"] for item in summary["files"]) == [
+        "samplepkg-1.0.0-py3-none-any.whl",
+        "samplepkg-1.0.0.tar.gz",
+    ]
 
 
 def test_publish_dry_run_with_network_and_keyring_unavailable(
