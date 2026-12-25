@@ -376,6 +376,34 @@ def _iter_python(venv):
 
 
 class Bash(Shell):
+    def fork_compat(self, venv, cwd, args, quiet=False):
+        """Let interactive Bash own the terminal and source activation after bashrc."""
+        import shlex
+        from tempfile import TemporaryFile
+
+        if args or os.name != "posix" or not Path("/dev/fd").is_dir():
+            return super().fork_compat(venv, cwd, args, quiet=quiet)
+
+        # An anonymous file survives exec without leaving a startup script on disk.
+        with TemporaryFile(mode="w+", encoding="utf-8") as rc:
+            fd = rc.fileno()
+            path = f"/dev/fd/{fd}"
+            if not os.access(path, os.R_OK):
+                return super().fork_compat(venv, cwd, args, quiet=quiet)
+            activate = shlex.quote(str(Path(venv).absolute() / "bin" / "activate"))
+            rc.write(
+                f"exec {fd}<&-\n"
+                'if [[ -f ~/.bashrc ]]; then source ~/.bashrc; fi\n'
+                f"source {activate} || exit 1\n"
+                f"{_get_deactivate_wrapper_script(self.cmd)}\n"
+            )
+            rc.seek(0)
+            os.set_inheritable(fd, True)
+            with temp_environ():
+                os.environ.pop("COLUMNS", None)
+                os.environ.pop("LINES", None)
+                _handover(self.cmd, ["--rcfile", path, "-i"])
+
     def _format_path(self, python):
         return python.parent.as_posix()
 
