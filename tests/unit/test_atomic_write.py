@@ -46,10 +46,13 @@ def test_atomic_write_preserves_target_on_write_error(tmp_path, binary):
     target = tmp_path / "Pipfile.lock"
     target.write_bytes(b"old lock")
 
-    with pytest.raises(ValueError, match="cannot write lock"):
+    def write_and_fail():
         with atomic_open_for_write(target, binary=binary) as stream:
             stream.write(b"new lock" if binary else "new lock")
             raise ValueError("cannot write lock")
+
+    with pytest.raises(ValueError, match="cannot write lock"):
+        write_and_fail()
 
     assert target.read_bytes() == b"old lock"
     assert list(tmp_path.iterdir()) == [target]

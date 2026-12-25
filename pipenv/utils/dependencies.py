@@ -480,11 +480,20 @@ def extract_vcs_url(vcs_url):
 
 
 @overload
-def add_ssh_scheme_to_git_uri(uri: str) -> str: ...
+def add_ssh_scheme_to_git_uri(uri: str) -> str:
+    pass
+
+
 @overload
-def add_ssh_scheme_to_git_uri(uri: bytes) -> bytes: ...
+def add_ssh_scheme_to_git_uri(uri: bytes) -> bytes:
+    pass
+
+
 @overload
-def add_ssh_scheme_to_git_uri(uri: None) -> None: ...
+def add_ssh_scheme_to_git_uri(uri: None) -> None:
+    pass
+
+
 def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
     """Clean VCS URIs from pip format, preserving ``None`` unchanged."""
     if uri is None:
