@@ -1,6 +1,6 @@
 # Taken from pip
 # see https://github.com/pypa/pip/blob/95bcf8c5f6394298035a7332c441868f3b0169f4/tasks/vendoring/__init__.py
-""""Vendoring script, python 3.6>= needed"""
+""" "Vendoring script, python 3.6>= needed"""
 
 import itertools
 import json
@@ -833,7 +833,6 @@ def update_safety(ctx):
     """This used to be a thing. It was removed by frostming.
     It was doing a whole lot of other things besides updating safety.
     """
-    pass
 
 
 @invoke.task

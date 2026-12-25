@@ -6,7 +6,7 @@ discoveries). PATH-found interpreters carry `company=None`, so without an explic
 tiebreaker PyPy 3.11 can outrank CPython 3.11 (issue #6944).
 """
 
-import pipenv.vendor.pythonfinder as pythonfinder
+from pipenv.vendor import pythonfinder
 from pipenv.vendor.pythonfinder.models.python_info import PythonInfo
 
 
@@ -22,7 +22,9 @@ class _FakeFinder:
 
 def _cpython(ver):
     major, minor = (int(x) for x in ver.split(".")[:2])
-    return PythonInfo(path=f"/usr/bin/python{ver}", version_str=ver, major=major, minor=minor, patch=0)
+    return PythonInfo(
+        path=f"/usr/bin/python{ver}", version_str=ver, major=major, minor=minor, patch=0
+    )
 
 
 def _pypy(ver):
@@ -38,7 +40,9 @@ def _pypy(ver):
 
 
 def _patch_finder(monkeypatch, versions):
-    monkeypatch.setattr(pythonfinder, "Finder", lambda **kw: _FakeFinder(versions), raising=True)
+    monkeypatch.setattr(
+        pythonfinder, "Finder", lambda **kw: _FakeFinder(versions), raising=True
+    )
 
 
 def test_version_tie_prefers_cpython(monkeypatch):

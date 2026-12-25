@@ -19,8 +19,7 @@ Execution-environment constraint (design §3.6):
 
     * ``@dataclass(frozen=True)`` from ``dataclasses``
     * ``from __future__ import annotations`` for forward refs
-    * ``Optional`` / ``Sequence`` / ``Mapping`` / ``Union`` / ``Any`` from
-      ``typing``
+    * ``Sequence`` and ``Mapping`` from ``collections.abc``, plus ``typing.Any``
 
     Disallowed at module top level: ``typing.Self`` (3.11+), ``tomllib``
     (3.11+), 3.11+-only ``match`` patterns, any vendored dependency, any
@@ -29,10 +28,12 @@ Execution-environment constraint (design §3.6):
     :meth:`LockedRequirement.from_install_requirement`, where the
     subprocess is the only caller and the patched-pip path is available.
 """
+
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from typing import Any, Mapping, Sequence, Union
+from typing import Any
 
 # Bump on any breaking field rename or semantics change.  Additive fields
 # with safe defaults do NOT bump (per plan Q8 / design §5 item 2).
@@ -411,7 +412,11 @@ class LockedRequirement:
                         entry["file"] = link.url
                         entry.pop("version", None)
                         entry.pop("index", None)
-                elif link.scheme in ("http", "https") and getattr(req, "req", None) and getattr(req.req, "url", None):
+                elif (
+                    link.scheme in ("http", "https")
+                    and getattr(req, "req", None)
+                    and getattr(req.req, "url", None)
+                ):
                     # HTTP/HTTPS direct URL (locking.py:111-117)
                     entry["file"] = link.url
                     entry.pop("version", None)
@@ -487,9 +492,7 @@ class LockedRequirement:
             path=entry.get("path"),
             editable=bool(entry.get("editable", False)),
             no_binary=no_binary,
-            subdirectory=(
-                entry.get("subdirectory") if vcs_pin is None else None
-            ),
+            subdirectory=(entry.get("subdirectory") if vcs_pin is None else None),
         )
 
     # -----------------------------------------------------------------
@@ -589,9 +592,7 @@ class LockedRequirement:
             path=data.get("path"),
             editable=bool(data.get("editable", False)),
             no_binary=bool(data.get("no_binary", False)),
-            subdirectory=(
-                data.get("subdirectory") if vcs_pin is None else None
-            ),
+            subdirectory=(data.get("subdirectory") if vcs_pin is None else None),
         )
 
     def to_lockfile_dict(self) -> dict:
@@ -660,7 +661,7 @@ class InternalError:
     traceback: str | None = None
 
 
-ResolverResult = Union[ResolverSuccess, ResolutionError, InternalError]
+ResolverResult = ResolverSuccess | ResolutionError | InternalError
 
 
 @dataclass(frozen=True)
@@ -773,7 +774,8 @@ class ResolverRequest:
         if resolved is not None:
             resolved_default_deps: ResolvedDeps | None = ResolvedDeps(
                 entries=tuple(
-                    LockedRequirement.from_json_dict(e) for e in resolved.get("entries", ())
+                    LockedRequirement.from_json_dict(e)
+                    for e in resolved.get("entries", ())
                 )
             )
         else:
@@ -819,9 +821,7 @@ class ResolverResponse:
         # Optional in Diagnostics but future-proof).
         diag_dict = {k: v for k, v in diag_dict.items() if v is not None}
         default_diag = {
-            k: v
-            for k, v in _dataclass_to_dict(Diagnostics()).items()
-            if v is not None
+            k: v for k, v in _dataclass_to_dict(Diagnostics()).items() if v is not None
         }
         if diag_dict != default_diag:
             out["diagnostics"] = diag_dict
@@ -912,9 +912,7 @@ def _result_to_dict(result: ResolverResult) -> dict:
 
 def _result_from_dict(data: Mapping[str, Any]) -> ResolverResult:
     if not isinstance(data, Mapping):
-        raise ValueError(
-            f"result must be a mapping, got {type(data).__name__}"
-        )
+        raise ValueError(f"result must be a mapping, got {type(data).__name__}")
     kind = data.get("kind")
     if kind == "success":
         return ResolverSuccess(
@@ -926,9 +924,7 @@ def _result_from_dict(data: Mapping[str, Any]) -> ResolverResult:
     if kind == "resolution_error":
         return ResolutionError(
             kind="resolution_error",
-            conflicts=tuple(
-                ConflictRecord(**c) for c in data.get("conflicts", ())
-            ),
+            conflicts=tuple(ConflictRecord(**c) for c in data.get("conflicts", ())),
             pip_message=data.get("pip_message", ""),
         )
     if kind == "internal_error":

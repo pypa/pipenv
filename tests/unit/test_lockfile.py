@@ -208,7 +208,7 @@ def test_lockfile_package_names_handles_unlocked_custom_category(project_with_lo
     """A Pipfile-only category is represented by an empty lockfile-name set."""
     pipfile_path = project_with_lock.pipfile.location
     with open(pipfile_path, "a") as pipfile:
-        pipfile.write("\n[docs]\nsphinx = \"*\"\n")
+        pipfile.write('\n[docs]\nsphinx = "*"\n')
 
     names = project_with_lock.lockfile.package_names
 

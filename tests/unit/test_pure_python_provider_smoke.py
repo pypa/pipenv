@@ -30,6 +30,7 @@ Critical constraint (matches the module under test): no
 ``resolvelib`` paths route through ``pipenv.vendor.*`` /
 ``pipenv.patched.pip._vendor.*`` accordingly.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -119,9 +120,7 @@ def _metadata_fetcher_stub(deps_by_candidate: dict[tuple[str, str], list[str]]):
     from pipenv.resolver.pure_python_metadata import CoreMetadata
 
     def fetch(candidate):
-        raw = deps_by_candidate.get(
-            (candidate.name, candidate.version), []
-        )
+        raw = deps_by_candidate.get((candidate.name, candidate.version), [])
         return CoreMetadata(
             name=candidate.name,
             version=candidate.version,
@@ -228,10 +227,7 @@ class TestDriveResolverHappyPath:
         # ``result.mapping`` is keyed on the provider's identifier
         # tuple — ``(canonical_name, frozenset(extras))``.
         mapping = result.mapping
-        pins = {
-            name: cand.version
-            for (name, _extras), cand in mapping.items()
-        }
+        pins = {name: cand.version for (name, _extras), cand in mapping.items()}
 
         # Spot-check each expected pin one at a time so a regression
         # surfaces the exact axis (which version got picked) rather
@@ -289,7 +285,6 @@ class TestDriveResolverConflict:
 
     def test_conflict_raises_resolution_impossible_with_both_causes(self):
         from pipenv.patched.pip._vendor.resolvelib import ResolutionImpossible
-
         from pipenv.resolver.pure_python_provider import _drive_resolver
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -319,9 +314,7 @@ class TestDriveResolverConflict:
         # Each cause carries a ``SpecifierSet``; render to a sorted
         # list-of-strings to compare.  ``"<2"`` lives in one cause,
         # ``">=2"`` in the other — both must be present.
-        cause_specs = sorted(
-            str(row.requirement.specifier) for row in causes
-        )
+        cause_specs = sorted(str(row.requirement.specifier) for row in causes)
         assert "<2" in cause_specs
         assert ">=2" in cause_specs
 
@@ -329,7 +322,5 @@ class TestDriveResolverConflict:
         # (transitive requirements carry ``parent``).  Pin both
         # parent identities so a future refactor of
         # ``get_dependencies`` doesn't silently drop the attribution.
-        parents = {
-            row.requirement.parent for row in causes if row.requirement.parent
-        }
+        parents = {row.requirement.parent for row in causes if row.requirement.parent}
         assert parents == {"a", "c"}

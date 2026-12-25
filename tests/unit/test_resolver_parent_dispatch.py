@@ -26,6 +26,7 @@ The parent-side machine under test is:
    (this is a true subprocess crash; the structured response was never
    written).
 """
+
 from __future__ import annotations
 
 import json
@@ -147,9 +148,7 @@ class TestBuildResolverRequest:
         assert len(request.sources) == 1
         assert request.sources[0].name == "pypi"
         # Round-trip through JSON.
-        round_tripped = ResolverRequest.from_json_dict(
-            request.to_json_dict()
-        )
+        round_tripped = ResolverRequest.from_json_dict(request.to_json_dict())
         assert round_tripped.packages.specs == request.packages.specs
 
     def test_request_carries_python_marker_override(self, tmp_path):
@@ -287,7 +286,9 @@ class TestBuildResolverRequest:
         monkeypatch.setattr(
             resolver_mod, "_generate_resolution_cache_key", _fake_generate_cache_key
         )
-        monkeypatch.setattr(resolver_mod, "_should_use_resolution_cache", lambda *_a, **_k: True)
+        monkeypatch.setattr(
+            resolver_mod, "_should_use_resolution_cache", lambda *_a, **_k: True
+        )
         monkeypatch.setattr(resolver_mod, "prepare_lockfile", lambda *_a, **_k: {})
 
         resolver_mod._resolution_cache["cache-key"] = []
@@ -323,7 +324,9 @@ class TestBuildResolverRequest:
         monkeypatch.setattr(
             resolver_mod, "_generate_resolution_cache_key", _fake_generate_cache_key
         )
-        monkeypatch.setattr(resolver_mod, "_should_use_resolution_cache", lambda *_a, **_k: True)
+        monkeypatch.setattr(
+            resolver_mod, "_should_use_resolution_cache", lambda *_a, **_k: True
+        )
         monkeypatch.setattr(resolver_mod, "prepare_lockfile", lambda *_a, **_k: {})
 
         resolver_mod._resolution_cache["cache-key"] = []
@@ -464,9 +467,7 @@ class TestResponseDispatch:
 
         def fake_resolve(cmd, st, project, **_kwargs):
             response_path = cmd[-1]
-            Path(response_path).write_text(
-                json.dumps(_resolution_error_response_dict())
-            )
+            Path(response_path).write_text(json.dumps(_resolution_error_response_dict()))
             # Resolution failures still exit 0 — the structured payload
             # carries the failure detail, non-zero exit is reserved for
             # genuine subprocess crashes.
@@ -503,9 +504,7 @@ class TestResponseDispatch:
 
         def fake_resolve(cmd, st, project, **_kwargs):
             response_path = cmd[-1]
-            Path(response_path).write_text(
-                json.dumps(_internal_error_response_dict())
-            )
+            Path(response_path).write_text(json.dumps(_internal_error_response_dict()))
             # Internal-error variant also typically corresponds to a
             # non-zero exit, but the structured payload was successfully
             # written before exit so the parent dispatches on its kind.
@@ -524,9 +523,7 @@ class TestResponseDispatch:
             )
         assert "pip exploded" in str(exc_info.value)
 
-    def test_nonzero_exit_without_response_file_falls_back(
-        self, tmp_path, monkeypatch
-    ):
+    def test_nonzero_exit_without_response_file_falls_back(self, tmp_path, monkeypatch):
         """True subprocess crash: the child died before it could write
         a structured response.  Fallback path raises ``RuntimeError`` from
         the existing free-text stderr handler — NOT a structured dispatch.

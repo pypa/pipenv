@@ -346,7 +346,9 @@ class PipfileLoader(pipfile_models.Pipfile):
             sections are present
         :rtype: :class:`~tomlkit.toml_document.TOMLDocument`
         """
-        package_keys = (k for k in pipfile_models.PIPFILE_SECTIONS if k.endswith("packages"))
+        package_keys = (
+            k for k in pipfile_models.PIPFILE_SECTIONS if k.endswith("packages")
+        )
         for key in package_keys:
             if key not in data:
                 data.update({key: tomlkit.table()})
@@ -528,9 +530,7 @@ class LegacyPipfile:
         return pf
 
     @classmethod
-    def load_projectfile(
-        cls, path: str | Path, create: bool = False
-    ) -> ProjectFile:
+    def load_projectfile(cls, path: str | Path, create: bool = False) -> ProjectFile:
         """..."""
 
         if not path:
@@ -714,6 +714,7 @@ class Pipfile:
             # We lose comments here, but it's for the best.
             # Fallback to toml parser, for large files.
             import tomllib as _toml
+
             return _toml.loads(contents)
 
     @property
@@ -779,11 +780,7 @@ class Pipfile:
 
     def get_editable_packages(self, category):
         """Editable entries from the named category."""
-        return {
-            k: v
-            for k, v in self.parsed.get(category, {}).items()
-            if is_editable(v)
-        }
+        return {k: v for k, v in self.parsed.get(category, {}).items() if is_editable(v)}
 
     # ---- build-system metadata -------------------------------------------
 
@@ -1006,7 +1003,9 @@ class Pipfile:
         packages = {canonicalize_name(pkg) for pkg in packages}
         for category in self.get_package_categories():
             pipfile_section = parsed.get(category, {})
-            pipfile_packages = {canonicalize_name(pkg_name) for pkg_name in pipfile_section}
+            pipfile_packages = {
+                canonicalize_name(pkg_name) for pkg_name in pipfile_section
+            }
             to_remove = packages & pipfile_packages
             for pkg in to_remove:
                 pkg_name = self.get_package_name(pkg, category=category)
@@ -1058,7 +1057,9 @@ class Pipfile:
                 raw_ref, _ = split_target_and_marker(raw_ref)
             raw_ref = raw_ref.strip('"').strip("'")
             # In "name[extra] @ file:///..." only the part after "@" is the reference.
-            named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
+            named_file_url = re.match(
+                r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref
+            )
             if named_file_url:
                 raw_ref = named_file_url.group(1)
             # Use "file" for remote HTTP/HTTPS URLs and explicit file:// URLs;

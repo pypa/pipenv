@@ -5,7 +5,6 @@ import sys
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Dict, Set, Tuple
 
 from pipenv.exceptions import JSONParseError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
@@ -135,7 +134,7 @@ def do_update(project, ctx: RoutineContext):
         )
 
 
-def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
+def get_reverse_dependencies(project) -> dict[str, set[tuple[str, str]]]:
     """Get reverse dependencies from the project interpreter's installed metadata."""
     cmd_args = graph_command(project.venv_locator.python(), "dependents")
     result = run_command(cmd_args, is_verbose=project.s.is_verbose())
@@ -153,14 +152,14 @@ def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
 def check_version_conflicts(
     package_name: str,
     new_version: str,
-    reverse_deps: Dict[str, Set[Tuple[str, str]]],
+    reverse_deps: dict[str, set[tuple[str, str]]],
     lockfile: dict,
-) -> Set[str]:
+) -> set[str]:
     """
     Check if updating a package would create version conflicts with its dependents.
     Returns set of conflicting packages.
     """
-    conflicts: Set[str] = set()
+    conflicts: set[str] = set()
 
     # Handle various wildcard patterns
     if new_version == "*":
@@ -171,7 +170,7 @@ def check_version_conflicts(
         # Major version wildcard like '2.*'
         try:
             major = int(new_version[:-2])
-            new_version_obj = SpecifierSet(f">={major},<{major+1}")
+            new_version_obj = SpecifierSet(f">={major},<{major + 1}")
         except (ValueError, TypeError):
             # If we can't parse the major version, use a permissive specifier
             new_version_obj = SpecifierSet(">=0.0.0")
@@ -374,7 +373,8 @@ def _find_additional_categories(packages, lockfile, current_categories):
                 # If the package is also in this category, add it to categories
                 additional_categories.append(category)
                 err.print(
-                    f"[bold][green]Package {package_name} found in {category} section, will update there too.[/bold][/green]"
+                    f"[bold][green]Package {package_name} found in {category}"
+                    " section, will update there too.[/bold][/green]"
                 )
                 break
 

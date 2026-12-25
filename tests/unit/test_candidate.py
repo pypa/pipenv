@@ -8,9 +8,11 @@ enforcement, :meth:`Candidate.from_filename` wheel/sdist branching, and
 deliberately kept smoke-level so T11 can grow the suite without
 clashing.
 """
+
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC
 
 import pytest
 
@@ -206,16 +208,14 @@ class TestAllFieldsConstruction:
     def test_all_fields_non_default_round_trip(self):
         """Every field set to a non-default value survives attribute
         access (no silent coercion, no field swap)."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from pipenv.patched.pip._vendor.packaging.tags import Tag
         from pipenv.resolver.candidate import Candidate, Hash
 
         hashes = frozenset({Hash("sha256", "abc"), Hash("sha512", "def")})
-        wheel_tags = frozenset(
-            {Tag("cp311", "cp311", "manylinux_2_17_x86_64")}
-        )
-        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        wheel_tags = frozenset({Tag("cp311", "cp311", "manylinux_2_17_x86_64")})
+        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
         c = Candidate(
             name="numpy",
@@ -255,19 +255,19 @@ def _candidate_kwargs():
     """Helper: kwargs for two byte-identical candidates."""
     from pipenv.resolver.candidate import Hash
 
-    return dict(
-        name="numpy",
-        version="1.26.0",
-        url="https://example.org/numpy.whl",
-        filename="numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
-        hashes=frozenset({Hash("sha256", "abc")}),
-        requires_python=">=3.9",
-        yanked=False,
-        yanked_reason=None,
-        upload_time=None,
-        is_wheel=True,
-        wheel_tags=None,
-    )
+    return {
+        "name": "numpy",
+        "version": "1.26.0",
+        "url": "https://example.org/numpy.whl",
+        "filename": "numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
+        "hashes": frozenset({Hash("sha256", "abc")}),
+        "requires_python": ">=3.9",
+        "yanked": False,
+        "yanked_reason": None,
+        "upload_time": None,
+        "is_wheel": True,
+        "wheel_tags": None,
+    }
 
 
 class TestEqualitySemantics:
@@ -671,9 +671,7 @@ class TestRequiresPythonPreservation:
             "name": "click",
             "files": [
                 {
-                    "filename": (
-                        "click-8.3.3-py3-none-any.whl"
-                    ),
+                    "filename": ("click-8.3.3-py3-none-any.whl"),
                     "url": (
                         "https://files.pythonhosted.org/packages/ab/cd/"
                         "click-8.3.3-py3-none-any.whl"
@@ -685,9 +683,7 @@ class TestRequiresPythonPreservation:
             ],
         }
         body = json.dumps(page).encode("utf-8")
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/click/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/click/")
 
         assert len(candidates) == 1
         candidate = candidates[0]
@@ -723,9 +719,7 @@ class TestRequiresPythonPreservation:
             ],
         }
         body = json.dumps(page).encode("utf-8")
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/six/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/six/")
 
         assert len(candidates) == 1
         assert candidates[0].requires_python is None

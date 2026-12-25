@@ -21,8 +21,6 @@ it additionally needed the bare schemes; that gap is now closed in the
 shared constant instead of duplicated here.
 """
 
-from typing import Optional
-
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.network.download import Downloader
 from pipenv.patched.pip._internal.operations.prepare import (
@@ -42,8 +40,8 @@ def unpack_url(
     location: str,
     download: Downloader,
     verbosity: int,
-    download_dir: Optional[str] = None,
-    hashes: Optional[Hashes] = None,
+    download_dir: str | None = None,
+    hashes: Hashes | None = None,
 ) -> File:
     """Unpack link into location, downloading if required.
 
@@ -105,8 +103,8 @@ def unpack_url(
 def get_http_url(
     link: Link,
     download: Downloader,
-    download_dir: Optional[str] = None,
-    hashes: Optional[Hashes] = None,
+    download_dir: str | None = None,
+    hashes: Hashes | None = None,
 ) -> File:
     """Download a file from an HTTP URL.
 

@@ -1,9 +1,9 @@
 import itertools
 import operator
 import re
-from collections.abc import Set
+from collections.abc import Iterator, Set
 from dataclasses import dataclass, fields
-from typing import Any, Iterator, List, Optional, Tuple, Type, Union
+from typing import Any
 
 from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import (
@@ -22,26 +22,26 @@ class RequirementError(Exception):
 
 @dataclass
 class PipenvMarkers:
-    os_name: Optional[str] = None
-    sys_platform: Optional[str] = None
-    platform_machine: Optional[str] = None
-    platform_python_implementation: Optional[str] = None
-    platform_release: Optional[str] = None
-    platform_system: Optional[str] = None
-    platform_version: Optional[str] = None
-    python_version: Optional[str] = None
-    python_full_version: Optional[str] = None
-    implementation_name: Optional[str] = None
-    implementation_version: Optional[str] = None
+    os_name: str | None = None
+    sys_platform: str | None = None
+    platform_machine: str | None = None
+    platform_python_implementation: str | None = None
+    platform_release: str | None = None
+    platform_system: str | None = None
+    platform_version: str | None = None
+    python_version: str | None = None
+    python_full_version: str | None = None
+    implementation_name: str | None = None
+    implementation_version: str | None = None
 
     @classmethod
     def make_marker(cls, marker_string):
         try:
             marker = Marker(marker_string)
-        except InvalidMarker:
+        except InvalidMarker as exc:
             raise RequirementError(
                 f"Invalid requirement: Invalid marker {marker_string!r}"
-            )
+            ) from exc
         return marker
 
     @classmethod
@@ -67,12 +67,12 @@ class PipenvMarkers:
         return None
 
 
-def is_instance(item: Any, cls: Type) -> bool:
+def is_instance(item: Any, cls: type) -> bool:
     return isinstance(item, cls) or item.__class__.__name__ == cls.__name__
 
 
-def _tuplize_version(version: str) -> Tuple[Any, ...]:
-    output: List[Any] = []
+def _tuplize_version(version: str) -> tuple[Any, ...]:
+    output: list[Any] = []
     for idx, part in enumerate(version.split(".")):
         if part == "*":
             break
@@ -98,7 +98,7 @@ def _format_version(version) -> str:
 REPLACE_RANGES = {">": ">=", "<=": "<"}
 
 
-def _format_pyspec(specifier: Union[str, Specifier]) -> Specifier:
+def _format_pyspec(specifier: str | Specifier) -> Specifier:
     if isinstance(specifier, str):
         if not specifier.startswith(tuple(Specifier._operators.keys())):
             specifier = f"=={specifier}"
@@ -177,7 +177,7 @@ def _get_specs(specset):
     return sorted(result, key=operator.itemgetter(1))
 
 
-def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
+def _group_specifier_sets_by_op(specs: Set[Specifier] | SpecifierSet) -> Iterator:
     specs = [_get_specs(x) for x in list(specs)]
     flattened = [
         ((op, len(version) > 2), version) for spec in specs for op, version in spec
@@ -187,7 +187,9 @@ def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> I
     return grouping
 
 
-def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
+def expand_and_normalize_specifiers(
+    specs: str | SpecifierSet,
+) -> Set[Specifier] | None:
     """Given a specifier set, a string, or an iterable, normalize the
     specifiers.
 
@@ -225,7 +227,7 @@ def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional
     return expand_and_normalize_specifiers(SpecifierSet(",".join(spec_list)))
 
 
-def _expand_major_wildcard(spec: str) -> List[str]:
+def _expand_major_wildcard(spec: str) -> list[str]:
     """Turn a major-only ``==X.*`` into the range ``>=X.0`` and ``<X+1.0``.
 
     Dropping the wildcard, as is done for ``==3.7.*``, would leave ``==3``,
@@ -242,8 +244,7 @@ def _expand_major_wildcard(spec: str) -> List[str]:
 
 def format_sorted_versions(version_set: Set[Any]) -> str:
     version_list = [
-        _format_version(version)
-        for version in sorted(version_set, key=_version_sort_key)
+        _format_version(version) for version in sorted(version_set, key=_version_sort_key)
     ]
     version = ", ".join(version_list)
     return version
@@ -305,7 +306,7 @@ def reduce_specifier_specs(specs, joiner="or"):
     )
 
 
-def _version_sort_key(value: Union[str, Tuple]) -> Tuple:
+def _version_sort_key(value: str | tuple) -> tuple:
     value = _format_version(value)
     first = value.split(",")[0].strip()
     try:

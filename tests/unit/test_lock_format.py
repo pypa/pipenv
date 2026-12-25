@@ -70,7 +70,7 @@ def test_lock_format_setting(tmp_path, monkeypatch, section, lock_format, use_py
 def test_an_unknown_lock_format_is_an_error(tmp_path, monkeypatch):
     project = _project(tmp_path, monkeypatch, '[pipenv]\nlock_format = "poetry"\n')
     with pytest.raises(PipenvUsageError, match="lock_format"):
-        project.settings.lock_format
+        _ = project.settings.lock_format
 
 
 def test_pylock_only_writes_no_pipfile_lock(tmp_path, monkeypatch):

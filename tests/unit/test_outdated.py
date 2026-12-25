@@ -12,9 +12,7 @@ def test_get_lockfile_entry_version_uses_version_key():
 
 
 def test_get_lockfile_entry_version_parses_wheel_file_path():
-    lockfile_entry = {
-        "file": "/tmp/wheels/ibm_db_sa_py3-0.3.1.post1-py3-none-any.whl"
-    }
+    lockfile_entry = {"file": "/tmp/wheels/ibm_db_sa_py3-0.3.1.post1-py3-none-any.whl"}
     assert _get_lockfile_entry_version(lockfile_entry) == Version("0.3.1.post1")
 
 
@@ -54,10 +52,10 @@ def test_skipped_update_message_names_the_required_version():
     project.pipfile.get_section.return_value = {"requests": "==2.0.0"}
     lockfile = {"default": {"requests": {"version": "==2.0.0"}}}
 
-    with mock.patch(
-        "pipenv.routines.outdated.do_lock", return_value=lockfile
-    ), mock.patch("pipenv.routines.outdated.err") as err, mock.patch(
-        "pipenv.routines.outdated.console"
+    with (
+        mock.patch("pipenv.routines.outdated.do_lock", return_value=lockfile),
+        mock.patch("pipenv.routines.outdated.err") as err,
+        mock.patch("pipenv.routines.outdated.console"),
     ):
         with pytest.raises(SystemExit):
             do_outdated(project)
@@ -77,9 +75,10 @@ def test_package_with_local_version_is_up_to_date():
     project.pipfile.get_package_categories.return_value = ["default"]
     lockfile = {"default": {"torch": {"version": "==2.1.0+cu118"}}}
 
-    with mock.patch(
-        "pipenv.routines.outdated.do_lock", return_value=lockfile
-    ), mock.patch("pipenv.routines.outdated.console") as console:
+    with (
+        mock.patch("pipenv.routines.outdated.do_lock", return_value=lockfile),
+        mock.patch("pipenv.routines.outdated.console") as console,
+    ):
         with pytest.raises(SystemExit) as exc_info:
             do_outdated(project)
 

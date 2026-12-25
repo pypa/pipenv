@@ -31,4 +31,6 @@ def test_run_pep508_check_prints_failure_output_literally(
         module.run_pep508_check(project, system=True, python=None)
 
     assert exc.value.code == 1
-    assert f"Failed parsing pep508 results:\n{stdout}\n{stderr}" in capsys.readouterr().err
+    assert (
+        f"Failed parsing pep508 results:\n{stdout}\n{stderr}" in capsys.readouterr().err
+    )

@@ -279,9 +279,7 @@ class TestFromCliDefaults:
         assert ctx.package_selection.packages == ("requests", "flask")
         assert ctx.package_selection.dev is True
         assert ctx.package_selection.categories == ("dev-packages",)
-        assert ctx.execution_options.extra_pip_args == (
-            "--no-build-isolation",
-        )
+        assert ctx.execution_options.extra_pip_args == ("--no-build-isolation",)
         assert ctx.execution_options.verbose is True
 
 
@@ -305,8 +303,7 @@ class TestFromCliKeywordOnly:
         parameters = inspect.signature(RoutineContext.from_cli).parameters
         assert parameters
         assert all(
-            param.kind is inspect.Parameter.KEYWORD_ONLY
-            for param in parameters.values()
+            param.kind is inspect.Parameter.KEYWORD_ONLY for param in parameters.values()
         )
 
 

@@ -29,12 +29,15 @@ dataclass-factory = {}
 
         c = p.pipenv("install -v")
         assert c.returncode == 0
-        assert "markers" in p.lockfile["default"]["dataclass-factory"], p.lockfile["default"]
+        assert "markers" in p.lockfile["default"]["dataclass-factory"], p.lockfile[
+            "default"
+        ]
         # The os_name shorthand now reaches the resolver like every other
         # shorthand key, so the gated entry is not resolved unconditionally
         # and no python_version marker is folded in from its metadata.
         assert (
-            p.lockfile["default"]["dataclass-factory"]["markers"] == "os_name == 'splashwear'"
+            p.lockfile["default"]["dataclass-factory"]["markers"]
+            == "os_name == 'splashwear'"
         ), p.lockfile["default"]["dataclass-factory"]["markers"]
         c = p.pipenv('run python -c "import dataclass_factory;"')
         assert c.returncode == 1  # dataclass-factory is not installed due to the marker
@@ -149,7 +152,8 @@ funcsigs = "*"
 @pytest.mark.complex
 @pytest.mark.needs_internet
 @pytest.mark.skipif(
-    sys.version_info[:2] == (3, 8), reason="Test package that gets installed is different on 3.8"
+    sys.version_info[:2] == (3, 8),
+    reason="Test package that gets installed is different on 3.8",
 )
 def test_resolver_unique_markers(pipenv_instance_pypi):
     """Test that markers are properly cleaned and not duplicated when resolving

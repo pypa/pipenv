@@ -61,7 +61,9 @@ def test_from_lockfile_uses_real_simple_api_files(tmp_path, monkeypatch):
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
                 "default": {
                     "six": {
                         "version": "==1.17.0",
@@ -89,7 +91,8 @@ def test_from_lockfile_uses_real_simple_api_files(tmp_path, monkeypatch):
     pylock.write()
     converted = PylockFile.from_path(pylock.path).convert_to_pipenv_lockfile()
     assert set(converted["default"]["six"]["hashes"]) == {
-        f"sha256:{WHEEL_HASH}", f"sha256:{SDIST_HASH}"
+        f"sha256:{WHEEL_HASH}",
+        f"sha256:{SDIST_HASH}",
     }
 
 
@@ -139,7 +142,9 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
                 "default": {
                     "six": {
                         "version": "==1.17.0",
@@ -155,12 +160,12 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     wheel = pylock.packages[0]["wheels"][0]
     assert wheel["size"] == 61000
     assert wheel["upload-time"] == datetime.datetime(
-        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.timezone.utc
+        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.UTC
     )
     sdist = pylock.packages[0]["sdist"]
     assert sdist["size"] == 45000
     assert sdist["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     pylock.write()
@@ -170,12 +175,13 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     assert written_wheel["upload-time"].tzinfo is not None
     assert written_wheel["size"] == 61000
     assert loaded.packages[0]["sdist"]["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     converted = loaded.convert_to_pipenv_lockfile()
     assert set(converted["default"]["six"]["hashes"]) == {
-        f"sha256:{WHEEL_HASH}", f"sha256:{SDIST_HASH}"
+        f"sha256:{WHEEL_HASH}",
+        f"sha256:{SDIST_HASH}",
     }
 
 
@@ -187,8 +193,12 @@ def test_unknown_hash_fails_pylock_generation(tmp_path, monkeypatch):
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
-                "default": {"six": {"version": "==1.17.0", "hashes": [f"sha256:{SDIST_HASH}"]}},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
+                "default": {
+                    "six": {"version": "==1.17.0", "hashes": [f"sha256:{SDIST_HASH}"]}
+                },
                 "develop": {},
             }
         )
@@ -351,7 +361,7 @@ def test_files_for_lockfile_hashes_matches_metadata_by_digest(monkeypatch):
             "url": "https://files.example/first/" + filename,
             "hashes": {"sha256": first_hash},
             "size": 123,
-            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
+            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.UTC),
         }
     ]
 
@@ -381,9 +391,7 @@ def test_index_lookup_uses_retries_timeout_and_names_package(monkeypatch, exc):
         captured.update(kwargs)
         return Session()
 
-    monkeypatch.setattr(
-        "pipenv.utils.internet.get_requests_session", fake_session
-    )
+    monkeypatch.setattr("pipenv.utils.internet.get_requests_session", fake_session)
     monkeypatch.setattr("pipenv.environments.PIPENV_IS_CI", True)
     monkeypatch.setenv("PIPENV_MAX_RETRIES", "3")
     monkeypatch.setenv("PIPENV_REQUESTS_TIMEOUT", "7")

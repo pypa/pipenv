@@ -9,7 +9,9 @@ from pipenv.utils.shell import system_which
 
 @pytest.mark.utils
 def test_system_which_returns_found_command_with_custom_path():
-    with mock.patch("pipenv.utils.shell.shutil.which", return_value="/tools/python") as which:
+    with mock.patch(
+        "pipenv.utils.shell.shutil.which", return_value="/tools/python"
+    ) as which:
         assert system_which("python", path="/tools") == "/tools/python"
 
     which.assert_called_once_with("python", path="/tools")

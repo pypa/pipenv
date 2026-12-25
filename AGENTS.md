@@ -32,7 +32,7 @@ conflict.
 
 ## Before you commit
 
-1. `ruff check pipenv/ tests/` and `black --check .` (line length 90).
+1. `ruff check .` and `ruff format --check .` (line length 90).
 2. `python -m pytest tests/unit -x` for unit-level changes; for anything
    touching install/lock/resolver behavior, run the relevant suite — see
    `docs/dev/contributing.md`.

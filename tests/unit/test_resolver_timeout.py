@@ -21,6 +21,7 @@ These tests pin the three observable contracts:
 3. ``resolve()`` honours the deadline carried on the request even when
    the project setting disagrees.
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -28,7 +29,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers — minimal doubles re-used across the cases below
@@ -197,7 +197,7 @@ def test_build_resolver_request_records_deadline(monkeypatch):
         project=project,
     )
 
-    assert request.metadata.deadline_seconds == 900.0
+    assert request.metadata.deadline_seconds == 900
 
 
 # ---------------------------------------------------------------------------

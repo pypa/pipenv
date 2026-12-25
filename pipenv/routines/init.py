@@ -51,9 +51,7 @@ def parse_package_list(text):
             entry["extras"] = sorted(req.extras)
         if req.marker:
             entry["markers"] = str(req.marker)
-        entries[canonicalize_name(req.name)] = (
-            version if len(entry) == 1 else entry
-        )
+        entries[canonicalize_name(req.name)] = version if len(entry) == 1 else entry
     return entries, rejected
 
 

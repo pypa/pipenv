@@ -34,6 +34,7 @@ permitted in this test file or the module it exercises — the Phase 1
 pre-commit gate enforces the constraint on the module; this file
 mirrors the discipline for consistency.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -119,13 +120,9 @@ def _make_provider(
     return PurePythonProvider(
         cache=object() if cache is None else cache,
         fetcher=object() if fetcher is None else fetcher,
-        metadata_fetcher=(
-            object() if metadata_fetcher is None else metadata_fetcher
-        ),
+        metadata_fetcher=(object() if metadata_fetcher is None else metadata_fetcher),
         target_env={} if target_env is None else target_env,
-        index_urls=(
-            ["https://pypi.org/simple"] if index_urls is None else index_urls
-        ),
+        index_urls=(["https://pypi.org/simple"] if index_urls is None else index_urls),
         allow_prereleases=allow_prereleases,
     )
 
@@ -236,9 +233,7 @@ class TestIdentifyRequirement:
 
     def test_requirement_with_extras_returns_name_and_extras(self):
         provider = _make_provider()
-        req = _make_requirement(
-            name="django", extras=frozenset({"argon2"})
-        )
+        req = _make_requirement(name="django", extras=frozenset({"argon2"}))
         assert provider.identify(req) == ("django", frozenset({"argon2"}))
 
     def test_requirement_without_extras_returns_empty_frozenset(self):
@@ -248,9 +243,7 @@ class TestIdentifyRequirement:
 
     def test_requirement_with_multiple_extras_returns_all(self):
         provider = _make_provider()
-        req = _make_requirement(
-            name="django", extras=frozenset({"argon2", "bcrypt"})
-        )
+        req = _make_requirement(name="django", extras=frozenset({"argon2", "bcrypt"}))
         assert provider.identify(req) == (
             "django",
             frozenset({"argon2", "bcrypt"}),
@@ -290,9 +283,7 @@ class TestIdentifyRoundTripEquality:
 
     def test_two_requirements_same_name_same_extras_equal_identify(self):
         provider = _make_provider()
-        req1 = _make_requirement(
-            name="django", extras=frozenset({"argon2"})
-        )
+        req1 = _make_requirement(name="django", extras=frozenset({"argon2"}))
         req2 = _make_requirement(
             name="django",
             spec=">=4.0",  # different specifier — identifier should be
@@ -309,9 +300,7 @@ class TestIdentifyRoundTripEquality:
         graph nodes."""
         provider = _make_provider()
         req1 = _make_requirement(name="django", extras=frozenset())
-        req2 = _make_requirement(
-            name="django", extras=frozenset({"argon2"})
-        )
+        req2 = _make_requirement(name="django", extras=frozenset({"argon2"}))
         assert provider.identify(req1) != provider.identify(req2)
 
     def test_requirement_and_candidate_same_name_extras_equal_identify(self):
@@ -337,10 +326,12 @@ def test_provenance_only_needed_to_distinguish_indexes():
     mirror = "https://mirror.example/simple"
     shared = _cand(version="4.2")
     private = _cand(version="4.3")
-    cache = _FakeCache({
-        (_INDEX, "django"): (shared,),
-        (mirror, "django"): (shared, private),
-    })
+    cache = _FakeCache(
+        {
+            (_INDEX, "django"): (shared,),
+            (mirror, "django"): (shared, private),
+        }
+    )
     single = _make_provider(cache=cache, index_urls=[_INDEX])
     assert single._collect_cached_candidates("django") == [shared]
     assert single._provenance == {}
@@ -392,9 +383,7 @@ class TestFindMatchesEmpty:
     def test_empty_cache_returns_empty_without_raise(self):
         cache = _FakeCache()
         fetcher = _FakeFetcher(cache, payload={})
-        provider = _make_provider(
-            cache=cache, fetcher=fetcher, index_urls=[_INDEX]
-        )
+        provider = _make_provider(cache=cache, fetcher=fetcher, index_urls=[_INDEX])
 
         identifier = ("django", frozenset())
         req = _make_requirement(name="django", spec=">=4.0")
@@ -437,15 +426,16 @@ class TestFindMatchesManifestMemoization:
     def test_miss_is_not_memoized(self):
         cache = _FakeCache()
         fetcher = _FakeFetcher(cache, payload={})
-        provider = _make_provider(
-            cache=cache, fetcher=fetcher, index_urls=[_INDEX]
-        )
+        provider = _make_provider(cache=cache, fetcher=fetcher, index_urls=[_INDEX])
 
         identifier = ("django", frozenset())
         req = _make_requirement(name="django", spec=">=4.0")
-        assert provider.find_matches(
-            identifier, requirements={identifier: iter([req])}, incompatibilities={}
-        ) == []
+        assert (
+            provider.find_matches(
+                identifier, requirements={identifier: iter([req])}, incompatibilities={}
+            )
+            == []
+        )
 
         cache.seed(_INDEX, "django", (_cand(name="django"),))
         result = provider.find_matches(
@@ -895,9 +885,7 @@ class TestGetPreferencePipfileVsTransitive:
         provider = _make_provider()
         pipfile_id = ("alpha", frozenset())
         transitive_id = ("beta", frozenset())
-        pipfile_req = _make_requirement(
-            name="alpha", spec=">=1.0", source="pipfile"
-        )
+        pipfile_req = _make_requirement(name="alpha", spec=">=1.0", source="pipfile")
         transitive_req = _make_requirement(
             name="beta",
             spec=">=1.0",
@@ -1264,15 +1252,11 @@ class TestIsSatisfiedByMarker:
         assert str(stripped) == 'python_version >= "3.11"'
 
         # Single extras clause — entire marker collapses to None.
-        assert (
-            _strip_extra_clauses(Marker('extra == "binary"')) is None
-        )
+        assert _strip_extra_clauses(Marker('extra == "binary"')) is None
 
         # Marker with no extras clause — returned unchanged
         # (semantically; the helper re-parses so identity differs).
-        unchanged = _strip_extra_clauses(
-            Marker('python_version >= "3.11"')
-        )
+        unchanged = _strip_extra_clauses(Marker('python_version >= "3.11"'))
         assert unchanged is not None
         assert str(unchanged) == 'python_version >= "3.11"'
 
@@ -1344,9 +1328,7 @@ class TestIsSatisfiedByExtras:
 
     def test_no_extras_requested_passes_regardless(self):
         provider = _make_provider()
-        req = _make_requirement(
-            name="django", spec=">=4.0", extras=frozenset()
-        )
+        req = _make_requirement(name="django", spec=">=4.0", extras=frozenset())
         cand = _candidate_for_satisfies(
             name="django",
             version="4.2.0",
@@ -1459,9 +1441,7 @@ class TestGetDependenciesWheelRequiresDist:
         assert dep.name == "numpy"
         # SpecifierSet's str form is stable across orderings — compare
         # via the underlying spec strings sorted.
-        assert sorted(str(s) for s in dep.specifier) == sorted(
-            (">=1.20", "<2.0")
-        )
+        assert sorted(str(s) for s in dep.specifier) == sorted((">=1.20", "<2.0"))
         assert dep.source == "transitive"
         assert dep.parent == "django"
         assert dep.marker is None
@@ -1516,9 +1496,7 @@ class TestGetDependenciesWheelRequiresDist:
         """A wheel with no ``Requires-Dist`` headers — a leaf in the
         graph — must yield zero requirements (NOT raise)."""
         cand = _cand(name="six", version="1.16.0", is_wheel=True)
-        meta = _metadata(
-            name="six", version="1.16.0", requires_dist=()
-        )
+        meta = _metadata(name="six", version="1.16.0", requires_dist=())
         provider = _make_provider(
             metadata_fetcher=_metadata_fetcher_stub({cand.url: meta}),
             target_env={"python_version": "3.12"},
@@ -1615,9 +1593,7 @@ class TestGetDependenciesMarkerFilter:
         """A non-extra marker (e.g. ``python_version < '3.8'``) is
         evaluated against the provider's ``target_env`` overlay -- pinning
         ``python_version = "3.12"`` filters a ``< '3.8'`` marker out."""
-        cand = _cand(
-            name="django", version="4.2.0", is_wheel=True
-        )
+        cand = _cand(name="django", version="4.2.0", is_wheel=True)
         meta = _metadata(
             name="django",
             version="4.2.0",
@@ -1657,9 +1633,7 @@ class TestGetDependenciesSdistRoutesThroughMetadataFetcher:
         is raised; the returned :class:`Requirement` objects mirror
         the ``Requires-Dist`` entries supplied via the stub.
         """
-        cand = _cand(
-            name="legacy", version="0.1", is_wheel=False
-        )
+        cand = _cand(name="legacy", version="0.1", is_wheel=False)
         # The stub returns a synthetic CoreMetadata as if T_S1 had
         # built the sdist on the fly.
         meta = _metadata(
@@ -1689,9 +1663,7 @@ class TestGetDependenciesSdistRoutesThroughMetadataFetcher:
         — pinning the post-T_S3 contract that there is no longer a
         short-circuit gate before the call.
         """
-        cand = _cand(
-            name="legacy", version="0.1", is_wheel=False
-        )
+        cand = _cand(name="legacy", version="0.1", is_wheel=False)
 
         call_log: list = []
 
@@ -1749,9 +1721,7 @@ class TestGetDependenciesMalformedRequiresDist:
     def test_invalid_requires_dist_raises_invalid_requirement(self):
         from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 
-        cand = _cand(
-            name="django", version="4.2.0", is_wheel=True
-        )
+        cand = _cand(name="django", version="4.2.0", is_wheel=True)
         meta = _metadata(
             name="django",
             version="4.2.0",
@@ -1867,9 +1837,7 @@ class TestFindMatchesFetcherWithoutPopulate:
     def test_no_populate_attribute_returns_empty_without_raise(self):
         cache = _FakeCache()  # empty -- triggers populate path
         # Use a plain object() as the fetcher -- no ``populate`` method.
-        provider = _make_provider(
-            cache=cache, fetcher=object(), index_urls=[_INDEX]
-        )
+        provider = _make_provider(cache=cache, fetcher=object(), index_urls=[_INDEX])
 
         identifier = ("django", frozenset())
         req = _make_requirement(name="django", spec=">=4.0")
@@ -2051,9 +2019,7 @@ class TestFindMatchesRequiresPythonEdgeCases:
     def test_no_target_python_accepts_candidate(self):
         # ``target_env`` has no ``python_version`` key -> target_python
         # is None -> requires_python check short-circuits to True.
-        cand = _cand(
-            name="django", version="4.2.0", requires_python=">=3.10"
-        )
+        cand = _cand(name="django", version="4.2.0", requires_python=">=3.10")
         cache = _FakeCache({(_INDEX, "django"): (cand,)})
         provider = _make_provider(
             cache=cache,
@@ -2137,9 +2103,7 @@ class TestGetPreferenceDefensiveBranches:
             specifier = None
             source = "pipfile"
 
-        row = RequirementInformation(
-            requirement=_NoSpecifierReq(), parent=None
-        )
+        row = RequirementInformation(requirement=_NoSpecifierReq(), parent=None)
         # Should not raise.
         pref = provider.get_preference(
             identifier,
@@ -2226,9 +2190,7 @@ class TestGetPreferenceDefensiveBranches:
         class _BrokenReq:
             pass
 
-        broken_row = RequirementInformation(
-            requirement=_BrokenReq(), parent=None
-        )
+        broken_row = RequirementInformation(requirement=_BrokenReq(), parent=None)
         # Should NOT raise; backtrack count for ``alpha`` stays 0,
         # so slot 0 (``not has_backtracked``) is True.
         pref = provider.get_preference(
@@ -2249,9 +2211,7 @@ class TestIsSatisfiedByVersionUnparseable:
     def test_unparseable_version_returns_false(self):
         provider = _make_provider()
         req = _make_requirement(name="django", spec=">=4.0")
-        cand = _candidate_for_satisfies(
-            name="django", version="not-a-version"
-        )
+        cand = _candidate_for_satisfies(name="django", version="not-a-version")
         assert provider.is_satisfied_by(req, cand) is False
 
 
@@ -2339,13 +2299,9 @@ class TestGetDependenciesMarkerEvaluationException:
             if self.marker is not None:
                 self.marker = raising_marker
 
-        monkeypatch.setattr(
-            pkg_reqs.Requirement, "__init__", patched_init
-        )
+        monkeypatch.setattr(pkg_reqs.Requirement, "__init__", patched_init)
 
-    def test_marker_raises_with_no_parent_extras_skips_dep(
-        self, monkeypatch
-    ):
+    def test_marker_raises_with_no_parent_extras_skips_dep(self, monkeypatch):
         self._patch_first_marker(monkeypatch, self._RaisingMarker())
         cand = _cand(
             name="django",
@@ -2368,9 +2324,7 @@ class TestGetDependenciesMarkerEvaluationException:
         # The marker raised under {"extra": ""} -- treated as inactive.
         assert deps == []
 
-    def test_marker_raises_with_parent_extras_skips_dep(
-        self, monkeypatch
-    ):
+    def test_marker_raises_with_parent_extras_skips_dep(self, monkeypatch):
         self._patch_first_marker(monkeypatch, self._RaisingMarker())
         cand = _cand(
             name="django",

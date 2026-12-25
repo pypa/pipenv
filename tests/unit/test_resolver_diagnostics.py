@@ -22,6 +22,7 @@ These tests pin down:
    tuple (the T_F.3 reserved-empty contract still holds for silent
    resolves).
 """
+
 from __future__ import annotations
 
 import logging
@@ -40,15 +41,13 @@ from pipenv.resolver.schema import (
 
 
 def _build_request(**overrides) -> ResolverRequest:
-    kwargs = dict(
-        schema_version=SCHEMA_VERSION,
-        category="default",
-        packages=PackageSpecs(specs={"requests": "requests==2.31.0"}),
-        options=ResolverOptions(),
-        sources=(
-            Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),
-        ),
-    )
+    kwargs = {
+        "schema_version": SCHEMA_VERSION,
+        "category": "default",
+        "packages": PackageSpecs(specs={"requests": "requests==2.31.0"}),
+        "options": ResolverOptions(),
+        "sources": (Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
+    }
     kwargs.update(overrides)
     return ResolverRequest(**kwargs)
 
@@ -101,8 +100,7 @@ class TestResolverLogCapture:
         # Single string per record; level name is embedded so consumers
         # can distinguish info / warning / error without re-parsing.
         assert any(
-            line.startswith("[WARNING]") and "mirror substituted" in line
-            for line in log
+            line.startswith("[WARNING]") and "mirror substituted" in line for line in log
         ), log
 
     def test_silent_resolve_yields_empty_resolver_log(self):
@@ -227,9 +225,7 @@ class TestCapturedRecordsDoNotLeakToRoot:
         # would leak resolver chatter into the user-facing stderr stream
         # the way the original phase-3 bug did.
         bubbled = [
-            r
-            for r in captured_at_root
-            if "should NOT bubble to root" in r.getMessage()
+            r for r in captured_at_root if "should NOT bubble to root" in r.getMessage()
         ]
         assert bubbled == [], (
             "captured logger records leaked to root handler "

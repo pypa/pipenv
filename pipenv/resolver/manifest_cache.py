@@ -29,6 +29,7 @@ permitted.  The cache root is a caller-supplied :class:`pathlib.Path`;
 the class deliberately does *not* default it to ``~/.cache/pipenv/...``
 so that location choice lives with the caller (T9 / T19).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -38,11 +39,12 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
@@ -137,15 +139,13 @@ class ParsedManifestCache:
         manifest = self._load_manifest(index_url, package_name)
         if manifest is None:
             return None
-        if datetime.now(timezone.utc) >= manifest.expires_at:
+        if datetime.now(UTC) >= manifest.expires_at:
             # TTL expired — caller will refetch (possibly with
             # ``If-None-Match`` if they remember the etag).
             return None
         return manifest
 
-    def _load_manifest(
-        self, index_url: str, package_name: str
-    ) -> CachedManifest | None:
+    def _load_manifest(self, index_url: str, package_name: str) -> CachedManifest | None:
         """Read + parse the on-disk payload without checking TTL.
 
         Shared by :meth:`get` (which adds the expiry filter) and any
@@ -190,8 +190,7 @@ class ParsedManifestCache:
 
         try:
             candidates = tuple(
-                _candidate_from_json(entry)
-                for entry in payload["candidates"]
+                _candidate_from_json(entry) for entry in payload["candidates"]
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -283,7 +282,7 @@ class ParsedManifestCache:
         racing another writer's temp file in the same directory; the
         next successful ``put`` overwrites the target regardless.
         """
-        cached_at = datetime.now(timezone.utc)
+        cached_at = datetime.now(UTC)
         expires_at = cached_at + timedelta(seconds=ttl_seconds)
         payload: dict[str, Any] = {
             "schema_version": self._schema_version,
@@ -338,9 +337,7 @@ class ParsedManifestCache:
                 # rename and stat.  Only memoize the payload we wrote when
                 # its inode is still the one at the target path.
                 if written_inode == (target_stat.st_dev, target_stat.st_ino):
-                    self._parsed[target] = (
-                        self._file_identity(target_stat), manifest
-                    )
+                    self._parsed[target] = (self._file_identity(target_stat), manifest)
                 else:
                     self._parsed.pop(target, None)
         except BaseException:
@@ -424,9 +421,7 @@ def _candidate_to_json(c: Candidate) -> dict[str, Any]:
         "upload_time": _datetime_to_iso(c.upload_time) if c.upload_time else None,
         "is_wheel": c.is_wheel,
         "wheel_tags": (
-            sorted(str(t) for t in c.wheel_tags)
-            if c.wheel_tags is not None
-            else None
+            sorted(str(t) for t in c.wheel_tags) if c.wheel_tags is not None else None
         ),
     }
     if c.core_metadata is not None:
@@ -457,9 +452,7 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
     )
 
     upload_time_raw = data.get("upload_time")
-    upload_time = (
-        _datetime_from_iso(upload_time_raw) if upload_time_raw else None
-    )
+    upload_time = _datetime_from_iso(upload_time_raw) if upload_time_raw else None
 
     filename = data["filename"]
     cached_wheel_tags = data.get("wheel_tags")

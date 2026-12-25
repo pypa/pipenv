@@ -24,8 +24,8 @@ Before every commit:
 
 1. `python -m pytest tests/unit -x` — must exit 0. Skipped tests (Windows-only,
    etc.) are fine; failures are not.
-2. `ruff check pipenv/` — must exit 0. This is the project's linter and is
-   also enforced by pre-commit hooks.
+2. `make lint` — both Ruff lint and format checks must pass.
+   Pre-commit enforces both checks on Python source and tests.
 3. If the diff touches user-visible surface (logging, error messages,
    exit codes), grep the diff for `print(`, `logger.`, `raise `, and
    `sys.exit(` and call those out in the commit body so a reviewer can

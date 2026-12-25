@@ -350,6 +350,7 @@ def fetch_metadata(
         from pipenv.resolver.pure_python_sdist import (
             extract_metadata_from_sdist,
         )
+
         return extract_metadata_from_sdist(candidate, session, cache=cache)
 
     # PEP 658/714 advertises a small sidecar body alongside the wheel.
@@ -459,17 +460,13 @@ def _fetch_via_wheel_head(session: Any, wheel_url: str) -> CoreMetadata:
     """
     total_length = _discover_wheel_length(session, wheel_url)
     if total_length <= 0:
-        raise MetadataFetchError(
-            f"could not determine wheel length for {wheel_url}"
-        )
+        raise MetadataFetchError(f"could not determine wheel length for {wheel_url}")
 
     # Walk the central directory, possibly widening the tail window.
     window = min(_CENTRAL_DIRECTORY_PROBE_BYTES, total_length)
     while True:
         tail_start = max(0, total_length - window)
-        tail_bytes = _http_get_range(
-            session, wheel_url, tail_start, total_length - 1
-        )
+        tail_bytes = _http_get_range(session, wheel_url, tail_start, total_length - 1)
         partial = _PartialFile(
             tail_bytes,
             offset=tail_start,
@@ -480,12 +477,12 @@ def _fetch_via_wheel_head(session: Any, wheel_url: str) -> CoreMetadata:
         try:
             zf = zipfile.ZipFile(partial)
             break
-        except zipfile.BadZipFile:
+        except zipfile.BadZipFile as exc:
             if window >= total_length or window >= _MAX_CENTRAL_DIRECTORY_WINDOW:
                 raise MetadataFetchError(
                     f"could not read central directory of {wheel_url} "
                     f"after sampling {window} bytes"
-                )
+                ) from exc
             # Double the window and retry.
             window = min(window * 2, total_length, _MAX_CENTRAL_DIRECTORY_WINDOW)
 
@@ -495,9 +492,7 @@ def _fetch_via_wheel_head(session: Any, wheel_url: str) -> CoreMetadata:
         zf.close()
 
     if info is None:
-        raise MetadataFetchError(
-            f"no <dist-info>/METADATA member found in {wheel_url}"
-        )
+        raise MetadataFetchError(f"no <dist-info>/METADATA member found in {wheel_url}")
 
     # Re-open with the same _PartialFile to extract the METADATA body.
     # Re-using ``partial`` is safe — it transparently re-issues range
@@ -542,14 +537,10 @@ def _discover_wheel_length(session: Any, wheel_url: str) -> int:
         session, "GET", wheel_url, headers={"Range": "bytes=0-1"}
     )
     if probe_response is None:
-        raise MetadataFetchError(
-            f"HEAD and probing GET both failed for {wheel_url}"
-        )
+        raise MetadataFetchError(f"HEAD and probing GET both failed for {wheel_url}")
     status = _response_status(probe_response)
     if status not in (200, 206):
-        raise MetadataFetchError(
-            f"probing GET for {wheel_url} returned HTTP {status}"
-        )
+        raise MetadataFetchError(f"probing GET for {wheel_url} returned HTTP {status}")
     content_range = _get_header(probe_response.headers, "Content-Range")
     if content_range:
         # ``bytes 0-1/<TOTAL>``.  Split on ``/`` and take the tail.
@@ -563,8 +554,7 @@ def _discover_wheel_length(session: Any, wheel_url: str) -> int:
     # the full wheel length, but some misbehaving mirrors set it
     # anyway.  Better to give up cleanly than spin.
     raise MetadataFetchError(
-        f"could not parse Content-Range from probe GET on {wheel_url}: "
-        f"{content_range!r}"
+        f"could not parse Content-Range from probe GET on {wheel_url}: {content_range!r}"
     )
 
 
@@ -745,9 +735,7 @@ def _http_get_range(
         raise MetadataFetchError(f"range GET {url} failed (no response)")
     status = _response_status(response)
     if status not in (200, 206):
-        raise MetadataFetchError(
-            f"range GET {url} returned HTTP {status}"
-        )
+        raise MetadataFetchError(f"range GET {url} returned HTTP {status}")
     data = _response_body(response)
     if data is None:
         raise MetadataFetchError(f"range GET {url} returned no body")

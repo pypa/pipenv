@@ -265,7 +265,9 @@ def test_which_falls_back_to_underscored_which_when_finders_empty(project_bare):
 
 
 @pytest.mark.utils
-def test_underscored_which_raises_when_no_location_and_no_global(project_bare, monkeypatch):
+def test_underscored_which_raises_when_no_location_and_no_global(
+    project_bare, monkeypatch
+):
     """``venv_locator._which`` raises ``RuntimeError`` when no venv exists,
     no ``VIRTUAL_ENV`` is set, and ``allow_global=False``."""
     monkeypatch.delenv("VIRTUAL_ENV", raising=False)

@@ -47,7 +47,9 @@ def test_git_branch_contains_slashes(pipenv_instance_file_pypi, pypi_lockfile):
         ]
 
 
-def test_git_branch_contains_subdirectory_fragment(pipenv_instance_file_pypi, pypi_lockfile):
+def test_git_branch_contains_subdirectory_fragment(
+    pipenv_instance_file_pypi, pypi_lockfile
+):
     pypi_lockfile["default"]["pep508_package"] = {
         "git": "https://github.com/techalchemy/test-project.git@master",
         "subdirectory": "parent_folder/pep508-package",

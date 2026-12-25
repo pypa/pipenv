@@ -91,10 +91,7 @@ def test_get_modified_pipfile_entries_new_package(pipenv_instance_file_pypi):
         # Add new package to Pipfile
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            '[packages]',
-            '[packages]\nurllib3 = "==2.0.0"'
-        )
+        content = content.replace("[packages]", '[packages]\nurllib3 = "==2.0.0"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -109,10 +106,7 @@ def test_get_modified_pipfile_entries_changed_version(pipenv_instance_file_pypi)
         # Update version in Pipfile
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            'requests = "==2.31.0"',
-            'requests = "==2.32.0"'
-        )
+        content = content.replace('requests = "==2.31.0"', 'requests = "==2.32.0"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -129,10 +123,7 @@ def test_get_modified_pipfile_entries_vcs_changes(
         # Change ref
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            'ref = "main"',
-            'ref = "master"'
-        )
+        content = content.replace('ref = "main"', 'ref = "master"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -153,43 +144,39 @@ def test_update_without_lockfile(pipenv_instance_file_pypi):
     "initial_content,modified_content,expected_updates",
     [
         # Test no changes case
-        (
-            '[packages]\nrequests = "==2.31.0"',
-            '[packages]\nrequests = "==2.31.0"',
-            set()
-        ),
+        ('[packages]\nrequests = "==2.31.0"', '[packages]\nrequests = "==2.31.0"', set()),
         # Test version change
         (
             '[packages]\nrequests = "==2.31.0"',
             '[packages]\nrequests = "==2.32.0"',
-            {"requests"}
+            {"requests"},
         ),
         # Test multiple package changes
         (
             '[packages]\nrequests = "==2.31.0"',
             '[packages]\nrequests = "==2.32.0"\nurllib3 = "==2.0.0"',
-            {"requests", "urllib3"}
+            {"requests", "urllib3"},
         ),
         # Test dev packages
         (
             '[packages]\nrequests = "==2.31.0"\n[dev-packages]',
             '[packages]\nrequests = "==2.31.0"\n[dev-packages]\npytest = "==7.4.0"',
-            {"pytest"}
+            {"pytest"},
         ),
         # Test VCS package - uses a local git fixture (file:// URL),
         # substituted in below via the "{VCS_REPO}" placeholder.
         (
             '[packages]\nrequests = {git = "{VCS_REPO}", ref = "main"}',
             '[packages]\nrequests = {git = "{VCS_REPO}", ref = "v2.31.0"}',
-            {"requests"}
+            {"requests"},
         ),
         # Test extras change
         (
             '[packages]\nrequests = {version = "==2.31.0", extras = ["security"]}',
             '[packages]\nrequests = {version = "==2.31.0", extras = ["security", "socks"]}',
-            {"requests"}
-        )
-    ]
+            {"requests"},
+        ),
+    ],
 )
 def test_update_modified_packages(
     pipenv_instance_file_pypi,
@@ -203,7 +190,9 @@ def test_update_modified_packages(
         initial_content = initial_content.replace("{VCS_REPO}", vcs_repo_uri)
         modified_content = modified_content.replace("{VCS_REPO}", vcs_repo_uri)
         # Write initial Pipfile (prefixed with our offline [[source]])
-        source_block = f'[[source]]\nurl = "{p.index_url}"\nverify_ssl = true\nname = "pypi"\n\n'
+        source_block = (
+            f'[[source]]\nurl = "{p.index_url}"\nverify_ssl = true\nname = "pypi"\n\n'
+        )
         p.pipfile_path.write_text(source_block + initial_content)
         p.pipenv("lock")  # Generate initial lockfile
 
@@ -215,7 +204,10 @@ def test_update_modified_packages(
         modified = get_modified_pipfile_entries(project, ["packages", "dev-packages"])
         all_modified = set()
         for category in modified.values():
-            all_modified.update(entry if isinstance(entry, str) else entry.get("name", "") for entry in category)
+            all_modified.update(
+                entry if isinstance(entry, str) else entry.get("name", "")
+                for entry in category
+            )
 
         assert all_modified == expected_updates
 

@@ -52,8 +52,8 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
             data = []
             try:
                 parsed = simplejson.loads(c.stdout.strip())
-            except jsonlib.JSONDecodeError:
-                raise exceptions.JSONParseError(c.stdout, c.stderr)
+            except jsonlib.JSONDecodeError as exc:
+                raise exceptions.JSONParseError(c.stdout, c.stderr) from exc
             else:
                 data += [d for d in parsed if d["package"]["key"] not in BAD_PACKAGES]
             console.print(
@@ -78,8 +78,8 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
 
             try:
                 parsed = simplejson.loads(c.stdout.strip())
-            except jsonlib.JSONDecodeError:
-                raise exceptions.JSONParseError(c.stdout, c.stderr)
+            except jsonlib.JSONDecodeError as exc:
+                raise exceptions.JSONParseError(c.stdout, c.stderr) from exc
             else:
                 data = traverse(parsed)
                 console.print(

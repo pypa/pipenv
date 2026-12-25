@@ -46,13 +46,14 @@ Follow-up tasks wired into this module:
   side loggers are scraped during the resolve call and the formatted
   records land on ``response.diagnostics.resolver_log``.
 """
+
 from __future__ import annotations
 
 import logging
 import os
 import traceback
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
@@ -298,9 +299,7 @@ def _wall_clock_deadline(deadline_seconds: float | None) -> Iterator[None]:
     seconds = float(deadline_seconds)
 
     def _handler(_signum, _frame):
-        raise TimeoutError(
-            f"resolver wall-clock deadline elapsed ({seconds:g}s)"
-        )
+        raise TimeoutError(f"resolver wall-clock deadline elapsed ({seconds:g}s)")
 
     previous_handler = _signal.signal(_signal.SIGALRM, _handler)
     # ``setitimer`` accepts a float; ``alarm`` truncates to int and
@@ -646,9 +645,8 @@ def _resolver_name_from_pipfile() -> str | None:
         # ``resolver``.  Either may be present; the documented spelling
         # wins to match the parent-side precedence in
         # :func:`pipenv.routines.lock.do_lock`.
-        resolver = (
-            project.settings.get("resolver_backend")
-            or project.settings.get("resolver")
+        resolver = project.settings.get("resolver_backend") or project.settings.get(
+            "resolver"
         )
     except Exception:  # noqa: BLE001 — any read failure → default
         return None

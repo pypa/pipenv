@@ -92,7 +92,9 @@ def test_pipenv_dependency_incompatibility_resolution(pipenv_instance_pypi):
         with open(pipfile_path) as pipfile:
             pipfile_content = pipfile.read()
 
-        updated_pipfile_content = pipfile_content.replace("google-api-core = \"==2.18.0\"", "google-api-core = \"*\"")
+        updated_pipfile_content = pipfile_content.replace(
+            'google-api-core = "==2.18.0"', 'google-api-core = "*"'
+        )
         with open(pipfile_path, "w") as pipfile:
             pipfile.write(updated_pipfile_content)
 
@@ -105,7 +107,9 @@ def test_pipenv_dependency_incompatibility_resolution(pipenv_instance_pypi):
             lock_data = json.load(lockfile)
 
         # Check if google-api-core is still at the old version
-        google_api_core_version = lock_data["default"].get("google-api-core", {}).get("version", "")
+        google_api_core_version = (
+            lock_data["default"].get("google-api-core", {}).get("version", "")
+        )
         protobuf_version = lock_data["default"].get("protobuf", {}).get("version", "")
 
         assert google_api_core_version != "==2.18.0", (
@@ -163,11 +167,16 @@ pytest = "*"
             updated_lock_data = json.load(lockfile)
 
         # Check updated version in default section
-        assert updated_lock_data["default"]["requests"]["version"] == f"=={target_version}"
+        assert (
+            updated_lock_data["default"]["requests"]["version"] == f"=={target_version}"
+        )
 
         # If requests was in develop section, check it was updated there too
         if develop_has_requests:
-            assert updated_lock_data["develop"]["requests"]["version"] == f"=={target_version}"
+            assert (
+                updated_lock_data["develop"]["requests"]["version"]
+                == f"=={target_version}"
+            )
 
 
 @pytest.mark.upgrade
@@ -199,7 +208,10 @@ pytest = "*"
             initial_pipfile_content = pipfile.read()
 
         # Make sure requests is not in dev-packages initially
-        assert "requests" not in initial_pipfile_content.split("[dev-packages]")[1].split("[")[0]
+        assert (
+            "requests"
+            not in initial_pipfile_content.split("[dev-packages]")[1].split("[")[0]
+        )
 
         # Upgrade the package
         target_version = "2.28.0"
@@ -216,7 +228,9 @@ pytest = "*"
 
         # Check that requests was NOT added to dev-packages section
         if "[dev-packages]" in updated_pipfile_content:
-            dev_packages_section = updated_pipfile_content.split("[dev-packages]")[1].split("[")[0]
+            dev_packages_section = updated_pipfile_content.split("[dev-packages]")[
+                1
+            ].split("[")[0]
         else:
             dev_packages_section = ""
         assert "requests" not in dev_packages_section
@@ -227,12 +241,17 @@ pytest = "*"
             updated_lock_data = json.load(lockfile)
 
         # Check that requests was updated in default section
-        assert updated_lock_data["default"]["requests"]["version"] == f"=={target_version}"
+        assert (
+            updated_lock_data["default"]["requests"]["version"] == f"=={target_version}"
+        )
 
         # Check if requests is in develop section (it might be there as a dependency of pytest)
         if "requests" in updated_lock_data["develop"]:
             # If it's there, it should be updated
-            assert updated_lock_data["develop"]["requests"]["version"] == f"=={target_version}"
+            assert (
+                updated_lock_data["develop"]["requests"]["version"]
+                == f"=={target_version}"
+            )
 
 
 @pytest.mark.upgrade

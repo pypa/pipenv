@@ -47,6 +47,7 @@ Entry point: :func:`prefetch_wheels`.  Called from
 list and source list are finalised; returns the ``--find-links`` dir
 or ``None`` if nothing was fetched.
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -55,8 +56,9 @@ import logging
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_WORKERS = 16
@@ -132,8 +134,7 @@ def prefetch_wheels(
         version = (entry.get("version") or "").lstrip("=").strip()
         raw_hashes = entry.get("hashes") or []
         sha256s = {
-            h for h in raw_hashes
-            if isinstance(h, str) and h.startswith("sha256:")
+            h for h in raw_hashes if isinstance(h, str) and h.startswith("sha256:")
         }
         if not version or not sha256s:
             continue
@@ -197,9 +198,7 @@ def prefetch_wheels(
 
             # Step 5: parallel download + hash verify.
             successes = 0
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=max_workers
-            ) as ex:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
                 futs = [
                     ex.submit(_download_and_verify, download_session, item, download_dir)
                     for item in download_plan
@@ -308,8 +307,7 @@ def _pick_wheel(
                 continue
             cand_tags = getattr(cand, "wheel_tags", None) or frozenset()
             cand_tag_triples = {
-                (str(t.interpreter), str(t.abi), str(t.platform))
-                for t in cand_tags
+                (str(t.interpreter), str(t.abi), str(t.platform)) for t in cand_tags
             }
             if not (cand_tag_triples & target_tags):
                 continue
@@ -359,6 +357,7 @@ def _download_and_verify(
     try:
         try:
             from pipenv.patched.pip._vendor.urllib3 import Timeout as Urllib3Timeout
+
             _timeout = Urllib3Timeout(connect=_CONNECT_TIMEOUT, read=_READ_TIMEOUT)
         except ImportError:
             _timeout = (_CONNECT_TIMEOUT, _READ_TIMEOUT)

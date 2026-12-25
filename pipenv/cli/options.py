@@ -210,7 +210,10 @@ def _add_python_option(p):
 
 def _add_pypi_mirror_option(p):
     p.add_argument(
-        "--pypi-mirror", dest="pypi_mirror", default=_SHARED_DEFAULT, help="Specify a PyPI mirror."
+        "--pypi-mirror",
+        dest="pypi_mirror",
+        default=_SHARED_DEFAULT,
+        help="Specify a PyPI mirror.",
     )
 
 
@@ -742,9 +745,7 @@ def build_parser():
     p.add_argument(
         "run_command", metavar="command", nargs="?", default=None, help="Command to run."
     )
-    p.add_argument(
-        "run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS
-    )
+    p.add_argument("run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     # ── check ─────────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -1026,7 +1027,9 @@ def build_state(args):
     raw_backend = getattr(args, "backend", None)
     raw_resolver = getattr(args, "resolver", None)
     chosen = raw_backend if raw_backend else raw_resolver
-    state.resolver = chosen.strip() if isinstance(chosen, str) and chosen.strip() else None
+    state.resolver = (
+        chosen.strip() if isinstance(chosen, str) and chosen.strip() else None
+    )
 
     # ── Validation ───────────────────────────────────────────────────────────
     if state.python:
@@ -1035,7 +1038,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     if state.pypi_mirror:
         try:
@@ -1043,7 +1046,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     # ── Verbosity ────────────────────────────────────────────────────────────
     if state.verbose and state.quiet:

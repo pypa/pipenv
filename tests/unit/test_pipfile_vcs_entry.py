@@ -48,7 +48,9 @@ def entry_for(project_bare, monkeypatch):
     import pipenv.utils.pipfile as pipfile_module
 
     def _fake_from_line(line):
-        return InstallRequirement(req=None, comes_from=None, link=Link(line.strip())), None
+        return InstallRequirement(
+            req=None, comes_from=None, link=Link(line.strip())
+        ), None
 
     monkeypatch.setattr(
         pipfile_module, "expansive_install_req_from_line", _fake_from_line
@@ -56,9 +58,7 @@ def entry_for(project_bare, monkeypatch):
     monkeypatch.setattr(pipfile_module, "determine_package_name", lambda package: "repo")
 
     def _build(line):
-        _, _, entry = project_bare.pipfile.generate_entry(
-            line, line, category="packages"
-        )
+        _, _, entry = project_bare.pipfile.generate_entry(line, line, category="packages")
         return entry
 
     return _build
@@ -109,9 +109,7 @@ def test_vcs_ref_is_extracted_only_when_present(entry_for, line, expected_ref):
 
 @pytest.mark.utils
 def test_vcs_ref_strips_fragment(entry_for):
-    entry = entry_for(
-        "git+ssh://git@github.com/org/repo.git@main#subdirectory=pkg"
-    )
+    entry = entry_for("git+ssh://git@github.com/org/repo.git@main#subdirectory=pkg")
 
     assert entry["ref"] == "main"
     assert entry["subdirectory"] == "pkg"
