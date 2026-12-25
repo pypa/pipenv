@@ -189,6 +189,28 @@ def _handover(cmd, args):
         sys.exit(subprocess.call(args, universal_newlines=True))
 
 
+def _venv_prompt(venv_path):
+    """Returns the prompt name recorded in the venv's ``pyvenv.cfg``.
+
+    Some venv tools record the configured prompt there (virtualenv writes
+    ``prompt = <name>`` when ``--prompt`` is passed, which is what pipenv does).
+    ``pyvenv.cfg`` is a simple ``key = value`` INI-ish file, not TOML, so it is
+    parsed line by line. Any error (missing file, unreadable, no ``prompt``
+    key) falls back to the venv directory name.
+    """
+    try:
+        text = (venv_path / "pyvenv.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return venv_path.name
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "prompt":
+            value = value.strip().strip("\"'")
+            if value:
+                return value
+    return venv_path.name
+
+
 class Shell:
     def __init__(self, cmd):
         self.cmd = cmd
@@ -207,10 +229,10 @@ class Shell:
             yield
 
     def fork(self, venv, cwd, args):
-        # FIXME: This isn't necessarily the correct prompt. We should read the
-        # actual prompt by peeking into the activation script.
         venv_path = Path(venv)
-        name = venv_path.name
+        # Shells interpret prompt escapes and expansions. Restrict only the
+        # inserted label, including when it comes from the directory name.
+        name = re.sub(r"[^\w .-]", "_", _venv_prompt(venv_path))
         os.environ["VIRTUAL_ENV"] = str(venv_path)
         if "PROMPT" in os.environ:
             os.environ["PROMPT"] = f"({name}) {os.environ['PROMPT']}"

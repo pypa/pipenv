@@ -49,7 +49,6 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 | `PIPENV_VENV_IN_PROJECT` | Create virtualenv in project directory | `0` |
 | `PIPENV_IGNORE_VIRTUALENVS` | Ignore active virtualenvs | `0` |
 | `PIPENV_CUSTOM_VENV_NAME` | Use custom virtualenv name | None |
-| `PIPENV_VIRTUALENV` | Path to virtualenv executable | Detected from system |
 | `PIPENV_PYTHON` | Path to Python executable | Detected from system |
 | `PIPENV_DEFAULT_PYTHON_VERSION` | Default Python version to use | System default |
 | `VIRTUAL_ENV` | Current active virtualenv | None |
@@ -58,7 +57,6 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `PIPENV_INSTALL_DEPENDENCIES` | Install package dependencies | `1` |
 | `PIPENV_RESOLVE_VCS` | Resolve VCS dependencies | `1` |
 | `PIPENV_SKIP_LOCK` | Skip lock when installing | `0` |
 | `PIPENV_PYPI_MIRROR` | PyPI mirror URL | None |

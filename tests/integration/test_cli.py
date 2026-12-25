@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pipenv.utils.processes import subprocess_run
-from pipenv.utils.shell import normalize_drive
+from pipenv.utils.shell import normalize_drive, temp_environ
 from tests.integration.package_fixtures import write_wheel
 
 
@@ -367,3 +367,14 @@ def test_pipenv_version_envvar_does_not_interfere(pipenv_instance_file_pypi, mon
         c = p.pipenv("--version")
         assert c.returncode == 0
         assert "pipenv, version" in c.stdout
+
+
+@pytest.mark.cli
+def test_directory_with_leading_dash(pipenv_instance_file_pypi):
+    with temp_environ(), pipenv_instance_file_pypi() as p:
+        c = p.pipenv("run pip freeze")
+        assert c.returncode == 0
+        c = p.pipenv("--venv")
+        assert c.returncode == 0
+        venv_path = c.stdout.strip()
+        assert os.path.isdir(venv_path)

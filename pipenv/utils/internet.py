@@ -82,13 +82,13 @@ def create_mirror_source(url, name):
 
 def download_file(url, filename, max_retries=1):
     """Downloads file from url to a path with filename"""
-    r = get_requests_session(max_retries).get(url, stream=True)
-    r.close()
-    if not r.ok:
-        raise OSError("Unable to download file")
+    with get_requests_session(max_retries).get(url, stream=True) as r:
+        if not r.ok:
+            raise OSError("Unable to download file")
 
-    with open(filename, "wb") as f:
-        f.write(r.content)
+        with open(filename, "wb") as f:
+            for chunk in r.iter_content(chunk_size=8192):
+                f.write(chunk)
 
 
 def get_host_and_port(url):
@@ -229,6 +229,19 @@ def _read_existing_netrc_content() -> str:
     return ""
 
 
+def _quote_netrc_value(value: str) -> str:
+    """Quote a login or password that netrc would otherwise misread.
+
+    This includes empty values, as in ``https://token@host/simple``.  Without
+    quotes, netrc takes the next word of the file as the value and then rejects
+    the whole file, so the credentials of all hosts are lost.
+    """
+    if value and not re.search(r'[\s"\\]', value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def write_credentials_netrc(sources, directory) -> Optional[str]:
     """Write a netrc file containing credentials extracted from source URLs.
 
@@ -264,7 +277,9 @@ def write_credentials_netrc(sources, directory) -> Optional[str]:
             continue
         seen_hosts.add(host)
         machine_blocks.append(
-            f"machine {host}\n  login {username}\n  password {password}\n"
+            f"machine {host}\n"
+            f"  login {_quote_netrc_value(username)}\n"
+            f"  password {_quote_netrc_value(password)}\n"
         )
 
     if not machine_blocks:

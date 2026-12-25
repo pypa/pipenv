@@ -1942,6 +1942,110 @@ class TestTranslateMappingMarkers:
             '(python_version < "3.10") or (python_version >= "3.12")'
         )
 
+    def test_unconditional_requirement_absorbs_conditional_markers(self):
+        """An unmarked Pipfile entry plus a transitive that introduces the
+        same package under a marker → the package is needed everywhere, so
+        only the Requires-Python clause survives (regression: the
+        transitive's marker used to narrow a top-level dependency)."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        top = Requirement(
+            name="cryptography",
+            specifier=SpecifierSet(">=38.0.3"),
+            extras=frozenset(),
+            marker=None,
+            source="pipfile",
+        )
+        transitive = Requirement(
+            name="cryptography",
+            specifier=SpecifierSet(""),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="some-parent",
+            introducing_marker=Marker("python_version < '3.14'"),
+        )
+        cand = self._candidate_with_requires_python(
+            "cryptography", "51.0.1", ">=3.9"
+        )
+        for rows in ((top, transitive), (transitive, top)):
+            entry = self._resolve_for(
+                candidate=cand,
+                criteria_info=self._info_rows(*rows),
+                top_name="cryptography",
+            )
+            assert entry.markers == "python_version >= '3.9'"
+
+    def test_unmarked_transitive_absorbs_conditional_markers(self):
+        """Same as above when the unconditional edge is another
+        transitive's unmarked ``Requires-Dist`` line."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        conditional = Requirement(
+            name="typing-extensions",
+            specifier=SpecifierSet(""),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="parent-a",
+            introducing_marker=Marker("python_version < '3.13'"),
+        )
+        unconditional = Requirement(
+            name="typing-extensions",
+            specifier=SpecifierSet(">=4.6"),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="parent-b",
+        )
+        cand = self._candidate_with_requires_python(
+            "typing-extensions", "4.16.0", ">=3.9"
+        )
+        entry = self._resolve_for(
+            candidate=cand,
+            criteria_info=self._info_rows(conditional, unconditional),
+            top_name="typing-extensions",
+        )
+        assert entry.markers == "python_version >= '3.9'"
+
+    def test_requires_python_and_multiple_introducing_markers_parenthesized(self):
+        """The OR-joined introducing markers must be wrapped as a whole
+        before AND-joining with Requires-Python; ``(a) or (b)`` only looks
+        wrapped (regression: emitted ``rp and (a) or (b)``)."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        reqs = [
+            Requirement(
+                name="grpcio",
+                specifier=SpecifierSet(""),
+                extras=frozenset(),
+                marker=None,
+                source="transitive",
+                parent=parent,
+                introducing_marker=Marker(marker),
+            )
+            for parent, marker in (
+                ("parent-a", "python_version < '3.14'"),
+                ("parent-b", "python_version >= '3.11'"),
+            )
+        ]
+        cand = self._candidate_with_requires_python("grpcio", "1.86.1", ">=3.10")
+        entry = self._resolve_for(
+            candidate=cand,
+            criteria_info=self._info_rows(*reqs),
+            top_name="grpcio",
+        )
+        assert entry.markers == (
+            "python_version >= '3.10' and "
+            '((python_version < "3.14") or (python_version >= "3.11"))'
+        )
+
     def test_no_requires_python_no_introducing_marker_emits_none(self):
         """No ``requires_python`` AND no introducing marker → ``markers``
         stays ``None`` on the lockfile entry."""
@@ -2315,6 +2419,31 @@ class TestTranslateMappingT_M5Edges:
         )
 
         assert _requires_python_to_marker(">= 3.10") == "python_version >= '3.10'"
+
+    @pytest.mark.parametrize(
+        "requires_python, expected",
+        [
+            (">=3.8.1", "python_full_version >= '3.8.1'"),
+            (
+                ">=3.8.1,<4.0",
+                "python_full_version >= '3.8.1' and python_version < '4.0'",
+            ),
+            ("!=3.9.1", "python_full_version != '3.9.1'"),
+            ("==3.8.*", "python_version == '3.8'"),
+        ],
+    )
+    def test_requires_python_micro_version_uses_full_version(
+        self, requires_python, expected
+    ):
+        """A bound naming a micro version must use ``python_full_version``:
+        ``python_version`` is only ``X.Y``, so ``python_version >= '3.8.1'``
+        would be false on every 3.8.x.  Matches the pip backend's markers.
+        """
+        from pipenv.resolver.backends.pure_python import (
+            _requires_python_to_marker,
+        )
+
+        assert _requires_python_to_marker(requires_python) == expected
 
     def test_multiple_candidates_with_same_requires_python_no_cross_pollination(
         self,

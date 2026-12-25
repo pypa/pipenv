@@ -238,6 +238,14 @@ def test_parse_indexes(line, result):
         "-i https://example.com/simple/ --extra-index-url=https://extra.com/simple/",
         "--extra-index-url https://example.com/simple/ --trusted-host=example.com",
         "requests -i https://example.com/simple/",
+        # A repeated flag is still two index arguments on one line; strict
+        # mode must reject it instead of silently keeping only the last.
+        (
+            "--extra-index-url https://a.example/simple/"
+            " --extra-index-url https://b.example/simple/"
+        ),
+        "--trusted-host a.example --trusted-host b.example",
+        "-i https://a.example/simple/ -i https://b.example/simple/",
     ],
 )
 @pytest.mark.utils
@@ -363,7 +371,8 @@ class TestUtils:
         # Mock the requests session to avoid external network calls
         mock_response = mock.MagicMock()
         mock_response.ok = True
-        mock_response.content = expected_content
+        mock_response.iter_content.return_value = iter([expected_content])
+        mock_response.__enter__.return_value = mock_response
 
         mock_session = mock.MagicMock()
         mock_session.get.return_value = mock_response
@@ -2309,6 +2318,90 @@ class TestDoCreateVirtualenvFallback:
             venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
 
         assert call_count["n"] == 1, "Fallback must not be attempted when creator is explicit"
+
+
+class TestVirtualenvRichMarkupEscaping:
+    """Paths and errors printed by virtualenv helpers must render literally.
+
+    Square brackets in a venv/Pipfile path or an ``OSError`` message are
+    otherwise parsed as Rich markup: style-like tokens are stripped and
+    closing-tag sequences raise ``MarkupError``.
+    """
+
+    def _use_real_err_console(self, monkeypatch):
+        from pipenv.patched.pip._vendor.rich.console import Console
+        from pipenv.utils import virtualenv as venv_mod
+
+        monkeypatch.setattr(venv_mod, "err", Console(width=240, stderr=True))
+        return venv_mod
+
+    @pytest.mark.parametrize(
+        "location, error",
+        [
+            (
+                "/tmp/[dev]/.venv",
+                OSError(13, "Permission denied", "/tmp/[dev]/.venv"),
+            ),
+            (
+                "/tmp/proj[/green]/.venv",
+                OSError(13, "Permission denied", "/tmp/proj[/green]/.venv"),
+            ),
+            (
+                "/tmp/proj/.venv",
+                OSError(13, "Permission denied", "/tmp/proj/.venv/foo[/cyan].py"),
+            ),
+        ],
+    )
+    def test_cleanup_virtualenv_prints_bracketed_paths_literally(
+        self, monkeypatch, capsys, location, error
+    ):
+        venv_mod = self._use_real_err_console(monkeypatch)
+        project = mock.MagicMock()
+        project.venv_locator.location = location
+
+        def _raise(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(venv_mod.shutil, "rmtree", _raise)
+
+        venv_mod.cleanup_virtualenv(project, bare=True)
+
+        stderr = capsys.readouterr().err
+        assert location in stderr
+        assert str(error) in stderr
+
+    @pytest.mark.parametrize(
+        "pipfile_location",
+        ["/tmp/[dev]/Pipfile", "/tmp/proj[/yellow]/Pipfile"],
+    )
+    def test_do_create_virtualenv_prints_bracketed_pipfile_path_literally(
+        self, monkeypatch, capsys, tmp_path, pipfile_location
+    ):
+        venv_mod = self._use_real_err_console(monkeypatch)
+
+        project = mock.MagicMock()
+        project.pipfile.location = pipfile_location
+        project.pipfile.project_directory = str(tmp_path)
+        project.pipfile.parsed = {}
+        project.venv_locator.location = str(tmp_path / "venv")
+        project.s.PIPENV_SPINNER = "dots"
+        project.s.is_verbose.return_value = False
+        (tmp_path / "venv").mkdir(parents=True, exist_ok=True)
+
+        success_result = mock.MagicMock()
+        success_result.returncode = 0
+        success_result.stdout = ""
+        success_result.stderr = ""
+
+        monkeypatch.setattr(venv_mod, "subprocess_run", lambda cmd, **kw: success_result)
+        monkeypatch.setattr(venv_mod, "create_tracked_tempdir", lambda: str(tmp_path))
+        monkeypatch.setattr(venv_mod, "python_version", lambda p: "3.10.0")
+        monkeypatch.setattr(venv_mod, "do_where", lambda *a, **kw: None)
+        monkeypatch.setattr("pipenv.environment.Environment.__init__", lambda *a, **kw: None)
+
+        venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
+
+        assert pipfile_location in capsys.readouterr().err
 
 
 class TestResolverCreateCrossGroupIndexLookup:

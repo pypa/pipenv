@@ -45,9 +45,11 @@ from __future__ import annotations
 import os
 import re
 import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
+from pipenv.resolver.auth import extract_url_credentials
 from pipenv.resolver.direct_refs import (
     DirectRefError,
     PreparedDirectRef,
@@ -67,6 +69,7 @@ from pipenv.resolver.pure_python_requirement import Requirement
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
     Diagnostics,
+    DistributionFile,
     InternalError,
     LockedRequirement,
     ResolutionError,
@@ -899,7 +902,12 @@ class PurePythonBackend:
             # populating the cache), fall back to the resolved
             # candidate's own ``hashes``.  Preserves Phase 3a
             # fixture-injected-only workflows.
+            #
+            # The same siblings are reported as ``files`` so the parent
+            # can write ``pylock.toml`` without fetching every package's
+            # Simple API page again (GH-6909).
             hashes_iter: set[str] = set()
+            files: list[DistributionFile] = []
             for idx in index_urls:
                 manifest = self._cache.get(idx, cand_name)
                 if manifest is None:
@@ -907,6 +915,9 @@ class PurePythonBackend:
                 for sibling in getattr(manifest, "candidates", ()) or ():
                     if getattr(sibling, "version", None) != cand_version:
                         continue
+                    dist_file = _distribution_file(sibling, idx)
+                    if dist_file is not None:
+                        files.append(dist_file)
                     for h in getattr(sibling, "hashes", frozenset()) or ():
                         algo = getattr(h, "algo", None)
                         value = getattr(h, "value", None)
@@ -949,6 +960,7 @@ class PurePythonBackend:
                     markers=marker_string,
                     hashes=hashes_tuple,
                     index=index_value,
+                    files=tuple(files),
                 )
             )
 
@@ -958,6 +970,35 @@ class PurePythonBackend:
 # ---------------------------------------------------------------------------
 # T_M3 — marker translation helpers (Initiative G Phase 3b)
 # ---------------------------------------------------------------------------
+
+
+def _distribution_file(candidate: Any, index_url: str) -> DistributionFile | None:
+    """Describe a cached index file for ``pylock.toml`` (GH-6909).
+
+    Credentials are removed from both URLs so they never reach the
+    response file; the parent strips them from ``pylock.toml`` anyway.
+    """
+    filename = getattr(candidate, "filename", None)
+    url = getattr(candidate, "url", None)
+    if not filename or not url:
+        return None
+    hashes = sorted(
+        f"{h.algo}:{h.value}"
+        for h in getattr(candidate, "hashes", frozenset()) or ()
+        if getattr(h, "algo", None) and getattr(h, "value", None)
+    )
+    size = getattr(candidate, "size", None)
+    upload_time = getattr(candidate, "upload_time", None)
+    return DistributionFile(
+        name=filename,
+        url=extract_url_credentials(url)[0],
+        index_url=extract_url_credentials(index_url)[0],
+        hashes=tuple(hashes),
+        size=size if isinstance(size, int) and not isinstance(size, bool) else None,
+        upload_time=(
+            upload_time.isoformat() if isinstance(upload_time, datetime) else None
+        ),
+    )
 
 
 def _locked_skipped_direct(direct) -> LockedRequirement:
@@ -1091,6 +1132,7 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
 
         ">=3.10"     → "python_version >= '3.10'"
         ">=3.8,<4"   → "python_version >= '3.8' and python_version < '4'"
+        ">=3.8.1"    → "python_full_version >= '3.8.1'"
         None / ""    → None
         unparseable  → None  (defensive)
 
@@ -1114,7 +1156,12 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
         ver = ver.strip().strip("'").strip('"')
         if op in ("==", "!=") and ver.endswith(".*"):
             ver = ver[:-2]
-        parts.append(f"python_version {op} '{ver}'")
+        # ``python_version`` is only ``X.Y``, so a bound that names a micro
+        # version must compare against ``python_full_version`` (as the pip
+        # backend's ``format_pyversion`` does): ``python_version >= '3.8.1'``
+        # is false on every 3.8.x.
+        key = "python_full_version" if ver.count(".") >= 2 else "python_version"
+        parts.append(f"{key} {op} '{ver}'")
     if not parts:
         return None
     return " and ".join(parts)
@@ -1135,12 +1182,15 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
     marker clause (e.g. the Requires-Python contribution combined in
     :meth:`_translate_mapping`).
 
-    Empty / all-None ``information`` → returns ``None`` (no
-    contribution).  Single non-None marker → its string verbatim (no
-    parens — readability over uniformity, matches what pip emits).
-    Duplicates (same marker string from multiple parents) are
-    deduplicated, preserving insertion order so the output is
-    fixture-stable.
+    Empty ``information`` → returns ``None`` (no contribution).  A
+    requirement with no marker at all (an unconditional Pipfile entry or
+    an unmarked ``Requires-Dist`` line) makes the union always true, so
+    it also returns ``None``: the candidate is needed everywhere and the
+    conditional parents must not narrow it.  Single non-None marker →
+    its string verbatim (no parens — readability over uniformity,
+    matches what pip emits).  Duplicates (same marker string from
+    multiple parents) are deduplicated, preserving insertion order so
+    the output is fixture-stable.
     """
     markers_seen: list[str] = []
     for info in criterion_information or ():
@@ -1151,11 +1201,10 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
             # — the requirement's own marker IS the lockfile marker pip
             # records for them.
             intro = getattr(req, "marker", None)
-        if intro is None:
-            continue
-        text = str(intro).strip()
+        text = str(intro).strip() if intro is not None else ""
         if not text:
-            continue
+            # Unconditional requirement: ``x or True`` is ``True``.
+            return None
         if text in markers_seen:
             continue
         markers_seen.append(text)
@@ -1232,6 +1281,34 @@ def _simplify_marker_conjunction(marker: str) -> str:
     )
 
 
+def _is_wrapped(marker: str) -> bool:
+    """Return ``True`` when one pair of parentheses encloses all of
+    ``marker``.
+
+    ``(a) or (b)`` starts with ``(`` and ends with ``)`` but is *not*
+    wrapped: its first parenthesis closes before the ``or``.  Quoted
+    marker values are skipped so a ``)`` inside a literal is ignored.
+    """
+    if not (marker.startswith("(") and marker.endswith(")")):
+        return False
+    depth = 0
+    quote = None
+    for i, ch in enumerate(marker):
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and i != len(marker) - 1:
+                return False
+    return depth == 0
+
+
 def _combine_markers(parts: Sequence[str | None]) -> str | None:
 
     """AND-join non-None marker strings.  Returns ``None`` when every
@@ -1246,7 +1323,7 @@ def _combine_markers(parts: Sequence[str | None]) -> str | None:
     def _paren(part: str) -> str:
         # ``a or b`` must bind tighter than the ``and`` being added,
         # otherwise "a or b and c" silently changes meaning.
-        if " or " in part and not (part.startswith("(") and part.endswith(")")):
+        if " or " in part and not _is_wrapped(part):
             return f"({part})"
         return part
 

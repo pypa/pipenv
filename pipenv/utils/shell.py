@@ -8,6 +8,7 @@ import sys
 import warnings
 from contextlib import contextmanager
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path, PurePath
 
 from pipenv.utils import err, fileutils
@@ -46,6 +47,7 @@ def make_posix(path: str) -> str:
 def chdir(path):
     """Context manager to change working directories."""
     if not path:
+        yield
         return
 
     # Store the current working directory
@@ -177,13 +179,11 @@ def walk_up(bottom):
 
 def find_requirements(max_depth=3):
     """Returns the path of a requirements.txt file in parent directories."""
-    i = 0
-    for c, _, _ in walk_up(os.getcwd()):
-        i += 1
-        if i < max_depth:
-            r = Path(c) / "requirements.txt"
-            if r.is_file():
-                return str(r)
+    # The configured depth includes one extra level for the exclusive bound.
+    for directory, _, _ in islice(walk_up(os.getcwd()), max(0, max_depth - 1)):
+        candidate = Path(directory) / "requirements.txt"
+        if candidate.is_file():
+            return str(candidate)
 
     raise RuntimeError("No requirements.txt found!")
 

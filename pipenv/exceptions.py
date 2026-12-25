@@ -4,6 +4,7 @@ from traceback import format_tb
 from typing import NamedTuple, Optional
 
 from pipenv.patched.pip._vendor.rich.console import Console
+from pipenv.patched.pip._vendor.rich.errors import MarkupError
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import err
@@ -56,8 +57,9 @@ def unstyle(text: str) -> str:
         styled_text = Text.from_markup(text)
         stripped_text = styled_text.strip_styles()
         return stripped_text.plain
-    except AttributeError:
-        # Fallback if the expected methods are not available
+    except (AttributeError, MarkupError):
+        # Fallback if the expected methods are not available, or the text
+        # is not valid markup (e.g. it carries a closing-tag shape).
         return str(text)
 
 
@@ -102,7 +104,7 @@ def handle_exception(exc_type, exception, traceback, hook=sys.excepthook):
                 line = f"  {line}"
             line = f"[{exception.__class__.__name__!s}]: {line}"
             formatted_lines.append(line)
-        err.print("\n".join(formatted_lines))
+        err.print("\n".join(formatted_lines), markup=False, emoji=False)
         exception.show()
 
 
@@ -112,10 +114,18 @@ sys.excepthook = handle_exception
 class PipenvException(_ClickException):
     message = "[bold][red]ERROR[/red][/bold]: {}"
 
-    def __init__(self, message=None, **kwargs):
+    def __init__(self, message=None, _markup=False, **kwargs):
         if not message:
             message = "Pipenv encountered a problem and had to exit."
         extra = kwargs.pop("extra", [])
+        if not _markup:
+            # Messages are dynamic text (requirement strings, paths,
+            # resolver output). Escape them so brackets such as the
+            # extras in ``requests[security]`` survive Rich rendering
+            # instead of being swallowed or raising MarkupError.
+            # Subclasses that embed their own markup escape their
+            # dynamic parts themselves and pass ``_markup=True``.
+            message = rich_escape(str(message))
         self.message = self.message.format(message)
         self.extra = extra
         super().__init__(self.message)
@@ -173,7 +183,9 @@ class PipenvUsageError(_UsageError):
         msg_prefix = "[bold red]ERROR:[/bold red]"
         if not message:
             message = "Pipenv encountered a problem and had to exit."
-        message = formatted_message.format(msg_prefix, f"[bold]{message}[/bold]")
+        message = formatted_message.format(
+            msg_prefix, f"[bold]{rich_escape(str(message))}[/bold]"
+        )
         self.message = message
         _UsageError.__init__(self, message, ctx)
 
@@ -185,7 +197,9 @@ class PipenvUsageError(_UsageError):
             console = Console(
                 stderr=True, file=file, highlight=False, force_terminal=self.ctx.color
             )
-            console.print(self.ctx.get_usage() + f"\n{hint}")
+            console.print(
+                self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False
+            )
         console = Console(stderr=True, file=file, highlight=False)
         console.print(self.message)
 
@@ -198,7 +212,7 @@ class PipenvFileError(_FileError):
         if not message:
             message = "[bold]Please ensure that the file exists![/bold]"
         message = self.formatted_message.format(
-            f"[bold]{filename} not found![/bold]", message
+            f"[bold]{rich_escape(str(filename))} not found![/bold]", message
         )
         _FileError.__init__(self, filename=filename, hint=message)
         self.extra = extra
@@ -239,7 +253,7 @@ class LockfileNotFound(PipenvFileError):
 class DeployException(PipenvUsageError):
     def __init__(self, message=None, **kwargs):
         if not message:
-            message = "[bold]Aborting deploy[/bold]"
+            message = "Aborting deploy"
         extra = kwargs.pop("extra", [])
         PipenvUsageError.__init__(self, message=message, extra=extra, **kwargs)
 
@@ -262,9 +276,7 @@ class SystemUsageError(PipenvOptionsError):
             ),
         ]
         if message is None:
-            message = "{} --deploy flag".format(
-                "[cyan]See also: {}[/cyan]",
-            )
+            message = "See also: --deploy flag"
         super().__init__(option_name, message=message, ctx=ctx, extra=extra, **kwargs)
 
 
@@ -303,7 +315,9 @@ class VirtualenvCreationException(VirtualenvException):
         if extra is not None and isinstance(extra, str):
             extra = unstyle(f"{extra}")
             if "KeyboardInterrupt" in extra:
-                extra = "[red][/bold]Virtualenv creation interrupted by user[red][/bold]"
+                extra = "[red]Virtualenv creation interrupted by user[/red]"
+            else:
+                extra = rich_escape(extra)
             self.extra = extra = [extra]
         VirtualenvException.__init__(self, message, extra=extra)
 
@@ -313,20 +327,23 @@ class UninstallError(PipenvException):
         extra = [
             "{} {}".format(
                 "[cyan]Attempting to run command: [/cyan]",
-                f"[bold yellow]$ {command!r}[/bold yellow]",
+                f"[bold yellow]$ {rich_escape(repr(command))}[/bold yellow]",
             )
         ]
         extra.extend(
-            [f"[cyan]{line.strip()}[/cyan]" for line in return_values.splitlines()]
+            [
+                f"[cyan]{rich_escape(line.strip())}[/cyan]"
+                for line in return_values.splitlines()
+            ]
         )
         if isinstance(package, (tuple, list, set)):
             package = " ".join(package)
         message = "{!s} {!s}...".format(
             "Failed to uninstall package(s)",
-            f"[bold yellow]{package!s}[/bold yellow]",
+            f"[bold yellow]{rich_escape(str(package))}[/bold yellow]",
         )
         self.exit_code = return_code
-        PipenvException.__init__(self, message=message, extra=extra)
+        PipenvException.__init__(self, message=message, extra=extra, _markup=True)
         self.extra = extra
 
 
@@ -352,11 +369,13 @@ class InstallError(PipenvException):
                 if len(keys) > 10:
                     pretty += ", ..."
 
-            package_message = f"Couldn't install package(s): [bold]{pretty}[/bold]\n"
+            package_message = (
+                f"Couldn't install package(s): [bold]{rich_escape(str(pretty))}[/bold]\n"
+            )
         message = f"{package_message}[yellow]Package installation failed...[/yellow]"
         extra = kwargs.pop("extra", [])
 
-        super().__init__(message=message, extra=extra, **kwargs)
+        super().__init__(message=message, extra=extra, _markup=True, **kwargs)
 
 
 class DependencyConflict(PipenvException):
@@ -379,6 +398,7 @@ class ResolutionFailure(PipenvException):
             "Hint: try [yellow]$ pipenv lock --verbose[/yellow] to see the full dependency resolution output."
         )
         message_str = str(message)
+        message = rich_escape(message_str)
         if "no version found at all" in message_str:
             message += (
                 "[cyan]Please check your version specifier and version number. "
@@ -394,7 +414,7 @@ class ResolutionFailure(PipenvException):
                 "  • Missing or incompatible build dependencies\n"
                 "Try running [yellow]$ pip install . -v[/yellow] for more detailed error output."
             )
-        PipenvException.__init__(self, message, extra=extra)
+        PipenvException.__init__(self, message, extra=extra, _markup=True)
 
 
 class RequirementError(PipenvException):
@@ -432,7 +452,7 @@ class RequirementError(PipenvException):
                 else:
                     req_value = getattr(req.line_instance, "line", None)
         message = f"Failed creating requirement instance {req_value}"
-        extra = [str(req)]
+        extra = [rich_escape(str(req))]
         PipenvException.__init__(self, message, extra=extra)
 
 

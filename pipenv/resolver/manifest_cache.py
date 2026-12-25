@@ -91,7 +91,10 @@ class ParsedManifestCache:
     :func:`os.replace` documents.
     """
 
-    SCHEMA_VERSION = 1  # bump on incompatible disk-format change
+    # Bump on incompatible disk-format change.  v2 (GH-6909) stores each
+    # candidate's ``size``; v1 payloads lack it, so they are re-fetched
+    # rather than read as "the index supplied no size".
+    SCHEMA_VERSION = 2
 
     def __init__(self, root: Path, schema_version: int = SCHEMA_VERSION) -> None:
         self._root = Path(root)
@@ -370,11 +373,13 @@ class ParsedManifestCache:
     def clear_all(self) -> None:
         """Remove the entire versioned cache subtree.
 
-        Used by ``pipenv lock --clear`` (T17 wires this in).  Does not
-        touch other schema-version subtrees if any happen to coexist
-        under the same root — only the one this instance manages.
+        Used by ``pipenv lock --clear`` (T17 wires this in).  Also reaps
+        subtrees of older schema versions, which nothing reads after a
+        bump (GH-6909); subtrees of newer versions are left alone.
         """
         shutil.rmtree(self._versioned_root, ignore_errors=True)
+        for version in range(1, self._schema_version):
+            shutil.rmtree(self._root / f"manifests-v{version}", ignore_errors=True)
         self._parsed.clear()
 
     # --- internals ------------------------------------------------------
@@ -406,7 +411,7 @@ def _candidate_to_json(c: Candidate) -> dict[str, Any]:
     * ``frozenset[Tag] | None`` → sorted ``list[str]`` of ``str(tag)``
       or ``None``.
     """
-    payload = {
+    payload: dict[str, Any] = {
         "name": c.name,
         "version": c.version,
         "url": c.url,
@@ -425,6 +430,8 @@ def _candidate_to_json(c: Candidate) -> dict[str, Any]:
     }
     if c.core_metadata is not None:
         payload["core_metadata"] = c.core_metadata
+    if c.size is not None:
+        payload["size"] = c.size
     return payload
 
 
@@ -476,6 +483,7 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
             is_wheel=is_wheel,
             wheel_tags=wheel_tags,
             core_metadata=data.get("core_metadata"),
+            size=_size_from_json(data.get("size")),
         )
 
     # No cached wheel_tags — fall back to filename-derived (handles
@@ -491,7 +499,15 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
         yanked_reason=data.get("yanked_reason"),
         upload_time=upload_time,
         core_metadata=data.get("core_metadata"),
+        size=_size_from_json(data.get("size")),
     )
+
+
+def _size_from_json(value: Any) -> int | None:
+    """Return a cached ``size`` only when it is a real integer."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _datetime_to_iso(dt: datetime) -> str:

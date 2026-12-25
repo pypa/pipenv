@@ -227,18 +227,12 @@ def test_from_lockfile(tmp_path):
     },
     "default": {
         "requests": {
-            "hashes": [
-                "sha256:b8aa58f8cf793ffd8782d3d8cb19e66ef36f7aba4353eec859e74678b01b07a7"
-            ],
             "index": "pypi",
             "version": "==2.28.1"
         }
     },
     "develop": {
         "pytest": {
-            "hashes": [
-                "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
-            ],
             "version": "==7.0.0"
         }
     }
@@ -269,11 +263,74 @@ def test_from_lockfile(tmp_path):
     assert pylock.tool["pipenv"]["generated_from"] == "Pipfile.lock"
 
 
-def test_wildcard_version_handling(tmp_path):
-    """Test that wildcard versions are handled correctly.
+def test_from_lockfile_omits_empty_environments_and_extras(tmp_path):
+    """An empty environments list is specified but can never match, so omit it."""
+    import json
 
-    When converting from Pipfile.lock to pylock.toml, wildcard versions should be skipped.
-    When converting back, packages without versions should get wildcard version.
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "hash": {"sha256": "abc123"},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {"requests": {"version": "==2.28.1"}},
+                "develop": {},
+            }
+        )
+    )
+    pylock_path = tmp_path / "pylock.toml"
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+    assert "environments" not in pylock.data
+    assert "extras" not in pylock.data
+
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+    loaded = PylockFile.from_path(pylock_path)
+    assert loaded.environments == []
+    assert loaded.extras == []
+    converted = loaded.convert_to_pipenv_lockfile()
+    assert converted["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_path_accepts_legacy_empty_environments(tmp_path):
+    """Older pylock files with environments = [] stay readable."""
+    pylock_path = tmp_path / "pylock.toml"
+    pylock_path.write_text(
+        "lock-version = '1.0'\n"
+        "environments = []\n"
+        "extras = []\n"
+        "created-by = 'old-tool'\n\n"
+        "[[packages]]\n"
+        "name = 'six'\n"
+        "version = '1.17.0'\n"
+    )
+
+    pylock = PylockFile.from_path(pylock_path)
+    assert pylock.environments == []
+    pylock.check_environment()
+    assert pylock.convert_to_pipenv_lockfile()["default"]["six"]["version"] == "==1.17.0"
+
+    # Rewriting drops the empty lists.
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+
+def test_wildcard_version_handling(tmp_path, capsys):
+    """Wildcard versions have no pinned artifact and are omitted with a warning.
+
+    Pipfile.lock records platform-excluded packages with ``"version": "*"`` and
+    no hashes. Keeping them in pylock.toml produces an entry with no version,
+    wheels or sdist, which pip rejects as an invalid lock file.
     """
     # Create a Pipfile.lock with a wildcard version
     lockfile_content = """
@@ -305,10 +362,11 @@ def test_wildcard_version_handling(tmp_path):
     # Create a PylockFile from the Pipfile.lock
     pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
 
-    # Check that legacy-cgi has no version (wildcard was skipped)
-    legacy_cgi_pkg = next((p for p in pylock.packages if p["name"] == "legacy-cgi"), None)
-    assert legacy_cgi_pkg is not None
-    assert "version" not in legacy_cgi_pkg  # Wildcard version should not be stored
+    # The unpinned package is left out instead of writing an invalid entry.
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "legacy-cgi" in output
+    assert "pylock.toml" in output
 
     # Check that requests has a version
     requests_pkg = next((p for p in pylock.packages if p["name"] == "requests"), None)
@@ -322,13 +380,52 @@ def test_wildcard_version_handling(tmp_path):
     # Convert back to Pipfile.lock format
     converted_lockfile = loaded_pylock.convert_to_pipenv_lockfile()
 
-    # Check that legacy-cgi gets wildcard version back
-    assert "legacy-cgi" in converted_lockfile["default"]
-    assert converted_lockfile["default"]["legacy-cgi"]["version"] == "*"
+    # The omitted package cannot be restored from pylock.toml.
+    assert "legacy-cgi" not in converted_lockfile["default"]
 
     # Check that requests keeps its pinned version
     assert "requests" in converted_lockfile["default"]
     assert converted_lockfile["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
+    """Marker-excluded packages with a wildcard version must not break the lock."""
+    lockfile_content = """
+{
+    "_meta": {
+        "hash": {"sha256": "test"},
+        "pipfile-spec": 6,
+        "requires": {"python_version": "3.11"},
+        "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+    },
+    "default": {
+        "colorama": {
+            "markers": "sys_platform == 'win32'",
+            "version": "*"
+        },
+        "requests": {
+            "version": "==2.28.1"
+        }
+    },
+    "develop": {}
+}
+"""
+    lockfile_path = tmp_path / "Pipfile.lock"
+    pylock_path = tmp_path / "pylock.toml"
+    lockfile_path.write_text(lockfile_content)
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "colorama" in output
+    assert "sys_platform == 'win32'" in output
+
+    pylock.write()
+    reloaded = PylockFile.from_path(pylock_path)
+    assert [p["name"] for p in reloaded.packages] == ["requests"]
+    for package in reloaded.packages:
+        assert package.get("version") or package.get("wheels") or package.get("sdist")
 
 
 def test_write_method(tmp_path):
@@ -522,10 +619,10 @@ def test_from_lockfile_with_custom_dev_groups(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {
-            "pytest": {"version": "==7.0.0", "hashes": ["sha256:def456"]},
+            "pytest": {"version": "==7.0.0"},
         },
     }
 
@@ -614,7 +711,7 @@ def test_from_lockfile_adds_package_index(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {},
     }

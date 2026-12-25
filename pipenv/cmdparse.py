@@ -69,13 +69,17 @@ def _split_script(value: str) -> list[str]:
 
 
 def _quote_if_contains(value, pattern):
-    if next(iter(re.finditer(pattern, value)), None):
-        return '"{}"'.format(re.sub(r'(\\*)"', r'\1\1\\"', value))
+    if not value or '"' in value or next(iter(re.finditer(pattern, value)), None):
+        escaped = re.sub(r'(\\*)"', r'\1\1\\"', value)
+        # Double a trailing run of backslashes so it cannot escape the
+        # closing quote under CreateProcess-style parsing.
+        escaped = re.sub(r"(\\+)\Z", r"\1\1", escaped)
+        return f'"{escaped}"'
     return value
 
 
-def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
-    """parses the [scripts] in pipfile and converts: `{call = "package.module:func('arg')"}` into an executable command"""
+def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> list[str]:
+    """Build the argument list for a callable Pipfile script."""
     keys_list = list(value.keys())
     if not keys_list:
         raise ScriptEmptyError(value)
@@ -91,9 +95,10 @@ def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
         raise ScriptParseError(
             "Callable must be like: name = {call = \"package.module:func('arg')\"}"
         )
-    if re.search(r"\(.*?\)", func) is None:
+    if re.search(r"\(.*?\)", func, re.DOTALL) is None:
         func += "()"
-    return f'python -c "import {module} as _m; _m.{func}"'
+    # Shell splitting would strip quotes and backslashes from Python literals.
+    return ["python", "-c", f"import {module} as _m; _m.{func}"]
 
 
 class Script:
@@ -123,23 +128,25 @@ class Script:
 
     script_types = ["call"]
 
-    def __init__(self, command, args=None):
+    def __init__(self, command, args=None, *, is_callable=False):
         self._parts = [command]
         if args:
             self._parts.extend(args)
         # When the script was parsed from a TOML array, _sequence holds an
         # ordered list of Script objects to execute one after the other.
         self._sequence = None  # type: list[Script] | None
+        self._is_callable = is_callable
 
     @classmethod
     def parse(cls, value):
         if isinstance(value, list):
             return cls._parse_sequence(value)
         if isinstance(value, tomlkit.items.InlineTable):
-            cmd_string = _parse_toml_inline_table(value)
-            value = _split_script(cmd_string)
+            value = _parse_toml_inline_table(value)
+            is_callable = True
         elif isinstance(value, str):
             value = _split_script(value)
+            is_callable = False
         else:
             raise ScriptParseError(
                 "Script must be a string, a list of strings, or an inline "
@@ -147,7 +154,7 @@ class Script:
             )
         if not value:
             raise ScriptEmptyError(value)
-        return cls(value[0], value[1:])
+        return cls(value[0], value[1:], is_callable=is_callable)
 
     @classmethod
     def _parse_sequence(cls, items):
@@ -183,6 +190,11 @@ class Script:
     def is_sequence(self):
         """True when this script represents multiple sequential commands."""
         return self._sequence is not None
+
+    @property
+    def is_callable(self):
+        """True when this script was parsed from an inline ``call`` table."""
+        return self._is_callable
 
     def __repr__(self):
         if self._sequence is not None:
@@ -230,7 +242,12 @@ class Script:
         env-var tokens removed and *env_dict* maps each extracted name to its
         value string.  If no inline env vars are present the original script
         object and an empty dict are returned unchanged.
+
+        A sequence is also returned unchanged: each of its steps extracts its
+        own inline env vars when it runs.
         """
+        if self._sequence is not None:
+            return self, {}
         parts = list(self._parts)  # [command, *args]
         inline_env = {}
         i = 0
@@ -243,7 +260,7 @@ class Script:
             i += 1
         if not inline_env:
             return self, {}
-        new_script = Script(parts[i], parts[i + 1 :])
+        new_script = Script(parts[i], parts[i + 1 :], is_callable=self._is_callable)
         return new_script, inline_env
 
     def cmdify(self):
@@ -270,6 +287,9 @@ class Script:
         * Whitespaces.
         * Carets (^). (pypa/pipenv#3307)
         * Parentheses in the command. (pypa/pipenv#3168)
+        * Shell operators (&, |, <, >), which cmd.exe would otherwise
+          treat as command separators or redirections instead of
+          argument text on the ``shell=True`` fallback path.
 
         Carets introduce a difficult situation since they are essentially
         "lossy" when parsed. Consider this in cmd.exe::
@@ -292,7 +312,7 @@ class Script:
         """
         return " ".join(
             itertools.chain(
-                [_quote_if_contains(self.command, r"[\s^()]")],
-                (_quote_if_contains(arg, r"[\s^]") for arg in self.args),
+                [_quote_if_contains(self.command, r"[\s^()&|<>]")],
+                (_quote_if_contains(arg, r"[\s^&|<>]") for arg in self.args),
             )
         )

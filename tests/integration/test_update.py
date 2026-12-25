@@ -218,3 +218,25 @@ def test_update_modified_packages(
             all_modified.update(entry if isinstance(entry, str) else entry.get("name", "") for entry in category)
 
         assert all_modified == expected_updates
+
+
+@pytest.mark.update
+@pytest.mark.lock
+def test_update_locks(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        c = p.pipenv("install jdcal==1.3")
+        assert c.returncode == 0
+        assert p.lockfile["default"]["jdcal"]["version"] == "==1.3"
+        with open(p.pipfile_path) as fh:
+            pipfile_contents = fh.read()
+        assert "==1.3" in pipfile_contents
+        pipfile_contents = pipfile_contents.replace("==1.3", "*")
+        with open(p.pipfile_path, "w") as fh:
+            fh.write(pipfile_contents)
+        c = p.pipenv("update jdcal")
+        assert c.returncode == 0
+        assert p.lockfile["default"]["jdcal"]["version"] == "==1.4"
+        c = p.pipenv("run pip freeze")
+        assert c.returncode == 0
+        lines = c.stdout.splitlines()
+        assert "jdcal==1.4" in [line.strip() for line in lines]

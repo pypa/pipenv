@@ -216,6 +216,17 @@ def _lockfile(tmp_path, sections):
     return path
 
 
+def test_export_keeps_default_group_implicit(tmp_path):
+    path = _lockfile(tmp_path, {"default": {"runtime": {"version": "==1.0"}}})
+    pylock = PylockFile.from_lockfile(path)
+    pylock.write()
+
+    loaded = PylockFile.from_path(pylock.path)
+    assert loaded.default_groups == ["default"]
+    assert loaded.dependency_groups == ["dev"]
+    assert loaded.packages[0]["marker"] == "'default' in dependency_groups"
+
+
 def test_export_normalizes_group_names_and_restores_categories(tmp_path):
     path = _lockfile(tmp_path, {
         "develop": {"pytest": {"version": "==9.0"}},

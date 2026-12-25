@@ -176,3 +176,136 @@ def test_unknown_resolver_backend_hint_shows_pipenv_section(capsys, in_process):
             resolver._dispatch_resolver_response(resolve_for_pipenv(request), st)
 
     assert "[pipenv]" in _plain(capsys.readouterr().err)
+
+
+def test_installing_line_and_warning_preserve_brackets(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    ctx = RoutineContext.from_cli(packages=["requests[socks]"])
+    with mock.patch.object(
+        install,
+        "expansive_install_req_from_line",
+        side_effect=ValueError("bad [/tmp] requirement"),
+    ):
+        with pytest.raises(SystemExit):
+            install.handle_new_packages(project, ctx)
+
+    captured = capsys.readouterr()
+    assert "Installing requests[socks]..." in _plain(captured.out)
+    assert "[/tmp]" in _plain(captured.err)
+
+
+def test_install_traceback_preserves_brackets(capsys):
+    from pipenv.routines import install
+
+    project = mock.MagicMock()
+    project.pipfile.add_package.side_effect = ValueError("boom [/tmp/build]")
+    ctx = RoutineContext.from_cli(packages=["requests[socks]"])
+    requirement = SimpleNamespace(name="requests")
+    with mock.patch.object(
+        install, "expansive_install_req_from_line", return_value=(requirement, None)
+    ):
+        install.handle_new_packages(project, ctx, perform_upgrades=False)
+
+    assert "[/tmp/build]" in _plain(capsys.readouterr().err)
+
+
+def test_run_script_parse_error_preserves_brackets(capsys):
+    from pipenv.cmdparse import ScriptParseError
+    from pipenv.routines import shell
+
+    project = mock.MagicMock()
+    project.venv_locator.location = None
+    project.pipfile.project_directory = "/tmp"
+    project.pipfile.build_script.side_effect = ScriptParseError("bad [/x] script")
+    with mock.patch.object(shell, "ensure_project"):
+        with pytest.raises(SystemExit):
+            shell.do_run(project, "myscript", [])
+
+    assert "[/x]" in _plain(capsys.readouterr().err)
+
+
+def test_invalid_requirement_message_preserves_brackets(capsys):
+    from pipenv.environment import Environment
+    from pipenv.vendor.pipdeptree._models.package import InvalidRequirementError
+
+    environment = Environment.__new__(Environment)
+    environment.get_installed_packages = list
+    with mock.patch(
+        "pipenv.environment.PackageDAG.from_pkgs",
+        side_effect=InvalidRequirementError("bad [/x] requirement"),
+    ):
+        environment.get_package_requirements()
+
+    assert "[/x]" in _plain(capsys.readouterr().out)
+
+
+def test_cmd_remove_preserves_brackets_in_virtualenv_path(capsys):
+    from pipenv.cli import command
+
+    state = mock.Mock()
+    state.project.s.PIPENV_USE_SYSTEM = False
+    state.project.venv_locator.exists = True
+    state.project.venv_locator.location = "/tmp/[/x]/venv"
+    with (
+        mock.patch.object(command.environments, "is_in_virtualenv", return_value=False),
+        mock.patch("pipenv.utils.virtualenv.cleanup_virtualenv"),
+    ):
+        assert command.cmd_remove(mock.Mock(), state) == 0
+
+    assert "/tmp/[/x]/venv" in _plain(capsys.readouterr().out)
+
+
+def test_uninstall_preserves_brackets_in_package_name(capsys):
+    project = mock.MagicMock()
+    project.environment.activated.return_value.__enter__.return_value = True
+    completed = SimpleNamespace(returncode=0, stdout="", stderr="")
+    with (
+        mock.patch.object(uninstall, "run_command", return_value=completed),
+        mock.patch.object(uninstall, "project_python", return_value="python"),
+        mock.patch.object(uninstall, "get_runnable_pip", return_value="pip"),
+    ):
+        assert uninstall._uninstall_from_environment(project, "requests[socks]")
+
+    assert "Uninstalling requests[socks]..." in _plain(capsys.readouterr().out)
+
+
+def test_project_init_preserves_brackets_in_pipfile_path(capsys):
+    from pipenv.routines import init
+
+    # No separators: Windows normalises "/" to "\", which would change the
+    # brackets' position relative to the markup escape and break the match.
+    project = mock.Mock()
+    project.s.PIPENV_PIPFILE = "pipenv-[x]-pipfile"
+    project.pipfile.location = "pipenv-[x]-pipfile"
+    project.pipfile.parsed = {"source": [{"url": "https://pypi.org/simple"}]}
+    ctx = SimpleNamespace(target_env=SimpleNamespace(python=None))
+
+    init.do_project_init(project, ctx, yes=True, install=False)
+
+    assert "Created pipenv-[x]-pipfile" in _plain(capsys.readouterr().out)
+
+
+def test_do_py_no_virtualenv_preserves_brackets_in_project_directory(capsys):
+    from pipenv.cli import command
+
+    project = mock.Mock()
+    project.venv_locator.exists = False
+    project.pipfile.project_directory = "pipenv-[x]-project"
+
+    with pytest.raises(SystemExit) as exc:
+        command.do_py(project)
+
+    assert exc.value.code == 1
+    assert "pipenv-[x]-project" in _plain(capsys.readouterr().err)
+
+
+def test_discard_pipfile_preserves_brackets_in_path(capsys):
+    from pathlib import Path
+
+    from pipenv.routines import init
+
+    init._discard_pipfile(Path("pipenv-[x]-Pipfile"))
+
+    assert "pipenv-[x]-Pipfile" in _plain(capsys.readouterr().err)

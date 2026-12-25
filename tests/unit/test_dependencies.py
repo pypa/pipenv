@@ -12,13 +12,16 @@ from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
     SpecifierRequirement,
 )
 from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import (
     SpecifierSet as PipSpecifierSet,
 )
 from pipenv.patched.pip._vendor.packaging.version import Version as PipVersion
 from pipenv.utils.dependencies import (
+    HackedPythonVersion,
     _file_url_to_relative_path,
     clean_resolved_dep,
+    expansive_install_req_from_line,
     file_path_from_pipfile,
     install_req_from_pipfile,
     parse_metadata_file,
@@ -717,6 +720,16 @@ class TestConfigSettingsPipArgs:
             ["--no-build-isolation"],
         )
 
+    def test_single_pip_arg_stays_one_argument(self):
+        from pipenv.routines.install import _pip_args_for_dependency
+
+        dependency = MagicMock()
+        dependency.name = "demo"
+        arg = "--config-settings=message=hello world"
+        lockfile = {"demo": {"pip_args": arg}}
+
+        assert _pip_args_for_dependency(dependency, lockfile) == (arg,)
+
     def test_package_args_match_normalized_lockfile_name(self):
         from pipenv.routines.install import _pip_args_for_dependency
 
@@ -951,6 +964,64 @@ class TestDependencyAsPipInstallLineEditable:
         name, url, _ = parse_editable(result[len("-e ") :])
         assert name == "pkg"
         assert url.startswith("git+file:///repo")
+
+
+class TestRequirementFromLockfileEditable:
+    """Editable local-path handling for the lockfile -> pip line readers.
+
+    ``requirement_from_lockfile`` and ``requirement_from_pipfile`` must
+    prepend ``-e`` whenever ``editable=True`` regardless of whether the
+    directory exists on the current filesystem, matching
+    ``dependency_as_pip_install_line`` (issue #5925).  On a CI or
+    cross-machine run the directory is often absent, and a bare path with
+    no ``-e`` would install the package non-editable or fail outright.
+    """
+
+    def _lockfile(self, path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        return requirement_from_lockfile(
+            "mylib", {"path": path, "editable": True}, include_hashes=False
+        )
+
+    def test_editable_absent_path_keeps_dash_e(self, tmp_path):
+        """Editable local path that does not exist keeps '-e'."""
+        missing = tmp_path / "does-not-exist"
+        assert not missing.exists()
+        result = self._lockfile(str(missing))
+        assert result.startswith("-e ")
+
+    def test_editable_existing_dir_keeps_dash_e(self, tmp_path):
+        result = self._lockfile(str(tmp_path))
+        assert result.startswith("-e ")
+
+    def test_pipfile_variant_matches(self, tmp_path):
+        """requirement_from_pipfile agrees on the absent-dir case."""
+        from pipenv.utils.dependencies import requirement_from_pipfile
+
+        missing = tmp_path / "does-not-exist"
+        result = requirement_from_pipfile(
+            "mylib", {"path": str(missing), "editable": True}, include_markers=True
+        )
+        assert result.startswith("-e ")
+
+    def test_non_editable_path_no_dash_e(self, tmp_path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib", {"path": str(tmp_path)}, include_hashes=False
+        )
+        assert not result.startswith("-e ")
+
+    def test_editable_remote_url_no_dash_e(self):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib",
+            {"file": "https://example.com/mylib-1.0.tar.gz", "editable": True},
+            include_hashes=False,
+        )
+        assert "-e" not in result
 
 
 
@@ -1449,10 +1520,69 @@ def test_translate_markers_preserves_non_extra_marker_literal_containing_extra()
     }
 
 
+@pytest.mark.parametrize(
+    "marker, expected",
+    [
+        ("python_version < '3.8' or extra == 'socks'", None),
+        ("extra == 'socks' or python_version < '3.8'", None),
+        (
+            "sys_platform == 'win32' and (python_version < '3.8' or extra == 'socks')",
+            "sys_platform == 'win32'",
+        ),
+        (
+            "python_version < '3.8' or sys_platform == 'win32' and extra == 'socks'",
+            "python_version < '3.8' or sys_platform == 'win32'",
+        ),
+        ("platform_release == 'extra'", "platform_release == 'extra'"),
+    ],
+)
+def test_translate_markers_treats_extra_clause_as_met(marker, expected):
+    entry = {"version": "==1.0.0", "markers": marker}
+
+    assert translate_markers(entry).get("markers") == expected
+
+
 def test_translate_markers_omits_bare_extra_clause():
     entry = {"version": "==1.0.0", "markers": "extra == 'socks'"}
 
     assert translate_markers(entry) == {"version": "==1.0.0"}
+
+
+def test_translate_markers_keeps_os_name_shorthand():
+    entry = {"version": "==1.0.0", "os_name": "== 'nt'"}
+
+    assert translate_markers(entry) == {
+        "version": "==1.0.0",
+        "markers": "os_name == 'nt'",
+    }
+
+
+def test_translate_markers_merges_os_name_shorthand_with_markers():
+    entry = {
+        "version": "==1.0.0",
+        "markers": "python_version >= '3.10'",
+        "os_name": "== 'nt'",
+    }
+
+    marker = Marker(translate_markers(entry)["markers"])
+    assert marker.evaluate({"os_name": "nt", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "posix", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "nt", "python_version": "3.9"})
+
+
+def test_dependency_as_pip_install_line_keeps_os_name_shorthand_marker():
+    from pipenv.utils.dependencies import dependency_as_pip_install_line
+
+    line = dependency_as_pip_install_line(
+        "six",
+        {"version": "==1.17.0", "os_name": "== 'nt'"},
+        include_hashes=False,
+        include_markers=True,
+        include_index=False,
+        indexes=[],
+    )
+
+    assert line == "six==1.17.0; os_name == 'nt'"
 
 
 @pytest.mark.parametrize(
@@ -1509,6 +1639,9 @@ def test_quote_editable_line_for_requirements_file(line, expected):
         ("C:\\Users\\First Last\\pkg\\", ""),
         ("\\\\server\\my share\\pkg\\", ""),
         ('./my "pkg"', ""),
+        ("./O'Brien", ""),
+        ('./my"pkg"', " ; python_version >= '3.8'"),
+        (r"C:\Users\Dev\pkg", ""),
     ],
 )
 def test_quoted_editable_line_preserves_target_for_pip(target, marker_suffix):
@@ -1527,3 +1660,149 @@ def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
         lines = f.read().splitlines()
     assert '-e "./my pkg"' in lines
     assert "six==1.16.0" in lines
+
+
+def _raise_in_python_version(path):
+    with HackedPythonVersion(path):
+        raise ValueError("boom")
+
+
+class TestHackedPythonVersion:
+    """PIP_PYTHON_PATH must be scoped to the ``with`` block."""
+
+    def test_exit_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion("/path/to/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/path/to/python"
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_exit_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with HackedPythonVersion("/new/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/new/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version("/new/python")
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version("/new/python")
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_is_noop_and_preserves_existing_var(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with HackedPythonVersion(None):
+            assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_falsy_python_path_is_noop_and_stays_unset(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion(""):
+            assert "PIP_PYTHON_PATH" not in os.environ
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_exit_is_noop_even_with_exception(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version(None)
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_restore_same_value_case(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/same/python")
+        with HackedPythonVersion("/same/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+
+    def test_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        ctx = HackedPythonVersion("/path/to/python")
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+
+    def test_falsy_path_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        ctx = HackedPythonVersion(None)
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+
+@pytest.mark.parametrize(
+    "markers",
+    [
+        None,
+        "python_version >= '3.8'",
+        "'dev' in dependency_groups",
+        "('dev' in dependency_groups) and (python_version >= '3.8')",
+    ],
+)
+def test_pip_args_survive_hashed_archive_install_line(markers):
+    """An unnamed archive is matched to its lock entry by its install line.
+
+    That line carries the locked hashes (and markers), so the match must still
+    find the entry's package-specific ``pip_args``.
+    """
+    from pipenv.routines.install import _pip_args_for_dependency
+    from pipenv.utils.locking import Lockfile
+
+    entry = {
+        "file": "https://example.com/demo-1.0.tar.gz",
+        "hashes": ["sha256:" + "0" * 64],
+        "pip_args": ["--config-settings", "demo=1"],
+    }
+    if markers:
+        entry["markers"] = markers
+    section = {"demo": entry}
+    lockfile = Lockfile(
+        lockfile={"default": section, "develop": {}, "_meta": {}},
+        projectfile=MagicMock(),
+    )
+
+    ((dependency, pip_line),) = lockfile.get_requirements(categories=["default"])
+
+    assert "--hash=sha256:" in pip_line
+    assert _pip_args_for_dependency(dependency, section, pip_line) == (
+        "--config-settings",
+        "demo=1",
+    )
+
+
+@pytest.mark.parametrize(
+    "line, requirement, marker",
+    [
+        ("torch==2.1.0+cu118", "torch==2.1.0+cu118", None),
+        ("torch===2.1.0+cu118", "torch===2.1.0+cu118", None),
+        ("torch[opt]!=2.0.0+cpu,>=2", "torch[opt]!=2.0.0+cpu,>=2", None),
+        (
+            "torch==2.1.0+cu118 ; sys_platform == 'linux'",
+            "torch==2.1.0+cu118",
+            'sys_platform == "linux"',
+        ),
+        (
+            "torch==2.1.0+cu118 -i https://example.com/a+b/simple",
+            "torch==2.1.0+cu118",
+            None,
+        ),
+    ],
+)
+def test_expansive_install_req_keeps_local_version_and_marker(line, requirement, marker):
+    """Everything after a "+" used to be cut off, the marker included."""
+    install_req, _ = expansive_install_req_from_line(line)
+
+    assert install_req.req == Requirement(requirement)
+    assert (str(install_req.markers) if install_req.markers else None) == marker
+
+
+def test_expansive_install_req_keeps_vcs_link_without_spaces():
+    """"name@git+https://..." used to be cut to "name@git"."""
+    install_req, _ = expansive_install_req_from_line(
+        "six@git+https://github.com/benjaminp/six.git@1.16.0"
+    )
+
+    assert install_req.name == "six"
+    assert install_req.link.url == "git+https://github.com/benjaminp/six.git@1.16.0"

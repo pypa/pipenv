@@ -69,6 +69,8 @@ def test_load_dot_env_warns_if_file_doesnt_exist(monkeypatch, capsys, project):
         load_dot_env(project)
         output, err = capsys.readouterr()
         assert "WARNING" in err.upper()
+        message = " ".join(err.split())
+        assert ".env does not exist! Not loading environment variables." in message
 
 
 @pytest.mark.core
@@ -162,6 +164,32 @@ def test_do_run_posix_expands_project_dir_from_child_env():
     execve.assert_called_once_with(
         "/usr/bin/python",
         ["/usr/bin/python", "-c", "print('ok')", "/tmp/project-root/marker.txt"],
+        {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"},
+    )
+
+
+@pytest.mark.core
+def test_do_run_posix_preserves_callable_source_env_text():
+    from pipenv.vendor import tomlkit
+
+    table = tomlkit.inline_table()
+    table["call"] = 'pkg.mod:func("$PIPENV_PROJECT_DIR/literal")'
+    script = Script.parse(table)
+    script.extend(["$PIPENV_PROJECT_DIR/arg.txt"])
+    env = {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"}
+
+    with patch("pipenv.routines.shell.system_which", return_value="/usr/bin/python"):
+        with patch("os.execve") as execve:
+            do_run_posix(project=MagicMock(), script=script, command="call", env=env)
+
+    execve.assert_called_once_with(
+        "/usr/bin/python",
+        [
+            "/usr/bin/python",
+            "-c",
+            'import pkg.mod as _m; _m.func("$PIPENV_PROJECT_DIR/literal")',
+            "/tmp/project-root/arg.txt",
+        ],
         {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"},
     )
 
@@ -1035,6 +1063,38 @@ def test_python_flag_defaults_to_none_when_absent():
             setattr(args, attr, None)
 
     assert args.python is None
+
+
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "argv, value, expected",
+    [
+        (["install"], None, None),
+        (["install"], "0", False),
+        (["install"], "false", False),
+        (["install"], "off", False),
+        (["install"], "1", True),
+        (["install"], "invalid", None),
+        (["--site-packages", "install"], "0", True),
+        (["--no-site-packages", "install"], "1", False),
+        (["install", "--site-packages"], "0", True),
+        (["install", "--no-site-packages"], "1", False),
+    ],
+)
+def test_install_site_packages(monkeypatch, tmp_path, argv, value, expected):
+    """Explicit flags on either side of install override PIPENV_SITE_PACKAGES."""
+    from pipenv.cli.command import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["pipenv", *argv])
+    if value is None:
+        monkeypatch.delenv("PIPENV_SITE_PACKAGES", raising=False)
+    else:
+        monkeypatch.setenv("PIPENV_SITE_PACKAGES", value)
+
+    with patch("pipenv.routines.install.do_install") as install:
+        assert cli() == 0
+    assert install.call_args.args[1].target_env.site_packages is expected
 
 
 @pytest.mark.core

@@ -8,6 +8,15 @@ from pipenv.utils.shell import cmd_list_to_shell, safe_expandvars, system_which
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
 
 
+def _expand_script_args(script, env):
+    """Expand env vars in script args, preserving a call script's ``-c`` source."""
+    args = script.args
+    expanded = [safe_expandvars(arg, env=env) for arg in args]
+    if script.is_callable and len(args) > 1 and args[0] == "-c":
+        expanded[1] = args[1]
+    return expanded
+
+
 def do_shell(
     project, python=False, fancy=False, shell_args=None, pypi_mirror=None, quiet=False
 ):
@@ -125,10 +134,12 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     try:
         script = project.pipfile.build_script(command, args)
     except ScriptEmptyError:
-        err.print(f"Can't run script {command!r}-it's empty?")
+        err.print(
+            f"Can't run script {command!r}-it's empty?", markup=False, emoji=False
+        )
         sys.exit(1)
     except ScriptParseError as e:
-        err.print(f"Can't run script {command!r}: {e}")
+        err.print(f"Can't run script {command!r}: {e}", markup=False, emoji=False)
         sys.exit(1)
 
     # Extract any inline env var assignments that prefix the real command,
@@ -143,7 +154,7 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
 
     cmd_string = cmd_list_to_shell([script.command] + script.args)
     if project.s.is_verbose():
-        err.print(f"$ {cmd_string}", style="cyan")
+        err.print(f"$ {cmd_string}", style="cyan", markup=False, emoji=False)
 
     run_args = [project, script]
     run_kwargs = {"env": env}
@@ -174,10 +185,15 @@ def _run_script_sequence(script, env, verbose=False):
         sub, sub_inline_env = sub.with_extracted_env_vars()
         sub_string_env = {**string_env, **sub_inline_env}
 
-        expanded_args = [safe_expandvars(arg, env=sub_string_env) for arg in sub.args]
+        expanded_args = _expand_script_args(sub, sub_string_env)
         cmd_args = [sub.command] + expanded_args
         if verbose:
-            err.print(f"$ {cmd_list_to_shell(cmd_args)}", style="cyan")
+            err.print(
+                f"$ {cmd_list_to_shell(cmd_args)}",
+                style="cyan",
+                markup=False,
+                emoji=False,
+            )
 
         if os.name == "nt":
             # On Windows mirror _launch_windows_subprocess: try direct
@@ -227,7 +243,7 @@ def do_run_posix(project, script, command, env):
 
     # Ensure all environment variables are strings
     string_env = {k: str(v) for k, v in env.items() if v is not None}
-    expanded_args = [safe_expandvars(arg, env=string_env) for arg in script.args]
+    expanded_args = _expand_script_args(script, string_env)
 
     if command_path:
         # Command found in PATH, use os.execve for direct execution
@@ -259,7 +275,7 @@ def _launch_windows_subprocess(script, env):
     # Ensure all environment variables are strings
     string_env = {k: str(v) for k, v in env.items() if v is not None}
     options = {"universal_newlines": True, "env": string_env}
-    script.cmd_args[1:] = [safe_expandvars(arg, env=string_env) for arg in script.args]
+    script.cmd_args[1:] = _expand_script_args(script, string_env)
 
     # Command not found, maybe this is a shell built-in?
     if not command:

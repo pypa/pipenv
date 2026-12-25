@@ -82,12 +82,15 @@ import contextlib
 import io
 import itertools
 import os
+import re
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console, err
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
@@ -103,6 +106,7 @@ from pipenv.utils.dependencies import (
     normalize_editable_path_for_pip,
     normalize_vcs_url,
     pep423_name,
+    split_target_and_marker,
 )
 from pipenv.utils.internet import get_url_name, proper_case
 from pipenv.utils.markers import RequirementError
@@ -113,7 +117,7 @@ from pipenv.utils.toml import (
 )
 from pipenv.vendor import plette, tomlkit
 from pipenv.vendor.plette import pipfiles
-from pipenv.vendor.tomlkit.items import SingleKey, Table
+from pipenv.vendor.tomlkit.items import Comment, SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
 
@@ -184,20 +188,11 @@ def walk_up(bottom):
 
 def find_pipfile(max_depth=3):
     """Returns the path of a Pipfile in parent directories."""
-    i = 0
-    # Get current working directory as a Path object
-    current_dir = Path.cwd()
-
-    for directory, _, _ in walk_up(current_dir):
-        i += 1
-
-        if i < max_depth:
-            # Create a Path object for the potential Pipfile
-            pipfile_path = Path(directory) / "Pipfile"
-
-            # Check if it's a file
-            if pipfile_path.is_file():
-                return str(pipfile_path)
+    # The configured depth includes one extra level for the exclusive bound.
+    for directory, _, _ in islice(walk_up(Path.cwd()), max(0, max_depth - 1)):
+        candidate = Path(directory) / "Pipfile"
+        if candidate.is_file():
+            return str(candidate)
 
     raise RuntimeError("No Pipfile found!")
 
@@ -377,15 +372,22 @@ class PipfileLoader(pipfiles.Pipfile):
         _data = reorder_source_keys(_data)
         if should_reload:
             if "sources" in _data:
-                content = tomlkit.dumps(_data)
+                # reorder_source_keys folded a non-empty plural "sources"
+                # table into "source"; only a (degenerate) empty plural table
+                # reaches here, so round-trip the reworked document.
+                data = tomlkit.loads(tomlkit.dumps(_data))
             else:
-                # HACK: There is no good way to prepend a section to an existing
-                # TOML document, but there's no good way to copy non-structural
-                # content from one TOML document to another either. Modify the
-                # TOML content directly, and load the new in-memory document.
-                sep = "" if content.startswith("\n") else "\n"
-                content = pipfiles.DEFAULT_SOURCE_TOML + sep + content
-        data = tomlkit.loads(content)
+                # Start with the default sources and append the original
+                # nodes, including comments and whitespace, in file order.
+                doc = tomlkit.loads(pipfiles.DEFAULT_SOURCE_TOML)
+                original = tomlkit.loads(content)
+                if original.body and not isinstance(original.body[0][1], Whitespace):
+                    doc.add(tomlkit.nl())
+                for key, item in original.body:
+                    doc.append(key, item)
+                data = tomlkit.loads(tomlkit.dumps(doc))
+        else:
+            data = tomlkit.loads(content)
         data = cls.ensure_package_sections(data)
         instance = cls(data)
         instance._data = dict(instance._data)
@@ -898,9 +900,9 @@ class Pipfile:
         canonicalised package name, or the input name if absent.
         """
         section = self.parsed.get(category, {})
-        normalized_name = pep423_name(package_name)
+        normalized_name = canonicalize_name(package_name)
         for name in section:
-            if pep423_name(name) == normalized_name:
+            if canonicalize_name(name) == normalized_name:
                 return name
         return package_name
 
@@ -909,18 +911,55 @@ class Pipfile:
         name = self.get_package_name(package_name, category)
         return self.parsed.get(category, {}).get(name)
 
-    def _sort_category(self, category) -> Table:
-        """Internal: produce a sorted copy of a category table."""
-        # copy table or create table from dict-like object
+    @staticmethod
+    def _category_comments(category):
+        """Group standalone comments by the following package, or None for the footer.
+
+        Capture these before tomlkit inserts a new key ahead of a subtable or
+        moves a replaced package to the end of the section.
+        """
+        package_comments: dict[Any, list] = {}
+        comments: list = []
+        if isinstance(category, Table):
+            for key, item in category.value.body:
+                if key is not None:
+                    if comments:
+                        package_comments[key.key] = comments
+                        comments = []
+                elif isinstance(item, Comment):
+                    comments.append((None, item))
+        package_comments[None] = comments
+        return package_comments
+
+    def _sort_category(self, category, package_comments=None) -> Table:
+        """Produce a sorted copy with each package's original comments."""
+        if package_comments is None:
+            package_comments = self._category_comments(category)
+
         table = tomlkit.table()
         if isinstance(category, Table):
             table.update(category.value)
         else:
             table.update(category)
 
+        # A replacement can also change the spelling of the package key.
+        replacements = {canonicalize_name(name): name for name in table}
+        for name in list(package_comments):
+            if name is not None and name not in table:
+                replacement = replacements[canonicalize_name(name)]
+                package_comments.setdefault(replacement, []).extend(
+                    package_comments.pop(name)
+                )
+
         # sort the table internally
-        table._value._body.sort(key=lambda t: t[0] and t[0].key or "")
+        body: list = []
+        for key, item in sorted(table._value._body, key=lambda t: t[0].key):
+            body.extend(package_comments.get(key.key, ()))
+            body.append((key, item))
+        table._value._body[:] = body + package_comments[None]
         for index, (key, _) in enumerate(table._value._body):
+            if key is None:
+                continue
             assert isinstance(key, SingleKey)
             indices = table._value._map[key]
             if isinstance(indices, tuple):
@@ -936,10 +975,10 @@ class Pipfile:
         """Remove a package from the named category. Returns success."""
         p = self.parsed
         section = p.get(category, {})
-        normalized_name = pep423_name(package_name)
+        normalized_name = canonicalize_name(package_name)
         name = None
         for key in section:
-            if pep423_name(key) == normalized_name:
+            if canonicalize_name(key) == normalized_name:
                 name = key
                 break
         if name and name in section:
@@ -963,10 +1002,10 @@ class Pipfile:
     def remove_packages(self, packages) -> None:
         """Remove every Pipfile entry matching the supplied package names."""
         parsed = self.parsed
-        packages = {pep423_name(pkg) for pkg in packages}
+        packages = {canonicalize_name(pkg) for pkg in packages}
         for category in self.get_package_categories():
             pipfile_section = parsed.get(category, {})
-            pipfile_packages = {pep423_name(pkg_name) for pkg_name in pipfile_section}
+            pipfile_packages = {canonicalize_name(pkg_name) for pkg_name in pipfile_section}
             to_remove = packages & pipfile_packages
             for pkg in to_remove:
                 pkg_name = self.get_package_name(pkg, category=category)
@@ -1009,12 +1048,18 @@ class Pipfile:
         # Construct package requirement
         entry = {}
         if extras:
-            entry["extras"] = list(extras)
+            entry["extras"] = sorted(extras)
         if path_specifier:
             editable = pip_line.startswith("-e")
             # Strip "-e" prefix to get the raw package reference from the install line.
             raw_ref = pip_line[2:].strip() if editable else pip_line.strip()
+            if package.markers:
+                raw_ref, _ = split_target_and_marker(raw_ref)
             raw_ref = raw_ref.strip('"').strip("'")
+            # In "name[extra] @ file:///..." only the part after "@" is the reference.
+            named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
+            if named_file_url:
+                raw_ref = named_file_url.group(1)
             # Use "file" for remote HTTP/HTTPS URLs and explicit file:// URLs;
             # use "path" for plain local filesystem paths (e.g. ".", "./lib").
             is_http_url = path_specifier.startswith(("http:", "https:"))
@@ -1138,8 +1183,11 @@ class Pipfile:
             parsed_pipfile[category] = {}
 
         section = parsed_pipfile.get(category, {})
+        sort = self._project.settings.get("sort_pipfile")
+        comments = self._category_comments(section) if sort else None
+        canonical_name = canonicalize_name(normalized_name)
         for entry_name in section.copy().keys():
-            if entry_name.lower() == normalized_name.lower():
+            if canonicalize_name(entry_name) == canonical_name:
                 del parsed_pipfile[category][entry_name]
 
         # Add the package to the group.
@@ -1148,8 +1196,8 @@ class Pipfile:
 
         parsed_pipfile[category][normalized_name] = entry
 
-        if self._project.settings.get("sort_pipfile"):
-            parsed_pipfile[category] = self._sort_category(parsed_pipfile[category])
+        if sort:
+            parsed_pipfile[category] = self._sort_category(section, comments)
 
         # Write Pipfile.
         self.write_toml(parsed_pipfile)
@@ -1188,6 +1236,13 @@ class Pipfile:
             if category not in parsed_pipfile:
                 parsed_pipfile[category] = {}
 
+        comments = {}
+        if self._project.settings.get("sort_pipfile"):
+            comments = {
+                category: self._category_comments(parsed_pipfile[category])
+                for category in categories
+            }
+
         # Process all packages
         for package_data in packages_data:
             if isinstance(package_data, tuple) and len(package_data) == 2:
@@ -1202,10 +1257,11 @@ class Pipfile:
                 for category in categories:
                     newly_added = False
 
-                    # Remove any existing entries with different casing
+                    # Remove existing entries under another spelling of the name
                     section = parsed_pipfile.get(category, {})
+                    canonical_name = canonicalize_name(normalized_name)
                     for entry_name in section.copy().keys():
-                        if entry_name.lower() == normalized_name.lower():
+                        if canonicalize_name(entry_name) == canonical_name:
                             del parsed_pipfile[category][entry_name]
 
                     # Check if this is a new package
@@ -1226,10 +1282,11 @@ class Pipfile:
                     for category in categories:
                         newly_added = False
 
-                        # Remove any existing entries with different casing
+                        # Remove existing entries under another spelling of the name
                         section = parsed_pipfile.get(category, {})
+                        canonical_name = canonicalize_name(normalized_name)
                         for entry_name in section.copy().keys():
-                            if entry_name.lower() == normalized_name.lower():
+                            if canonicalize_name(entry_name) == canonical_name:
                                 del parsed_pipfile[category][entry_name]
 
                         # Check if this is a new package
@@ -1240,13 +1297,10 @@ class Pipfile:
                         parsed_pipfile[category][normalized_name] = entry
                         results.append((newly_added, category, normalized_name))
 
-        # Sort categories if requested
-        if self._project.settings.get("sort_pipfile"):
-            for category in categories:
-                if category in parsed_pipfile:
-                    parsed_pipfile[category] = self._sort_category(
-                        parsed_pipfile[category]
-                    )
+        for category, package_comments in comments.items():
+            parsed_pipfile[category] = self._sort_category(
+                parsed_pipfile[category], package_comments
+            )
 
         # Write Pipfile once at the end
         self.write_toml(parsed_pipfile)

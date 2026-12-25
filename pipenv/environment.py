@@ -653,14 +653,24 @@ class Environment:
         try:
             tree = PackageDAG.from_pkgs(packages)
         except InvalidRequirementError as e:
-            console.print(f"Invalid requirement: {e}", style="yellow")
+            console.print(
+                f"Invalid requirement: {e}",
+                style="yellow",
+                markup=False,
+                emoji=False,
+            )
             tree = PackageDAG({})
         except UndefinedEnvironmentName:
             # Handle the case when 'extra' environment variable is not defined
             tree = PackageDAG({})
         except Exception as e:
             # Handle any other exceptions that may occur during PackageDAG initialization
-            console.print(f"Failed to create PackageDAG: {e}", style="yellow")
+            console.print(
+                f"Failed to create PackageDAG: {e}",
+                style="yellow",
+                markup=False,
+                emoji=False,
+            )
             tree = PackageDAG({})
 
         tree = tree.sort()

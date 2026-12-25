@@ -1,17 +1,17 @@
 import itertools
 import operator
 import re
-from collections.abc import Mapping, Set
+from collections.abc import Set
 from dataclasses import dataclass, fields
-from functools import reduce
 from typing import Any, Iterator, List, Optional, Tuple, Type, Union
 
-from pipenv.patched.pip._vendor.distlib.util import parse_marker
 from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import (
+    InvalidSpecifier,
     Specifier,
     SpecifierSet,
 )
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 
 MAX_VERSIONS = {1: 7, 2: 7, 3: 11, 4: 0}
 
@@ -78,8 +78,11 @@ def _tuplize_version(version: str) -> Tuple[Any, ...]:
             break
         if idx in (0, 1):
             # Only convert the major and minor identifiers into integers (if present),
-            # the patch identifier can include strings like 'b' marking a beta: ex 3.11.0b1
-            output.append(int(part))
+            # the patch identifier can include strings like 'b' marking a beta: ex 3.11.0b1.
+            # A pre-release suffix can also ride on the minor identifier
+            # (ex 3.12rc1); keep its leading digits instead of crashing.
+            match = re.match(r"\d+", part)
+            output.append(int(match.group()) if match else part)
         else:
             output.append(part)
     return tuple(output)
@@ -111,10 +114,24 @@ def _format_pyspec(specifier: Union[str, Specifier]) -> Specifier:
             version = version.rstrip("*")
             specifier = Specifier(f"{specifier.operator}{version}")
     try:
+        parsed = Version(version)
+    except InvalidVersion:
+        parsed = None
+    if parsed is not None and (
+        parsed.is_prerelease or parsed.is_devrelease or parsed.is_postrelease
+    ):
+        # A pre/dev/post bound (ex >3.12rc1) can't be widened to a minor
+        # range without changing which interpreters it admits.
+        return specifier
+    try:
         op = REPLACE_RANGES[specifier.operator]
     except KeyError:
         return specifier
     curr_tuple = _tuplize_version(version)
+    if len(curr_tuple) > 2:
+        # A micro-version bound can't be widened to a minor range: ">3.8.1"
+        # still admits 3.8.2 and "<=3.10.4" still excludes 3.10.5.
+        return specifier
     try:
         next_tuple = (curr_tuple[0], curr_tuple[1] + 1)
     except IndexError:
@@ -160,8 +177,7 @@ def _get_specs(specset):
     return sorted(result, key=operator.itemgetter(1))
 
 
-# TODO: Rename this to something meaningful
-def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
+def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     specs = [_get_specs(x) for x in list(specs)]
     flattened = [
         ((op, len(version) > 2), version) for spec in specs for op, version in spec
@@ -171,8 +187,7 @@ def _group_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> Iterator:
     return grouping
 
 
-# TODO: rename this to something meaningful
-def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
+def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
     """Given a specifier set, a string, or an iterable, normalize the
     specifiers.
 
@@ -207,7 +222,7 @@ def normalize_specifier_set(specs: Union[str, SpecifierSet]) -> Optional[Set[Spe
             spec = spec[:-2]
         spec = spec.rstrip("*")
         spec_list.append(spec)
-    return normalize_specifier_set(SpecifierSet(",".join(spec_list)))
+    return expand_and_normalize_specifiers(SpecifierSet(",".join(spec_list)))
 
 
 def _expand_major_wildcard(spec: str) -> List[str]:
@@ -225,9 +240,7 @@ def _expand_major_wildcard(spec: str) -> List[str]:
     return [f">={major}.0", f"<{major + 1}.0"]
 
 
-# TODO: Check if this is used by anything public otherwise make it private
-# And rename it to something meaningful
-def get_sorted_version_string(version_set: Set[Any]) -> str:
+def format_sorted_versions(version_set: Set[Any]) -> str:
     version_list = [
         _format_version(version)
         for version in sorted(version_set, key=_version_sort_key)
@@ -236,11 +249,8 @@ def get_sorted_version_string(version_set: Set[Any]) -> str:
     return version
 
 
-# TODO: Rename this to something meaningful
-# TODO: Add a deprecation decorator and deprecate this -- i'm sure it's used
-# in other libraries
-def cleanup_pyspecs(specs, joiner="or"):
-    specs = normalize_specifier_set(specs)
+def reduce_specifier_specs(specs, joiner="or"):
+    specs = expand_and_normalize_specifiers(specs)
     # for != operator we want to group by version
     # if all are consecutive, join as a list
     results = {}
@@ -260,8 +270,8 @@ def cleanup_pyspecs(specs, joiner="or"):
         },
         # leave these the same no matter what operator we use
         ("==", "~=", "==="): {
-            "or": get_sorted_version_string,
-            "and": get_sorted_version_string,
+            "or": format_sorted_versions,
+            "and": format_sorted_versions,
         },
     }
     # Alternative ``==`` versions become an ``in`` group, which
@@ -273,7 +283,7 @@ def cleanup_pyspecs(specs, joiner="or"):
         "==": lambda x: "in" if len(x) > 1 else "==",
     }
     translation_keys = list(translation_map.keys())
-    for op_and_version_type, versions in _group_by_op(tuple(specs or ())):
+    for op_and_version_type, versions in _group_specifier_sets_by_op(tuple(specs or ())):
         op = op_and_version_type[0]
         versions = [version[1] for version in versions]
         versions = sorted(dict.fromkeys(versions))  # remove duplicate entries
@@ -304,330 +314,8 @@ def _version_sort_key(value: Union[str, Tuple]) -> Tuple:
         return (1, (), value)
 
 
-def _ensure_marker(marker: Union[str, Marker]) -> Marker:
-    if not is_instance(marker, Marker):
-        return Marker(str(marker))
-    return marker
-
-
-def gen_marker(mkr: List[str]) -> Marker:
-    m = Marker("python_version == '1'")
-    m._markers.pop()
-    m._markers.append(mkr)
-    return m
-
-
-def _strip_pyversion(elements):
-    return _strip_marker_elem("python_version", elements)
-
-
-def _strip_marker_elem(elem_name, elements):
-    """Remove the supplied element from the marker.
-
-    This is not a comprehensive implementation, but relies on an
-    important characteristic of metadata generation: The element's
-    operand is always associated with an "and" operator. This means that
-    we can simply remove the operand and the "and" operator associated
-    with it.
-    """
-
-    extra_indexes = []
-    preceding_operators = ["and"] if elem_name == "extra" else ["and", "or"]
-    for i, element in enumerate(elements):
-        if isinstance(element, list):
-            cancelled = _strip_marker_elem(elem_name, element)
-            if cancelled:
-                extra_indexes.append(i)
-        elif isinstance(element, tuple) and element[0].value == elem_name:
-            extra_indexes.append(i)
-    for i in reversed(extra_indexes):
-        del elements[i]
-        if i > 0 and elements[i - 1] in preceding_operators:
-            # Remove the "and" before it.
-            del elements[i - 1]
-        elif elements:
-            # This shouldn't ever happen, but is included for completeness.
-            # If there is not an "and" before this element, try to remove the
-            # operator after it.
-            del elements[0]
-    return not elements
-
-
-def _get_stripped_marker(marker, strip_func):
-    """Build a new marker which is cleaned according to `strip_func`"""
-
-    if not marker:
-        return None
-    marker = _ensure_marker(marker)
-    elements = marker._markers
-    strip_func(elements)
-    if elements:
-        return marker
-    return None
-
-
-def get_without_pyversion(marker):
-    """Built a new marker without the `python_version` part.
-
-    This could return `None` if the `python_version` section is the only
-    section in the marker.
-    """
-
-    return _get_stripped_marker(marker, _strip_pyversion)
-
-
-def _markers_collect_extras(markers, collection):
-    # Optimization: the marker element is usually appended at the end.
-    for el in reversed(markers):
-        if isinstance(el, tuple) and el[0].value == "extra" and el[1].value == "==":
-            collection.add(el[2].value)
-        elif isinstance(el, list):
-            _markers_collect_extras(el, collection)
-
-
-def _markers_collect_pyversions(markers, collection):
-    local_collection = []
-    marker_format_str = "{0}"
-    for el in reversed(markers):
-        if isinstance(el, tuple) and el[0].value == "python_version":
-            new_marker = str(gen_marker(el))
-            local_collection.append(marker_format_str.format(new_marker))
-        elif isinstance(el, list):
-            _markers_collect_pyversions(el, local_collection)
-    if local_collection:
-        # local_collection = "{0}".format(" ".join(local_collection))
-        collection.extend(local_collection)
-
-
-def _markers_contains_key(markers, key):
-    for element in reversed(markers):
-        if isinstance(element, tuple) and element[0].value == key:
-            return True
-        elif isinstance(element, list) and _markers_contains_key(element, key):
-            return True
-    return False
-
-
-def get_contained_pyversions(marker):
-    """Collect all `python_version` operands from a marker."""
-
-    collection = []
-    if not marker:
-        return set()
-    marker = _ensure_marker(marker)
-    # Collect the (Variable, Op, Value) tuples and string joiners from the marker
-    _markers_collect_pyversions(marker._markers, collection)
-    marker_str = " and ".join(sorted(collection))
-    if not marker_str:
-        return set()
-    # Use the distlib dictionary parser to create a dictionary 'trie' which is a bit
-    # easier to reason about
-    marker_dict = parse_marker(marker_str)[0]
-    version_set = set()
-    pyversions, _ = parse_marker_dict(marker_dict)
-    if isinstance(pyversions, set):
-        version_set.update(pyversions)
-    elif pyversions is not None:
-        version_set.add(pyversions)
-    # Each distinct element in the set was separated by an "and" operator in the marker
-    # So we will need to reduce them with an intersection here rather than a union
-    # in order to find the boundaries
-    versions = set()
-    if version_set:
-        versions = reduce(lambda x, y: x & y, version_set)
-    return versions
-
-
-def _split_specifierset_str(specset_str: str, prefix: str = "==") -> Set[Specifier]:
-    """Take a specifierset string and split it into a list to join for
-    specifier sets.
-
-    :param str specset_str: A string containing python versions, often comma separated
-    :param str prefix: A prefix to use when generating the specifier set
-    :return: A list of :class:`Specifier` instances generated with the provided prefix
-    :rtype: Set[Specifier]
-    """
-    specifiers = set()
-    if "," not in specset_str and " " in specset_str:
-        values = [v.strip() for v in specset_str.split()]
-    else:
-        values = [v.strip() for v in specset_str.split(",")]
-    for value in sorted(values):
-        specifiers.add(Specifier(f"{prefix}{value}"))
-    return specifiers
-
-
-def _get_specifiers_from_markers(marker_item):
-    """Given a marker item, get specifiers from the version marker.
-
-    :param :class:`~packaging.markers.Marker` marker_sequence: A marker describing a version constraint
-    :return: A set of specifiers corresponding to the marker constraint
-    :rtype: Set[Specifier]
-    """
-    specifiers = set()
-    if isinstance(marker_item, tuple):
-        variable, op, value = marker_item
-        if variable.value != "python_version":
-            return specifiers
-        if op.value == "in":
-            specifiers.update(_split_specifierset_str(value.value, prefix="=="))
-        elif op.value == "not in":
-            specifiers.update(_split_specifierset_str(value.value, prefix="!="))
-        else:
-            specifiers.add(Specifier(f"{op.value}{value.value}"))
-    elif isinstance(marker_item, list):
-        parts = get_specset(marker_item)
-        if parts:
-            specifiers.update(parts)
-    return specifiers
-
-
-def get_specset(marker_list: List) -> Optional[SpecifierSet]:
-    specset = set()
-    for marker_parts in marker_list:
-        if not isinstance(marker_parts, str):
-            specset.update(_get_specifiers_from_markers(marker_parts))
-    specifiers = SpecifierSet()
-    specifiers._specs = frozenset(specset)
-    return specifiers
-
-
-# TODO: Refactor this (reduce complexity)
-
-def _marker_dict_to_str(node, top_level=False):
-    """Serialize a distlib marker AST back to marker text.
-
-    Compound nodes are parenthesized so the result can be embedded in a
-    larger marker expression without changing its meaning. Python_version
-    disjunctions are kept verbatim here instead of being reduced to a
-    specifier set.
-    """
-    if not isinstance(node, Mapping):
-        return str(node)
-    inner = "{} {} {}".format(
-        _marker_dict_to_str(node["lhs"]),
-        node["op"],
-        _marker_dict_to_str(node["rhs"]),
-    )
-    return inner if top_level else f"({inner})"
-
-
-def parse_marker_dict(marker_dict):
-    op = marker_dict["op"]
-    lhs = marker_dict["lhs"]
-    rhs = marker_dict["rhs"]
-    # This is where the spec sets for each side land if we have an "or" operator
-    side_spec_list = []
-    side_markers_list = []
-    finalized_marker = ""
-    specset = SpecifierSet()
-    # Essentially we will iterate over each side of the parsed marker if either one is
-    # A mapping instance (i.e. a dictionary) and recursively parse and reduce the specset
-    # Union the "and" specs, intersect the "or"s to find the most appropriate range
-    if any(isinstance(side, Mapping) for side in (lhs, rhs)):
-        for side in (lhs, rhs):
-            side_specs = set()
-            side_markers = []
-            if isinstance(side, Mapping):
-                merged_side_specs, merged_side_residual = parse_marker_dict(side)
-                side_specs.update(merged_side_specs)
-                if merged_side_residual:
-                    residual = str(merged_side_residual)
-                    # Keep "(a or b)" parenthesized when embedded in an
-                    # "and" context so the precedence is preserved.
-                    if side.get("op") == "or":
-                        residual = f"({residual})"
-                    side_markers.append(residual)
-            else:
-                marker = _ensure_marker(side)
-                marker_parts = getattr(marker, "_markers", [])
-                if marker_parts and marker_parts[0][0].value == "python_version":
-                    side_specs |= set(get_specset(marker_parts))
-                else:
-                    side_markers.append(str(marker))
-            side_spec_list.append(side_specs)
-            side_markers_list.append(side_markers)
-        if op == "and":
-            # When we are "and"-ing things together, it probably makes the most sense
-            # to reduce them here into a single PySpec instance
-            specs = reduce(lambda x, y: set(x) | set(y), side_spec_list)
-            residuals = [m for markers in side_markers_list for m in markers]
-            if not specs and not residuals:
-                return specset, finalized_marker
-            if residuals:
-                finalized_marker = Marker(" and ".join(dict.fromkeys(residuals)))
-            specset._specs = frozenset(specs)
-            return specset, finalized_marker
-        # An "or" cannot be reduced to a conjunctive specifier set, so the
-        # whole subtree is kept as residual marker text instead of being
-        # reduced to specifiers. That preserves arbitrary nesting, including
-        # python_version constraints inside the disjunction.
-        return specset, Marker(_marker_dict_to_str(marker_dict, top_level=True))
-    else:
-        # At the tip of the tree we are dealing with strings all around and they just need
-        # to be smashed together
-        if lhs == "python_version":
-            marker = Marker("{lhs} {op} {rhs}".format(**marker_dict))
-            marker_parts = getattr(marker, "_markers", [])
-            _set = get_specset(marker_parts)
-            if _set:
-                specset._specs = frozenset(set(_set))
-            return specset, finalized_marker
-        # Other variables (sys_platform, python_full_version, ...) are kept
-        # verbatim as residual marker text instead of being dropped.
-        return specset, f"{lhs} {op} {rhs}"
-
-
 def _contains_micro_version(version_string):
     return re.search(r"\d+\.\d+\.\d+", version_string) is not None
-
-
-def merge_markers(m1: Marker, m2: Marker) -> Optional[Marker]:
-    if not all((m1, m2)):
-        return next(iter(v for v in (m1, m2) if v), None)
-    _markers = [str(_ensure_marker(marker)) for marker in (m1, m2)]
-    # normalize_marker_str only returns None for falsy input, filtered here.
-    marker_str = " and ".join([normalize_marker_str(m) for m in _markers if m])  # type: ignore[misc]
-    return _ensure_marker(normalize_marker_str(marker_str))
-
-
-def _or_group_has_python_version(elements):
-    """True when an ``or`` group in the marker tree contains a python_version
-    constraint.
-
-    Python constraints under a disjunction cannot be split into a
-    conjunctive specifier set, so such markers must be kept verbatim instead
-    of being reduced.
-    """
-    if "or" in elements and _markers_contains_key(elements, "python_version"):
-        return True
-    return any(
-        isinstance(el, list) and _or_group_has_python_version(el)
-        for el in elements
-    )
-
-
-def normalize_marker_str(marker) -> Optional[str]:
-    marker_str = ""
-    if not marker:
-        return None
-    if not is_instance(marker, Marker):
-        marker = _ensure_marker(marker)
-    if _or_group_has_python_version(marker._markers):
-        # Disjunctive python_version constraints cannot be reduced to a
-        # conjunctive specifier set; keep the marker verbatim.
-        return str(marker).replace('"', "'")
-    pyversion = get_contained_pyversions(marker)
-    marker = get_without_pyversion(marker)
-    if pyversion:
-        parts = cleanup_pyspecs(pyversion)
-        marker_str = " and ".join([format_pyversion(pv) for pv in parts])
-    if marker:
-        if marker_str:
-            marker_str = f"{marker_str!s} and {marker!s}"
-        else:
-            marker_str = f"{marker!s}"
-    return marker_str.replace('"', "'")
 
 
 def marker_from_specifier(spec) -> Marker:
@@ -645,19 +333,46 @@ def marker_from_specifier(spec) -> Marker:
     major_exclusions = {
         clause for clause in clauses if re.fullmatch(r"!=\s*\d+\.\*", clause)
     }
+    # A pre/dev/post bound on the minor version (ex >=3.12rc1, a valid
+    # Requires-Python) must keep its suffix: reducing it through the
+    # python_version path would crash on int("12rc1") or silently widen
+    # the bound to the final release. Emit it against python_full_version,
+    # which carries the suffix on pre-release interpreters.
+    prerelease_segments = []
+    prerelease_set = set()
+    for clause in clauses:
+        if clause in major_exclusions:
+            continue
+        try:
+            parsed_spec = Specifier(clause)
+            parsed_version = Version(parsed_spec.version)
+        except (InvalidSpecifier, InvalidVersion):
+            continue
+        if len(parsed_version.release) <= 2 and (
+            parsed_version.is_prerelease
+            or parsed_version.is_devrelease
+            or parsed_version.is_postrelease
+        ):
+            prerelease_set.add(clause)
+            prerelease_segments.append(
+                f"python_full_version {parsed_spec.operator} '{parsed_spec.version}'"
+            )
     remaining_specs = ",".join(
-        clause for clause in clauses if clause not in major_exclusions
+        clause
+        for clause in clauses
+        if clause not in major_exclusions and clause not in prerelease_set
     )
     # The comma-separated clauses of a specifier must all hold, so bounds of
     # the same kind are reduced with "and" (the tightest one wins).
     marker_segments = [
         format_pyversion(marker_segment)
-        for marker_segment in cleanup_pyspecs(remaining_specs, joiner="and")
+        for marker_segment in reduce_specifier_specs(remaining_specs, joiner="and")
     ]
     marker_segments.extend(
         format_pyversion(("!=", Specifier(clause).version))
         for clause in sorted(major_exclusions)
     )
+    marker_segments.extend(prerelease_segments)
     marker_str = " and ".join(marker_segments).replace('"', "'")
     return Marker(marker_str)
 

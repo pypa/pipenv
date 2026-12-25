@@ -10,6 +10,8 @@ from pipenv.cli.options import (
     build_parser,
     build_state,
 )
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
 from pipenv.utils.environment import load_dot_env
 from pipenv.utils.processes import subprocess_run
@@ -39,7 +41,7 @@ def do_py(project, system=False, bare=False):
     if not project.venv_locator.exists:
         err.print(
             "[red]No virtualenv has been created for this project[/red] "
-            f"[yellow bold]{project.pipfile.project_directory}[/yellow bold] "
+            f"[yellow bold]{rich_escape(str(project.pipfile.project_directory))}[/yellow bold] "
             "[red] yet![/red]"
         )
         sys.exit(1)
@@ -52,11 +54,20 @@ def do_py(project, system=False, bare=False):
 
 
 def _open_editor(filename):
-    """Open filename in the user's editor (replaces click.edit)."""
+    """Open filename in the user's editor (replaces click.edit).
+
+    The editor may hold arguments, such as ``code --wait``. No shell runs, so
+    a quote or ``$(...)`` in filename reaches the editor unchanged.
+    """
+    import shutil
     import subprocess
 
+    from pipenv.cmdparse import _split_script
+
     editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
-    subprocess.call([editor, str(filename)])
+    # An unquoted path with a space is one program, not a program and arguments.
+    command = [editor] if shutil.which(editor) else _split_script(editor)
+    subprocess.call([*command, str(filename)])
 
 
 def cmd_install(args, state):
@@ -123,7 +134,7 @@ def cmd_remove(args, state):
         sys.exit(1)
     if state.project.venv_locator.exists:
         loc = state.project.venv_locator.location
-        console.print(f"[bold]Removing virtualenv[/bold] ([green]{loc}[/green])...")
+        console.print(f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])...")
         with console.status("Running..."):
             cleanup_virtualenv(state.project, bare=True)
         return 0
@@ -345,29 +356,36 @@ def cmd_check(args, state):
 
 
 def cmd_audit(args, state):
+    from contextlib import redirect_stdout
+
     from pipenv.routines.audit import do_audit
 
-    do_audit(
-        state.project,
-        python=state.python,
-        system=state.system,
-        output=args.output,
-        quiet=state.quiet,
-        verbose=state.verbose,
-        strict=args.strict,
-        ignore=args.ignore,
-        fix=args.fix,
-        dry_run=args.dry_run,
-        skip_editable=args.skip_editable,
-        no_deps=args.no_deps,
-        local_only=args.local,
-        vulnerability_service=args.vulnerability_service,
-        descriptions=args.desc,
-        aliases=args.aliases,
-        output_file=args.output_file,
-        pypi_mirror=state.pypi_mirror,
-        use_lockfile=args.locked,
-    )
+    # Python setup messages go to stderr. The scanner inherits the original
+    # stdout file descriptor, so its JSON/SBOM output stays parseable.
+    with redirect_stdout(sys.stderr):
+        do_audit(
+            state.project,
+            python=state.python,
+            system=state.system,
+            output=args.output,
+            quiet=state.quiet,
+            verbose=state.verbose,
+            strict=args.strict,
+            ignore=args.ignore,
+            fix=args.fix,
+            dry_run=args.dry_run,
+            skip_editable=args.skip_editable,
+            no_deps=args.no_deps,
+            local_only=args.local,
+            vulnerability_service=args.vulnerability_service,
+            descriptions=args.desc,
+            aliases=args.aliases,
+            output_file=args.output_file,
+            pypi_mirror=state.pypi_mirror,
+            use_lockfile=args.locked,
+            categories=args.categories,
+            require_hashes=args.require_hashes,
+        )
 
 
 def cmd_update(args, state):
@@ -450,7 +468,7 @@ def cmd_open(args, state):
         p = p.with_suffix(".py")
     if p.name == "__init__.py":
         p = p.parent
-    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold")
+    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold", markup=False, emoji=False)
     inline_activate_virtual_environment(state.project)
     _open_editor(p)
     return 0
@@ -510,7 +528,7 @@ def cmd_scripts(args, state):
         try:
             Script.parse(value)
         except (ScriptEmptyError, ScriptParseError) as e:
-            err.print(f"Can't list script {name!r}: {e}")
+            err.print(f"Can't list script {name!r}: {e}", markup=False, emoji=False)
             sys.exit(1)
     first_column_width = max(len(word) for word in ["Command"] + list(scripts_dict))
     second_column_width = max(
@@ -528,12 +546,18 @@ def cmd_verify(args, state):
     if not state.project.pipfile.exists:
         err.print("No Pipfile present at project home.")
         sys.exit(1)
-    if state.project.lockfile.hash() != state.project.pipfile.calculate_hash():
+    lockfile = state.project.lockfile
+    lock_name = (
+        os.path.basename(lockfile.pylock_location)
+        if lockfile.pylock_is_primary
+        else "Pipfile.lock"
+    )
+    if lockfile.hash() != state.project.pipfile.calculate_hash():
         err.print(
-            "Pipfile.lock is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
+            f"{rich_escape(lock_name)} is out-of-date. Run [yellow bold]$ pipenv lock[/yellow bold] to update."
         )
         sys.exit(1)
-    console.print("Pipfile.lock is up-to-date.", style="green")
+    console.print(f"{rich_escape(lock_name)} is up-to-date.", style="green")
     sys.exit(0)
 
 
@@ -578,10 +602,18 @@ def cmd_pylock(args, state):
             )
             pylock_file.write()
             console.print(
-                f"[bold green]Generated pylock.toml at {output_path}[/bold green]"
+                f"Generated pylock.toml at {output_path}",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
         except Exception as e:
-            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error generating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     elif args.from_pyproject:
@@ -597,14 +629,22 @@ def cmd_pylock(args, state):
             )
             pylock_file.write()
             console.print(
-                f"[bold green]Generated pylock.toml skeleton at {output_path}[/bold green]"
+                f"Generated pylock.toml skeleton at {output_path}",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
             console.print(
                 "[yellow]Note: This is a skeleton file. Package versions and hashes "
                 "need to be resolved by running 'pipenv lock'.[/yellow]"
             )
         except Exception as e:
-            err.print(f"[bold red]Error generating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error generating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     elif args.validate:
@@ -614,27 +654,65 @@ def cmd_pylock(args, state):
             sys.exit(1)
         try:
             pylock_file = PylockFile.from_path(pylock_path)
+            pylock_file.validate()
             console.print(
-                f"[bold green]✓ Valid pylock.toml (version {pylock_file.lock_version})[/bold green]"
+                f"✓ Valid pylock.toml (version {pylock_file.lock_version})",
+                style="bold green",
+                markup=False,
+                emoji=False,
             )
-            console.print(f"  Created by: {pylock_file.created_by}")
+            console.print(f"  Created by: {pylock_file.created_by}", markup=False, emoji=False)
             console.print(f"  Packages: {len(pylock_file.packages)}")
             if pylock_file.requires_python:
-                console.print(f"  Requires Python: {pylock_file.requires_python}")
+                console.print(
+                    f"  Requires Python: {pylock_file.requires_python}",
+                    markup=False,
+                    emoji=False,
+                )
             if pylock_file.extras:
-                console.print(f"  Extras: {', '.join(pylock_file.extras)}")
+                console.print(
+                    f"  Extras: {', '.join(pylock_file.extras)}",
+                    markup=False,
+                    emoji=False,
+                )
             if pylock_file.dependency_groups:
                 console.print(
-                    f"  Dependency Groups: {', '.join(pylock_file.dependency_groups)}"
+                    f"  Dependency Groups: {', '.join(pylock_file.dependency_groups)}",
+                    markup=False,
+                    emoji=False,
                 )
         except PylockVersionError as e:
-            err.print(f"[bold red]Version error: {e}[/bold red]")
+            err.print(
+                f"Version error: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
         except PylockFormatError as e:
-            err.print(f"[bold red]Format error: {e}[/bold red]")
+            problems = str(e).splitlines()
+            if len(problems) == 1:
+                err.print(
+                    f"Format error: {problems[0]}",
+                    style="bold red",
+                    markup=False,
+                    emoji=False,
+                )
+            else:
+                err.print("[bold red]Format error:[/bold red]")
+                for problem in problems:
+                    err.print(
+                        Text.assemble("  ", ("-", "red"), " ", problem),
+                        emoji=False,
+                    )
             sys.exit(1)
         except Exception as e:
-            err.print(f"[bold red]Error validating pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error validating pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             sys.exit(1)
 
     else:
@@ -642,12 +720,28 @@ def cmd_pylock(args, state):
         if pylock_path:
             try:
                 pylock_file = PylockFile.from_path(pylock_path)
-                console.print(f"[bold]pylock.toml[/bold]: {pylock_path}")
-                console.print(f"  Version: {pylock_file.lock_version}")
-                console.print(f"  Created by: {pylock_file.created_by}")
+                console.print(
+                    Text.assemble(("pylock.toml", "bold"), ": ", str(pylock_path)),
+                    emoji=False,
+                )
+                console.print(
+                    f"  Version: {pylock_file.lock_version}",
+                    markup=False,
+                    emoji=False,
+                )
+                console.print(
+                    f"  Created by: {pylock_file.created_by}",
+                    markup=False,
+                    emoji=False,
+                )
                 console.print(f"  Packages: {len(pylock_file.packages)}")
             except Exception as e:
-                err.print(f"[yellow]Found pylock.toml but could not parse: {e}[/yellow]")
+                err.print(
+                    f"Found pylock.toml but could not parse: {e}",
+                    style="yellow",
+                    markup=False,
+                    emoji=False,
+                )
         else:
             console.print("[dim]No pylock.toml found.[/dim]")
             console.print(
@@ -734,7 +828,15 @@ def cli():
     # defaults never overwrite values already parsed by the root parser
     # (e.g. ``pipenv --python 3.11 sync``).  Ensure the attributes exist
     # before env-var overlay and state building.
-    for _attr in ("python", "pypi_mirror", "verbose", "quiet", "clear", "system"):
+    for _attr in (
+        "python",
+        "pypi_mirror",
+        "verbose",
+        "quiet",
+        "clear",
+        "system",
+        "site_packages",
+    ):
         if not hasattr(args, _attr):
             setattr(args, _attr, None)
 
@@ -811,7 +913,7 @@ def cli():
             if not state.project.venv_locator.exists:
                 err.print(
                     "[red]No virtualenv has been created for this project[/red]"
-                    f"[bold]{state.project.pipfile.project_directory}[/bold]"
+                    f"[bold]{rich_escape(str(state.project.pipfile.project_directory))}[/bold]"
                     " [red]yet![/red]"
                 )
                 sys.exit(1)

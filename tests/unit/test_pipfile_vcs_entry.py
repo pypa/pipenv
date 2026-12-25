@@ -14,6 +14,7 @@ import pytest
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.project import Project
+from pipenv.utils.dependencies import expansive_install_req_from_line
 
 PIPFILE_BARE = """\
 [[source]]
@@ -139,3 +140,73 @@ def test_vcs_ref_split_when_host_is_unexpanded_env_var(entry_for, line, expected
     # The revision must not remain in the recorded URL.
     if expected_ref:
         assert not entry["git"].endswith(f"@{expected_ref}")
+
+
+WHEEL = "https://example.com/pkg-1.0-py3-none-any.whl"
+GIT = "git+https://example.com/org/repo.git@v1"
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    "line, name, expected",
+    [
+        (f"pkg @ {WHEEL}", "pkg", {"file": WHEEL}),
+        (f"pkg   @   {WHEEL}", "pkg", {"file": WHEEL}),
+        (f"pkg@{WHEEL}", "pkg", {"file": WHEEL}),
+        (f"My_Pkg @ {WHEEL}", "my-pkg", {"file": WHEEL}),
+        (f"pkg[extra] @ {WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (f"pkg[extra]@{WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (f"pkg[extra]\t@ {WHEEL}", "pkg", {"file": WHEEL, "extras": ["extra"]}),
+        (
+            f"pkg[d,c,b,a] @ {WHEEL}",
+            "pkg",
+            {"file": WHEEL, "extras": ["a", "b", "c", "d"]},
+        ),
+        (
+            f"pkg[extra] @ {WHEEL} ; python_version > '3'",
+            "pkg",
+            {
+                "file": WHEEL,
+                "extras": ["extra"],
+                "markers": 'python_version > "3"',
+            },
+        ),
+        (
+            f"pkg [b, a] @ {GIT}",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "ref": "v1",
+                "extras": ["a", "b"],
+            },
+        ),
+        (
+            f"-e pkg @ {GIT}",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "ref": "v1",
+                "editable": True,
+            },
+        ),
+    ],
+)
+def test_direct_reference_uses_the_bare_name_as_key(project_bare, line, name, expected):
+    """``pkg @ url`` was written as ``"pkg "`` and could not be removed again."""
+    install_req, _ = expansive_install_req_from_line(line)
+    pipfile = project_bare.pipfile
+    pipfile.add_package(install_req, line)
+
+    packages = pipfile.get_section("packages")
+    assert {key: dict(value) for key, value in packages.items()} == {name: expected}
+
+    assert pipfile.remove_package(name, category="packages")
+    assert not pipfile.get_section("packages")
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("url", [WHEEL, GIT])
+def test_direct_reference_keeps_extras_on_the_requirement(url):
+    install_req, _ = expansive_install_req_from_line(f"pkg[b, a] @ {url}")
+
+    assert set(install_req.extras) == {"a", "b"}

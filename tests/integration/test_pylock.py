@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,44 @@ import pytest
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
+
+
+@pytest.mark.parametrize("command", [["sync"], ["install", "--ignore-pipfile"]])
+@pytest.mark.parametrize(
+    "body,field",
+    [
+        # Rejected by the structural check before extras/groups are read.
+        ("packages = [1]\n", "packages[0]"),
+        ('packages = [{name = "demo", version = 1}]\n', "version"),
+        # Only conversion rejects this, after the environment check.
+        (
+            (
+                "sources = [1]\n"
+                'packages = [{name = "demo", version = "1.0", wheels = '
+                '[{name = "demo-1.0-py3-none-any.whl", '
+                'hashes = {sha256 = "abc"}}]}]\n'
+            ),
+            "sources[0]",
+        ),
+    ],
+)
+def test_malformed_pylock_cli_error_has_no_traceback(tmp_path, command, body, field):
+    (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    (tmp_path / "pylock.toml").write_text(
+        'lock-version = "1.0"\ncreated-by = "test"\n' + body, encoding="utf-8"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "pipenv", *command, "--system"],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = " ".join((result.stdout + result.stderr).split())
+    assert result.returncode != 0, output
+    assert field in output
+    assert "Traceback" not in output
 
 
 @pytest.mark.parametrize("command", ["install", "sync"])
@@ -126,6 +166,49 @@ def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pyp
             assert "Version: 1.16.0" in installed.stdout
         assert pylock_path.read_bytes() == original_pylock
         assert not project.lockfile_path.exists()
+
+
+def test_lock_format_pylock_never_writes_pipfile_lock(pipenv_instance_file_pypi):
+    """GH-6910: with ``lock_format = "pylock"`` pylock.toml is the only lock."""
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "pypi"\nurl = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n[pipenv]\nlock_format = "pylock"\n',
+            encoding="utf-8",
+        )
+        pylock_path = Path(project.path) / "pylock.toml"
+        outputs = {}
+        for command in (
+            "lock",
+            "lock --clear",
+            "sync",
+            f"install --deploy --pypi-mirror {project.index_url}",
+            "update",
+            "verify",
+            "requirements",
+        ):
+            result = project.pipenv(command)
+            assert result.returncode == 0, (command, result.stdout + result.stderr)
+            assert not project.lockfile_path.exists(), command
+            outputs[command] = result.stdout + result.stderr
+        assert "Updated pylock.toml" in outputs["lock"]
+        assert "pylock.toml is up-to-date" in outputs["verify"]
+        assert "six==1.16.0" in outputs["requirements"]
+        assert pylock_path.is_file()
+        installed = project.pipenv("run python -m pip show six")
+        assert installed.returncode == 0, installed.stderr
+        assert "Version: 1.16.0" in installed.stdout
+
+        result = project.pipenv("upgrade six==1.17.0")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        upgraded = PylockFile.from_path(pylock_path).packages
+        assert [(p["name"], p["version"]) for p in upgraded] == [("six", "1.17.0")]
+
+        result = project.pipenv("uninstall six")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        assert PylockFile.from_path(pylock_path).packages == []
 
 
 @pytest.fixture

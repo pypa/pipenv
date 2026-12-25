@@ -1,4 +1,6 @@
+import json
 import os
+import sys
 
 import pytest
 
@@ -114,6 +116,36 @@ def test_parse_sequence_non_string_element_raises():
 
 @pytest.mark.run
 @pytest.mark.script
+@pytest.mark.parametrize(
+    "call",
+    [
+        "func(\n  42\n)",
+        'func("hello world")',
+        'func("1+2")',
+        'func("")',
+        r'func("say \"hello\"")',
+        r"func('a\\b')",
+    ],
+)
+def test_parse_callable_preserves_python_arguments(call):
+    table = tomlkit.inline_table()
+    table["call"] = f"pkg.mod:{call}"
+
+    script = Script.parse(table)
+
+    assert script.is_callable
+    assert script.cmd_args == ["python", "-c", f"import pkg.mod as _m; _m.{call}"]
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_parse_string_and_sequence_are_not_callable():
+    assert not Script.parse("python -c 'print(1)'").is_callable
+    assert not Script.parse(["pytest -x"]).is_callable
+
+
+@pytest.mark.run
+@pytest.mark.script
 def test_parse_empty_inline_table_raises_clean_error():
     """A ``[scripts] name = {}`` entry raises ScriptEmptyError, not IndexError.
 
@@ -209,10 +241,85 @@ def test_cmdify_quote_if_paren_in_command():
 
 @pytest.mark.run
 @pytest.mark.script
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ([""], 'python ""'),
+        (["a b\\\n"], 'python "a b\\\n"'),
+        (["a b\\"], 'python "a b\\\\"'),
+        (["C:\\Program Files\\"], 'python "C:\\Program Files\\\\"'),
+        (['a"b'], 'python "a\\"b"'),
+    ],
+)
+def test_cmdify_preserves_empty_trailing_backslash_and_quote_args(args, expected):
+    """cmdify must not drop or mangle these arguments on the Windows shell path.
+
+    An empty argument vanished entirely, a trailing backslash escaped the
+    closing quote CreateProcess-style parsing relies on, and an embedded
+    double quote was left unquoted to toggle quoting mid-argument.
+    """
+    assert Script("python", args).cmdify() == expected
+
+
+@pytest.mark.run
+@pytest.mark.script
 def test_cmdify_quote_if_carets():
     """Ensure arguments are quoted if they contain carets."""
     script = Script("foo^bar", ["baz^rex"])
     assert script.cmdify() == '"foo^bar" "baz^rex"', script
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (["a&b"], 'echo "a&b"'),
+        (["a|b"], 'echo "a|b"'),
+        (["a>b"], 'echo "a>b"'),
+        (["a<b"], 'echo "a<b"'),
+        (["x&&y"], 'echo "x&&y"'),
+    ],
+)
+def test_cmdify_quotes_shell_operator_args(args, expected):
+    """cmdify must quote shell operators so cmd.exe keeps them as argument text.
+
+    Unquoted, ``echo a&b`` runs ``echo a`` and then tries to run ``b`` as a
+    second command on the ``shell=True`` fallback path, instead of passing
+    ``a&b`` to echo the way the direct CreateProcess path does.
+    """
+    assert Script("echo", args).cmdify() == expected
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_cmdify_quotes_shell_operator_command():
+    """Ensure the command itself is quoted if it contains shell operators."""
+    script = Script("a&b", ["c|d"])
+    assert script.cmdify() == '"a&b" "c|d"', script
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.skipif(os.name != "nt", reason="Requires cmd.exe")
+def test_windows_shell_fallback_preserves_operator_args(tmp_path, monkeypatch):
+    from pipenv.routines import shell
+
+    # Force the fallback while still running the real shell and child process.
+    monkeypatch.setattr(shell, "system_which", lambda command, path: None)
+    monkeypatch.chdir(tmp_path)
+    probe = tmp_path / "argv.py"
+    probe.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "Path('argv.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    args = ["a&b", "a|b", "a>b", "a<b", "x&&y"]
+    script = Script(sys.executable, [probe.name, *args])
+    with shell._launch_windows_subprocess(script, os.environ) as child:
+        assert child.wait(timeout=30) == 0
+    assert json.loads((tmp_path / "argv.json").read_text(encoding="utf-8")) == args
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +406,25 @@ def test_inline_env_var_not_extracted_from_args():
     assert new_script is script
     assert env == {}
     assert new_script.args == ["script.py", "FOO=bar"]
+
+
+@pytest.mark.run
+@pytest.mark.script
+def test_inline_env_var_in_first_sequence_step_keeps_sequence():
+    """A sequence keeps every step when its first step starts with KEY=value.
+
+    Each step's inline variables are extracted when that step runs, so the
+    first step's variables must not apply to the following steps.
+    """
+    script = Script.parse(["FOO=1 python -c pass", "python --version"])
+    new_script, env = script.with_extracted_env_vars()
+    assert new_script is script
+    assert env == {}
+    assert new_script.is_sequence
+    assert [step.cmd_args for step in new_script._sequence] == [
+        ["FOO=1", "python", "-c", "pass"],
+        ["python", "--version"],
+    ]
 
 
 # ---------------------------------------------------------------------------

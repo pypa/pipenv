@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from pipenv.patched.pip._vendor.packaging.pylock import Pylock
 from pipenv.utils.pylock import PylockFile
 
 

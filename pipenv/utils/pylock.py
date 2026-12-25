@@ -12,7 +12,18 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 from urllib.parse import urljoin, urlsplit
 
 from pipenv.utils import err
@@ -45,6 +56,12 @@ class PylockEnvironmentError(PylockError):
     pass
 
 
+class PylockGenerationError(PylockError):
+    """Raised when a pylock.toml file cannot be generated from Pipfile.lock."""
+
+    pass
+
+
 # pylock.toml is read several times per command; warn about a newer minor
 # lock-version once per file.
 _warned_newer_lock_versions: Set[Path] = set()
@@ -63,6 +80,8 @@ class PylockFile:
         lockfile_path: Union[str, Path],
         pylock_path: Optional[Union[str, Path]] = None,
         dev_groups: Optional[List[str]] = None,
+        resolver_files: Optional[Mapping[Any, Sequence[Any]]] = None,
+        lockfile_data: Optional[Mapping[str, Any]] = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -70,6 +89,11 @@ class PylockFile:
             lockfile_path: Path to the Pipfile.lock file
             pylock_path: Path to save the pylock.toml file, defaults to pylock.toml in the same directory
             dev_groups: List of dependency group names for develop packages (default: ['dev'])
+            resolver_files: Distribution files the resolver reported, keyed by
+                :func:`resolver_files_key`. Packages they cover need no
+                Simple API request; the rest are looked up as before.
+            lockfile_data: Pipfile.lock content to convert instead of reading
+                ``lockfile_path``, which then need not exist (GH-6910).
 
         Returns:
             A PylockFile instance
@@ -81,7 +105,7 @@ class PylockFile:
         if isinstance(lockfile_path, str):
             lockfile_path = Path(lockfile_path)
 
-        if not lockfile_path.exists():
+        if lockfile_data is None and not lockfile_path.exists():
             raise FileNotFoundError(f"Pipfile.lock not found: {lockfile_path}")
 
         if pylock_path is None:
@@ -93,11 +117,12 @@ class PylockFile:
         if dev_groups is None:
             dev_groups = ["dev"]
 
-        try:
-            with open(lockfile_path, encoding="utf-8-sig") as f:
-                lockfile_data = json.load(f)
-        except Exception as e:
-            raise ValueError(f"Invalid Pipfile.lock file: {e}")
+        if lockfile_data is None:
+            try:
+                with open(lockfile_path, encoding="utf-8-sig") as f:
+                    lockfile_data = json.load(f)
+            except Exception as e:
+                raise ValueError(f"Invalid Pipfile.lock file: {e}")
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -120,11 +145,12 @@ class PylockFile:
                     )
         del group_categories["default"]
 
-        # Create the basic pylock.toml structure
+        # Create the basic pylock.toml structure.  ``environments`` and
+        # ``extras`` are only written when they have content: an empty
+        # ``environments`` list is specified but can never match, and
+        # installers must reject that (PEP 751).
         pylock_data: Dict[str, Any] = {
             "lock-version": "1.0",
-            "environments": [],
-            "extras": [],
             "dependency-groups": list(dict.fromkeys(
                 group for section, groups in category_groups.items()
                 if section != "default" for group in groups
@@ -144,12 +170,6 @@ class PylockFile:
             # A pylock import can store an entire specifier in python_version.
             has_operator = version.lstrip().startswith(("<", ">", "=", "!", "~"))
             pylock_data["requires-python"] = version if has_operator else f">={version}"
-
-        # Ensure all values are properly formatted for TOML
-        # Convert None values to empty strings or arrays
-        for key in ["environments", "extras", "dependency-groups", "default-groups"]:
-            if key in pylock_data and pylock_data[key] is None:
-                pylock_data[key] = []
 
         # Extract sources and build index URL map
         sources = meta.get("sources", [])
@@ -179,6 +199,23 @@ class PylockFile:
                 marker = f"({group_marker}) and ({marker})" if marker else group_marker
                 # Pipfile.lock keys keep dots; PEP 751 names must be normalized.
                 normalized_name = canonicalize_name(name)
+                version = package_data.get("version")
+                source = _pylock_source_from_lockfile_entry(package_data)
+                # Pipfile.lock records marker-excluded packages with
+                # ``"version": "*"`` and no hashes. Without a version, wheel,
+                # sdist or source location there is nothing PEP 751 can record,
+                # and pip rejects the whole file. Leave the entry out and warn.
+                if not source and (not version or version == "*"):
+                    markers = package_data.get("markers") or "none"
+                    err.print(
+                        f"Warning: Omitting {name!r} from pylock.toml "
+                        "because it has no pinned version or artifact "
+                        f"(markers: {markers}).",
+                        style="yellow",
+                        markup=False,
+                        emoji=False,
+                    )
+                    continue
                 shared_entry = next(
                     (entry for original, entry in entries_by_name.get(normalized_name, [])
                      if _same_locked_package(original, package_data)),
@@ -194,12 +231,8 @@ class PylockFile:
                 )
 
                 # Add version if present and not a wildcard
-                if "version" in package_data:
-                    version = package_data["version"]
-                    if version == "*":
-                        # Skip wildcard versions - they don't belong in pylock.toml
-                        pass
-                    elif version.startswith("=="):
+                if version and version != "*":
+                    if version.startswith("=="):
                         package["version"] = version[2:]
                     else:
                         package["version"] = version
@@ -207,7 +240,6 @@ class PylockFile:
                 # Packages from a local path, a VCS or a URL don't come from the
                 # index: record where they come from (PEP 751 packages.directory,
                 # packages.vcs, packages.archive) instead of an index and wheels.
-                source = _pylock_source_from_lockfile_entry(package_data)
                 if source:
                     package.update(source)
                     pylock_data["packages"].append(package)
@@ -228,9 +260,18 @@ class PylockFile:
                     source_info = source_map.get(package_data.get("index"))
                     if source_info is None and sources:
                         source_info = sources[0]
-                    files = _files_for_lockfile_hashes(
-                        name, package["index"], hashes, source_info
+                    files = _files_from_resolver(
+                        (resolver_files or {}).get(
+                            resolver_files_key(name, version, package_data.get("index"))
+                        ),
+                        package["index"],
+                        hashes,
                     )
+                    if files is None:
+                        files = _files_for_lockfile_hashes(
+                            name, package["index"], hashes, source_info
+                        )
+                    files = _require_pylock_files(files, name, package["index"])
                     wheels = [item for item in files if item["name"].endswith(".whl")]
                     sdists = [item for item in files if not item["name"].endswith(".whl")]
                     if wheels:
@@ -335,12 +376,288 @@ class PylockFile:
         if int(minor) > 0 and path.resolve() not in _warned_newer_lock_versions:
             _warned_newer_lock_versions.add(path.resolve())
             err.print(
-                f"[bold yellow]Warning: {path} has lock-version {lock_version}, "
+                f"Warning: {path} has lock-version {lock_version}, "
                 "newer than the 1.0 pipenv supports; keys added after 1.0 are "
-                "ignored.[/bold yellow]"
+                "ignored.",
+                style="bold yellow",
+                markup=False,
+                emoji=False,
             )
 
         return cls(path=path, data=data_dict)
+
+    def validation_errors(self) -> List[str]:
+        """Return all PEP 751 structural violations in this lock file."""
+        errors: List[str] = []
+
+        lock_version = self.data.get("lock-version")
+        if not isinstance(lock_version, str) or not re.fullmatch(r"1\.\d+", lock_version):
+            errors.append(
+                f"Unsupported or invalid lock-version {lock_version!r}; expected '1.0'"
+            )
+
+        if "created-by" not in self.data:
+            errors.append("Missing required field: created-by")
+        elif not isinstance(self.data.get("created-by"), str):
+            errors.append("created-by must be a string")
+
+        def validate_string_array(key: str) -> List[str]:
+            array_errors, strings = _string_array_errors(self.data, key)
+            errors.extend(array_errors)
+            return strings
+
+        requires_python = self.data.get("requires-python")
+        if requires_python is not None and not isinstance(requires_python, str):
+            errors.append("requires-python must be a string")
+
+        validate_string_array("environments")
+        validate_string_array("extras")
+        dependency_groups = validate_string_array("dependency-groups")
+        default_groups = validate_string_array("default-groups")
+        repeated_groups = []
+        for group in default_groups:
+            if group in dependency_groups and group not in repeated_groups:
+                repeated_groups.append(group)
+        if repeated_groups:
+            errors.append(
+                "default-groups must not repeat dependency-groups entries: "
+                + ", ".join(repr(group) for group in repeated_groups)
+            )
+
+        # ``sources`` is a pipenv extension conversion consumes, so a
+        # malformed value must be reported here instead of being split
+        # into characters or keys during conversion.
+        if "sources" in self.data:
+            errors.extend(_sources_validation_errors(self.data["sources"]))
+
+        if "packages" not in self.data:
+            errors.append("Missing required field: packages")
+            packages: List[Any] = []
+        elif not isinstance(self.data.get("packages"), list):
+            errors.append("packages must be an array of tables")
+            packages = []
+        else:
+            packages = self.data["packages"]
+
+        for index, package in enumerate(packages):
+            if not isinstance(package, dict):
+                errors.append(f"packages[{index}]: package entry must be a table")
+                continue
+            errors.extend(self._package_validation_errors(index, package))
+
+        return errors
+
+    def _package_validation_errors(
+        self, index: int, package: Dict[str, Any]
+    ) -> List[str]:
+        errors: List[str] = []
+        location = f"packages[{index}]"
+        name = package.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"{location}: name is required")
+            label = location
+        else:
+            label = f"{location} ({name})"
+
+        errors.extend(
+            _package_string_field_errors(
+                label,
+                package,
+                ("version", "marker", "requires-python", "index"),
+            )
+        )
+
+        index_url = package.get("index")
+        if isinstance(index_url, str) and index_url and _is_malformed_url(index_url):
+            # Do not echo the URL: it may carry credentials.
+            errors.append(f"{label}: index is not a valid URL")
+
+        direct_fields = [
+            field
+            for field in ("vcs", "directory", "archive")
+            if field in package and package[field] is not None
+        ]
+        has_wheels = bool(package.get("wheels"))
+        has_sdist = bool(package.get("sdist"))
+        has_distribution = has_wheels or has_sdist
+
+        if len(direct_fields) > 1:
+            errors.append(f"{label}: vcs, directory, and archive are mutually exclusive")
+        if direct_fields and has_distribution:
+            errors.append(
+                f"{label}: vcs, directory, and archive cannot be combined with "
+                "wheels or sdist"
+            )
+        if not direct_fields and not has_distribution:
+            if "index" in package:
+                errors.append(
+                    f"{label}: packages with an index must include wheels and/or sdist"
+                )
+            else:
+                errors.append(
+                    f"{label}: exactly one of vcs, directory, or archive must "
+                    "be set when sdist and wheels are not set"
+                )
+
+        def check_string_fields(
+            entry: Dict[str, Any], entry_label: str, fields: Any
+        ) -> None:
+            errors.extend(
+                f"{entry_label}.{field_name} must be a string"
+                for field_name in fields
+                if field_name in entry
+                and entry[field_name] is not None
+                and not isinstance(entry[field_name], str)
+            )
+            hashes = entry.get("hashes")
+            if hashes is not None and not isinstance(hashes, dict):
+                errors.append(f"{entry_label}.hashes must be a table")
+            if isinstance(hashes, dict):
+                errors.extend(
+                    f"{entry_label}.hashes.{algorithm} must be a string"
+                    for algorithm, value in hashes.items()
+                    if not isinstance(value, str)
+                )
+
+        def check_required_location(
+            entry: Dict[str, Any], entry_label: str, fields: Any
+        ) -> None:
+            # A present-but-non-string value is already reported by
+            # check_string_fields; only report a location that is absent,
+            # None, or empty, which conversion cannot use at all.
+            if not any(
+                isinstance(entry.get(field_name), str) and entry[field_name]
+                for field_name in fields
+            ) and not any(
+                entry.get(field_name) is not None
+                and not isinstance(entry.get(field_name), str)
+                for field_name in fields
+            ):
+                prefix, _, short_label = entry_label.rpartition(": ")
+                joined = " or ".join(f"{short_label}.{f}" for f in fields)
+                errors.append(f"{prefix}: {joined} is required")
+
+        if "vcs" in package and package["vcs"] is not None:
+            vcs = package["vcs"]
+            if not isinstance(vcs, dict):
+                errors.append(f"{label}: vcs must be a table")
+            else:
+                if (
+                    "commit-id" not in vcs
+                    or not isinstance(vcs["commit-id"], str)
+                    or not vcs["commit-id"]
+                ):
+                    errors.append(f"{label}: vcs.commit-id is required")
+                if not isinstance(vcs.get("type"), str) or not vcs["type"]:
+                    if vcs.get("type") is None or isinstance(vcs.get("type"), str):
+                        errors.append(f"{label}: vcs.type is required")
+                check_required_location(vcs, f"{label}: vcs", ("url", "path"))
+                check_string_fields(
+                    vcs,
+                    f"{label}: vcs",
+                    ("type", "url", "path", "requested-revision", "subdirectory"),
+                )
+
+        if "directory" in package and package["directory"] is not None:
+            directory = package["directory"]
+            if not isinstance(directory, dict):
+                errors.append(f"{label}: directory must be a table")
+            else:
+                if "version" in package:
+                    errors.append(
+                        f"{label}: version must not be set for directory entries"
+                    )
+                check_required_location(directory, f"{label}: directory", ("path",))
+                editable = directory.get("editable")
+                if editable is not None and not isinstance(editable, bool):
+                    errors.append(f"{label}: directory.editable must be a boolean")
+                check_string_fields(
+                    directory, f"{label}: directory", ("path", "subdirectory")
+                )
+
+        if "archive" in package and package["archive"] is not None:
+            archive = package["archive"]
+            if not isinstance(archive, dict):
+                errors.append(f"{label}: archive must be a table")
+            else:
+                if not self._has_at_least_one_hash(archive) and not (
+                    archive.get("hashes") is not None
+                    and not isinstance(archive.get("hashes"), dict)
+                ):
+                    errors.append(f"{label}: archive must include at least one hash")
+                check_required_location(archive, f"{label}: archive", ("url", "path"))
+                check_string_fields(
+                    archive, f"{label}: archive", ("name", "url", "path", "subdirectory")
+                )
+
+        if "sdist" in package and package["sdist"] is not None:
+            sdist = package["sdist"]
+            if not isinstance(sdist, dict):
+                errors.append(f"{label}: sdist must be a table")
+            else:
+                if not self._has_at_least_one_hash(sdist) and not (
+                    sdist.get("hashes") is not None
+                    and not isinstance(sdist.get("hashes"), dict)
+                ):
+                    errors.append(f"{label}: sdist must include at least one hash")
+                check_string_fields(sdist, f"{label}: sdist", ("name", "url", "path"))
+
+        if "wheels" in package and package["wheels"] is not None:
+            wheels = package["wheels"]
+            if not isinstance(wheels, list):
+                errors.append(f"{label}: wheels must be an array of tables")
+            else:
+                for wheel_index, wheel in enumerate(wheels):
+                    wheel_label = f"{label}: wheels[{wheel_index}]"
+                    if not isinstance(wheel, dict):
+                        errors.append(f"{wheel_label} must be a table")
+                    else:
+                        if not self._has_at_least_one_hash(wheel) and not (
+                            wheel.get("hashes") is not None
+                            and not isinstance(wheel.get("hashes"), dict)
+                        ):
+                            errors.append(f"{wheel_label} must include at least one hash")
+                        check_string_fields(wheel, wheel_label, ("name", "url", "path"))
+
+        errors.extend(
+            f"{label}: {error}" for error in _tool_hashes_validation_errors(package)
+        )
+        return errors
+
+    @staticmethod
+    def _has_at_least_one_hash(entry: Dict[str, Any]) -> bool:
+        hashes = entry.get("hashes")
+        return isinstance(hashes, dict) and bool(hashes)
+
+    def validate(self) -> None:
+        """Validate this lock file against PEP 751.
+
+        Raises:
+            PylockFormatError: If any structural violations are found, with
+                every violation listed in the exception message.
+        """
+        errors = self.validation_errors()
+        if errors:
+            raise PylockFormatError("\n".join(errors))
+
+    def raise_for_malformed_fields(self) -> None:
+        """Reject malformed shapes in the fields install/sync read directly.
+
+        The install/sync path reads extras and selects dependency
+        groups before converting, without validating first, so this
+        structural check must run before either of those reads --
+        otherwise a malformed ``packages`` entry or group list crashes
+        with ``AttributeError``/``TypeError`` instead of a format
+        error naming the field. Narrower than :meth:`validate`: only
+        the fields that path consumes are checked.
+
+        Raises:
+            PylockFormatError: If any consumed field is malformed,
+                with every violation listed in the exception message.
+        """
+        errors = _conversion_field_errors(self.data)
+        if errors:
+            raise PylockFormatError("\n".join(errors))
 
     @classmethod
     def from_pyproject(
@@ -524,10 +841,18 @@ class PylockFile:
                     data_copy[key] = value
 
             # Convert None values to empty strings or arrays
-            for key in ["environments", "extras", "dependency-groups", "default-groups"]:
+            for key in ["dependency-groups", "default-groups"]:
                 if key in data_copy:
                     if data_copy[key] is None:
                         data_copy[key] = []
+
+            # An empty ``environments`` list is "specified" but can never
+            # match, so strict installers refuse the file; leave it out when
+            # there is nothing to put in it.  ``extras`` gets the same
+            # treatment.  Older files with empty lists are still readable.
+            for key in ["environments", "extras"]:
+                if key in data_copy and not data_copy[key]:
+                    del data_copy[key]
 
             # Convert the data to a TOML document
             doc = tomlkit.document()
@@ -632,7 +957,12 @@ class PylockFile:
                 f.write(content)
 
         except Exception as e:
-            err.print(f"[bold red]Error writing pylock.toml: {e}[/bold red]")
+            err.print(
+                f"Error writing pylock.toml: {e}",
+                style="bold red",
+                markup=False,
+                emoji=False,
+            )
             raise OSError(f"Error writing pylock.toml: {e}")
 
     @property
@@ -727,17 +1057,30 @@ class PylockFile:
 
         # Set up extras and dependency_groups for marker evaluation
         _extras = frozenset(extras) if extras is not None else frozenset()
-        _dependency_groups = (
-            frozenset(dependency_groups)
-            if dependency_groups is not None
-            else frozenset(self.default_groups)
-        )
+        if dependency_groups is not None:
+            _dependency_groups = frozenset(dependency_groups)
+        else:
+            if not isinstance(self.default_groups, list):
+                raise PylockFormatError("default-groups must be an array of strings")
+            for index, group in enumerate(self.default_groups):
+                if not isinstance(group, str):
+                    raise PylockFormatError(f"default-groups[{index}] must be a string")
+            _dependency_groups = frozenset(self.default_groups)
+
+        if not isinstance(self.packages, list):
+            raise PylockFormatError("packages must be an array of tables")
 
         result = []
 
         for package in self.packages:
+            if not isinstance(package, dict):
+                raise PylockFormatError("package entry must be a table")
             # Check if the package has a marker
             marker_str = package.get("marker")
+            if marker_str is not None and not isinstance(marker_str, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: marker must be a string"
+                )
             if marker_str:
                 try:
                     marker = Marker(marker_str)
@@ -806,12 +1149,21 @@ class PylockFile:
                 raise PylockFormatError(f"Invalid requires-python: {requires_python!r}")
             return specifier.contains(python_version, prereleases=True)
 
+        if self.requires_python is not None and not isinstance(
+            self.requires_python, str
+        ):
+            raise PylockFormatError("requires-python must be a string")
         if self.requires_python and not satisfies(self.requires_python):
             raise PylockEnvironmentError(
                 f"Python {python_version} does not satisfy the lock file's "
                 f"requires-python {self.requires_python!r}"
             )
 
+        if self.environments is not None and not isinstance(self.environments, list):
+            raise PylockFormatError("environments must be an array of strings")
+        for index, marker in enumerate(self.environments or []):
+            if not isinstance(marker, str):
+                raise PylockFormatError(f"environments[{index}] must be a string")
         if self.environments:
             try:
                 markers = [Marker(marker) for marker in self.environments]
@@ -831,7 +1183,10 @@ class PylockFile:
             dependency_groups=dependency_groups,
             environment=environment,
         ):
-            name = package.get("name", "").lower()
+            raw_name = package.get("name", "")
+            if not isinstance(raw_name, str):
+                raise PylockFormatError("package name must be a string")
+            name = raw_name.lower()
             if name in seen:
                 raise PylockFormatError(
                     f"Package {name!r} has multiple entries that match the selected "
@@ -839,6 +1194,11 @@ class PylockFile:
                 )
             seen.add(name)
             requires_python = package.get("requires-python")
+            if requires_python is not None and not isinstance(requires_python, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    "requires-python must be a string"
+                )
             if requires_python and not satisfies(requires_python):
                 raise PylockEnvironmentError(
                     f"Python {python_version} does not satisfy the requires-python "
@@ -944,6 +1304,31 @@ class PylockFile:
             for category in categories
         ))
 
+    def group_selectable_package_names(self) -> Set[str]:
+        """Return names selectable under some dependency-group combination.
+
+        Converting each category independently drops a package whose
+        marker requires several groups together (``lint and docs``):
+        no single category satisfies it. ``pipenv clean`` has no
+        selected categories, so it protects every package some group
+        combination could select. Markers without a group condition
+        keep the ordinary per-category judgment and are excluded.
+        """
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+        names = set()
+        satisfiable = {}
+        for package in self.packages:
+            name = package.get("name")
+            marker = package.get("marker")
+            if not name or not _marker_dependency_groups(marker):
+                continue
+            if marker not in satisfiable:
+                satisfiable[marker] = _group_condition_satisfiable(marker, self.extras)
+            if satisfiable[marker]:
+                names.add(canonicalize_name(name))
+        return names
+
     def _packages_for_category(self, category, groups, selected_groups=None):
         """Resolve group conditions while retaining ordinary environment markers."""
         result = []
@@ -985,6 +1370,12 @@ class PylockFile:
         Returns:
             A dictionary in Pipfile.lock format
         """
+        # Conversion runs without prior validation on the install/sync
+        # path, so reject the malformed field shapes validation reports
+        # for the fields conversion consumes, instead of crashing on
+        # them or stringifying them into the Pipfile.lock entry.
+        self.raise_for_malformed_fields()
+
         # Create the basic structure
         lockfile: Dict[str, Any] = {
             "_meta": {
@@ -1042,26 +1433,191 @@ def _index_url_key(url):
     return parsed._replace(path=parsed.path.rstrip("/")).geturl()
 
 
+def _is_malformed_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        # Accessing hostname surfaces invalid bracketed hosts that
+        # urlsplit itself defers raising on. The port is left alone:
+        # it may hold an unexpanded ``${VAR}`` placeholder.
+        _ = parsed.hostname
+    except ValueError:
+        return True
+    return False
+
+
+def _string_array_errors(data: Dict[str, Any], key: str) -> Tuple[List[str], List[str]]:
+    """Shared top-level string-array check for validation and conversion.
+
+    Returns the violations and the string values found, so validation
+    can keep using the well-formed entries.
+    """
+    if key not in data:
+        return [], []
+    values = data[key]
+    if not isinstance(values, list):
+        return [f"{key} must be an array of strings"], []
+    errors = [
+        f"{key}[{index}] must be a string"
+        for index, value in enumerate(values)
+        if not isinstance(value, str)
+    ]
+    return errors, [value for value in values if isinstance(value, str)]
+
+
+def _package_string_field_errors(
+    label: str, package: Dict[str, Any], field_names: Any
+) -> List[str]:
+    """Shared package string-field check; a ``None`` field counts as absent."""
+    errors = [
+        f"{label}: {field_name} must be a string"
+        for field_name in field_names
+        if package.get(field_name) is not None
+        and not isinstance(package[field_name], str)
+    ]
+    if "version" in field_names and package.get("version") == "":
+        errors.append(f"{label}: version must not be empty")
+    return errors
+
+
+def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
+    """Malformed shapes in the fields direct conversion consumes.
+
+    Mirrors ``validation_errors`` for those fields only: a ``None``
+    package field counts as absent, as it does there. Fields
+    conversion does not read (``created-by``, ``environments``, a
+    package's ``dependencies``) stay validation's concern.
+    """
+    errors: List[str] = []
+    requires_python = data.get("requires-python")
+    if requires_python is not None and not isinstance(requires_python, str):
+        errors.append("requires-python must be a string")
+    for key in ("extras", "dependency-groups", "default-groups"):
+        errors.extend(_string_array_errors(data, key)[0])
+    packages = data.get("packages", [])
+    if not isinstance(packages, list):
+        errors.append("packages must be an array of tables")
+        return errors
+    for index, package in enumerate(packages):
+        if not isinstance(package, dict):
+            errors.append(f"packages[{index}]: package entry must be a table")
+            continue
+        name = package.get("name")
+        if not isinstance(name, str) or not name:
+            errors.append(f"packages[{index}]: name is required")
+            label = f"packages[{index}]"
+        else:
+            label = f"packages[{index}] ({name})"
+        errors.extend(_package_string_field_errors(label, package, ("version", "marker")))
+        # Conversion picks the first direct source it finds and merges
+        # distribution hashes into that entry, so ambiguous source
+        # shapes validation rejects would otherwise silently drop a
+        # source or pin the entry to the wrong artifact. A package
+        # with no source, no distribution and no version would
+        # convert to an unpinned ``*`` entry.
+        direct_fields = [
+            field
+            for field in ("vcs", "directory", "archive")
+            if package.get(field) is not None
+        ]
+        wheels = package.get("wheels")
+        has_distribution = bool(wheels) or bool(package.get("sdist"))
+        if len(direct_fields) > 1:
+            errors.append(
+                f"{label}: vcs, directory, and archive are mutually exclusive"
+            )
+        if direct_fields and has_distribution:
+            errors.append(
+                f"{label}: vcs, directory, and archive cannot be combined with "
+                "wheels or sdist"
+            )
+        if not direct_fields and not has_distribution and not package.get("version"):
+            errors.append(
+                f"{label}: exactly one of vcs, directory, or archive must "
+                "be set when sdist and wheels are not set"
+            )
+        # Conversion copies these nested source fields into the entry
+        # (``ref``/``subdirectory``), so a non-string value must be
+        # rejected here rather than preserved as-is.
+        for source, field_names in (
+            ("vcs", ("commit-id", "requested-revision", "subdirectory")),
+            ("directory", ("subdirectory",)),
+            ("archive", ("subdirectory",)),
+        ):
+            entry = package.get(source)
+            if isinstance(entry, dict):
+                errors.extend(
+                    f"{label}: {source}.{field_name} must be a string"
+                    for field_name in field_names
+                    if entry.get(field_name) is not None
+                    and not isinstance(entry[field_name], str)
+                )
+        wheels = package.get("wheels")
+        if wheels is not None and not isinstance(wheels, list):
+            errors.append(f"{label}: wheels must be an array of tables")
+    return errors
+
+
+def _sources_validation_errors(sources: Any) -> List[str]:
+    """Shared ``sources`` check for validation and direct conversion.
+
+    Every entry needs a non-empty ``name`` and ``url``: downstream source
+    handling reads both keys unconditionally, so a missing one otherwise
+    surfaces as a ``KeyError`` long after conversion. An omitted or empty
+    ``sources`` value stays valid. Malformed URLs are reported by
+    position only, never echoed, as they may carry credentials.
+    """
+    if not isinstance(sources, list):
+        return ["sources must be an array of tables"]
+    errors: List[str] = []
+    for source_index, source in enumerate(sources):
+        if not isinstance(source, dict):
+            errors.append(f"sources[{source_index}] must be a table")
+            continue
+        for field_name in ("name", "url"):
+            value = source.get(field_name)
+            if field_name in source and not isinstance(value, str):
+                errors.append(f"sources[{source_index}].{field_name} must be a string")
+            elif not value:
+                errors.append(f"sources[{source_index}].{field_name} is required")
+        url = source.get("url")
+        if isinstance(url, str) and url and _is_malformed_url(url):
+            errors.append(f"sources[{source_index}].url is not a valid URL")
+    return errors
+
+
 def _pipenv_index_sources(configured_sources, packages):
     from pipenv.utils.internet import _strip_credentials_from_url
     from pipenv.utils.shell import expand_url_credentials
+
+    # Conversion runs without prior validation on the install/sync path,
+    # so reject a malformed ``sources`` value here instead of iterating a
+    # string into per-character sources or a table into its keys.
+    source_errors = _sources_validation_errors(configured_sources)
+    if source_errors:
+        raise PylockFormatError("\n".join(source_errors))
 
     # Expand source credentials at read time, as Lockfile.load does (gh-6670).
     sources = []
     names_by_url = {}
     names_by_endpoint: Dict[str, List[str]] = {}
     source_names = set()
-    for source in configured_sources:
-        if isinstance(source, dict) and "url" in source:
-            url = expand_url_credentials(source["url"])
-            source = {**source, "url": url}
-            if source.get("name") and url:
-                name = source["name"]
+    for source_index, source in enumerate(configured_sources):
+        url = expand_url_credentials(source["url"])
+        source = {**source, "url": url}
+        if url:
+            name = source["name"]
+            try:
                 names_by_url.setdefault(_index_url_key(url), name)
                 endpoint, _ = _strip_credentials_from_url(url)
                 if endpoint:
                     names_by_endpoint.setdefault(_index_url_key(endpoint), []).append(name)
-                source_names.add(name)
+            except ValueError:
+                # Credential expansion can produce a malformed URL the
+                # raw value did not show; report it without echoing it.
+                raise PylockFormatError(
+                    f"sources[{source_index}].url is not a valid URL"
+                ) from None
+            source_names.add(name)
         sources.append(source)
 
     # Allocate names from the full package list so category selection does not change them.
@@ -1070,10 +1626,24 @@ def _pipenv_index_sources(configured_sources, packages):
     next_index = len(sources)
     for package in packages:
         index = package.get("index")
+        if index is not None and not isinstance(index, str):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index must be a string"
+            )
         if not index or index in index_names:
             continue
+        if _is_malformed_url(index):
+            # Do not echo the URL: it may carry credentials.
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index is not a valid URL"
+            )
         url = expand_url_credentials(index)
-        key = _index_url_key(url)
+        try:
+            key = _index_url_key(url)
+        except ValueError:
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: index is not a valid URL"
+            ) from None
         source_name = names_by_url.get(key)
         if source_name is None:
             # An index URL without credentials can identify a single configured source.
@@ -1168,6 +1738,192 @@ def _project_marker(marker, groups, extras):
     return str(Marker._from_markers(projected))
 
 
+# Evaluation budget for _group_condition_satisfiable. Past it the
+# condition is treated as satisfiable, so cleanup protects the
+# package instead of guessing that no group combination selects it.
+_GROUP_SATISFIABILITY_BUDGET = 512
+
+
+def _atom_dependency_groups(atom):
+    """Group names one marker comparison mentions, if it is a group atom."""
+    from pipenv.patched.pip._vendor.packaging.markers import Value, Variable
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    if not any(
+        isinstance(term, Variable) and term.value == "dependency_groups" for term in atom
+    ):
+        return None
+    return {canonicalize_name(term.value) for term in atom if isinstance(term, Value)}
+
+
+def _group_condition_satisfiable(marker, extras):
+    """Whether some dependency-group selection satisfies the marker.
+
+    Group atoms are assigned one at a time and the marker is
+    re-evaluated under the partial assignment, pruning branches that
+    are already false under every completion. Conjunctions,
+    disjunctions and negations therefore resolve in a handful of
+    evaluations instead of enumerating all 2**n group subsets.
+    Environment atoms count as satisfiable, matching
+    ``_project_marker(...) is not False``: the projection keeps them,
+    so a branch carrying only environment terms survives. If the
+    evaluation budget runs out, the condition counts as satisfiable.
+    """
+    from pipenv.patched.pip._vendor.packaging.markers import (
+        InvalidMarker,
+        Marker,
+        Variable,
+    )
+
+    try:
+        parsed = Marker(marker)
+    except InvalidMarker:
+        return False
+    groups = sorted(_marker_dependency_groups(marker))
+    extras = frozenset(extras)
+    if not groups:
+        return _project_marker(marker, set(), extras) is not False
+    evaluations = 0
+
+    def evaluate_atom(atom, assigned):
+        atom_groups = _atom_dependency_groups(atom)
+        if atom_groups is None:
+            if any(
+                isinstance(term, Variable) and term.value == "extras" for term in atom
+            ):
+                environment = {"dependency_groups": frozenset(), "extras": extras}
+                return Marker._from_markers([atom]).evaluate(
+                    environment, context="lock_file"
+                )
+            return True
+        if not atom_groups <= assigned.keys():
+            return None
+        operator = getattr(atom[1], "value", None) if len(atom) == 3 else None
+        if operator not in ("in", "not in"):
+            # Leave exotic group comparisons to the exact projection
+            # once every group is assigned.
+            return None
+        selected = frozenset(group for group, value in assigned.items() if value)
+        environment = {"dependency_groups": selected, "extras": extras}
+        return Marker._from_markers([atom]).evaluate(environment, context="lock_file")
+
+    def evaluate(nodes, assigned):
+        branches, terms = [], []
+        for node in nodes + ["or"]:
+            if node == "or":
+                if any(term is False for term in terms):
+                    branches.append(False)
+                elif all(term is True for term in terms):
+                    branches.append(True)
+                else:
+                    branches.append(None)
+                terms = []
+            elif node != "and":
+                terms.append(
+                    evaluate(node, assigned)
+                    if isinstance(node, list)
+                    else evaluate_atom(node, assigned)
+                )
+        if any(branch is True for branch in branches):
+            return True
+        if all(branch is False for branch in branches):
+            return False
+        return None
+
+    def search(assigned):
+        nonlocal evaluations
+        evaluations += 1
+        if evaluations > _GROUP_SATISFIABILITY_BUDGET:
+            return True
+        result = evaluate(parsed._markers, assigned)
+        if result is not None:
+            return result
+        unassigned = [group for group in groups if group not in assigned]
+        if not unassigned:
+            selected = {group for group, value in assigned.items() if value}
+            return _project_marker(marker, selected, extras) is not False
+        group = unassigned[0]
+        return search({**assigned, group: True}) or search(
+            {**assigned, group: False}
+        )
+
+    return search({})
+
+
+def _checked_hashes(package, entry, field_label):
+    """Return an entry's hashes table, rejecting a non-table value.
+
+    Conversion runs without prior validation on the install/sync path,
+    so a malformed ``hashes`` (an int, a ``"sha256:..."`` string, a
+    list) must raise ``PylockFormatError`` here instead of crashing
+    with ``TypeError`` or silently dropping the hashes.
+    """
+    if not isinstance(entry, dict):
+        raise PylockFormatError(
+            f"Package {package.get('name')!r}: {field_label} must be a table"
+        )
+    hashes = entry.get("hashes")
+    if hashes is not None and not isinstance(hashes, dict):
+        raise PylockFormatError(
+            f"Package {package.get('name')!r}: {field_label}.hashes must be a table"
+        )
+    for algorithm, digest in (hashes or {}).items():
+        if not isinstance(digest, str):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                f"{field_label}.hashes.{algorithm} must be a string"
+            )
+    return hashes or {}
+
+
+def _tool_hashes_validation_errors(package) -> List[str]:
+    """Shared ``tool.pipenv.hashes`` check for validation and conversion.
+
+    The hashes are the pipenv extension conversion merges into the
+    Pipfile.lock hash list, so a malformed value must be reported
+    instead of splitting a string into per-character hashes or
+    crashing on a non-table tool value. Other tools' tables and
+    extra ``tool.pipenv`` keys are not pipenv's to check.
+    """
+    tool = package.get("tool")
+    if tool is None:
+        return []
+    if not isinstance(tool, dict):
+        return ["tool must be a table"]
+    pipenv_tool = tool.get("pipenv")
+    if pipenv_tool is None:
+        return []
+    if not isinstance(pipenv_tool, dict):
+        return ["tool.pipenv must be a table"]
+    hashes = pipenv_tool.get("hashes")
+    if hashes is None:
+        return []
+    if not isinstance(hashes, list):
+        return ["tool.pipenv.hashes must be an array of strings"]
+    return [
+        f"tool.pipenv.hashes[{index}] must be a string"
+        for index, value in enumerate(hashes)
+        if not isinstance(value, str)
+    ]
+
+
+def _checked_tool_hashes(package) -> List[str]:
+    """Return a package's ``tool.pipenv.hashes``, rejecting malformed shapes.
+
+    Conversion runs without prior validation on the install/sync path,
+    so the same shapes validation reports must raise
+    ``PylockFormatError`` here.
+    """
+    errors = _tool_hashes_validation_errors(package)
+    if errors:
+        raise PylockFormatError(
+            "\n".join(f"Package {package.get('name')!r}: {error}" for error in errors)
+        )
+    tool = package.get("tool") or {}
+    pipenv_tool = tool.get("pipenv") or {}
+    return pipenv_tool.get("hashes") or []
+
+
 def _pipfile_package(package, lock_directory):
     """Convert an already selected package, including its remaining marker."""
     # Create the package entry
@@ -1177,7 +1933,7 @@ def _pipfile_package(package, lock_directory):
     if package_entry:
         # Local, VCS and URL entries are pinned by their source, not a version
         pass
-    elif "version" in package:
+    elif package.get("version") is not None:
         package_entry["version"] = f"=={package['version']}"
     else:
         # No version in pylock.toml means any version is acceptable
@@ -1185,20 +1941,20 @@ def _pipfile_package(package, lock_directory):
 
     # Add hashes if present
     hashes: List[str] = []
-    if "wheels" in package:
-        hashes.extend(
-            f"sha256:{wheel['hashes']['sha256']}"
-            for wheel in package["wheels"]
-            if "hashes" in wheel and "sha256" in wheel["hashes"]
-        )
-    if (
-        "sdist" in package
-        and "hashes" in package["sdist"]
-        and "sha256" in package["sdist"]["hashes"]
-    ):
-        hashes.append(f"sha256:{package['sdist']['hashes']['sha256']}")
-    hashes.extend(package.get("tool", {}).get("pipenv", {}).get("hashes", []))
+    if package.get("wheels") is not None:
+        for wheel_index, wheel in enumerate(package["wheels"]):
+            wheel_hashes = _checked_hashes(package, wheel, f"wheels[{wheel_index}]")
+            if "sha256" in wheel_hashes:
+                hashes.append(f"sha256:{wheel_hashes['sha256']}")
+    if package.get("sdist") is not None:
+        sdist_hashes = _checked_hashes(package, package["sdist"], "sdist")
+        if "sha256" in sdist_hashes:
+            hashes.append(f"sha256:{sdist_hashes['sha256']}")
+    hashes.extend(_checked_tool_hashes(package))
     if hashes:
+        # The source mapping may already carry hashes (archive.hashes);
+        # merge instead of overwriting them with the collected list.
+        hashes.extend(package_entry.get("hashes") or [])
         package_entry["hashes"] = sorted(set(hashes))
 
     # Add marker if present
@@ -1239,6 +1995,60 @@ def _same_locked_package(default_data, develop_data) -> bool:
     return without_markers(default_data) == without_markers(develop_data)
 
 
+def _simple_api_file_metadata(response) -> Dict[str, Dict[str, Any]]:
+    """Read the PEP 700 per-file metadata that pip's ``Link`` does not keep.
+
+    The JSON Simple API response carries ``size`` and ``upload-time`` for each
+    file; PEP 751 says tools should record them when reasonably possible.
+    ``Link`` carries ``upload_time`` but not ``size``, so the JSON body is
+    parsed again here. Metadata is keyed by normalized SHA256 digest because
+    filenames are not unique across indexes.
+    """
+    if "json" not in response.headers.get("Content-Type", "").lower():
+        return {}
+    try:
+        payload = json.loads(response.content)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    files = payload.get("files") or []
+    if not isinstance(files, list):
+        return {}
+    metadata: Dict[str, Dict[str, Any]] = {}
+    for file in files:
+        if not isinstance(file, dict):
+            continue
+        hashes = file.get("hashes")
+        if not isinstance(hashes, dict):
+            continue
+        digest = hashes.get("sha256")
+        if not isinstance(digest, str) or not digest:
+            continue
+        entry = metadata.setdefault(digest.lower(), {})
+        size = file.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            entry["size"] = size
+        upload_time = file.get("upload-time")
+        if isinstance(upload_time, str) and upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(upload_time)
+            except ValueError:
+                # A malformed timestamp should not break locking.
+                pass
+    return metadata
+
+
+def _utc_datetime(value: str) -> datetime.datetime:
+    """Parse an ISO 8601 timestamp and normalize it to UTC."""
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
 def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     """Find actual distribution files for hashes in a Pipfile.lock entry.
 
@@ -1246,6 +2056,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     private indexes. A hash with no matching index file cannot be represented
     as a PEP 751 wheel or sdist.
     """
+    from pipenv.environments import Setting
     from pipenv.patched.pip._internal.index.collector import IndexContent, parse_links
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
@@ -1255,15 +2066,24 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
 
     wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
     if not wanted:
-        return []
+        raise PylockGenerationError(
+            f"No SHA256 hashes recorded for package {name!r}. Re-run pipenv lock."
+        )
+
+    settings = Setting()
+    max_retries = settings.PIPENV_MAX_RETRIES
+    timeout = settings.PIPENV_REQUESTS_TIMEOUT
 
     project_url = urljoin(
         expand_url_credentials(index_url.rstrip("/") + "/"),
         canonicalize_name(name) + "/",
     )
+    if urlsplit(project_url).scheme == "file":
+        # Local Simple indexes have no web server to resolve directory URLs.
+        project_url = urljoin(project_url, "index.html")
     try:
         with get_requests_session(
-            max_retries=0,
+            max_retries=max_retries,
             verify_ssl=source.get("verify_ssl", True) if source else True,
             source=expand_url_credentials(index_url),
         ) as session:
@@ -1273,7 +2093,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                     "Accept": "application/vnd.pypi.simple.v1+json, "
                     "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
                 },
-                timeout=5,
+                timeout=timeout,
             )
             response.raise_for_status()
             page = IndexContent(
@@ -1284,8 +2104,12 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
                 cache_link_parsing=False,
             )
             links = list(parse_links(page))
-    except (RequestException, ValueError, OSError):
-        return []
+            file_metadata = _simple_api_file_metadata(response)
+    except (RequestException, ValueError, OSError) as e:
+        raise PylockGenerationError(
+            f"Could not fetch distribution files for package {name!r} "
+            f"from index {index_url!r}: {e}"
+        ) from e
 
     files = []
     seen = set()
@@ -1299,14 +2123,108 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         if digest.lower() in seen:
             continue
         seen.add(digest.lower())
-        files.append(
-            {
-                "name": filename,
-                "url": remove_auth_from_url(link.url_without_fragment),
-                "hashes": {"sha256": digest.lower()},
-            }
-        )
+        entry = {
+            "name": filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
+            "hashes": {"sha256": digest.lower()},
+        }
+        entry.update(file_metadata.get(digest.lower(), {}))
+        files.append(entry)
     return sorted(files, key=lambda item: item["name"])
+
+
+def resolver_files_key(name, version, index):
+    """Key for the resolver's distribution files of one locked package."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    return (canonicalize_name(name), version, index)
+
+
+# The file types ``_files_for_lockfile_hashes`` records.
+_DISTRIBUTION_SUFFIXES = (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz")
+
+
+def _index_identity(url):
+    """Compare index URLs the way the Simple API lookup would request them.
+
+    Default ports (``:443``) and scheme or host case are not normalized: such a
+    mismatch makes ``_files_from_resolver`` fall back to the lookup, which is
+    the safe direction.
+    """
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+    from pipenv.utils.shell import expand_url_credentials
+
+    return remove_auth_from_url(expand_url_credentials(url or "")).rstrip("/")
+
+
+def _files_from_resolver(supplied, index_url, hashes):
+    """Build pylock file entries from the files the resolver reported.
+
+    Produces what :func:`_files_for_lockfile_hashes` would read from the
+    index page, without a request (GH-6909): only files listed on
+    ``index_url``, matched by SHA256, one per digest, sorted by name, with
+    the URL quoted and stripped of credentials and fragment, and the file
+    named after the URL's last path segment, as pip's ``Link`` does. Returns
+    ``None`` (fall back to the Simple API lookup) when nothing was supplied,
+    the index is a local ``file://`` one (the lookup records no files there),
+    or the supplied files do not cover every SHA256 hash in the Pipfile.lock
+    entry.
+    """
+    if not supplied:
+        return None
+    from pipenv.patched.pip._internal.models.link import Link, _ensure_quoted_url
+    from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
+
+    wanted = {value[7:].lower() for value in hashes if value.startswith("sha256:")}
+    expected_index = _index_identity(index_url)
+    if urlsplit(expected_index).scheme == "file":
+        return None
+    files = []
+    seen = set()
+    for item in supplied:
+        if _index_identity(item.index_url) != expected_index:
+            continue
+        digest = next(
+            (value[7:].lower() for value in item.hashes if value.startswith("sha256:")),
+            None,
+        )
+        if not digest or digest not in wanted:
+            continue
+        link = Link(_ensure_quoted_url(item.url))
+        if not link.filename.endswith(_DISTRIBUTION_SUFFIXES):
+            continue
+        # Two files sharing one sha256 keep the first seen. That is resolver
+        # (manifest) order here and page order in the lookup, so in that rare
+        # case the recorded filename can differ.
+        if digest in seen:
+            continue
+        seen.add(digest)
+        entry = {
+            "name": link.filename,
+            "url": remove_auth_from_url(link.url_without_fragment),
+            "hashes": {"sha256": digest},
+        }
+        if isinstance(item.size, int) and not isinstance(item.size, bool):
+            entry["size"] = item.size
+        if item.upload_time:
+            try:
+                entry["upload-time"] = _utc_datetime(item.upload_time)
+            except (ValueError, TypeError, AttributeError):
+                # Keep the verified file even if its optional timestamp is invalid.
+                pass
+        files.append(entry)
+    if not wanted <= seen:
+        return None
+    return sorted(files, key=lambda item: item["name"])
+
+
+def _require_pylock_files(files, name, index_url):
+    if not files:
+        raise PylockGenerationError(
+            f"Could not find distribution files for package {name!r} "
+            f"from index {index_url!r}. Re-run pipenv lock."
+        )
+    return files
 
 
 VCS_TYPES = ("git", "hg", "svn", "bzr")
@@ -1366,8 +2284,30 @@ def _lockfile_source_from_pylock_package(
     package: Dict[str, Any], lock_directory: Path
 ) -> Dict[str, Any]:
     """Map PEP 751 directory, VCS and archive fields to a Pipfile.lock entry."""
-    if "vcs" in package:
+    if package.get("vcs") is not None:
         vcs = package["vcs"]
+        if (
+            not isinstance(vcs, dict)
+            or not isinstance(vcs.get("type"), str)
+            or not vcs["type"]
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: vcs.type is required"
+            )
+        if not any(
+            isinstance(vcs.get(field_name), str) and vcs[field_name]
+            for field_name in ("url", "path")
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: vcs.url or vcs.path is required"
+            )
+        for field_name in ("url", "path"):
+            value = vcs.get(field_name)
+            if value is not None and not isinstance(value, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    f"vcs.{field_name} must be a string"
+                )
         url = vcs.get("url")
         if not url and vcs.get("path"):
             url = path_to_url(lock_directory / vcs["path"])
@@ -1379,8 +2319,22 @@ def _lockfile_source_from_pylock_package(
             entry["subdirectory"] = vcs["subdirectory"]
         return entry
 
-    if "directory" in package:
+    if package.get("directory") is not None:
         directory = package["directory"]
+        if (
+            not isinstance(directory, dict)
+            or not isinstance(directory.get("path"), str)
+            or not directory["path"]
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: directory.path is required"
+            )
+        editable = directory.get("editable")
+        if editable is not None and not isinstance(editable, bool):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                "directory.editable must be a boolean"
+            )
         entry = {"path": _lockfile_path(directory["path"])}
         if directory.get("editable"):
             entry = {"editable": True, **entry}
@@ -1388,11 +2342,28 @@ def _lockfile_source_from_pylock_package(
             entry["subdirectory"] = directory["subdirectory"]
         return entry
 
-    if "archive" in package:
+    if package.get("archive") is not None:
         archive = package["archive"]
+        if not isinstance(archive, dict) or not any(
+            isinstance(archive.get(field_name), str) and archive[field_name]
+            for field_name in ("url", "path")
+        ):
+            raise PylockFormatError(
+                f"Package {package.get('name')!r}: "
+                "archive.url or archive.path is required"
+            )
+        for field_name in ("url", "path"):
+            value = archive.get(field_name)
+            if value is not None and not isinstance(value, str):
+                raise PylockFormatError(
+                    f"Package {package.get('name')!r}: "
+                    f"archive.{field_name} must be a string"
+                )
+        _checked_hashes(package, archive, "archive")
+        # An empty url must not shadow a usable path, as in the vcs branch.
         entry = (
             {"file": archive["url"]}
-            if "url" in archive
+            if archive.get("url")
             else {"path": _lockfile_path(archive["path"])}
         )
         if archive.get("subdirectory"):

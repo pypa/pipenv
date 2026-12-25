@@ -30,8 +30,11 @@ dataclass-factory = {}
         c = p.pipenv("install -v")
         assert c.returncode == 0
         assert "markers" in p.lockfile["default"]["dataclass-factory"], p.lockfile["default"]
+        # The os_name shorthand now reaches the resolver like every other
+        # shorthand key, so the gated entry is not resolved unconditionally
+        # and no python_version marker is folded in from its metadata.
         assert (
-            p.lockfile["default"]["dataclass-factory"]["markers"] == "python_version >= '3.6' and os_name == 'splashwear'"
+            p.lockfile["default"]["dataclass-factory"]["markers"] == "os_name == 'splashwear'"
         ), p.lockfile["default"]["dataclass-factory"]["markers"]
         c = p.pipenv('run python -c "import dataclass_factory;"')
         assert c.returncode == 1  # dataclass-factory is not installed due to the marker

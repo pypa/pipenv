@@ -52,7 +52,9 @@ def warn_in_virtualenv(project):
 def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv."""
     err.print("[bold]Creating a virtualenv for this project[/bold]")
-    err.print(f"Pipfile: [bold][yellow]{project.pipfile.location}[/yellow][/bold]")
+    err.print(
+        f"Pipfile: [bold][yellow]{rich_escape(str(project.pipfile.location))}[/yellow][/bold]"
+    )
 
     # Default to using sys.executable, if Python wasn't provided.
     using_string = "Using"
@@ -287,9 +289,10 @@ def cleanup_virtualenv(project, bare=True):
         shutil.rmtree(project.venv_locator.location)
     except OSError as e:
         err.print(
-            f"[bold][red]Error:[/red][/bold] An error occurred while removing [green]{project.venv_locator.location}[/green]!"
+            "[bold][red]Error:[/red][/bold] An error occurred while removing "
+            f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
         )
-        err.print(f"[cyan]{e}[/cyan]")
+        err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
 
 
 def ensure_python(project, python=None):
@@ -473,6 +476,11 @@ def ensure_python(project, python=None):
     return path_to_python
 
 
+def _is_pypy(python_info) -> bool:
+    """Whether this interpreter is a PyPy (its executable path carries the name)."""
+    return "pypy" in f"{python_info.path} {python_info.executable or ''}".lower()
+
+
 def _find_python_for_specifier(specifier_str, pyenv_only=False):
     """Return the path to the highest installed Python satisfying *specifier_str*.
 
@@ -504,8 +512,15 @@ def _find_python_for_specifier(specifier_str, pyenv_only=False):
     if not candidates:
         return None
 
-    # find_all_python_versions already sorts descending; pick first.
-    best = sorted(candidates, key=lambda x: x.version_sort, reverse=True)[0]
+    # version_sort ranks PythonCore first via company_sort, but company is only
+    # populated for registry/py-launcher discoveries; PATH-found interpreters
+    # (path_finder) have company=None, so version ties between CPython and
+    # PyPy fall through to listing order and PyPy can win. Break ties explicitly.
+    best = sorted(
+        candidates,
+        key=lambda x: (x.version_sort, 0 if _is_pypy(x) else 1),
+        reverse=True,
+    )[0]
     path = (
         best.path if best.path else (Path(best.executable) if best.executable else None)
     )
