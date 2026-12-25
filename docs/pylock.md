@@ -238,3 +238,14 @@ marker = "'dev' in dependency_groups"
 ### Future Enhancements
 
 - Attestation identities support
+
+## Resolve a pyproject directly
+
+Run `pipenv lock --from-pyproject` beside `pyproject.toml` to create a resolved
+`pylock.toml` without creating or updating a Pipfile. This opt-in mode uses
+the bundled pip lock command and targets the running Python and platform.
+For example, `pipenv lock --from-pyproject --categories lint --extras docs`
+resolves the project's static dependencies, the lint dependency group and
+the docs extra together. The resulting lock installs this selection as a unit.
+Use `--dev` to include the dev group or `--dev-only` to omit project dependencies.
+Dynamic dependencies require a separate build and are unsupported in this mode.

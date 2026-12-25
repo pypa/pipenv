@@ -673,6 +673,12 @@ def build_parser():
     p = subs.add_parser("lock", add_help=False, help="Generate Pipfile.lock.")
     p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
     _add_lock_options(p)
+    p.add_argument(
+        "--from-pyproject",
+        action="store_true",
+        help="Resolve pyproject.toml into pylock.toml for the running Python.",
+    )
+    p.add_argument("--extras", help="Project extras to include with --from-pyproject.")
 
     # ── shell ─────────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -999,7 +1005,9 @@ def build_state(args):
     Performs the same validation and verbosity setup that the click callbacks
     formerly handled inline.
     """
-    state = State(chdir=getattr(args, "command", None) != "run")
+    command = getattr(args, "command", None)
+    pyproject_lock = command == "lock" and getattr(args, "from_pyproject", False)
+    state = State(chdir=command != "run" and not pyproject_lock)
 
     # ── Global / common fields ───────────────────────────────────────────────
     state.index = getattr(args, "index", None)

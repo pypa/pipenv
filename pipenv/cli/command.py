@@ -214,6 +214,30 @@ def cmd_uninstall(args, state):
 
 
 def cmd_lock(args, state):
+    if getattr(args, "from_pyproject", False):
+        from pipenv.patched.pip._vendor.packaging.pylock import PylockValidationError
+        from pipenv.routines.pyproject_lock import lock_pyproject
+        from pipenv.utils.pylock import PylockError
+
+        try:
+            path = lock_pyproject(args, state)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            PylockError,
+            PylockValidationError,
+        ) as exc:
+            err.print(str(exc), markup=False, emoji=False)
+            sys.exit(1)
+        if not state.quiet:
+            console.print(f"Generated {path}", markup=False, emoji=False)
+        return
+    if getattr(args, "extras", None):
+        err.print("Use lock --extras with --from-pyproject.")
+        sys.exit(1)
+
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.lock import do_lock
     from pipenv.utils.project import ensure_project
