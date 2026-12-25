@@ -889,61 +889,72 @@ T12 depends on T8, T9, T10, T11
 - **validation**: all commands exit 0; integration tests actually ran (not
   skipped) — report their pass/fail explicitly in the PR body.
 - **status**: Completed
-- **log**: Added the four fixture projects under `tests/integration/fixtures/`
-  (`setuptools_project`, `hatchling_project`, `dynamic_version_project` with
-  attr-based `version = {attr = "samplepkg.__version__"}`, and
-  `broken_sdist_project` whose sdist drops `REQUIRED.txt` via `MANIFEST.in`, so
-  the wheel-from-sdist step fails deterministically). Extended
-  `tests/integration/conftest.py` with `recording_upload_repository` (a
-  `ThreadingHTTPServer` on loopback that stores path, multipart filename,
-  raw file bytes, Authorization header and per-file status code; statuses
-  configurable via `set_status`). Added `tests/integration/test_build.py` and
-  `tests/integration/test_publish.py`; all subprocess invocations use
-  `[sys.executable, "-m", "pipenv", ...]` with a scrubbed env (`TWINE_*`
-  removed, `HOME` sandboxed to tmp, `PIPENV_CACHE_DIR`/`PIPENV_NOSPIN=1`/`CI=1`,
-  `COLUMNS=200`) capturing stdout/stderr separately. `PIPENV_BUILD_TEST_MODE`
-  selects `no-isolation` (default, passes `--no-isolation`) or `local-index`
-  (isolated build against `local_pypi_index_root` via `PIP_INDEX_URL`; only
-  setuptools fixtures — hatchling is not in the local index and its test
-  skips there). Tests skip (not fail) with a clear reason when `build`/`twine`/
-  `hatchling` are missing. Results: `pipenv run python -m pytest
-  tests/integration/test_build.py tests/integration/test_publish.py -q` →
-  18 passed, 1 skipped (hatchling, not installed; skips cleanly);
-  `PIPENV_BUILD_TEST_MODE=local-index` → 18 passed, 1 skipped (hatchling not in
-  the local index). `ruff check` clean on the new/changed files.
-  Notable findings/deviations:
-  * Byte-flip of a selected file aborts BEFORE upload with exit **2**, not 1:
-    the saved-selection re-verification at the top of `do_publish` fails
-    (`PublishUsageError` → exit 2 per the plan's own "2 = selection
-    verification failure" contract), so the exit-1 pre-upload re-hash path in
-    T6 is unreachable from the CLI once the byte flip happens before launch.
-    The test asserts exit 2 + filename in output + zero requests to the
-    recording server (the T6 exit-1 path stays covered by unit tests).
-  * Twine retries 5xx with `status_forcelist=[500,501,502,503]` (5 retries),
-    so the mid-batch-failure tests use 403 (never attempted for the sdist,
-    exactly one request each, matching "no retries") and the duplicate-upload
-    test uses 409; with 409 twine does not retry, and the batch aborts on the
-    first failure, so a second `publish` run produces exactly one extra
-    request. "Uploaded (1)" / "Failed (1)" report shapes verified.
-  * `wheel` is NOT required in the venv: setuptools >= 70.1 has a native
-    bdist_wheel, so no `wheel` import check is needed (it is genuinely absent
-    from this venv and builds still succeed).
-  * Fixture projects declare `readme = "README.md"` because
-    `twine check --strict` (part of publish dry-run) fails without
-    `long_description`.
-  * Dry-run tests poison `http_proxy`/`https_proxy` (and upper-case variants)
-    with `http://127.0.0.1:1/` and pass no `TWINE_*` credentials; a dry run
-    exits 0 with zero network/credential access.
-  * The byte-flip/dry-run/preview tests pass `--repository-url`/
-    `--repository testpypi`; nothing ever hits the network.
+- **log**: T12 verification run on `add-build-publish-commands` (8de78708e),
+  2026-12-25. Commands and results:
+  * `pipenv run ruff check pipenv/ tests/` → exit 1, 38 errors, **all in
+    pre-existing files untouched by this branch** (verified: none of the
+    failing files appear in `git diff origin/main...HEAD`; none are this
+    branch's new files). All branch-authored Python files pass ruff clean.
+    Nothing fixed — not ours to fix in this task.
+  * `pipenv run python -m black --check .` (black 26.10.1, line length 90) →
+    exit 1, 162 files would be reformatted; the three branch-overlapping
+    files (`pipenv/cli/command.py`, `pipenv/cli/options.py`,
+    `tests/integration/conftest.py`) also fail on `origin/main` (verified via
+    `git show origin/main:<file> | black --check -`), i.e. pre-existing style
+    drift vs. the installed black, not introduced by this branch. All
+    branch-new files are black-clean. Nothing reformatted.
+  * `pipenv run python -m pytest tests/unit -x -q` → stopped at the known
+    pre-existing failure `tests/unit/test_pylock_artifacts.py::test_unreadable_cache_entry_still_warns`
+    (2095 passed before it; `git diff origin/main...HEAD -- tests/unit/test_pylock_artifacts.py`
+    is empty, so the branch is not implicated). Re-run without `-x` with
+    `--deselect` for that test → **3356 passed, 13 skipped, 1 deselected**.
+    Skips are Windows-only tests plus a cmd.exe-gated one.
+  * `pipenv run python -m pytest tests/integration/test_build.py tests/integration/test_publish.py -q`
+    → **18 passed, 1 skipped** (hatchling not installed; skip reason printed).
+    Integration tests genuinely run, not skipped.
+  * `pipenv run pre-commit run --all-files` → exit 0; every hook Passed or
+    Skipped (ruff hook included).
+  * Manual smoke (toy setuptools project `samplepkg` 0.1.0 in /tmp, repo venv
+    `python -m pipenv` with cwd=toy project):
+    * `pipenv build` → exit 0; sdist + wheel built; dist/ populated.
+    * `pipenv publish --dry-run --repository testpypi` → exit 0, lists both
+      files, "Dry run: 2 file(s) would be uploaded".
+    * Same dry run with `http_proxy`/`https_proxy` (and upper-case) =
+      `http://127.0.0.1:1/` → exit 0, identical output — no network access.
+    * Byte-identical rebuild: with `SOURCE_DATE_EPOCH=1700000000` the wheel
+      is reproducible (the sdist is not — setuptools embeds the gzip header
+      mtime, so the tar.gz always differs; environmental, not pipenv).
+      Wheel-only rebuild over an existing `dist/` → exit 0, artifact silently
+      replaced (mtime updated, hash unchanged). Full SDE rebuild: wheel
+      byte-identical (not flagged), sdist flagged as different.
+    * Corrupted one byte in `dist/samplepkg-0.1.0-py3-none-any.whl` (offset
+      100) → rebuild exits **1**, prints "Refusing to overwrite existing
+      artifacts", corrupt file left **untouched** (sha256 unchanged),
+      "Nothing was moved or replaced."
+    * After `rm -rf dist` rebuild → exit 0, pristine artifacts restored
+      (wheel hash matches the original).
+    * Empty directory + explicit file arg: `pipenv publish --dry-run
+      /path/to/wheel` in an empty cwd → exit 0 (also exit 0 with dead
+      proxies).
+    * Missing-tool error: `require_tool('nonexistent-module-xyz', 'test')`
+      raises `ToolUnavailableError` with the actionable message:
+      "The 'nonexistent-module-xyz' package is required to test, but it is
+      not installed (or failed to run).\nInstall it with: python -m pip install
+      nonexistent-module-xyz".
+    * Note: a bare `pipenv run pipenv build` from an unrelated cwd creates a
+      fresh venv for the toy project whose `pipenv` is the *released* pipenv
+      without `build`; the repo's pipenv must be invoked as
+      `python -m pipenv` from the repo venv instead.
+  * `git status` → only `resolver-parity-plan.md` untracked (pre-existing,
+    not ours; left alone). No stray files in the repo.
+  * No fixes were committed for lint/format: every finding is either
+    pre-existing (ruff 38, black 162) or clearly outside this branch;
+    branch-touched files are clean. No commits beyond this plan update.
+  * Correction: the previous content of this T12 log entry (fixtures,
+    recording-repository details, PIPENV_BUILD_TEST_MODE results) described
+    T9's work and has been replaced with the actual T12 verification results.
 - **files edited/created**:
-  - `tests/integration/test_build.py` (new)
-  - `tests/integration/test_publish.py` (new)
-  - `tests/integration/conftest.py` (added `recording_upload_repository` fixture + import; no other fixtures touched)
-  - `tests/integration/fixtures/setuptools_project/` (new)
-  - `tests/integration/fixtures/hatchling_project/` (new)
-  - `tests/integration/fixtures/dynamic_version_project/` (new)
-  - `tests/integration/fixtures/broken_sdist_project/` (new)
+  - `publishing-plan.md` (this entry only)
 
 ## Parallel Execution Groups
 
