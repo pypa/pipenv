@@ -40,6 +40,7 @@ matrix.
 from __future__ import annotations
 
 from dataclasses import replace as _dataclass_replace
+from functools import lru_cache
 from typing import Any, Iterable, Mapping, Sequence
 
 from pipenv.patched.pip._vendor.resolvelib.providers import AbstractProvider
@@ -52,6 +53,11 @@ from pipenv.vendor.packaging.utils import canonicalize_name
 from pipenv.vendor.packaging.version import InvalidVersion, Version
 
 __all__ = ["PurePythonProvider", "_SdistEncountered", "_drive_resolver"]
+
+
+# Wheels for one release share an immutable version across platforms,
+# candidate filtering, sorting and backtracking.
+_parsed_version = lru_cache(maxsize=4096)(Version)
 
 
 def _strip_extra_clauses(marker: Marker) -> Marker | None:
@@ -555,7 +561,7 @@ class PurePythonProvider(AbstractProvider):
         # is a bug upstream (PEP 691 parser should have rejected it)
         # and we want loud failure here.
         filtered.sort(
-            key=lambda c: (Version(c.version), bool(c.is_wheel)),
+            key=lambda c: (_parsed_version(c.version), bool(c.is_wheel)),
             reverse=True,
         )
 
@@ -681,7 +687,7 @@ class PurePythonProvider(AbstractProvider):
         stable below.
         """
         try:
-            version_obj = Version(candidate.version)
+            version_obj = _parsed_version(candidate.version)
         except InvalidVersion:
             # Same loud-failure rationale as the sort step — the cache
             # should never carry an unparseable version.
@@ -723,6 +729,11 @@ class PurePythonProvider(AbstractProvider):
             return True
         if not target_python:
             return True
+        return self._supports_python(requires_python, target_python)
+
+    @staticmethod
+    @lru_cache(maxsize=1024)
+    def _supports_python(requires_python: str, target_python: str) -> bool:
         try:
             spec = SpecifierSet(requires_python)
         except InvalidSpecifier:
@@ -762,7 +773,7 @@ class PurePythonProvider(AbstractProvider):
         if not getattr(candidate, "yanked", False):
             return False
         try:
-            cand_ver = Version(candidate.version)
+            cand_ver = _parsed_version(candidate.version)
         except InvalidVersion:
             # Unparseable version — defer to the version-sort step's
             # loud-failure path; don't second-guess here.
@@ -1198,7 +1209,7 @@ class PurePythonProvider(AbstractProvider):
         """
         # ------------ Check 1: version ------------
         try:
-            version_obj = Version(candidate.version)
+            version_obj = _parsed_version(candidate.version)
         except InvalidVersion:
             # Same loud-failure stance as T4: an unparseable version in
             # the cache is an upstream bug, and silently admitting it

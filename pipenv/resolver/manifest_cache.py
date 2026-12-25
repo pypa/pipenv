@@ -40,6 +40,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -435,6 +436,11 @@ def _candidate_to_json(c: Candidate) -> dict[str, Any]:
     return payload
 
 
+# Many releases share the same immutable wheel tags. Bound retention across
+# projects and leave the vendored parser unchanged for other callers.
+_parse_cached_tag = lru_cache(maxsize=4096)(parse_tag)
+
+
 def _candidate_from_json(data: dict[str, Any]) -> Candidate:
     """Inverse of :func:`_candidate_to_json`.
 
@@ -463,7 +469,7 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
         wheel_tags: frozenset[Tag] | None = frozenset(
             tag
             for tag_str in cached_wheel_tags
-            for tag in parse_tag(tag_str)
+            for tag in _parse_cached_tag(tag_str)
         )
         is_wheel = (
             bool(cached_is_wheel)
