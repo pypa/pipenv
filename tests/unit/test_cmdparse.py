@@ -243,6 +243,7 @@ def test_cmdify_quote_if_paren_in_command():
     "args, expected",
     [
         ([""], 'python ""'),
+        (["a b\\\n"], 'python "a b\\\n"'),
         (["a b\\"], 'python "a b\\\\"'),
         (["C:\\Program Files\\"], 'python "C:\\Program Files\\\\"'),
         (['a"b'], 'python "a\\"b"'),

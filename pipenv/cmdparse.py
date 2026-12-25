@@ -73,7 +73,7 @@ def _quote_if_contains(value, pattern):
         escaped = re.sub(r'(\\*)"', r'\1\1\\"', value)
         # Double a trailing run of backslashes so it cannot escape the
         # closing quote under CreateProcess-style parsing.
-        escaped = re.sub(r"(\\+)$", r"\1\1", escaped)
+        escaped = re.sub(r"(\\+)\Z", r"\1\1", escaped)
         return f'"{escaped}"'
     return value
 
