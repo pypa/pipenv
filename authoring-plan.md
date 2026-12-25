@@ -315,8 +315,8 @@ T17 final integration ◄── everything
   round-trips byte-stable and `pipenv install` does not crash; `calculate_hash`
   works on include-bearing manifests; #6993's existing migration tests still
   pass unchanged.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: cb99b0e9e — write_manifest now classifies: fresh/empty doc -> synthesize [project] (unchanged); [project] present -> unchanged; group-only doc -> routes `packages` to `[dependency-groups] app` (constant APPLICATION_GROUP='app'), never synthesizes [project]; [build-system] without [project] -> PipenvUsageError with two-option remedy. read_manifest + _entry now skip valid {include-group} entries (lock/hash paths no longer crash on PEP 735 includes; includes are unhashed, documented). Include lines are preserved byte-for-byte on write; invalid includes raise PipenvUsageError. Out-of-scope but required: pipenv/routines/migrate.py now synthesizes [project] in _prepare_manifest (migration still produces package manifests); test_project_formats.py parametrize case updated (valid includes no longer raise). 3164 passed in full unit suite per author; re-verified 129 passed locally.
 - **files edited/created**:
 
 ### T7: Templates — library (setuptools + hatchling) and application
@@ -504,8 +504,8 @@ T17 final integration ◄── everything
   normalizes, dynamic setuptools-attr/hatch-path/poetry fixtures refuse all
   write forms, pipfile-only project exits 1 with clear message, simulated
   write failure rolls back, output format `old -> new`.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 7947d56d — pipenv/routines/version.py implements do_version: `pipenv version` prints [project].version or `dynamic (provider: ...)`; patch/minor/major via T2 bump; explicit PEP 440 version normalized and written via T3 edit_toml; all write forms refused (exit 2) for dynamic versions (provider named); missing pyproject/[project] exits 1; old -> new printed. Integration with T2/T3 verified. tests/unit/test_version_command.py (23 tests) + test_cli_new_version dispatch expectations updated. Note: `--dry-run` deliberately omitted (no extras); writes go through edit_toml so rollback is T3's guarantee.
 - **files edited/created**:
 
 ### T12: Wire install/uninstall/upgrade selectors + lock freshness test
