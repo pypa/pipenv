@@ -49,7 +49,7 @@ def test_tool_only_pyproject_gains_project_and_build_system(tmp_path, monkeypatc
     doc = _read_toml(tmp_path / "pyproject.toml")
     assert doc["project"]["name"] == "mypkg"
     assert doc["project"]["version"] == "0.1.0"
-    assert doc["project"]["requires-python"] == ">=3.9"
+    assert doc["project"]["requires-python"] == ">=3.11"
     assert list(doc["project"]["dependencies"]) == []
     assert doc["build-system"]["build-backend"] == "setuptools.build_meta"
 
@@ -110,7 +110,7 @@ def test_existing_project_different_values_refused_non_interactive(
     monkeypatch.chdir(tmp_path)
     original = (
         '[project]\nname = "mypkg"\nversion = "9.9.9"\n'
-        'requires-python = ">=3.9"\n'
+        'requires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
@@ -127,7 +127,7 @@ def test_existing_project_exact_match_is_nothing_to_do(
     monkeypatch.chdir(tmp_path)
     original = (
         '[project]\nname = "mypkg"\nversion = "0.1.0"\n'
-        'requires-python = ">=3.9"\n'
+        'requires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
@@ -232,7 +232,7 @@ def test_no_pyproject_created_with_project_and_build_system(
     doc = _read_toml(pyproject)
     assert doc["project"]["name"] == "mypkg"
     assert doc["project"]["version"] == "0.1.0"
-    assert doc["project"]["requires-python"] == ">=3.9"
+    assert doc["project"]["requires-python"] == ">=3.11"
     assert list(doc["project"]["dependencies"]) == []
     assert doc["build-system"]["build-backend"] == "setuptools.build_meta"
     assert list(doc["build-system"]["requires"]) == ["setuptools>=68"]
@@ -316,7 +316,7 @@ def test_exact_match_overwrite_confirmed_by_yes_is_noop_content(
     monkeypatch.chdir(tmp_path)
     original = (
         '[project]\nname = "mypkg"\nversion = "0.1.0"\n'
-        'requires-python = ">=3.9"\n'
+        'requires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
 

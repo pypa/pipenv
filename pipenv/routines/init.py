@@ -196,7 +196,7 @@ def do_project_init(project, ctx, yes=False, install=None):
 # ---------------------------------------------------------------------------
 
 _DEFAULT_VERSION = "0.1.0"
-_DEFAULT_REQUIRES_PYTHON = ">=3.9"
+_DEFAULT_REQUIRES_PYTHON = ">=3.11"
 _BACKENDS = {
     "setuptools": ("setuptools>=68", "setuptools.build_meta"),
     "hatchling": ("hatchling", "hatchling.build"),
