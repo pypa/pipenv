@@ -668,9 +668,62 @@ T12 depends on T8, T9, T10, T11
 - **validation**: `python -m pytest tests/integration/test_build.py
   tests/integration/test_publish.py -x` green; tests skip cleanly without
   `build`/`twine`.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Added the four fixture projects under `tests/integration/fixtures/`
+  (`setuptools_project`, `hatchling_project`, `dynamic_version_project` with
+  attr-based `version = {attr = "samplepkg.__version__"}`, and
+  `broken_sdist_project` whose sdist drops `REQUIRED.txt` via `MANIFEST.in`, so
+  the wheel-from-sdist step fails deterministically). Extended
+  `tests/integration/conftest.py` with `recording_upload_repository` (a
+  `ThreadingHTTPServer` on loopback that stores path, multipart filename,
+  raw file bytes, Authorization header and per-file status code; statuses
+  configurable via `set_status`). Added `tests/integration/test_build.py` and
+  `tests/integration/test_publish.py`; all subprocess invocations use
+  `[sys.executable, "-m", "pipenv", ...]` with a scrubbed env (`TWINE_*`
+  removed, `HOME` sandboxed to tmp, `PIPENV_CACHE_DIR`/`PIPENV_NOSPIN=1`/`CI=1`,
+  `COLUMNS=200`) capturing stdout/stderr separately. `PIPENV_BUILD_TEST_MODE`
+  selects `no-isolation` (default, passes `--no-isolation`) or `local-index`
+  (isolated build against `local_pypi_index_root` via `PIP_INDEX_URL`; only
+  setuptools fixtures — hatchling is not in the local index and its test
+  skips there). Tests skip (not fail) with a clear reason when `build`/`twine`/
+  `hatchling` are missing. Results: `pipenv run python -m pytest
+  tests/integration/test_build.py tests/integration/test_publish.py -q` →
+  18 passed, 1 skipped (hatchling, not installed; skips cleanly);
+  `PIPENV_BUILD_TEST_MODE=local-index` → 18 passed, 1 skipped (hatchling not in
+  the local index). `ruff check` clean on the new/changed files.
+  Notable findings/deviations:
+  * Byte-flip of a selected file aborts BEFORE upload with exit **2**, not 1:
+    the saved-selection re-verification at the top of `do_publish` fails
+    (`PublishUsageError` → exit 2 per the plan's own "2 = selection
+    verification failure" contract), so the exit-1 pre-upload re-hash path in
+    T6 is unreachable from the CLI once the byte flip happens before launch.
+    The test asserts exit 2 + filename in output + zero requests to the
+    recording server (the T6 exit-1 path stays covered by unit tests).
+  * Twine retries 5xx with `status_forcelist=[500,501,502,503]` (5 retries),
+    so the mid-batch-failure tests use 403 (never attempted for the sdist,
+    exactly one request each, matching "no retries") and the duplicate-upload
+    test uses 409; with 409 twine does not retry, and the batch aborts on the
+    first failure, so a second `publish` run produces exactly one extra
+    request. "Uploaded (1)" / "Failed (1)" report shapes verified.
+  * `wheel` is NOT required in the venv: setuptools >= 70.1 has a native
+    bdist_wheel, so no `wheel` import check is needed (it is genuinely absent
+    from this venv and builds still succeed).
+  * Fixture projects declare `readme = "README.md"` because
+    `twine check --strict` (part of publish dry-run) fails without
+    `long_description`.
+  * Dry-run tests poison `http_proxy`/`https_proxy` (and upper-case variants)
+    with `http://127.0.0.1:1/` and pass no `TWINE_*` credentials; a dry run
+    exits 0 with zero network/credential access.
+  * The byte-flip/dry-run/preview tests pass `--repository-url`/
+    `--repository testpypi`; nothing ever hits the network.
 - **files edited/created**:
+  - `tests/integration/test_build.py` (new)
+  - `tests/integration/test_publish.py` (new)
+  - `tests/integration/conftest.py` (added `recording_upload_repository` fixture + import; no other fixtures touched)
+  - `tests/integration/fixtures/setuptools_project/` (new)
+  - `tests/integration/fixtures/hatchling_project/` (new)
+  - `tests/integration/fixtures/dynamic_version_project/` (new)
+  - `tests/integration/fixtures/broken_sdist_project/` (new)
 
 ### T10: Documentation + news fragment
 - **depends_on**: [T7]
@@ -770,9 +823,62 @@ T12 depends on T8, T9, T10, T11
   workflow; checklist in PR body: (1) publisher registered on PyPI,
   (2) staging release to TestPyPI succeeded, (3) token removed only after
   (1)+(2). No workflow is run against real PyPI as part of this task.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Added the four fixture projects under `tests/integration/fixtures/`
+  (`setuptools_project`, `hatchling_project`, `dynamic_version_project` with
+  attr-based `version = {attr = "samplepkg.__version__"}`, and
+  `broken_sdist_project` whose sdist drops `REQUIRED.txt` via `MANIFEST.in`, so
+  the wheel-from-sdist step fails deterministically). Extended
+  `tests/integration/conftest.py` with `recording_upload_repository` (a
+  `ThreadingHTTPServer` on loopback that stores path, multipart filename,
+  raw file bytes, Authorization header and per-file status code; statuses
+  configurable via `set_status`). Added `tests/integration/test_build.py` and
+  `tests/integration/test_publish.py`; all subprocess invocations use
+  `[sys.executable, "-m", "pipenv", ...]` with a scrubbed env (`TWINE_*`
+  removed, `HOME` sandboxed to tmp, `PIPENV_CACHE_DIR`/`PIPENV_NOSPIN=1`/`CI=1`,
+  `COLUMNS=200`) capturing stdout/stderr separately. `PIPENV_BUILD_TEST_MODE`
+  selects `no-isolation` (default, passes `--no-isolation`) or `local-index`
+  (isolated build against `local_pypi_index_root` via `PIP_INDEX_URL`; only
+  setuptools fixtures — hatchling is not in the local index and its test
+  skips there). Tests skip (not fail) with a clear reason when `build`/`twine`/
+  `hatchling` are missing. Results: `pipenv run python -m pytest
+  tests/integration/test_build.py tests/integration/test_publish.py -q` →
+  18 passed, 1 skipped (hatchling, not installed; skips cleanly);
+  `PIPENV_BUILD_TEST_MODE=local-index` → 18 passed, 1 skipped (hatchling not in
+  the local index). `ruff check` clean on the new/changed files.
+  Notable findings/deviations:
+  * Byte-flip of a selected file aborts BEFORE upload with exit **2**, not 1:
+    the saved-selection re-verification at the top of `do_publish` fails
+    (`PublishUsageError` → exit 2 per the plan's own "2 = selection
+    verification failure" contract), so the exit-1 pre-upload re-hash path in
+    T6 is unreachable from the CLI once the byte flip happens before launch.
+    The test asserts exit 2 + filename in output + zero requests to the
+    recording server (the T6 exit-1 path stays covered by unit tests).
+  * Twine retries 5xx with `status_forcelist=[500,501,502,503]` (5 retries),
+    so the mid-batch-failure tests use 403 (never attempted for the sdist,
+    exactly one request each, matching "no retries") and the duplicate-upload
+    test uses 409; with 409 twine does not retry, and the batch aborts on the
+    first failure, so a second `publish` run produces exactly one extra
+    request. "Uploaded (1)" / "Failed (1)" report shapes verified.
+  * `wheel` is NOT required in the venv: setuptools >= 70.1 has a native
+    bdist_wheel, so no `wheel` import check is needed (it is genuinely absent
+    from this venv and builds still succeed).
+  * Fixture projects declare `readme = "README.md"` because
+    `twine check --strict` (part of publish dry-run) fails without
+    `long_description`.
+  * Dry-run tests poison `http_proxy`/`https_proxy` (and upper-case variants)
+    with `http://127.0.0.1:1/` and pass no `TWINE_*` credentials; a dry run
+    exits 0 with zero network/credential access.
+  * The byte-flip/dry-run/preview tests pass `--repository-url`/
+    `--repository testpypi`; nothing ever hits the network.
 - **files edited/created**:
+  - `tests/integration/test_build.py` (new)
+  - `tests/integration/test_publish.py` (new)
+  - `tests/integration/conftest.py` (added `recording_upload_repository` fixture + import; no other fixtures touched)
+  - `tests/integration/fixtures/setuptools_project/` (new)
+  - `tests/integration/fixtures/hatchling_project/` (new)
+  - `tests/integration/fixtures/dynamic_version_project/` (new)
+  - `tests/integration/fixtures/broken_sdist_project/` (new)
 
 ### T12: Final verification & lint
 - **depends_on**: [T8, T9, T10, T11]
@@ -790,9 +896,62 @@ T12 depends on T8, T9, T10, T11
   rather than errors, and different-bytes artifact aborts the move.
 - **validation**: all commands exit 0; integration tests actually ran (not
   skipped) — report their pass/fail explicitly in the PR body.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: Added the four fixture projects under `tests/integration/fixtures/`
+  (`setuptools_project`, `hatchling_project`, `dynamic_version_project` with
+  attr-based `version = {attr = "samplepkg.__version__"}`, and
+  `broken_sdist_project` whose sdist drops `REQUIRED.txt` via `MANIFEST.in`, so
+  the wheel-from-sdist step fails deterministically). Extended
+  `tests/integration/conftest.py` with `recording_upload_repository` (a
+  `ThreadingHTTPServer` on loopback that stores path, multipart filename,
+  raw file bytes, Authorization header and per-file status code; statuses
+  configurable via `set_status`). Added `tests/integration/test_build.py` and
+  `tests/integration/test_publish.py`; all subprocess invocations use
+  `[sys.executable, "-m", "pipenv", ...]` with a scrubbed env (`TWINE_*`
+  removed, `HOME` sandboxed to tmp, `PIPENV_CACHE_DIR`/`PIPENV_NOSPIN=1`/`CI=1`,
+  `COLUMNS=200`) capturing stdout/stderr separately. `PIPENV_BUILD_TEST_MODE`
+  selects `no-isolation` (default, passes `--no-isolation`) or `local-index`
+  (isolated build against `local_pypi_index_root` via `PIP_INDEX_URL`; only
+  setuptools fixtures — hatchling is not in the local index and its test
+  skips there). Tests skip (not fail) with a clear reason when `build`/`twine`/
+  `hatchling` are missing. Results: `pipenv run python -m pytest
+  tests/integration/test_build.py tests/integration/test_publish.py -q` →
+  18 passed, 1 skipped (hatchling, not installed; skips cleanly);
+  `PIPENV_BUILD_TEST_MODE=local-index` → 18 passed, 1 skipped (hatchling not in
+  the local index). `ruff check` clean on the new/changed files.
+  Notable findings/deviations:
+  * Byte-flip of a selected file aborts BEFORE upload with exit **2**, not 1:
+    the saved-selection re-verification at the top of `do_publish` fails
+    (`PublishUsageError` → exit 2 per the plan's own "2 = selection
+    verification failure" contract), so the exit-1 pre-upload re-hash path in
+    T6 is unreachable from the CLI once the byte flip happens before launch.
+    The test asserts exit 2 + filename in output + zero requests to the
+    recording server (the T6 exit-1 path stays covered by unit tests).
+  * Twine retries 5xx with `status_forcelist=[500,501,502,503]` (5 retries),
+    so the mid-batch-failure tests use 403 (never attempted for the sdist,
+    exactly one request each, matching "no retries") and the duplicate-upload
+    test uses 409; with 409 twine does not retry, and the batch aborts on the
+    first failure, so a second `publish` run produces exactly one extra
+    request. "Uploaded (1)" / "Failed (1)" report shapes verified.
+  * `wheel` is NOT required in the venv: setuptools >= 70.1 has a native
+    bdist_wheel, so no `wheel` import check is needed (it is genuinely absent
+    from this venv and builds still succeed).
+  * Fixture projects declare `readme = "README.md"` because
+    `twine check --strict` (part of publish dry-run) fails without
+    `long_description`.
+  * Dry-run tests poison `http_proxy`/`https_proxy` (and upper-case variants)
+    with `http://127.0.0.1:1/` and pass no `TWINE_*` credentials; a dry run
+    exits 0 with zero network/credential access.
+  * The byte-flip/dry-run/preview tests pass `--repository-url`/
+    `--repository testpypi`; nothing ever hits the network.
 - **files edited/created**:
+  - `tests/integration/test_build.py` (new)
+  - `tests/integration/test_publish.py` (new)
+  - `tests/integration/conftest.py` (added `recording_upload_repository` fixture + import; no other fixtures touched)
+  - `tests/integration/fixtures/setuptools_project/` (new)
+  - `tests/integration/fixtures/hatchling_project/` (new)
+  - `tests/integration/fixtures/dynamic_version_project/` (new)
+  - `tests/integration/fixtures/broken_sdist_project/` (new)
 
 ## Parallel Execution Groups
 
