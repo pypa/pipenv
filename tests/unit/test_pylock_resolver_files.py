@@ -377,9 +377,7 @@ def test_a_local_file_index_keeps_the_lookup(tmp_path, monkeypatch):
     data = json.loads(lockfile.read_text())
     data["_meta"]["sources"][0]["url"] = index
     lockfile.write_text(json.dumps(data))
-    supplied = {
-        resolver_files_key("six", "==1.17.0", "pypi"): _supplied(index_url=index)
-    }
+    supplied = {resolver_files_key("six", "==1.17.0", "pypi"): _supplied(index_url=index)}
 
     for files in (None, supplied):
         with pytest.raises(PylockGenerationError, match="six") as exc:

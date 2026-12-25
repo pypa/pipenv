@@ -48,7 +48,9 @@ def do_py(project, system=False, bare=False):
         sys.exit(1)
 
     try:
-        (print if bare else console.print)(project.venv_locator._which("python", allow_global=system))
+        (print if bare else console.print)(
+            project.venv_locator._which("python", allow_global=system)
+        )
     except AttributeError:
         console.print("No project found!", style="red")
         sys.exit(1)
@@ -135,7 +137,9 @@ def cmd_remove(args, state):
         sys.exit(1)
     if state.project.venv_locator.exists:
         loc = state.project.venv_locator.location
-        console.print(f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])...")
+        console.print(
+            f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])..."
+        )
         with console.status("Running..."):
             cleanup_virtualenv(state.project, bare=True)
         return 0
@@ -469,7 +473,9 @@ def cmd_open(args, state):
         p = p.with_suffix(".py")
     if p.name == "__init__.py":
         p = p.parent
-    console.print(f"Opening {str(p)!r} in your EDITOR.", style="bold", markup=False, emoji=False)
+    console.print(
+        f"Opening {str(p)!r} in your EDITOR.", style="bold", markup=False, emoji=False
+    )
     inline_activate_virtual_environment(state.project)
     _open_editor(p)
     return 0
@@ -672,7 +678,9 @@ def cmd_pylock(args, state):
                 markup=False,
                 emoji=False,
             )
-            console.print(f"  Created by: {pylock_file.created_by}", markup=False, emoji=False)
+            console.print(
+                f"  Created by: {pylock_file.created_by}", markup=False, emoji=False
+            )
             console.print(f"  Packages: {len(pylock_file.packages)}")
             if pylock_file.requires_python:
                 console.print(

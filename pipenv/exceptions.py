@@ -69,6 +69,7 @@ class KnownException(NamedTuple):
     show_from_string: Optional[str] = None
     prefix: str = ""
 
+
 KNOWN_EXCEPTIONS = [
     KnownException("PermissionError", prefix="Permission Denied:"),
     KnownException(
@@ -153,7 +154,9 @@ class PipenvCmdError(PipenvException):
 
     def show(self, file=None):
         console = Console(stderr=True, file=file, highlight=False)
-        console.print(f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]")
+        console.print(
+            f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]"
+        )
         if self.out:
             console.print(f"OUTPUT: {rich_escape(self.out)}")
         if self.err:
@@ -197,9 +200,7 @@ class PipenvUsageError(_UsageError):
             console = Console(
                 stderr=True, file=file, highlight=False, force_terminal=self.ctx.color
             )
-            console.print(
-                self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False
-            )
+            console.print(self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False)
         console = Console(stderr=True, file=file, highlight=False)
         console.print(self.message)
 

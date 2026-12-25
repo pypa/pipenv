@@ -357,9 +357,7 @@ def do_check(  # noqa: PLR0913
                 "[bold]Checking installed packages for vulnerabilities...[/bold]"
             )
         else:
-            console.print(
-                "[bold]Checking locked packages for vulnerabilities...[/bold]"
-            )
+            console.print("[bold]Checking locked packages for vulnerabilities...[/bold]")
 
     if ignore:
         ignore = [ignore] if not isinstance(ignore, (tuple, list)) else ignore

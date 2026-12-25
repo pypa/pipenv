@@ -151,10 +151,14 @@ class PylockFile:
         # installers must reject that (PEP 751).
         pylock_data: Dict[str, Any] = {
             "lock-version": "1.0",
-            "dependency-groups": list(dict.fromkeys(
-                group for section, groups in category_groups.items()
-                if section != "default" for group in groups
-            )),
+            "dependency-groups": list(
+                dict.fromkeys(
+                    group
+                    for section, groups in category_groups.items()
+                    if section != "default"
+                    for group in groups
+                )
+            ),
             "default-groups": ["default"],  # Default group for non-dev packages
             "created-by": "pipenv",
             "packages": [],
@@ -192,7 +196,9 @@ class PylockFile:
         # dependency can be recovered when installing a custom category alone.
         entries_by_name: Dict[str, Any] = {}
         for section, groups in category_groups.items():
-            group_marker = " or ".join(f"'{group}' in dependency_groups" for group in groups)
+            group_marker = " or ".join(
+                f"'{group}' in dependency_groups" for group in groups
+            )
             packages = lockfile_data.get(section, {})
             for name, package_data in packages.items():
                 marker = package_data.get("markers")
@@ -217,8 +223,11 @@ class PylockFile:
                     )
                     continue
                 shared_entry = next(
-                    (entry for original, entry in entries_by_name.get(normalized_name, [])
-                     if _same_locked_package(original, package_data)),
+                    (
+                        entry
+                        for original, entry in entries_by_name.get(normalized_name, [])
+                        if _same_locked_package(original, package_data)
+                    ),
                     None,
                 )
                 if shared_entry is not None:
@@ -302,9 +311,7 @@ class PylockFile:
         # follow-up initiative.
         tool_metadata: Dict[str, Any] = {
             "generated_from": "Pipfile.lock",
-            "generation_date": datetime.datetime.now(
-                datetime.timezone.utc
-            ).isoformat(),
+            "generation_date": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "categories": group_categories,
         }
         # Record the hash of the Pipfile this lock was generated from so
@@ -1149,9 +1156,7 @@ class PylockFile:
                 raise PylockFormatError(f"Invalid requires-python: {requires_python!r}")
             return specifier.contains(python_version, prereleases=True)
 
-        if self.requires_python is not None and not isinstance(
-            self.requires_python, str
-        ):
+        if self.requires_python is not None and not isinstance(self.requires_python, str):
             raise PylockFormatError("requires-python must be a string")
         if self.requires_python and not satisfies(self.requires_python):
             raise PylockEnvironmentError(
@@ -1196,8 +1201,7 @@ class PylockFile:
             requires_python = package.get("requires-python")
             if requires_python is not None and not isinstance(requires_python, str):
                 raise PylockFormatError(
-                    f"Package {package.get('name')!r}: "
-                    "requires-python must be a string"
+                    f"Package {package.get('name')!r}: requires-python must be a string"
                 )
             if requires_python and not satisfies(requires_python):
                 raise PylockEnvironmentError(
@@ -1206,7 +1210,8 @@ class PylockFile:
                 )
 
     def _narrow_package_entries(
-        self, environment: Optional[Dict[str, str]] = None,
+        self,
+        environment: Optional[Dict[str, str]] = None,
         packages: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Narrow packages listed more than once to the entry for the environment.
@@ -1286,7 +1291,9 @@ class PylockFile:
         recorded = self._pipenv_tool.get("categories", {})
         if not isinstance(recorded, dict):
             recorded = {}
-        recorded = {canonicalize_name(group): category for group, category in recorded.items()}
+        recorded = {
+            canonicalize_name(group): category for group, category in recorded.items()
+        }
         for group, name in names.items():
             if group in defaults:
                 continue
@@ -1299,10 +1306,12 @@ class PylockFile:
     def groups_for_categories(self, categories: Iterable[str]) -> Set[str]:
         """Translate an install's category selection without enabling other groups."""
         category_groups = self._category_groups()
-        return set().union(*(
-            category_groups.get(_lockfile_category(category), set())
-            for category in categories
-        ))
+        return set().union(
+            *(
+                category_groups.get(_lockfile_category(category), set())
+                for category in categories
+            )
+        )
 
     def group_selectable_package_names(self) -> Set[str]:
         """Return names selectable under some dependency-group combination.
@@ -1336,10 +1345,15 @@ class PylockFile:
             marker = package.get("marker")
             if category != "default" and not (_marker_dependency_groups(marker) & groups):
                 continue
-            if category == "default" and _project_marker(marker, groups, self.extras) is False:
+            if (
+                category == "default"
+                and _project_marker(marker, groups, self.extras) is False
+            ):
                 continue
             projected = _project_marker(
-                marker, groups if selected_groups is None else selected_groups, self.extras
+                marker,
+                groups if selected_groups is None else selected_groups,
+                self.extras,
             )
             if projected is False:
                 continue
@@ -1352,7 +1366,8 @@ class PylockFile:
         return result
 
     def convert_to_pipenv_lockfile(
-        self, environment: Optional[Dict[str, str]] = None,
+        self,
+        environment: Optional[Dict[str, str]] = None,
         categories: Optional[Iterable[str]] = None,
         fallback_sources: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
@@ -1423,7 +1438,9 @@ class PylockFile:
                 lockfile[category][package["name"]] = entry
 
         lockfile["_meta"]["sources"] = sources + [
-            source for name, source in generated_sources.items() if name in selected_indexes
+            source
+            for name, source in generated_sources.items()
+            if name in selected_indexes
         ]
         return lockfile
 
@@ -1522,9 +1539,7 @@ def _conversion_field_errors(data: Dict[str, Any]) -> List[str]:
         wheels = package.get("wheels")
         has_distribution = bool(wheels) or bool(package.get("sdist"))
         if len(direct_fields) > 1:
-            errors.append(
-                f"{label}: vcs, directory, and archive are mutually exclusive"
-            )
+            errors.append(f"{label}: vcs, directory, and archive are mutually exclusive")
         if direct_fields and has_distribution:
             errors.append(
                 f"{label}: vcs, directory, and archive cannot be combined with "
@@ -1610,7 +1625,9 @@ def _pipenv_index_sources(configured_sources, packages):
                 names_by_url.setdefault(_index_url_key(url), name)
                 endpoint, _ = _strip_credentials_from_url(url)
                 if endpoint:
-                    names_by_endpoint.setdefault(_index_url_key(endpoint), []).append(name)
+                    names_by_endpoint.setdefault(_index_url_key(endpoint), []).append(
+                        name
+                    )
             except ValueError:
                 # Credential expansion can produce a malformed URL the
                 # raw value did not show; report it without echoing it.
@@ -1654,7 +1671,11 @@ def _pipenv_index_sources(configured_sources, packages):
                 while f"index-{next_index}" in source_names:
                     next_index += 1
                 source_name = f"index-{next_index}"
-                generated_sources[source_name] = {"name": source_name, "url": url, "verify_ssl": True}
+                generated_sources[source_name] = {
+                    "name": source_name,
+                    "url": url,
+                    "verify_ssl": True,
+                }
                 source_names.add(source_name)
                 next_index += 1
             names_by_url[key] = source_name
@@ -1668,7 +1689,12 @@ def _lockfile_category(category):
 
 def _marker_dependency_groups(marker: Optional[str]) -> Set[str]:
     """Read group names from the marker grammar, independent of whitespace."""
-    from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker, Value, Variable
+    from pipenv.patched.pip._vendor.packaging.markers import (
+        InvalidMarker,
+        Marker,
+        Value,
+        Variable,
+    )
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
     if not marker:
@@ -1684,9 +1710,14 @@ def _marker_dependency_groups(marker: Optional[str]) -> Set[str]:
             if isinstance(node, list):
                 result.update(names(node))
             elif isinstance(node, tuple) and any(
-                isinstance(term, Variable) and term.value == "dependency_groups" for term in node
+                isinstance(term, Variable) and term.value == "dependency_groups"
+                for term in node
             ):
-                result.update(canonicalize_name(term.value) for term in node if isinstance(term, Value))
+                result.update(
+                    canonicalize_name(term.value)
+                    for term in node
+                    if isinstance(term, Value)
+                )
         return result
 
     return names(parsed._markers)
@@ -1699,7 +1730,11 @@ def _project_marker(marker, groups, extras):
     In particular, an inactive group in an OR branch must become false, rather
     than being stripped as though every group had been selected.
     """
-    from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker, Variable
+    from pipenv.patched.pip._vendor.packaging.markers import (
+        InvalidMarker,
+        Marker,
+        Variable,
+    )
 
     if not marker:
         return True
@@ -1725,8 +1760,13 @@ def _project_marker(marker, groups, extras):
             elif node != "and":
                 if isinstance(node, list):
                     node = simplify(node)
-                elif any(isinstance(term, Variable) and term.value in environment for term in node):
-                    node = Marker._from_markers([node]).evaluate(environment, context="lock_file")
+                elif any(
+                    isinstance(term, Variable) and term.value in environment
+                    for term in node
+                ):
+                    node = Marker._from_markers([node]).evaluate(
+                        environment, context="lock_file"
+                    )
                 terms.append(node)
         return branches or False
 
@@ -1843,9 +1883,7 @@ def _group_condition_satisfiable(marker, extras):
             selected = {group for group, value in assigned.items() if value}
             return _project_marker(marker, selected, extras) is not False
         group = unassigned[0]
-        return search({**assigned, group: True}) or search(
-            {**assigned, group: False}
-        )
+        return search({**assigned, group: True}) or search({**assigned, group: False})
 
     return search({})
 
@@ -2116,7 +2154,9 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         if not digest or digest.lower() not in wanted:
             continue
         filename = link.filename
-        if not filename.endswith((".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz")):
+        if not filename.endswith(
+            (".whl", ".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz")
+        ):
             continue
         if digest.lower() in seen:
             continue
@@ -2303,8 +2343,7 @@ def _lockfile_source_from_pylock_package(
             value = vcs.get(field_name)
             if value is not None and not isinstance(value, str):
                 raise PylockFormatError(
-                    f"Package {package.get('name')!r}: "
-                    f"vcs.{field_name} must be a string"
+                    f"Package {package.get('name')!r}: vcs.{field_name} must be a string"
                 )
         url = vcs.get("url")
         if not url and vcs.get("path"):
@@ -2330,8 +2369,7 @@ def _lockfile_source_from_pylock_package(
         editable = directory.get("editable")
         if editable is not None and not isinstance(editable, bool):
             raise PylockFormatError(
-                f"Package {package.get('name')!r}: "
-                "directory.editable must be a boolean"
+                f"Package {package.get('name')!r}: directory.editable must be a boolean"
             )
         entry = {"path": _lockfile_path(directory["path"])}
         if directory.get("editable"):

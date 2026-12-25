@@ -14,7 +14,11 @@ from pipenv.routines import scan
         ("", "Safety API key is invalid\n", 1),
         ("", "Safety network error\n", 1),
         ('{"report_meta": {"vulnerabilities_found": 0}}', "", 0),
-        ('{"report_meta": {"vulnerabilities_found": 0}}', "AuthlibDeprecationWarning\n", 0),
+        (
+            '{"report_meta": {"vulnerabilities_found": 0}}',
+            "AuthlibDeprecationWarning\n",
+            0,
+        ),
         ('{"report_meta": {"vulnerabilities_found": 1}}', "Safety warning\n", 64),
     ],
 )

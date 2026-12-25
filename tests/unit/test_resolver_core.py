@@ -20,6 +20,7 @@ boundary tight; the full subprocess round-trip is exercised by
 ``tests/unit/test_resolver_protocol_smoke.py`` and the integration
 golden test under ``tests/integration/test_resolver_protocol.py``.
 """
+
 from __future__ import annotations
 
 from unittest import mock
@@ -45,9 +46,7 @@ def _build_request(**overrides) -> ResolverRequest:
         category="default",
         packages=PackageSpecs(specs={"requests": "requests==2.31.0"}),
         options=ResolverOptions(),
-        sources=(
-            Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),
-        ),
+        sources=(Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
     )
     kwargs.update(overrides)
     return ResolverRequest(**kwargs)
@@ -63,9 +62,7 @@ class TestResolveForPipenvSuccess:
 
         locked = [LockedRequirement(name="requests", version="==2.31.0")]
 
-        with mock.patch.object(
-            core, "resolve_packages", return_value=(locked, None)
-        ):
+        with mock.patch.object(core, "resolve_packages", return_value=(locked, None)):
             response = core.resolve_for_pipenv(_build_request())
 
         assert isinstance(response, ResolverResponse)
@@ -77,9 +74,7 @@ class TestResolveForPipenvSuccess:
     def test_empty_locked_list_still_yields_success(self):
         from pipenv.resolver import core
 
-        with mock.patch.object(
-            core, "resolve_packages", return_value=([], None)
-        ):
+        with mock.patch.object(core, "resolve_packages", return_value=([], None)):
             response = core.resolve_for_pipenv(_build_request())
 
         assert isinstance(response.result, ResolverSuccess)
@@ -173,8 +168,6 @@ class TestResolveForPipenvPythonMarkerOverride:
         orig = pip_markers.default_environment
 
         with mock.patch.object(core, "resolve_packages", return_value=([], None)):
-            core.resolve_for_pipenv(
-                _build_request(python_marker_override="3.11.0")
-            )
+            core.resolve_for_pipenv(_build_request(python_marker_override="3.11.0"))
 
         assert pip_markers.default_environment is orig

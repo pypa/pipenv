@@ -36,6 +36,7 @@ T7 contract notes folded into these tests (per the T7 implementer's hand-off):
   ``wheel_tags`` directly so payloads stay bit-stable across
   ``packaging.tags`` upgrades.
 """
+
 from __future__ import annotations
 
 import json
@@ -152,7 +153,9 @@ class TestRoundTripBasicAPI:
         assert cache.get("https://pypi.org/simple", "numpy") is None
 
     def test_repeated_get_reuses_parsed_candidates_and_sees_other_writer(
-        self, tmp_path, monkeypatch,
+        self,
+        tmp_path,
+        monkeypatch,
     ):
         writer = ParsedManifestCache(tmp_path)
         first = _make_wheel_candidate(version="1.26.0")
@@ -270,7 +273,11 @@ class TestTTLExpiry:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate()
         cache.put(
-            "https://pypi.org/simple", "numpy", [cand], etag=None, ttl_seconds=-1,
+            "https://pypi.org/simple",
+            "numpy",
+            [cand],
+            etag=None,
+            ttl_seconds=-1,
         )
         assert cache.get("https://pypi.org/simple", "numpy") is None
 
@@ -284,7 +291,11 @@ class TestTTLExpiry:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate()
         cache.put(
-            "https://pypi.org/simple", "numpy", [cand], etag=None, ttl_seconds=0,
+            "https://pypi.org/simple",
+            "numpy",
+            [cand],
+            etag=None,
+            ttl_seconds=0,
         )
         assert cache.get("https://pypi.org/simple", "numpy") is None
 
@@ -292,7 +303,11 @@ class TestTTLExpiry:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate()
         cache.put(
-            "https://pypi.org/simple", "numpy", [cand], etag=None, ttl_seconds=600,
+            "https://pypi.org/simple",
+            "numpy",
+            [cand],
+            etag=None,
+            ttl_seconds=600,
         )
         result = cache.get("https://pypi.org/simple", "numpy")
         assert result is not None
@@ -303,7 +318,11 @@ class TestTTLExpiry:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate()
         cache.put(
-            "https://pypi.org/simple", "numpy", [cand], etag=None, ttl_seconds=60,
+            "https://pypi.org/simple",
+            "numpy",
+            [cand],
+            etag=None,
+            ttl_seconds=60,
         )
         # Read back: still fresh.
         assert cache.get("https://pypi.org/simple", "numpy") is not None
@@ -317,9 +336,7 @@ class TestTTLExpiry:
             def now(cls, tz=None):  # type: ignore[override]
                 return future
 
-        monkeypatch.setattr(
-            "pipenv.resolver.manifest_cache.datetime", _FakeDatetime
-        )
+        monkeypatch.setattr("pipenv.resolver.manifest_cache.datetime", _FakeDatetime)
         assert cache.get("https://pypi.org/simple", "numpy") is None
 
 
@@ -363,7 +380,9 @@ class TestSchemaVersioning:
 
 class TestAtomicWrite:
     def test_os_replace_failure_preserves_previous_payload(
-        self, tmp_path, monkeypatch,
+        self,
+        tmp_path,
+        monkeypatch,
     ):
         cache = ParsedManifestCache(tmp_path)
         original = _make_wheel_candidate(name="numpy", version="1.26.0")
@@ -388,7 +407,9 @@ class TestAtomicWrite:
         assert after.etag == "orig"
 
     def test_os_replace_failure_then_unlink_failure_still_propagates(
-        self, tmp_path, monkeypatch,
+        self,
+        tmp_path,
+        monkeypatch,
     ):
         """Cleanup ``os.unlink`` failure must not mask the original OSError.
 
@@ -403,12 +424,8 @@ class TestAtomicWrite:
         def _boom_unlink(path):  # noqa: ARG001
             raise OSError("unlink also failed")
 
-        monkeypatch.setattr(
-            "pipenv.resolver.manifest_cache.os.replace", _boom_replace
-        )
-        monkeypatch.setattr(
-            "pipenv.resolver.manifest_cache.os.unlink", _boom_unlink
-        )
+        monkeypatch.setattr("pipenv.resolver.manifest_cache.os.replace", _boom_replace)
+        monkeypatch.setattr("pipenv.resolver.manifest_cache.os.unlink", _boom_unlink)
 
         with pytest.raises(OSError, match="replace failed"):
             cache.put("https://pypi.org/simple", "numpy", [cand], etag=None)
@@ -442,8 +459,7 @@ class TestConcurrentReaderVsWriter:
 
         # Build a few distinct payloads the writer will cycle through.
         writer_payloads = [
-            [_make_wheel_candidate(name="numpy", version=f"1.{i}.0")]
-            for i in range(20)
+            [_make_wheel_candidate(name="numpy", version=f"1.{i}.0")] for i in range(20)
         ]
 
         def writer():
@@ -472,9 +488,7 @@ class TestConcurrentReaderVsWriter:
                         assert isinstance(got, CachedManifest)
                         # Touch each field to ensure full parse worked.
                         assert isinstance(got.candidates, tuple)
-                        assert all(
-                            isinstance(c, Candidate) for c in got.candidates
-                        )
+                        assert all(isinstance(c, Candidate) for c in got.candidates)
                         reads_succeeded[0] += 1
             except Exception as exc:
                 reader_errors.append(exc)
@@ -514,7 +528,10 @@ class TestConcurrentWriterVsWriter:
             try:
                 barrier.wait(timeout=5)
                 cache.put(
-                    "https://pypi.org/simple", "numpy", [cand], etag=etag,
+                    "https://pypi.org/simple",
+                    "numpy",
+                    [cand],
+                    etag=etag,
                 )
             except Exception as exc:  # pragma: no cover
                 errors.append(exc)
@@ -564,12 +581,16 @@ class TestURLHashing:
 
         cache.put("https://pypi.org/simple", "numpy", [cand_a], etag="a")
         cache.put(
-            "https://internal.example.com/simple", "numpy", [cand_b], etag="b",
+            "https://internal.example.com/simple",
+            "numpy",
+            [cand_b],
+            etag="b",
         )
 
         path_a = cache._path_for("https://pypi.org/simple", "numpy")
         path_b = cache._path_for(
-            "https://internal.example.com/simple", "numpy",
+            "https://internal.example.com/simple",
+            "numpy",
         )
         assert path_a != path_b
 
@@ -583,7 +604,8 @@ class TestURLHashing:
         c1 = ParsedManifestCache(tmp_path)
         c2 = ParsedManifestCache(tmp_path)
         assert c1._path_for("https://pypi.org/simple", "numpy") == c2._path_for(
-            "https://pypi.org/simple", "numpy",
+            "https://pypi.org/simple",
+            "numpy",
         )
 
     def test_full_sha256_used_in_path(self, tmp_path):
@@ -733,7 +755,9 @@ class TestCorruptionRobustness:
         monkeypatch.setattr(Path, "read_bytes", _boom_read)
         # The writer has the parsed entry in memory; a new reader must
         # take the disk path and treat the read error as a miss.
-        assert ParsedManifestCache(tmp_path).get("https://pypi.org/simple", "numpy") is None
+        assert (
+            ParsedManifestCache(tmp_path).get("https://pypi.org/simple", "numpy") is None
+        )
 
     def test_invalidate_swallows_os_error(self, tmp_path, monkeypatch):
         """``invalidate`` swallows non-FileNotFoundError OSError too."""
@@ -767,17 +791,22 @@ class TestCandidateSerialization:
             name="numpy",
             version="1.26.0",
             url="https://files.pythonhosted.org/.../numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
-            hashes=frozenset({
-                Hash("sha256", "a" * 64),
-                Hash("sha384", "b" * 96),
-            }),
+            hashes=frozenset(
+                {
+                    Hash("sha256", "a" * 64),
+                    Hash("sha384", "b" * 96),
+                }
+            ),
             requires_python=">=3.9,<4",
             yanked=True,
             yanked_reason="superseded by 1.26.1",
             upload_time=datetime(2026, 1, 15, 12, 30, 45, tzinfo=timezone.utc),
         )
         cache.put(
-            "https://pypi.org/simple", "numpy", [original], etag='W/"xyz"',
+            "https://pypi.org/simple",
+            "numpy",
+            [original],
+            etag='W/"xyz"',
         )
 
         result = cache.get("https://pypi.org/simple", "numpy")
@@ -811,8 +840,7 @@ class TestCandidateSerialization:
     def test_multiple_candidates_round_trip_in_order(self, tmp_path):
         cache = ParsedManifestCache(tmp_path)
         cands = [
-            _make_wheel_candidate(name="numpy", version=f"1.{i}.0")
-            for i in range(5)
+            _make_wheel_candidate(name="numpy", version=f"1.{i}.0") for i in range(5)
         ]
         cache.put("https://pypi.org/simple", "numpy", cands, etag=None)
         result = cache.get("https://pypi.org/simple", "numpy")
@@ -876,11 +904,13 @@ class TestSerialisationHelpers:
 
     def test_candidate_to_json_hashes_sorted_deterministically(self):
         c = _make_wheel_candidate(
-            hashes=frozenset({
-                Hash("sha512", "z" * 128),
-                Hash("sha256", "a" * 64),
-                Hash("md5", "f" * 32),
-            }),
+            hashes=frozenset(
+                {
+                    Hash("sha512", "z" * 128),
+                    Hash("sha256", "a" * 64),
+                    Hash("md5", "f" * 32),
+                }
+            ),
         )
         payload_1 = _candidate_to_json(c)
         payload_2 = _candidate_to_json(c)
@@ -1004,9 +1034,7 @@ class TestPeekEtag:
         # Sanity: ``get`` hides the expired entry.
         assert cache.get("https://pypi.org/simple", "numpy") is None
         # But ``peek_etag`` still recovers the etag.
-        assert (
-            cache.peek_etag("https://pypi.org/simple", "numpy") == 'W/"stale"'
-        )
+        assert cache.peek_etag("https://pypi.org/simple", "numpy") == 'W/"stale"'
 
     def test_expired_entry_after_clock_advance_still_returns_etag(
         self, tmp_path, monkeypatch
@@ -1029,17 +1057,12 @@ class TestPeekEtag:
             def now(cls, tz=None):  # type: ignore[override]
                 return future
 
-        monkeypatch.setattr(
-            "pipenv.resolver.manifest_cache.datetime", _FakeDatetime
-        )
+        monkeypatch.setattr("pipenv.resolver.manifest_cache.datetime", _FakeDatetime)
 
         # get() now sees an expired entry and hides it.
         assert cache.get("https://pypi.org/simple", "numpy") is None
         # peek_etag still surfaces the etag.
-        assert (
-            cache.peek_etag("https://pypi.org/simple", "numpy")
-            == 'W/"future-stale"'
-        )
+        assert cache.peek_etag("https://pypi.org/simple", "numpy") == 'W/"future-stale"'
 
     def test_no_prior_entry_returns_none(self, tmp_path):
         cache = ParsedManifestCache(tmp_path)
@@ -1160,10 +1183,10 @@ class TestPeekEtag:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate(name="foo-bar", version="1.0")
         cache.put(
-            "https://pypi.org/simple", "Foo_Bar", [cand], etag='W/"canon"',
+            "https://pypi.org/simple",
+            "Foo_Bar",
+            [cand],
+            etag='W/"canon"',
         )
         # Look it up with the differently-spelt name.
-        assert (
-            cache.peek_etag("https://pypi.org/simple", "foo-bar")
-            == 'W/"canon"'
-        )
+        assert cache.peek_etag("https://pypi.org/simple", "foo-bar") == 'W/"canon"'

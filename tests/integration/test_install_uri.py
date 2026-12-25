@@ -113,8 +113,7 @@ def test_install_git_tag(pipenv_instance_file_pypi):
         assert "six" in p.lockfile["default"]
         assert "git" in p.lockfile["default"]["six"]
         assert (
-            p.lockfile["default"]["six"]["git"]
-            == "https://github.com/benjaminp/six.git"
+            p.lockfile["default"]["six"]["git"] == "https://github.com/benjaminp/six.git"
         )
         assert "ref" in p.lockfile["default"]["six"]
 
@@ -196,9 +195,7 @@ name = "pypi"
 @pytest.mark.urls
 @pytest.mark.index
 @pytest.mark.install
-def test_install_specifying_index_url(
-    pipenv_instance_file_pypi, local_pypi_index_root
-):
+def test_install_specifying_index_url(pipenv_instance_file_pypi, local_pypi_index_root):
     with pipenv_instance_file_pypi() as p:
         with open(p.pipfile_path, "w") as f:
             contents = f"""

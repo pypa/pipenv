@@ -217,7 +217,9 @@ def test_requirements_with_git_requirements(pipenv_instance_file_pypi):
         # The output format may have changed with rich, so we need to normalize it
         # by removing newlines and checking for the hash in the combined string
         normalized_output = c.stdout.replace("\n", "")
-        assert req_hash in normalized_output, f"Hash {req_hash} not found in output: {normalized_output}"
+        assert req_hash in normalized_output, (
+            f"Hash {req_hash} not found in output: {normalized_output}"
+        )
 
 
 @pytest.mark.requirements

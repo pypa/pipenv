@@ -265,7 +265,9 @@ def test_files_stay_updated_once_the_lock_is_written(
 
 NO_DEV_PIPFILE = PIPFILE.replace(b'[dev-packages]\npytest = "*"\n\n', b"")
 EMPTY_DEV_PIPFILE = PIPFILE.replace(b'pytest = "*"\n', b"")
-NO_DEV_LOCK = LOCK.replace(b'"develop": {"pytest": {"version": "==1.0"}}', b'"develop": {}')
+NO_DEV_LOCK = LOCK.replace(
+    b'"develop": {"pytest": {"version": "==1.0"}}', b'"develop": {}'
+)
 INCOMPLETE_LOCK = b'{"default": {"six": {"version": "==1.0"}}}'
 
 

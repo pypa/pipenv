@@ -148,12 +148,8 @@ class RoutineContext:
 
     target_env: TargetEnv = field(default_factory=TargetEnv)
     install_policy: InstallPolicy = field(default_factory=InstallPolicy)
-    package_selection: PackageSelection = field(
-        default_factory=PackageSelection
-    )
-    execution_options: ExecutionOptions = field(
-        default_factory=ExecutionOptions
-    )
+    package_selection: PackageSelection = field(default_factory=PackageSelection)
+    execution_options: ExecutionOptions = field(default_factory=ExecutionOptions)
 
     @classmethod
     def from_cli(  # noqa: PLR0913 — single CLI-defaults materialization point; see design doc section 4

@@ -29,6 +29,7 @@ permitted.  The cache root is a caller-supplied :class:`pathlib.Path`;
 the class deliberately does *not* default it to ``~/.cache/pipenv/...``
 so that location choice lives with the caller (T9 / T19).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -143,9 +144,7 @@ class ParsedManifestCache:
             return None
         return manifest
 
-    def _load_manifest(
-        self, index_url: str, package_name: str
-    ) -> CachedManifest | None:
+    def _load_manifest(self, index_url: str, package_name: str) -> CachedManifest | None:
         """Read + parse the on-disk payload without checking TTL.
 
         Shared by :meth:`get` (which adds the expiry filter) and any
@@ -190,8 +189,7 @@ class ParsedManifestCache:
 
         try:
             candidates = tuple(
-                _candidate_from_json(entry)
-                for entry in payload["candidates"]
+                _candidate_from_json(entry) for entry in payload["candidates"]
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -338,9 +336,7 @@ class ParsedManifestCache:
                 # rename and stat.  Only memoize the payload we wrote when
                 # its inode is still the one at the target path.
                 if written_inode == (target_stat.st_dev, target_stat.st_ino):
-                    self._parsed[target] = (
-                        self._file_identity(target_stat), manifest
-                    )
+                    self._parsed[target] = (self._file_identity(target_stat), manifest)
                 else:
                     self._parsed.pop(target, None)
         except BaseException:
@@ -424,9 +420,7 @@ def _candidate_to_json(c: Candidate) -> dict[str, Any]:
         "upload_time": _datetime_to_iso(c.upload_time) if c.upload_time else None,
         "is_wheel": c.is_wheel,
         "wheel_tags": (
-            sorted(str(t) for t in c.wheel_tags)
-            if c.wheel_tags is not None
-            else None
+            sorted(str(t) for t in c.wheel_tags) if c.wheel_tags is not None else None
         ),
     }
     if c.core_metadata is not None:
@@ -457,9 +451,7 @@ def _candidate_from_json(data: dict[str, Any]) -> Candidate:
     )
 
     upload_time_raw = data.get("upload_time")
-    upload_time = (
-        _datetime_from_iso(upload_time_raw) if upload_time_raw else None
-    )
+    upload_time = _datetime_from_iso(upload_time_raw) if upload_time_raw else None
 
     filename = data["filename"]
     cached_wheel_tags = data.get("wheel_tags")

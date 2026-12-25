@@ -21,6 +21,7 @@ These tests pin the three observable contracts:
 3. ``resolve()`` honours the deadline carried on the request even when
    the project setting disagrees.
 """
+
 from __future__ import annotations
 
 import subprocess

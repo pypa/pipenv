@@ -16,9 +16,7 @@ def _urllib3_util():
     return urllib3_util
 
 
-def get_requests_session(
-    max_retries=1, verify_ssl=True, cache_dir=None, source=None
-):
+def get_requests_session(max_retries=1, verify_ssl=True, cache_dir=None, source=None):
     """Load requests lazily."""
     from pipenv.patched.pip._internal.cli.index_command import (
         _create_truststore_ssl_context,
@@ -220,7 +218,9 @@ def _read_existing_netrc_content() -> str:
     home = os.path.expanduser("~")
     if home and home != "~":
         if os.name == "nt":
-            candidates.extend([os.path.join(home, "_netrc"), os.path.join(home, ".netrc")])
+            candidates.extend(
+                [os.path.join(home, "_netrc"), os.path.join(home, ".netrc")]
+            )
         else:
             candidates.append(os.path.join(home, ".netrc"))
     for path in candidates:

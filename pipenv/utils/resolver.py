@@ -430,9 +430,9 @@ class Resolver:
                 elif index:
                     index_lookup[canonical_package_name] = index
                 else:
-                    index_lookup[canonical_package_name] = project.sources.get_default_index()[
-                        "name"
-                    ]
+                    index_lookup[canonical_package_name] = (
+                        project.sources.get_default_index()["name"]
+                    )
             if install_req.markers:
                 markers_lookup[package_name] = install_req.markers
             if is_constraint:
@@ -605,6 +605,7 @@ class Resolver:
         cool_down = _get_cool_down_timedelta(self.project)
         if cool_down is not None:
             import datetime as _dt
+
             pip_options.uploaded_prior_to = _dt.datetime.now(_dt.timezone.utc) - cool_down
         return pip_options
 
@@ -1014,7 +1015,9 @@ class Resolver:
         if best_candidate_result.applicable_candidates:
             return sorted(
                 {
-                    self.project.sources.get_hash_from_link(self.hash_session, candidate.link)
+                    self.project.sources.get_hash_from_link(
+                        self.hash_session, candidate.link
+                    )
                     for candidate in best_candidate_result.applicable_candidates
                 }
             )
@@ -1045,7 +1048,9 @@ class Resolver:
             _ = self.hash_session
         max_workers = min(len(ireqs), 16)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            for ireq, hashes in zip(ireqs, pool.map(self.collect_hashes, ireqs), strict=True):
+            for ireq, hashes in zip(
+                ireqs, pool.map(self.collect_hashes, ireqs), strict=True
+            ):
                 self.hashes[ireq] = hashes
         return self.hashes
 
@@ -1057,7 +1062,9 @@ class Resolver:
     ) -> Tuple[str, Dict[str, Any]]:
         """Clean up skipped requirements with better VCS handling."""
         # Normalize shorthand markers before serializing the lock entry.
-        entry = translate_markers(pipfile_entry) if isinstance(pipfile_entry, dict) else {}
+        entry = (
+            translate_markers(pipfile_entry) if isinstance(pipfile_entry, dict) else {}
+        )
         entry["name"] = req_name
 
         # Handle VCS references
@@ -1125,7 +1132,9 @@ class Resolver:
                     ireq,
                     sources_lookup=self.index_lookup,
                     markers_lookup=self.markers_lookup,
-                    pipfile_entry=pipfile_entry if isinstance(pipfile_entry, dict) else None,
+                    pipfile_entry=pipfile_entry
+                    if isinstance(pipfile_entry, dict)
+                    else None,
                     hashes=collected_hashes or None,
                 )
                 entry = locked.to_lockfile_dict()
@@ -1232,7 +1241,9 @@ def _generate_resolution_cache_key(
     # the "default path byte-identical" acceptance criterion.
     # Also include the PIPENV_RESOLVER env var so that a pure-python
     # lookup via env var never reuses a pip-backend cache entry.
-    effective_backend = (resolver_backend or os.environ.get("PIPENV_RESOLVER") or "").strip()
+    effective_backend = (
+        resolver_backend or os.environ.get("PIPENV_RESOLVER") or ""
+    ).strip()
     if effective_backend:
         key_components.append(f"backend={effective_backend}")
 
@@ -1526,6 +1537,8 @@ def _resolve_deadline_seconds(project) -> float:
 
     # 2) Env-var-backed setting (already validated/defaulted by ``Setting``).
     return float(project.s.PIPENV_RESOLVER_TIMEOUT_S)
+
+
 # --- T_F.6 END --------------------------------------------------------------
 
 
@@ -1768,9 +1781,7 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
                 "Resolver subprocess exited cleanly but produced no response file."
             )
 
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         err.print(f"Output: {rich_escape(c.stdout.strip())}")
         err.print(f"Error: {rich_escape(c.stderr.strip())}")
         # Provide helpful hints for common build errors
@@ -1836,9 +1847,7 @@ def _dispatch_resolver_response(response, st):
         st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return result.locked
     if isinstance(result, ResolutionError):
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         pip_message = result.pip_message or "Failed to lock Pipfile.lock!"
         if pip_message:
             err.print(pip_message)
@@ -1848,17 +1857,13 @@ def _dispatch_resolver_response(response, st):
         exc.conflicts = result.conflicts
         raise exc
     if isinstance(result, InternalError):
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         if result.message:
             err.print(rich_escape(result.message))
         if result.traceback:
             err.print(result.traceback)
         raise RuntimeError(result.message or "Resolver subprocess internal error.")
-    raise RuntimeError(
-        f"Unknown ResolverResponse variant: {type(result).__name__}"
-    )
+    raise RuntimeError(f"Unknown ResolverResponse variant: {type(result).__name__}")
 
 
 def _normalize_resolver_results(results):
@@ -1898,6 +1903,7 @@ def _get_cool_down_timedelta(project):
         return None
     import datetime as _dt
     import re as _re
+
     m = _re.match(r"^(\d+)d$", raw)
     if not m:
         return None
@@ -1943,9 +1949,7 @@ def _resolve_in_process(request, st, project=None):
     if kind == "success":
         results = _normalize_resolver_results(response.result.locked)
         if results:
-            st.console.print(
-                environments.PIPENV_SPINNER_OK_TEXT.format("Success!")
-            )
+            st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return results
     st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
     if kind == "resolution_error":
@@ -2005,7 +2009,9 @@ def venv_resolve_deps(
     """
     lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
 
-    deps = deps or (project.pipfile.parsed.get(pipfile_category, {}) if project.pipfile.exists else {})
+    deps = deps or (
+        project.pipfile.parsed.get(pipfile_category, {}) if project.pipfile.exists else {}
+    )
     if not deps:
         return {}
 
@@ -2187,7 +2193,9 @@ def resolve_deps(
     if not req_dir:
         req_dir = create_tracked_tempdir(prefix="pipenv-", suffix="-requirements")
     python_override = _get_pipfile_python_override(project)
-    with HackedPythonVersion(python_path=project.venv_locator.python(system=allow_global)):
+    with HackedPythonVersion(
+        python_path=project.venv_locator.python(system=allow_global)
+    ):
         with _patched_marker_environment(python_override):
             try:
                 results, _, internal_resolver = actually_resolve_deps(

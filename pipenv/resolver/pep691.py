@@ -39,6 +39,7 @@ Design highlights
   at all — the caller (T8 client) needs that signal to map a 200 with a
   malformed body to a ``FetchError("transient", ...)``.
 """
+
 from __future__ import annotations
 
 import base64
@@ -188,7 +189,7 @@ def _extract_version(filename: str, canonical_name: str) -> str | None:
     if match is None:
         return None
 
-    remainder = stem[match.end():]
+    remainder = stem[match.end() :]
     if not remainder:
         return None
 
@@ -384,9 +385,7 @@ class _AnchorCollector(HTMLParser):
         self._current_attrs: dict[str, str] | None = None
         self._current_text: list[str] = []
 
-    def handle_starttag(
-        self, tag: str, attrs: list[tuple[str, str | None]]
-    ) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a":
             # PEP 503 allows attribute values to be omitted (e.g.
             # bare ``data-yanked``); HTMLParser then returns ``None``.
@@ -979,9 +978,7 @@ class PEP691Client:
                 except ValueError as exc:
                     # Malformed JSON body on a 200 — caller treats this
                     # as a transient (the upstream may be mid-deploy).
-                    _LOGGER.debug(
-                        "JSON parse failure on 200 %s: %s", target_url, exc
-                    )
+                    _LOGGER.debug("JSON parse failure on 200 %s: %s", target_url, exc)
                     return FetchError(
                         kind="transient",
                         url=target_url,

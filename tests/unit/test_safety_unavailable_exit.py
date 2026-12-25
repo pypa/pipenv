@@ -14,9 +14,18 @@ def routine(request, monkeypatch):
     mod = request.param
     monkeypatch.setattr(mod, "run_pep508_check", lambda *a, **kw: {})
     monkeypatch.setattr(mod, "check_pep508_requirements", lambda *a, **kw: None)
-    monkeypatch.setattr(mod, "get_requirements", lambda *a, **kw: mock.Mock(stdout="requests==2.0\n"))
-    monkeypatch.setattr(mod, "create_temp_requirements_file", lambda *a, **kw: "reqs.txt", raising=False)
-    monkeypatch.setattr(mod, "create_temp_requirements", lambda *a, **kw: mock.Mock(name="t"), raising=False)
+    monkeypatch.setattr(
+        mod, "get_requirements", lambda *a, **kw: mock.Mock(stdout="requests==2.0\n")
+    )
+    monkeypatch.setattr(
+        mod, "create_temp_requirements_file", lambda *a, **kw: "reqs.txt", raising=False
+    )
+    monkeypatch.setattr(
+        mod,
+        "create_temp_requirements",
+        lambda *a, **kw: mock.Mock(name="t"),
+        raising=False,
+    )
     monkeypatch.setattr(mod, "build_safety_options", lambda *a, **kw: [], raising=False)
     monkeypatch.setattr(mod.os, "unlink", lambda *a, **kw: None, raising=False)
     return mod

@@ -171,7 +171,7 @@ def check_version_conflicts(
         # Major version wildcard like '2.*'
         try:
             major = int(new_version[:-2])
-            new_version_obj = SpecifierSet(f">={major},<{major+1}")
+            new_version_obj = SpecifierSet(f">={major},<{major + 1}")
         except (ValueError, TypeError):
             # If we can't parse the major version, use a permissive specifier
             new_version_obj = SpecifierSet(">=0.0.0")

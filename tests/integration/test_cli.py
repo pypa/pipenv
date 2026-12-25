@@ -134,7 +134,9 @@ def test_pipenv_graph(graph_project):
 
     graph_tree = graph_project.pipenv("graph --json-tree")
     assert graph_tree.returncode == 0, graph_tree.stderr
-    root = next(node for node in json.loads(graph_tree.stdout) if node["key"] == "graphroot")
+    root = next(
+        node for node in json.loads(graph_tree.stdout) if node["key"] == "graphroot"
+    )
     branches = {node["key"]: node["dependencies"] for node in root["dependencies"]}
     assert set(branches) == {"graphaux", "graphmiddle"}
     assert [node["key"] for node in branches["graphmiddle"]] == ["graphleaf"]
@@ -408,7 +410,6 @@ def test_pipenv_verify_locked_outdated_failing(pipenv_instance_file_pypi):
         c = p.pipenv("verify")
         assert c.returncode == 1
         assert "Pipfile.lock is out-of-date." in c.stderr
-
 
 
 @pytest.mark.cli

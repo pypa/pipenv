@@ -89,9 +89,7 @@ def _project_pins(lockfile: dict) -> dict:
     return pins
 
 
-def _write_sitecustomize_recording_populate(
-    inject_dir: Path, marker_file: Path
-) -> None:
+def _write_sitecustomize_recording_populate(inject_dir: Path, marker_file: Path) -> None:
     """Inject a ``sitecustomize.py`` that records populate invocations.
 
     The child ``pipenv`` interpreter auto-imports ``sitecustomize`` at
@@ -315,9 +313,7 @@ def test_prefetch_verbose_output_no_url_leak(pipenv_instance_file_pypi, monkeypa
         # the ``[dim]Prefetched N package indexes in M.MMs.[/dim]``
         # markup across multiple physical lines on narrow terminals,
         # so we collect every line containing the marker token.
-        prefetch_lines = [
-            line for line in stderr.splitlines() if "Prefetched" in line
-        ]
+        prefetch_lines = [line for line in stderr.splitlines() if "Prefetched" in line]
 
         if not prefetch_lines:
             # Prefetch summary absent — possible in a degraded run
@@ -346,9 +342,7 @@ def test_prefetch_verbose_output_no_url_leak(pipenv_instance_file_pypi, monkeypa
             ":***@",
         ]
         for token in forbidden_tokens:
-            assert token not in joined, (
-                f"prefetch summary leaked {token!r}: {joined!r}"
-            )
+            assert token not in joined, f"prefetch summary leaked {token!r}: {joined!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -402,18 +396,13 @@ def test_clear_invalidates_parsed_manifest_cache(
         # The clear helper uses ``shutil.rmtree`` on the versioned root,
         # so either the directory is gone entirely or the stale marker
         # specifically must have been removed.
-        assert (
-            not seeded_root.exists()
-            or not (seeded_root / "stale-marker").exists()
-        ), (
+        assert not seeded_root.exists() or not (seeded_root / "stale-marker").exists(), (
             "--clear did not invalidate the parsed-manifest cache at "
             f"{seeded_root}; stale-marker survived"
         )
 
 
-def _write_sitecustomize_recording_fan_out(
-    inject_dir: Path, marker_file: Path
-) -> None:
+def _write_sitecustomize_recording_fan_out(inject_dir: Path, marker_file: Path) -> None:
     """Inject a ``sitecustomize.py`` that records per-fetcher fan-out.
 
     Each populate call writes one JSON-lines record to ``marker_file``
@@ -499,9 +488,7 @@ prefetch_index_manifests = true
 
 
 @pytest.mark.lock
-def test_prefetch_routes_per_source_verify_ssl(
-    pipenv_instance_pypi, monkeypatch
-):
+def test_prefetch_routes_per_source_verify_ssl(pipenv_instance_pypi, monkeypatch):
     """Mixed verify_ssl Pipfile sources each get their own fetcher.
 
     FU2 contract: a source with ``verify_ssl=false`` uses a
@@ -532,9 +519,7 @@ def test_prefetch_routes_per_source_verify_ssl(
 
         existing_pp = os.environ.get("PYTHONPATH", "")
         new_pp = (
-            f"{inject_dir}{os.pathsep}{existing_pp}"
-            if existing_pp
-            else str(inject_dir)
+            f"{inject_dir}{os.pathsep}{existing_pp}" if existing_pp else str(inject_dir)
         )
         monkeypatch.setenv("PYTHONPATH", new_pp)
         monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "1")
@@ -582,19 +567,15 @@ def test_prefetch_routes_per_source_verify_ssl(
         # policy.  Build a per-verify (source-url, package-name) set
         # and prove no cross-policy bleed-through.
         verify_true_urls = {
-            tuple(t)[0] for r in records if r["verify"] is True
-            for t in r["targets"]
+            tuple(t)[0] for r in records if r["verify"] is True for t in r["targets"]
         }
         verify_false_urls = {
-            tuple(t)[0] for r in records if r["verify"] is False
-            for t in r["targets"]
+            tuple(t)[0] for r in records if r["verify"] is False for t in r["targets"]
         }
         # The verify=True fetcher only saw the pypi.org URL.
         assert verify_true_urls and {
             urlsplit(url).hostname for url in verify_true_urls
-        } == {"pypi.org"}, (
-            f"verify=True fetcher saw non-pypi URLs: {verify_true_urls}"
-        )
+        } == {"pypi.org"}, f"verify=True fetcher saw non-pypi URLs: {verify_true_urls}"
         # The verify=False fetcher only saw the private-index URL.
         assert verify_false_urls and {
             urlsplit(url).hostname for url in verify_false_urls
@@ -622,6 +603,4 @@ def test_prefetch_with_self_signed_source():
     smokes (commit ``f29b87be``) but not by an end-to-end self-signed
     HTTPS scenario.  Future work — see Initiative G design doc §11.
     """
-    pytest.skip(
-        "no self-signed-cert fixture available; gap documented in docstring"
-    )
+    pytest.skip("no self-signed-cert fixture available; gap documented in docstring")

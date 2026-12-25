@@ -130,12 +130,9 @@ class TestPEP658FastPath:
             core_metadata=digest,
         )
         sidecar_url = (
-            "https://example.org/wheels/"
-            "numpy-1.26.0-py3-none-any.whl.metadata?token=abc"
+            "https://example.org/wheels/numpy-1.26.0-py3-none-any.whl.metadata?token=abc"
         )
-        session = _make_session_router(
-            [("GET", sidecar_url, _make_response(data=body))]
-        )
+        session = _make_session_router([("GET", sidecar_url, _make_response(data=body))])
 
         assert fetch_metadata(candidate, session).version == "1.26.0"
         assert [(method, url) for method, url, _ in session._call_log] == [
@@ -180,9 +177,7 @@ class TestPEP658FastPath:
         assert "pytest-cov ; extra == 'test'" in result.requires_dist
         assert len(result.requires_dist) == 3
         assert "test" in result.provides_extras
-        assert result.summary == (
-            "Fundamental package for array computing in Python"
-        )
+        assert result.summary == ("Fundamental package for array computing in Python")
 
     def test_pep658_hash_mismatch_raises(self):
         from pipenv.resolver.pure_python_metadata import (
@@ -255,10 +250,7 @@ class TestWheelHeadFallback:
         candidate = _make_wheel_candidate(
             name="fakepkg",
             version="1.0.0",
-            url=(
-                "https://example.org/wheels/"
-                "fakepkg-1.0.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/fakepkg-1.0.0-py3-none-any.whl"),
         )
 
         # HEAD reveals Content-Length; GET with a range returns the
@@ -276,9 +268,7 @@ class TestWheelHeadFallback:
             status=206,
             data=wheel_bytes,
             headers={
-                "Content-Range": (
-                    f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"
-                ),
+                "Content-Range": (f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"),
                 "Content-Length": str(len(wheel_bytes)),
             },
         )
@@ -304,21 +294,14 @@ class TestWheelHeadFallback:
         from pipenv.resolver.pure_python_metadata import fetch_metadata
 
         metadata_text = (
-            "Metadata-Version: 2.1\n"
-            "Name: fakepkg\n"
-            "Version: 1.0.0\n"
-            "Requires-Dist: six\n"
-            "\n"
+            "Metadata-Version: 2.1\nName: fakepkg\nVersion: 1.0.0\nRequires-Dist: six\n\n"
         )
         wheel_bytes = _build_synthetic_wheel(tmp_path, metadata_text)
 
         candidate = _make_wheel_candidate(
             name="fakepkg",
             version="1.0.0",
-            url=(
-                "https://example.org/wheels/"
-                "fakepkg-1.0.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/fakepkg-1.0.0-py3-none-any.whl"),
         )
 
         # HEAD → 405 (not allowed).  GET with a small range → 206 with
@@ -358,9 +341,7 @@ class TestWheelHeadFallback:
                 if get_calls["count"] == 1:
                     return probe_response
                 return full_response
-            raise AssertionError(
-                f"unexpected session call: {method} {url}"
-            )
+            raise AssertionError(f"unexpected session call: {method} {url}")
 
         session = MagicMock()
         session.request.side_effect = _dispatch
@@ -379,9 +360,7 @@ class TestWheelHeadFallback:
 class TestMetadataCache:
     """A second fetch on a populated cache must not hit the network."""
 
-    def test_cache_round_trip_skips_network_on_second_call(
-        self, tmp_path
-    ):
+    def test_cache_round_trip_skips_network_on_second_call(self, tmp_path):
         from pipenv.resolver.pure_python_metadata import (
             MetadataCache,
             fetch_metadata,
@@ -468,12 +447,7 @@ class TestParseMetadataText:
             _parse_metadata_text,
         )
 
-        text = (
-            "Metadata-Version: 2.1\n"
-            "Name: SomePkg\n"
-            "Version: 0.1.0\n"
-            "\n"
-        )
+        text = "Metadata-Version: 2.1\nName: SomePkg\nVersion: 0.1.0\n\n"
         result = _parse_metadata_text(text)
         # Name should be PEP 503 canonical (lower-case here it already is).
         assert result.name == "somepkg"
@@ -538,9 +512,7 @@ class TestParseMetadataText:
             "b ; extra == 'docs'",
             "c ; extra == 'test'",
         )
-        assert result.provides_extras == frozenset(
-            {"docs", "test", "extras-with-dash"}
-        )
+        assert result.provides_extras == frozenset({"docs", "test", "extras-with-dash"})
 
     def test_blank_requires_python_normalises_to_none(self):
         from pipenv.resolver.pure_python_metadata import (
@@ -786,10 +758,7 @@ class TestWheelHeadFallbackExtra:
         return _make_wheel_candidate(
             name="broken",
             version="1.0.0",
-            url=(
-                "https://example.org/wheels/"
-                "broken-1.0.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/broken-1.0.0-py3-none-any.whl"),
         )
 
     def test_missing_metadata_member_raises(self, tmp_path):
@@ -810,9 +779,7 @@ class TestWheelHeadFallbackExtra:
             status=206,
             data=wheel_bytes,
             headers={
-                "Content-Range": (
-                    f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"
-                ),
+                "Content-Range": (f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"),
             },
         )
         session = _make_session_router(
@@ -877,9 +844,7 @@ class TestWheelHeadFallbackExtra:
             ],
         )
 
-        with pytest.raises(
-            MetadataFetchError, match="could not parse Content-Range"
-        ):
+        with pytest.raises(MetadataFetchError, match="could not parse Content-Range"):
             fetch_metadata(candidate, session)
 
     def test_head_405_probe_get_4xx_raises(self):
@@ -913,9 +878,7 @@ class TestWheelHeadFallbackExtra:
         session = MagicMock()
         session.request.side_effect = RuntimeError("network gone")
 
-        with pytest.raises(
-            MetadataFetchError, match="HEAD and probing GET both failed"
-        ):
+        with pytest.raises(MetadataFetchError, match="HEAD and probing GET both failed"):
             fetch_metadata(candidate, session)
 
     def test_head_200_no_content_length_falls_back_to_probe(self, tmp_path):
@@ -923,21 +886,14 @@ class TestWheelHeadFallbackExtra:
         from pipenv.resolver.pure_python_metadata import fetch_metadata
 
         metadata_text = (
-            "Metadata-Version: 2.1\n"
-            "Name: tinypkg\n"
-            "Version: 0.1.0\n"
-            "Requires-Dist: x\n"
-            "\n"
+            "Metadata-Version: 2.1\nName: tinypkg\nVersion: 0.1.0\nRequires-Dist: x\n\n"
         )
         wheel_bytes = _build_synthetic_wheel(tmp_path, metadata_text)
 
         candidate = _make_wheel_candidate(
             name="tinypkg",
             version="0.1.0",
-            url=(
-                "https://example.org/wheels/"
-                "tinypkg-0.1.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/tinypkg-0.1.0-py3-none-any.whl"),
         )
 
         # HEAD: 200 with no Content-Length (forces the fallback path).
@@ -956,9 +912,7 @@ class TestWheelHeadFallbackExtra:
             status=206,
             data=wheel_bytes,
             headers={
-                "Content-Range": (
-                    f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"
-                ),
+                "Content-Range": (f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"),
             },
         )
 
@@ -985,20 +939,13 @@ class TestWheelHeadFallbackExtra:
         from pipenv.resolver.pure_python_metadata import fetch_metadata
 
         metadata_text = (
-            "Metadata-Version: 2.1\n"
-            "Name: lengthbad\n"
-            "Version: 0.1.0\n"
-            "Requires-Dist: y\n"
-            "\n"
+            "Metadata-Version: 2.1\nName: lengthbad\nVersion: 0.1.0\nRequires-Dist: y\n\n"
         )
         wheel_bytes = _build_synthetic_wheel(tmp_path, metadata_text)
         candidate = _make_wheel_candidate(
             name="lengthbad",
             version="0.1.0",
-            url=(
-                "https://example.org/wheels/"
-                "lengthbad-0.1.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/lengthbad-0.1.0-py3-none-any.whl"),
         )
 
         head_response = _make_response(
@@ -1016,9 +963,7 @@ class TestWheelHeadFallbackExtra:
             status=206,
             data=wheel_bytes,
             headers={
-                "Content-Range": (
-                    f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"
-                ),
+                "Content-Range": (f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"),
             },
         )
 
@@ -1094,11 +1039,7 @@ class TestWheelHeadFallbackExtra:
         # a backslash and verify the fallback ``endswith`` clause hits.
         wheel_path = tmp_path / "winpkg-1.0.0-py3-none-any.whl"
         metadata_text = (
-            "Metadata-Version: 2.1\n"
-            "Name: winpkg\n"
-            "Version: 1.0.0\n"
-            "Requires-Dist: a\n"
-            "\n"
+            "Metadata-Version: 2.1\nName: winpkg\nVersion: 1.0.0\nRequires-Dist: a\n\n"
         )
         with zipfile.ZipFile(wheel_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(
@@ -1111,10 +1052,7 @@ class TestWheelHeadFallbackExtra:
         candidate = _make_wheel_candidate(
             name="winpkg",
             version="1.0.0",
-            url=(
-                "https://example.org/wheels/"
-                "winpkg-1.0.0-py3-none-any.whl"
-            ),
+            url=("https://example.org/wheels/winpkg-1.0.0-py3-none-any.whl"),
         )
 
         head_response = _make_response(
@@ -1125,9 +1063,7 @@ class TestWheelHeadFallbackExtra:
             status=206,
             data=wheel_bytes,
             headers={
-                "Content-Range": (
-                    f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"
-                ),
+                "Content-Range": (f"bytes 0-{len(wheel_bytes) - 1}/{len(wheel_bytes)}"),
             },
         )
         session = _make_session_router(
@@ -1287,14 +1223,9 @@ class TestMetadataCacheExtra:
         # Metadata still returned despite write failure.
         assert result.name == "numpy"
         # Debug log emitted.
-        assert any(
-            "metadata cache write failed" in rec.message
-            for rec in caplog.records
-        )
+        assert any("metadata cache write failed" in rec.message for rec in caplog.records)
 
-    def test_cache_put_cleans_tempfile_on_replace_failure(
-        self, tmp_path, monkeypatch
-    ):
+    def test_cache_put_cleans_tempfile_on_replace_failure(self, tmp_path, monkeypatch):
         """If ``os.replace`` raises, the temp file is unlinked."""
         import os as _os
 
@@ -1641,9 +1572,7 @@ class TestPartialFile:
 
         head = b"0123456789"
         # Mirror returns way more than requested.
-        suffix_response = _make_response(
-            status=206, data=b"ABCDEFGHIJ_extra_junk_bytes"
-        )
+        suffix_response = _make_response(status=206, data=b"ABCDEFGHIJ_extra_junk_bytes")
         session = _make_session_router(
             [("GET", "example.org/x.whl", suffix_response)],
         )
@@ -1867,9 +1796,7 @@ class TestFetchMetadataSdistRouting:
 
         with patch(
             "pipenv.resolver.pure_python_sdist.extract_metadata_from_sdist",
-            side_effect=AssertionError(
-                "extractor must not be called on a cache hit"
-            ),
+            side_effect=AssertionError("extractor must not be called on a cache hit"),
         ) as mock_extract2:
             cached_result = fetch_metadata(candidate, session, cache=cache)
 

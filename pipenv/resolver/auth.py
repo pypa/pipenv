@@ -88,9 +88,7 @@ def _netrc_candidate_paths(netrc_path: str | None) -> list[str]:
     return candidates
 
 
-def lookup_netrc_auth(
-    host: str, netrc_path: str | None = None
-) -> tuple[str, str] | None:
+def lookup_netrc_auth(host: str, netrc_path: str | None = None) -> tuple[str, str] | None:
     """Return ``(login, password)`` for ``host`` from netrc, or ``None``.
 
     Candidate paths are tried in this order: explicit ``netrc_path``, then

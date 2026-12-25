@@ -10,6 +10,7 @@ A1 introduced ``TestLockedRequirementInvariants`` and
 * C3 adds ``TestCommaInMarkerRegression`` — the Q7 pin against the
   legacy ``str.split(",", 1)`` bug (F.1 §8 row 9).
 """
+
 from __future__ import annotations
 
 import json
@@ -119,9 +120,7 @@ class TestEnvelopeRoundtrip:
             ResolverRequest,
         )
 
-        rd = ResolvedDeps(
-            entries=(LockedRequirement(name="pinned", version="==1.0"),)
-        )
+        rd = ResolvedDeps(entries=(LockedRequirement(name="pinned", version="==1.0"),))
         meta = RequestMetadata(
             pipenv_version="2026.1.0", parent_pid=4242, deadline_seconds=30.0
         )
@@ -178,7 +177,9 @@ class TestEnvelopeRoundtrip:
             result=ResolverSuccess(
                 kind="success",
                 locked=(
-                    LockedRequirement(name="foo", version="==1.0", hashes=("sha256:a", "sha256:b")),
+                    LockedRequirement(
+                        name="foo", version="==1.0", hashes=("sha256:a", "sha256:b")
+                    ),
                 ),
             ),
         )
@@ -419,9 +420,7 @@ class TestResolverResponseDispatch:
         assert isinstance(resp.result, ResolverSuccess)
         assert resp.result.kind == "success"
         assert len(resp.result.locked) == 1
-        assert resp.result.locked[0] == LockedRequirement(
-            name="foo", version="==1.0"
-        )
+        assert resp.result.locked[0] == LockedRequirement(name="foo", version="==1.0")
         # Round-trip parity.
         assert ResolverResponse.from_json_dict(resp.to_json_dict()) == resp
 
@@ -551,9 +550,7 @@ class TestVCSPinAndExtras:
     def test_vcs_backend_roundtrip(self, backend, url, ref, subdirectory):
         from pipenv.resolver.schema import LockedRequirement, VCSPin
 
-        pin = VCSPin(
-            backend=backend, url=url, ref=ref, subdirectory=subdirectory
-        )
+        pin = VCSPin(backend=backend, url=url, ref=ref, subdirectory=subdirectory)
         lr = LockedRequirement(
             name=f"{backend}-pkg",
             vcs=pin,
@@ -633,7 +630,7 @@ class TestCommaInMarkerRegression:
 
         # The pip-line carries the commaful marker; the typed dict-key
         # carries the bare name.  No splitting required.
-        pip_line = f'commaful==1.0; {self.COMMAFUL_MARKER}'
+        pip_line = f"commaful==1.0; {self.COMMAFUL_MARKER}"
         req = ResolverRequest(
             schema_version=SCHEMA_VERSION,
             category="default",

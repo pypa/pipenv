@@ -349,7 +349,9 @@ class _PipenvInstance:
         self._path = None
 
     def run_command(self, cmd):
-        result = subprocess.run(cmd, shell=True, capture_output=True, check=False, cwd=self.path)
+        result = subprocess.run(
+            cmd, shell=True, capture_output=True, check=False, cwd=self.path
+        )
         try:
             std_out_decoded = result.stdout.decode("utf-8")
         except UnicodeDecodeError:
@@ -519,9 +521,7 @@ def local_pypi_index_root(tmp_path_factory):
     also works under `--network=none` / `unshare --net`.
     """
     root = tmp_path_factory.mktemp("local-pypi-index")
-    _build_local_simple_index(
-        root, [Path(PYPI_VENDOR_DIR), Path(EXTRA_PYPI_VENDOR_DIR)]
-    )
+    _build_local_simple_index(root, [Path(PYPI_VENDOR_DIR), Path(EXTRA_PYPI_VENDOR_DIR)])
     return root
 
 
@@ -580,7 +580,11 @@ def pipenv_instance_file_pypi(capfdbinary, monkeypatch, local_pypi_index_root):
 
 
 def _commit_local_git_repo(dest: Path, message: str) -> None:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "pipenv-test", "GIT_AUTHOR_EMAIL": "test@example.com"}
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "pipenv-test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+    }
     env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
     subprocess.run(["git", "add", "-A"], cwd=dest, check=True, env=env)

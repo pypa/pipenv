@@ -15,6 +15,7 @@ don't").  Silent skips are forbidden.
 
 T10 — Initiative G phase 1.
 """
+
 from __future__ import annotations
 
 import json
@@ -67,9 +68,7 @@ class _PipAnchorCollector(HTMLParser):
         super().__init__()
         self.anchor_attribs: list[dict[str, str | None]] = []
 
-    def handle_starttag(
-        self, tag: str, attrs: list[tuple[str, str | None]]
-    ) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "a":
             self.anchor_attribs.append(dict(attrs))
 
@@ -177,8 +176,7 @@ def test_pep691_json_parity_with_pip(fixture_name: str) -> None:
         our_hashes = sorted((h.algo, h.value) for h in c.hashes)
         pip_hashes = sorted(_pip_link_hashes(link))
         assert our_hashes == pip_hashes, (
-            f"{fixture_name}/{filename}: hash diff — "
-            f"ours={our_hashes} pip={pip_hashes}"
+            f"{fixture_name}/{filename}: hash diff — ours={our_hashes} pip={pip_hashes}"
         )
 
         assert c.requires_python == _normalise_pip_requires_python(link), (
@@ -256,8 +254,7 @@ def test_pep503_html_parity_with_pip(fixture_name: str) -> None:
         our_hashes = sorted((h.algo, h.value) for h in c.hashes)
         pip_hashes = sorted(_pip_link_hashes(link))
         assert our_hashes == pip_hashes, (
-            f"{fixture_name}/{filename}: hash diff — "
-            f"ours={our_hashes} pip={pip_hashes}"
+            f"{fixture_name}/{filename}: hash diff — ours={our_hashes} pip={pip_hashes}"
         )
 
         assert c.requires_python == _normalise_pip_requires_python(link), (

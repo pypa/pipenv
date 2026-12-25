@@ -42,6 +42,7 @@ Stderr free-text continues to flow.  The parent-side
 ``_is_download_status_line`` filter in ``pipenv/utils/resolver.py``
 consumes it; we do not silence it here.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -223,8 +224,7 @@ def resolve_packages(request):
     # resolve in any ``pipenv install --dev`` / multi-category lock.
     if request.resolved_default_deps is not None:
         resolved_default_deps = {
-            lr.name: lr.to_lockfile_dict()
-            for lr in request.resolved_default_deps.entries
+            lr.name: lr.to_lockfile_dict() for lr in request.resolved_default_deps.entries
         }
     else:
         resolved_default_deps = None

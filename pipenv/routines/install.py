@@ -75,7 +75,9 @@ def _target_marker_environment(project, allow_global=False):
         venv_full_version = None
     if not venv_full_version:
         return None
-    running_full = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    running_full = (
+        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    )
     if venv_full_version == running_full:
         return None
     parts = venv_full_version.split(".")
@@ -204,9 +206,7 @@ def _pip_args_for_dependency(dependency, lockfile_section, pip_line=None):
     def normalize(name):
         return str(name).lower().replace("-", "_").replace(".", "_")
 
-    normalized_dependency_name = (
-        normalize(dependency_name) if dependency_name else None
-    )
+    normalized_dependency_name = normalize(dependency_name) if dependency_name else None
     for package_name, entry in lockfile_section.items():
         matches_name = normalized_dependency_name and (
             normalize(package_name) == normalized_dependency_name
@@ -272,7 +272,6 @@ def handle_new_packages(
 
     new_packages = []
     if packages or editable_packages:
-
         pkg_list = packages + [
             f"-e {normalize_editable_path_for_pip(pkg)}" for pkg in editable_packages
         ]
@@ -298,15 +297,15 @@ def handle_new_packages(
                         source = project.sources.get_index_by_name(index)
                         default_index = project.sources.get_default_index()["name"]
                         if not source:
-                            index_name = add_index_to_pipfile_with_trust_check(project, index)
+                            index_name = add_index_to_pipfile_with_trust_check(
+                                project, index
+                            )
                             if index_name != default_index:
                                 pkg_requirement.index = index_name
                         elif source["name"] != default_index:
                             pkg_requirement.index = source["name"]
                 except ValueError as e:
-                    err.print(
-                        f"WARNING: {e}", style="red", markup=False, emoji=False
-                    )
+                    err.print(f"WARNING: {e}", style="red", markup=False, emoji=False)
                     err.print(
                         environments.PIPENV_SPINNER_FAIL_TEXT.format(
                             "Installation Failed"
@@ -492,9 +491,7 @@ def handle_outdated_lockfile(
         )
     else:
         if old_hash:
-            msg = (
-                "{0} ({1}) out of date: run `pipenv lock` to update to ({2})..."
-            )
+            msg = "{0} ({1}) out of date: run `pipenv lock` to update to ({2})..."
         else:
             msg = "{0} is corrupt, replaced with ({2})..."
         err.print(
@@ -508,9 +505,7 @@ def handle_outdated_lockfile(
             # that passed ``categories=None`` explicitly.
             lock_ctx = replace(
                 ctx,
-                package_selection=replace(
-                    ctx.package_selection, categories=()
-                ),
+                package_selection=replace(ctx.package_selection, categories=()),
             )
             do_lock(project, lock_ctx)
 
@@ -546,9 +541,7 @@ def handle_missing_lockfile(project, ctx: RoutineContext):
         # that by clearing any category selection from the parent ctx.
         lock_ctx = replace(
             ctx,
-            package_selection=replace(
-                ctx.package_selection, categories=()
-            ),
+            package_selection=replace(ctx.package_selection, categories=()),
         )
         do_lock(project, lock_ctx)
 
@@ -613,14 +606,10 @@ def do_install(project, ctx: RoutineContext) -> None:
     # Pin default categories if the user didn't pass any. Matches the
     # pre-migration ``do_install`` behaviour exactly.
     if not ctx.package_selection.categories:
-        default_cats = (
-            ("dev-packages",) if ctx.package_selection.dev else ("packages",)
-        )
+        default_cats = ("dev-packages",) if ctx.package_selection.dev else ("packages",)
         ctx = replace(
             ctx,
-            package_selection=replace(
-                ctx.package_selection, categories=default_cats
-            ),
+            package_selection=replace(ctx.package_selection, categories=default_cats),
         )
 
     # Local working copies of the flags / selections used below.
@@ -856,7 +845,9 @@ def install_build_system_packages(
         extra_indexes=None,
         trusted_hosts=get_trusted_hosts(),
         pypi_mirror=pypi_mirror,
-        lockfile_sources=_pipfile_install_sources(project) if project.lockfile.pylock_exists else None,
+        lockfile_sources=_pipfile_install_sources(project)
+        if project.lockfile.pylock_exists
+        else None,
     )
 
     procs: queue.Queue = queue.Queue(maxsize=1)
@@ -918,9 +909,7 @@ def do_install_dependencies(
         and (project.settings.use_pylock or not project.lockfile.exists)
     )
     if use_pylock:
-        _check_pylock_environment(
-            project, categories, allow_global=target.allow_global
-        )
+        _check_pylock_environment(project, categories, allow_global=target.allow_global)
 
     # ``skip_lock`` implicitly forces ``ignore_hashes`` ON (you cannot hash
     # packages you never resolved). Compute the effective flag locally so
@@ -1201,9 +1190,7 @@ def batch_install(
     # ``extra_pip_args`` down to ``batch_install_iteration``.
     iter_ctx = replace(
         ctx,
-        execution_options=replace(
-            exec_opts, extra_pip_args=tuple(iter_extra_pip_args)
-        ),
+        execution_options=replace(exec_opts, extra_pip_args=tuple(iter_extra_pip_args)),
     )
 
     try:

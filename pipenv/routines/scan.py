@@ -408,9 +408,7 @@ def do_scan(  # noqa: PLR0913
                 "[bold]Scanning installed packages for vulnerabilities...[/bold]"
             )
         else:
-            console.print(
-                "[bold]Scanning locked packages for vulnerabilities...[/bold]"
-            )
+            console.print("[bold]Scanning locked packages for vulnerabilities...[/bold]")
 
     if ignore:
         ignore = [ignore] if not isinstance(ignore, (tuple, list)) else ignore

@@ -64,8 +64,7 @@ def test_complex_requires_python_is_kept_as_is(tmp_path):
 @pytest.mark.parametrize("requires", [">=3.9,<3.13", "==3.12.*", "~=3.11.0"])
 def test_requires_python_specifier_survives_round_trip(tmp_path, requires):
     content = (
-        "lock-version = '1.0'\ncreated-by = 'test'\n"
-        f"requires-python = '{requires}'\n"
+        f"lock-version = '1.0'\ncreated-by = 'test'\nrequires-python = '{requires}'\n"
     )
     lockfile = _convert(tmp_path, content)
     path = tmp_path / "Pipfile.lock"
@@ -99,7 +98,9 @@ def test_shared_package_with_a_narrower_default_marker_stays_in_default(tmp_path
 def test_shared_package_only_the_lint_group_installs_keeps_its_default_marker(tmp_path):
     lockfile = _convert(tmp_path, SHARED_PYLOCK, {"python_version": "3.12"})
 
-    assert not Marker(lockfile["default"]["tomli"]["markers"]).evaluate({"python_version": "3.12"})
+    assert not Marker(lockfile["default"]["tomli"]["markers"]).evaluate(
+        {"python_version": "3.12"}
+    )
     assert "tomli" in lockfile["lint"]
     assert "markers" not in lockfile["lint"]["tomli"]
 

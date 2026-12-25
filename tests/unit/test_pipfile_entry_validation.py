@@ -6,9 +6,7 @@ from pipenv.utils.pipfile_models import DataValidationError, PackageSpecfiers
 
 
 def test_package_specifiers_accept_skip_resolver():
-    PackageSpecfiers.validate(
-        {"path": ".", "editable": True, "skip_resolver": True}
-    )
+    PackageSpecfiers.validate({"path": ".", "editable": True, "skip_resolver": True})
 
 
 def test_package_specifiers_accept_per_package_pip_args():
@@ -44,7 +42,9 @@ def test_install_requirement_accepts_per_package_pip_args():
 
 def test_package_specifiers_reject_unrecognized_key():
     with pytest.raises(DataValidationError, match=r"Unrecognized.*commit"):
-        PackageSpecfiers.validate({"git": "https://example.test/repo.git", "commit": "abc"})
+        PackageSpecfiers.validate(
+            {"git": "https://example.test/repo.git", "commit": "abc"}
+        )
 
 
 def test_install_requirement_rejects_unrecognized_key():

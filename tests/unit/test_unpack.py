@@ -86,9 +86,7 @@ def test_legacy_requirementslib_module_is_gone():
         importlib.import_module("pipenv.utils.requirementslib")
     except ModuleNotFoundError:
         return
-    raise AssertionError(
-        "pipenv.utils.requirementslib should be deleted after T_E.4"
-    )
+    raise AssertionError("pipenv.utils.requirementslib should be deleted after T_E.4")
 
 
 def test_dependencies_imports_unpack_url_from_new_location():
@@ -222,9 +220,7 @@ def test_get_http_url_constructs_tempdir_with_globally_managed_false():
         result = get_http_url(link=link, download=download)
 
     # The constructor call records the divergence we care about.
-    mock_temp_dir_cls.assert_called_once_with(
-        kind="unpack", globally_managed=False
-    )
+    mock_temp_dir_cls.assert_called_once_with(kind="unpack", globally_managed=False)
     # And the result is a ``File`` built from the downloaded path.
     assert isinstance(result, File)
     assert result.path == "/tmp/downloaded-file"

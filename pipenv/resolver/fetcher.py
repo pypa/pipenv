@@ -77,6 +77,7 @@ construction.
 Critical constraint (enforced by the T17 pre-commit gate):
 **this module must not import from patched-pip's internal package.**
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -121,9 +122,7 @@ class ParallelFetcher:
         default_ttl: int = 600,
     ) -> None:
         if max_workers < 1:
-            raise ValueError(
-                f"max_workers must be >= 1, got {max_workers!r}"
-            )
+            raise ValueError(f"max_workers must be >= 1, got {max_workers!r}")
         if max_workers > _MAX_WORKERS_CEILING:
             _LOGGER.info(
                 "ParallelFetcher: clamping max_workers from %d to %d "
@@ -219,9 +218,7 @@ class ParallelFetcher:
             thread_name_prefix="pipenv-fetch",
         ) as ex:
             futures = {
-                ex.submit(
-                    self._fetch_one, idx_url, pkg, if_none_match
-                ): (idx_url, pkg)
+                ex.submit(self._fetch_one, idx_url, pkg, if_none_match): (idx_url, pkg)
                 for (idx_url, pkg, if_none_match) in to_fetch
             }
             for future in concurrent.futures.as_completed(futures):
@@ -232,8 +229,7 @@ class ParallelFetcher:
                     fetch_result = future.result()
                 except Exception as exc:
                     _LOGGER.debug(
-                        "executor surfaced unexpected exception for %s "
-                        "package=%r: %r",
+                        "executor surfaced unexpected exception for %s package=%r: %r",
                         idx_url,
                         package_name,
                         exc,

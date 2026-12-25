@@ -134,7 +134,8 @@ dev = ["six"]
         for install_method in ["pipfile", "direct"]:
             if install_method == "pipfile":
                 with open(os.path.join(p.path, "Pipfile"), "w") as fh:
-                    fh.write(f"""
+                    fh.write(
+                        f"""
 [[source]]
 url = "{p.index_url}"
 verify_ssl = true
@@ -144,7 +145,8 @@ name = "pypi"
 testpipenv = {{path = ".", editable = true, extras = ["dev"]}}
 
 [dev-packages]
-                    """.strip())
+                    """.strip()
+                    )
                 c = p.pipenv("install")
             else:
                 p.lockfile_path.unlink()
@@ -159,6 +161,7 @@ testpipenv = {{path = ".", editable = true, extras = ["dev"]}}
                 assert p.pipfile["packages"]["testpipenv"]["extras"] == ["dev"]
                 c = p.pipenv("uninstall --all")
                 assert c.returncode == 0
+
 
 @pytest.mark.local
 @pytest.mark.install
@@ -332,9 +335,7 @@ six = {{path = "./artifacts/{file_name}"}}
 @pytest.mark.run
 @pytest.mark.files
 @pytest.mark.install
-def test_multiple_editable_packages_should_not_race(
-    pipenv_instance_file_pypi, testsroot
-):
+def test_multiple_editable_packages_should_not_race(pipenv_instance_file_pypi, testsroot):
     """Test for a race condition that can occur when installing multiple 'editable' packages at
     once, and which causes some of them to not be importable.
 
@@ -470,9 +471,7 @@ verify_ssl = true
 name = "pypi"
 [packages]
 six = {}
-            """.format(
-                p.index_url, '{version = "*", index = "pypi"}'
-            ).strip()
+            """.format(p.index_url, '{version = "*", index = "pypi"}').strip()
             f.write(contents)
         c = p.pipenv("install --skip-lock")
         assert c.returncode == 0
@@ -541,11 +540,15 @@ urllib3 = {{version = "==1.26.6", markers = "python_version < '2'"}}
         packages = [line.strip() for line in c.stdout.split("\n")]
 
         # simplejson should be installed (python_version < '4' is always True for Python 3.x)
-        simplejson_line = next((line for line in packages if line.startswith("simplejson")), None)
+        simplejson_line = next(
+            (line for line in packages if line.startswith("simplejson")), None
+        )
         assert simplejson_line == "simplejson==3.17.2"
 
         # urllib3 should not be installed (python_version < '2' is always False for Python 3.x)
-        urllib3_line = next((line for line in packages if line.startswith("urllib3")), None)
+        urllib3_line = next(
+            (line for line in packages if line.startswith("urllib3")), None
+        )
         assert urllib3_line is None
 
 
@@ -601,7 +604,9 @@ name = "pypi"
         updated_source_count = updated_pipfile_content.count("[[source]]")
 
         # Verify no additional source sections were added
-        assert updated_source_count == source_count, "No new [[source]] sections should be added"
+        assert updated_source_count == source_count, (
+            "No new [[source]] sections should be added"
+        )
         assert "requests" in p.pipfile["packages"]
         assert p.pipfile["packages"]["requests"].get("index") is not None
 
@@ -643,13 +648,13 @@ pytest = "*"
         freeze_output = c.stdout.strip()
 
         # Find aws-cdk-lib in pip freeze output and verify version
-        for line in freeze_output.split('\n'):
-            if line.startswith('aws-cdk-lib=='):
-                installed_version = line.split('==')[1]
-                assert version.parse(installed_version) == version.parse("2.164.1"), \
+        for line in freeze_output.split("\n"):
+            if line.startswith("aws-cdk-lib=="):
+                installed_version = line.split("==")[1]
+                assert version.parse(installed_version) == version.parse("2.164.1"), (
                     f"aws-cdk-lib version {installed_version} is to be expected 2.164.1"
+                )
                 break
         else:
             # This will execute if we don't find aws-cdk-lib in the output
             raise AssertionError("aws-cdk-lib not found in pip freeze output")
-

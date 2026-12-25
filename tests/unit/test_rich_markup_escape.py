@@ -32,7 +32,9 @@ def test_run_command_verbose_does_not_interpret_rich_markup(capsys):
 def test_do_purge_does_not_interpret_rich_markup_in_pip_output(capsys):
     project = mock.Mock()
     project.s.is_verbose.return_value = False
-    project.environment.get_installed_packages.return_value = [SimpleNamespace(_normalized_name="requests")]
+    project.environment.get_installed_packages.return_value = [
+        SimpleNamespace(_normalized_name="requests")
+    ]
     completed = SimpleNamespace(returncode=0, stdout=BRACKETED, stderr="")
     with (
         mock.patch.object(uninstall, "subprocess_run", return_value=completed),
@@ -51,7 +53,9 @@ def test_do_lock_shows_category_in_brackets(capsys, monkeypatch):
     project.pipfile.get_package_categories.return_value = ["packages"]
     project.pipfile.parsed = {"packages": {}}
     project.lockfile.as_dict.return_value = {"default": {}, "_meta": {}}
-    monkeypatch.setattr("pipenv.routines.install.install_build_system_packages", mock.Mock())
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", mock.Mock()
+    )
     monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", mock.Mock())
 
     do_lock(project, RoutineContext.from_cli(write=True))
@@ -66,7 +70,10 @@ def test_do_install_dependencies_shows_category_in_brackets(capsys):
     project.s.is_quiet.return_value = False
     project.lockfile.pylock_exists = False
     lockfile = mock.MagicMock()
-    lockfile.__getitem__.side_effect = {"_meta": {"hash": {"sha256": "0123456789abcdef"}}, "default": {}}.get
+    lockfile.__getitem__.side_effect = {
+        "_meta": {"hash": {"sha256": "0123456789abcdef"}},
+        "default": {},
+    }.get
     lockfile.get_requirements.return_value = []
     project.get_or_create_lockfile.return_value = lockfile
     with (
@@ -75,7 +82,9 @@ def test_do_install_dependencies_shows_category_in_brackets(capsys):
     ):
         install.do_install_dependencies(project, RoutineContext.from_cli(), "reqs")
 
-    assert "Installing dependencies from Pipfile.lock [default](abcdef)..." in _plain(capsys.readouterr().out)
+    assert "Installing dependencies from Pipfile.lock [default](abcdef)..." in _plain(
+        capsys.readouterr().out
+    )
 
 
 def test_build_system_install_shows_section_in_brackets(capsys):
@@ -107,7 +116,9 @@ def test_upgrade_shows_category_in_brackets(capsys):
             lockfile={},
         )
 
-    assert "Upgrading pytest in [develop] dependencies." in _plain(capsys.readouterr().err)
+    assert "Upgrading pytest in [develop] dependencies." in _plain(
+        capsys.readouterr().err
+    )
 
 
 def test_uninstall_all_dev_shows_section_in_brackets(capsys):
@@ -131,7 +142,9 @@ def test_unknown_index_hint_shows_source_section(monkeypatch):
     from pipenv.utils.sources import SourceNotFound, Sources
 
     project = mock.MagicMock()
-    project.pipfile.parsed = {"source": [{"url": "https://pypi.org/simple", "name": "pypi"}]}
+    project.pipfile.parsed = {
+        "source": [{"url": "https://pypi.org/simple", "name": "pypi"}]
+    }
     monkeypatch.setattr(Sources, "all", [{"name": "pypi"}])
     monkeypatch.setattr(Sources, "get_source", mock.Mock(side_effect=SourceNotFound))
 
@@ -158,7 +171,12 @@ def test_source_without_url_error_shows_source_section():
 @pytest.mark.parametrize("in_process", [False, True])
 def test_unknown_resolver_backend_hint_shows_pipenv_section(capsys, in_process):
     from pipenv.resolver.core import resolve_for_pipenv
-    from pipenv.resolver.schema import SCHEMA_VERSION, PackageSpecs, ResolverOptions, ResolverRequest
+    from pipenv.resolver.schema import (
+        SCHEMA_VERSION,
+        PackageSpecs,
+        ResolverOptions,
+        ResolverRequest,
+    )
     from pipenv.utils import resolver
 
     request = ResolverRequest(

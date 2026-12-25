@@ -365,7 +365,9 @@ def test_lock_updated_source(pipenv_instance_file_pypi, local_pypi_index_root):
     # test_install_basic.py::test_install_does_not_extrapolate_environ.
     with pipenv_instance_file_pypi() as p:
         mirror_dir = Path(mkdtemp(prefix="pypi-url-mirror-"))
-        (mirror_dir / "simple").symlink_to(local_pypi_index_root, target_is_directory=True)
+        (mirror_dir / "simple").symlink_to(
+            local_pypi_index_root, target_is_directory=True
+        )
         mirror_url = mirror_dir.as_uri()
 
         with open(p.pipfile_path, "w") as f:
@@ -377,9 +379,7 @@ verify_ssl = false
 
 [packages]
 requests = "==2.14.0"
-            """.strip().format(
-                url=mirror_url
-            )
+            """.strip().format(url=mirror_url)
             f.write(contents)
 
         with temp_environ():
@@ -397,9 +397,7 @@ verify_ssl = false
 
 [packages]
 requests = "==2.14.0"
-            """.strip().format(
-                url=mirror_url
-            )
+            """.strip().format(url=mirror_url)
             f.write(contents)
 
         c = p.pipenv("lock")

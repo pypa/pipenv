@@ -140,9 +140,7 @@ def _normalize_response(payload: dict) -> dict:
     if isinstance(result, dict) and result.get("kind") == "success":
         locked = result.get("locked")
         if isinstance(locked, list):
-            result["locked"] = sorted(
-                locked, key=lambda entry: entry.get("name", "")
-            )
+            result["locked"] = sorted(locked, key=lambda entry: entry.get("name", ""))
     # T_F.7 populates ``diagnostics.resolver_log`` with captured
     # records that include ephemeral paths (``/tmp/pytest-of-X/...``)
     # and timing-dependent INFO lines.  ``diagnostics.elapsed_seconds``
@@ -175,9 +173,7 @@ def _find_unique(tmpdir: Path, prefix: str) -> Path:
 
 
 @pytest.mark.lock
-def test_resolver_protocol_lock_smoke(
-    pipenv_instance_file_pypi, tmp_path, monkeypatch
-):
+def test_resolver_protocol_lock_smoke(pipenv_instance_file_pypi, tmp_path, monkeypatch):
     """Lock a small Pipfile and compare the captured request/response
     JSON against the committed goldens (or regenerate them under
     ``PIPENV_REGEN_PROTOCOL_FIXTURES=1``).

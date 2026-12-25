@@ -72,6 +72,7 @@ def prepare_pip_source_args(sources, pip_args=None):
     writes alongside the subprocess invocation (or from any user-configured
     keyring/netrc).  See GHSA-8xgg-v3jj-95m2.
     """
+
     def _add_trusted_host_if_needed(url, verify_ssl):
         host_and_port = get_insecure_source_host(url, verify_ssl)
         if host_and_port:

@@ -187,7 +187,9 @@ def _group_specifier_sets_by_op(specs: Union[Set[Specifier], SpecifierSet]) -> I
     return grouping
 
 
-def expand_and_normalize_specifiers(specs: Union[str, SpecifierSet]) -> Optional[Set[Specifier]]:
+def expand_and_normalize_specifiers(
+    specs: Union[str, SpecifierSet],
+) -> Optional[Set[Specifier]]:
     """Given a specifier set, a string, or an iterable, normalize the
     specifiers.
 
@@ -242,8 +244,7 @@ def _expand_major_wildcard(spec: str) -> List[str]:
 
 def format_sorted_versions(version_set: Set[Any]) -> str:
     version_list = [
-        _format_version(version)
-        for version in sorted(version_set, key=_version_sort_key)
+        _format_version(version) for version in sorted(version_set, key=_version_sort_key)
     ]
     version = ", ".join(version_list)
     return version
