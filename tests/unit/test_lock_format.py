@@ -158,7 +158,7 @@ def test_a_failed_pylock_write_fails_when_pylock_is_requested(
     with pytest.raises(PylockGenerationError, match="cannot convert") as exc:
         project.lockfile.write(_lock_data(project))
     assert isinstance(exc.value.__cause__, ValueError)
-    assert Path(project.lockfile.location).exists() == (lock_format == "both")
+    assert not Path(project.lockfile.location).exists()
     assert not (tmp_path / "pylock.toml").exists()
 
 

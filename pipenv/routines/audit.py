@@ -299,7 +299,6 @@ def do_audit(  # noqa: PLR0913
                     locked_command,
                     resolve_candidate,
                     show_pin_changes,
-                    write_candidate,
                 )
 
                 # --system can select a different Python from the one running Pipenv.
@@ -362,7 +361,7 @@ def do_audit(  # noqa: PLR0913
                         raise ValueError(
                             "Project changed during the audit. Retry the fix."
                         )
-                    write_candidate(project, candidate)
+                    project.lockfile.write(candidate)
                     err.print(
                         "Updated lock. Run pipenv sync to install the audited versions."
                     )
