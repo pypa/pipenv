@@ -143,9 +143,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_outdated.py tests/unit/test_update.py`
   - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py --optimized`
   - `python -m pytest -q tests/integration/test_outdated_parents.py`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: 2d85a52d0. Four failures turned green. 72 unit and one integration case passed, full unit 2998 passed, 14 skipped. All direct parents correct. Medians for 28 and 56 packages were 0.250 and 0.526 ms. Corrected snapshot graph-T8.json saved.
+- **files edited/created**: news/graph-parents.bugfix.rst, pipenv/environment.py, pipenv/utils/dependency_tree/__init__.py, tests/integration/test_outdated_parents.py, tests/unit/test_dependency_tree.py, tests/unit/test_outdated.py
 
 ### T9: Propagate prerelease policy · C5 · PR 4
 - **depends_on**: [T4, T8]
