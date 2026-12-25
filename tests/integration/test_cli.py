@@ -142,6 +142,20 @@ def test_pipenv_graph(graph_project):
 
 @pytest.mark.cli
 def test_pipenv_graph_reverse(graph_project):
+    text = graph_project.pipenv("graph --reverse")
+    assert text.returncode == 0, text.stderr
+    assert "graphmiddle==1.0 [requires: graphleaf==1.0]" in text.stdout
+
+    flat = graph_project.pipenv("graph --reverse --json")
+    assert flat.returncode == 0, flat.stderr
+    edges = {
+        entry["package"]["key"]: [dep["key"] for dep in entry["dependencies"]]
+        for entry in json.loads(flat.stdout)
+    }
+    assert edges["graphleaf"] == ["graphmiddle"]
+    assert edges["graphmiddle"] == ["graphroot"]
+    assert edges["graphroot"] == []
+
     result = graph_project.pipenv("graph --reverse --json-tree")
     assert result.returncode == 0, result.stderr
     roots = {node["key"]: node["dependencies"] for node in json.loads(result.stdout)}

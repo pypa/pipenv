@@ -1,0 +1,3 @@
+Pipenv now maintains the Python dependency graph code used by
+``graph``, ``update`` and ``outdated`` in ``pipenv.utils``.
+These commands continue to work without installing pipdeptree in the project.

@@ -189,7 +189,7 @@ def test_clean_unused_deps_preserves_dep_of_pinned_package():
         "google-auth": {"version": "==2.49.1"},
         "requests": {"version": "==2.31.0"},
     }
-    # pipdeptree reverse map: cachetools and rsa are required by google-auth
+    # Reverse map: cachetools and rsa are required by google-auth
     reverse_deps = {
         "cachetools": {("google-auth", ">=2.0.0,<3.0.0")},
         "rsa": {("google-auth", ">=4.0.0")},
@@ -597,11 +597,15 @@ def test_do_update_outdated_skips_both_lock_and_upgrade():
 # ---------------------------------------------------------------------------
 
 
-def test_detect_conflicts_flags_a_pinned_package_with_extras():
+def test_detect_conflicts_flags_a_pinned_package_with_extras(capsys):
     """`requests[socks]==2.0` is checked against `requests`, not `requests[socks]`."""
     reverse_deps = {"requests": {("dependent", ">=3")}}
 
     assert _detect_conflicts(["requests[socks]==2.0"], reverse_deps, {}) is True
+    warning = capsys.readouterr().err
+    assert "Warning" in warning
+    assert "dependent" in warning
+    assert "resolver" in warning
 
 
 def test_detect_conflicts_flags_a_legacy_single_equals_pin():
@@ -672,23 +676,16 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
 
 
 def test_get_reverse_dependencies_normalizes_package_names():
-    """pipdeptree reports metadata names ("Django"); the map must use lockfile names."""
-    tree = [
-        {
-            "key": "django",
-            "package_name": "Django",
-            "installed_version": "4.2.0",
-            "dependencies": [
-                {
-                    "key": "django-cors-headers",
-                    "package_name": "Django_Cors_Headers",
-                    "installed_version": "4.3.0",
-                    "required_version": ">=4.2",
-                    "dependencies": [],
-                }
-            ],
-        }
-    ]
+    """Installed metadata names must match normalized lockfile names."""
+    from pipenv.utils.dependency_tree import PackageDAG
+
+    django = MagicMock(metadata={"Name": "Django"}, requires=[], version="4.2.0")
+    cors = MagicMock(
+        metadata={"Name": "Django_Cors_Headers"},
+        requires=["Django>=4.2"],
+        version="4.3.0",
+    )
+    tree = PackageDAG.from_pkgs([django, cors]).dependents()
     project = _make_project()
     result = MagicMock(returncode=0, stdout=json.dumps(tree))
     with patch("pipenv.routines.update.run_command", return_value=result):
