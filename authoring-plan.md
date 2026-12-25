@@ -383,8 +383,8 @@ T17 final integration ◄── everything
   socket-guarded test proves zero network calls, `--yes` run writes exactly
   the template set + nothing else, app template contains no `[project]`,
   ambiguous `NAME` lists all missing inputs at exit 2.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: 879a766be — pipenv/routines/new.py implemented: validation (name/import/requires-python), preflight (nonempty target/parent/permissions), staged render into sibling dir + rename, rollback on failure, offline (socket-guarded tests), --yes non-interactive, --app selects application template. 23 tests pass. Note: --backend default moved from 'setuptools' to None in options.py (routine resolves); deviations noted in commit (pipenv new with --app + --backend/--import-name exits 2; mapping printed for libraries only).
 - **files edited/created**:
 
 ### T9: `pipenv init --package` (existing directories)
@@ -536,8 +536,8 @@ T17 final integration ◄── everything
   postgres`; both at once → exit 2; uninstall/upgrade round-trips; Pipfile
   project + `--group` → exit 2 with clear message; lock-freshness test passes;
   legacy paths byte-identical for Pipfile fixtures.
-- **status**: Not Completed
-- **log**:
+- **status**: Completed
+- **log**: c345ea37a — pipenv/routing via new pipenv/routines/manifest_routing.py; install/uninstall/upgrade edit [project.dependencies] / [dependency-groups] / [project.optional-dependencies] via T10 engine; --group/--optional mutual exclusion (exit 2), --dev/--extras rejected on pyproject projects, Pipfile projects rejected with clear message; edits preview-then-apply; lock freshness via calculate_hash (integration test test_edit_lock_freshness.py proves deploy-mode lock refusal after an edit; no new mechanism). Upgrade semantics: bare name keeps existing specifier; explicit specifier rewrites it; lock resolved via existing flow. 19 selector tests + freshness test pass; full suite 3279 passed, 13 skipped.
 - **files edited/created**:
 
 ### T13: Docs, man page, news fragments
