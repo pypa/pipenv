@@ -249,8 +249,7 @@ T17 final integration ◄── everything
 
 ### T5: MAINTAINER SIGN-OFF (blocking) — template & tooling defaults
 - **depends_on**: []
-- **location**: decision record in the PR description or
-  `docs/dev/authoring-signoff.md`
+- **location**: decision record in the PR description later; recorded here
 - **description**: Obtain explicit sign-off on, and record:
   1. Default library backend: **setuptools** (vs hatchling).
   2. Application dependency group name. **Proposed: `app`.** Hard constraint:
@@ -270,9 +269,9 @@ T17 final integration ◄── everything
      so `pipenv install` sets up the documented test path.
 - **validation**: written sign-off recorded (PR comment or doc); decisions
   quoted in the final PR description; T6/T7 reference the record.
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: Sign-off recorded 2026-12-25 (question answered by maintainer): app default group name = `app` (NOT `default` — reserved by `read_manifest`); default library backend = setuptools, BOTH backends (setuptools + hatchling) are supported first-class and both get acceptance coverage; `requires-python` default for non-interactive `pipenv new` = `>=3.11` (never derived from the running interpreter); template extras = predeclared `[dependency-groups] test = ["pytest"]`, minimal `.gitignore`, app entry `main.py`; new libraries start at 0.1.0. No edits to code in this task.
+- **files edited/created**: authoring-plan.md (this entry)
 
 ### T6: Group-only (application) manifests — stack on #6993
 - **depends_on**: [T5]
