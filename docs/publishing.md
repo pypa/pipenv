@@ -350,10 +350,6 @@ Notes:
   publish job (or `pypa/gh-action-pypi-publish`, which does the same job).
   Never use `--build` in CI; build in one job, publish in another.
 
-For this repository's own release process (the `pypi_upload.yml` trusted
-publishing setup, staging via `workflow_dispatch` against TestPyPI, and the
-maintainer checklist), see `RELEASING.md`.
-
 ## Troubleshooting
 
 **`build` or `twine` is missing.** Both commands fail with an actionable
