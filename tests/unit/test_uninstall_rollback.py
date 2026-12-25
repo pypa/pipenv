@@ -113,6 +113,27 @@ def test_failed_resolution_removes_the_lock_it_created(project, resolve, pip_uni
     assert not Path("Pipfile.lock").exists()
 
 
+def test_failed_diagnostic_read_does_not_prevent_rollback(
+    project, resolve, pip_uninstall, monkeypatch
+):
+    Path("Pipfile.lock").unlink()
+    failure = RuntimeError("no index")
+    resolve.side_effect = failure
+    monkeypatch.setattr(
+        project.pipfile,
+        "snapshot",
+        mock.Mock(side_effect=[PIPFILE, OSError("cannot read Pipfile")]),
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value is failure
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert not Path("Pipfile.lock").exists()
+    pip_uninstall.assert_not_called()
+
+
 def test_failed_resolution_removes_the_pipfile_it_created(
     project, resolve, pip_uninstall, monkeypatch
 ):

@@ -1,5 +1,6 @@
 import shutil
 import sys
+from contextlib import suppress
 from dataclasses import replace
 
 from pipenv import exceptions
@@ -210,8 +211,10 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         except PylockError:
             sys.exit(1)
     except BaseException:
-        if project.pipfile.snapshot() != pipfile_snapshot:
-            err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+        # A failed diagnostic read or write must not prevent rollback.
+        with suppress(OSError):
+            if project.pipfile.snapshot() != pipfile_snapshot:
+                err.print("Restoring the Pipfile and lockfiles...", style="yellow")
         restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
