@@ -418,18 +418,15 @@ class PipSession(requests.Session):
         """
         :param host: It is okay to provide a host that has previously been
             added.
-        :param source: An optional source string, for logging where the host
-            string came from.
+        :param source: Accepted for compatibility. Both the host and the
+            source may contain credentials and must stay out of logs.
         """
         if not suppress_logging:
-            msg = f"adding trusted host: {host!r}"
-            if source is not None:
-                msg += f" (from {source})"
-            logger.info(msg)
+            logger.info("adding trusted host")
 
         parsed_host, parsed_port = parse_netloc(host)
         if parsed_host is None:
-            raise ValueError(f"Trusted host URL must include a host part: {host!r}")
+            raise ValueError("Trusted host URL must include a host part")
         if (parsed_host, parsed_port) not in self.pip_trusted_origins:
             self.pip_trusted_origins.append((parsed_host, parsed_port))
 

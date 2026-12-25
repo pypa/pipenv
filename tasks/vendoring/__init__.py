@@ -677,9 +677,9 @@ def _prepare_pip_override(source, target):
     if module == "urllib3":
         imports["idna"] = "pipenv.patched.pip._vendor.idna"
     rewrite_imports(source, imports)
-    if module == "urllib3":
-        # Preserve pip's import and Brotli patches for the CVE-2026-141414 fix.
-        patch = Path(__file__).parent / "patches/patched/overrides/urllib3.patch"
+    # Apply module patches on both full and individual override refreshes.
+    if module in {"distlib", "urllib3"}:
+        patch = Path(__file__).parent / "patches/patched/overrides" / f"{module}.patch"
         root = Path(__file__).resolve().parents[2]
         subprocess.run(
             ["git", "apply", f"--directory={source.relative_to(root)}", str(patch)],
