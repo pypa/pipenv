@@ -204,6 +204,12 @@ class PipenvUsageError(_UsageError):
         console.print(self.message)
 
 
+class RequirementsIndexError(PipenvUsageError):
+    """A requirements file contains an invalid index option."""
+
+    exit_code = 2
+
+
 class PipenvFileError(_FileError):
     formatted_message = "{} {{}} {{}}".format("[bold red]ERROR:[/bold red]")
 
