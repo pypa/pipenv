@@ -46,7 +46,7 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
   - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py`
   - `git submodule status`
 - **status**: Completed
-- **log**: d345003cf. Measurement-only task verified by runtime snapshots on 23353e415, Linux x86_64 Python 3.11.14. Graph 52.578 ms, 413 metadata reads across 137 distributions. 28-node parent query 342.264 ms, 24 wrong. CLI version/help/where 16.1/45.8/160.4 ms. Baseline Ruff 42, Black 161, hooks passed. Inputs, fixture SHAs and outputs in /tmp/pipenv-wave.
+- **log**: d345003cf. Measurement-only task verified by runtime snapshots on 23353e415, Linux x86_64 Python 3.11.14. Graph 53.225 ms, 413 metadata reads across 137 distributions. 28-node parent query 333.404 ms, 24 wrong. CLI version/help/where 16.1/45.8/160.4 ms. Baseline Ruff 42, Black 161, hooks passed. Inputs, fixture SHAs and outputs in /tmp/pipenv-wave.
 - **files edited/created**: benchmarks/dependency_graph.py
 
 ### T2: Fail safely when an artifact cannot be hashed · C1 · PR 1
@@ -171,9 +171,9 @@ The task dependency lists are authoritative. T9 joins T4 and T8. T12 joins all f
 - **validation**:
   - `python -m pytest -q tests/unit/test_dependency_tree.py tests/unit/test_graph_*.py tests/integration/test_graph_*.py`
   - `PYTHONPATH="$PWD" python benchmarks/dependency_graph.py --optimized`
-- **status**: Not Completed
-- **log**:
-- **files edited/created**:
+- **status**: Completed
+- **log**: f5be85ea2. Regression measured four metadata reads instead of one. 29 targeted checks passed and 3,000 unit tests passed, 14 skipped. Python 3.12–3.15 metadata checks passed. T8 to T10 graph median 54.998 to 25.232 ms, 413 to 137 reads. Snapshots identical. Parent lookup 0.257/0.572 ms at 28/56 nodes. Three installed-package scans in outdated remain separate pending follow-up.
+- **files edited/created**: pipenv/utils/dependency_tree/__init__.py, tests/unit/test_dependency_tree.py
 
 ### T11: Defer startup imports · PR 6
 - **depends_on**: [T9]
@@ -224,7 +224,7 @@ These are capacity-aware launch groups. Start eligible tasks early when a slot o
 
 ## Integration Strategy
 
-- Workers are not alone. Edit only owned files directly in your workspace. Never overwrite unrelated changes or use another worker’s worktree. Return changed paths, a patch including new files, base revision, test evidence, blockers and outstanding risks. No commits, pushes, PR creation or merges are requested.
+- Workers are not alone. Edit only owned files directly in your workspace. Never overwrite unrelated changes or use another worker’s worktree. Return changed paths, a patch including new files, base revision, test evidence, blockers and outstanding risks. The parallel-task execution uses local commits and local integration merges. No cleanup changes are published.
 - The coordinator applies prerequisite patches in fresh worktrees before launching dependent tasks. Group T2 as PR 1, T3/T6/T8 as PR 2, T10 as PR 3, T4/T9 as PR 4, T7 as PR 5 and T11 as PR 6. T1 supplies the graph harness to PR 3 and to prior measurement runs as a temporary overlay. T7 supplies its own harness to both revisions.
 - Serialize changes in `environment.py` through T8 → T9 → T11. T9 and T10 use separate worktrees with T8 applied. Integrate their results locally before the combined run. Keep performance changes separable from correctness fixes. Attribute any T12 reconciliation to its owning PR and rerun affected tests.
 - On blockage, report the failed command, evidence and required input. Pause descendants only, continue independent tasks and return ownership conflicts to the coordinator. A missing PTY platform is a recorded finding. An unresolved lock integrity defect blocks the affected change.
