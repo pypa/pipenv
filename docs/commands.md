@@ -350,6 +350,12 @@ Upgrade multiple packages:
 $ pipenv upgrade requests pytest
 ```
 
+A plain package name keeps the package's entry in the `Pipfile`, so the new version stays within its specifier. To change the entry, pass a specifier:
+
+```bash
+$ pipenv upgrade "requests>=2.32"
+```
+
 ### Options
 
 | Option | Description |
