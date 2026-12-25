@@ -2061,6 +2061,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
     from pipenv.patched.pip._internal.utils.misc import remove_auth_from_url
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
     from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+    from pipenv.resolver.pep691 import SIMPLE_API_ACCEPT
     from pipenv.utils.internet import get_requests_session
     from pipenv.utils.shell import expand_url_credentials
 
@@ -2089,10 +2090,7 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
         ) as session:
             response = session.get(
                 project_url,
-                headers={
-                    "Accept": "application/vnd.pypi.simple.v1+json, "
-                    "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
-                },
+                headers={"Accept": SIMPLE_API_ACCEPT},
                 timeout=timeout,
             )
             response.raise_for_status()

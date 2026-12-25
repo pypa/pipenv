@@ -676,6 +676,15 @@ _HTML_CT_PREFIXES = (
 )
 
 
+# Match pip's Simple API preferences exactly. A response with Vary: Accept
+# is reusable only when the resolver and pylock writer send the same value.
+SIMPLE_API_ACCEPT = (
+    "application/vnd.pypi.simple.v1+json, "
+    "application/vnd.pypi.simple.v1+html; q=0.1, "
+    "text/html; q=0.01"
+)
+
+
 class PEP691Client:
     """Pure-Python client for the simple-API (PEP 691 JSON, PEP 503 HTML fallback).
 
@@ -722,15 +731,6 @@ class PEP691Client:
     drives the conditional GET.  Skipping the forced revalidate is one
     of the two cold-cache wins design §3 lists explicitly.
     """
-
-    #: Accept header advertised on every simple-API request. Order and
-    #: quality values mirror pip's: prefer PEP 691 JSON, then PEP 691
-    #: HTML, then legacy PEP 503 HTML.
-    _ACCEPT_HEADER = (
-        "application/vnd.pypi.simple.v1+json, "
-        "application/vnd.pypi.simple.v1+html; q=0.1, "
-        "text/html; q=0.01"
-    )
 
     def __init__(
         self,
@@ -827,7 +827,7 @@ class PEP691Client:
             target_url += "index.html"
 
         # 4. Compose headers.
-        headers: dict[str, str] = {"Accept": self._ACCEPT_HEADER}
+        headers: dict[str, str] = {"Accept": SIMPLE_API_ACCEPT}
         if if_none_match is not None:
             headers["If-None-Match"] = if_none_match
         auth_header = self._build_auth_header(stripped_url, creds)
@@ -1094,4 +1094,9 @@ def _get_header(headers: Any, name: str) -> str | None:
     return None
 
 
-__all__ = ["PEP691Client", "_parse_pep691_json", "_parse_pep503_html"]
+__all__ = [
+    "PEP691Client",
+    "SIMPLE_API_ACCEPT",
+    "_parse_pep691_json",
+    "_parse_pep503_html",
+]
