@@ -345,31 +345,33 @@ def test_setting_disabled_short_circuits(install_recording_imports, tmp_path):
 
 
 @pytest.mark.utils
-def test_pure_python_default_prefetches_unless_disabled(
-    install_recording_imports, tmp_path
+@pytest.mark.parametrize(
+    "url, verify, setting, expected",
+    [
+        ("https://pypi.org/simple", True, None, 0),
+        ("https://pypi.org/simple/", True, None, 0),
+        ("https://pypi.org/simple", True, True, 1),
+        ("https://pypi.org/simple", False, None, 1),
+        ("https://private.example/simple", True, None, 1),
+        ("https://private.example/simple", True, False, 0),
+    ],
+)
+def test_pure_python_parent_prefetch(
+    install_recording_imports, tmp_path, url, verify, setting, expected
 ):
     from pipenv.routines.lock import _prefetch_index_manifests_if_enabled
 
     project = _FakeProject(
-        sources=[
-            {"url": "https://pypi.org/simple", "verify_ssl": True, "name": "pypi"},
-        ],
+        sources=[{"url": url, "verify_ssl": verify, "name": "pypi"}],
         packages={"packages": {"six": "*"}},
         cache_dir=str(tmp_path / "cache"),
-        prefetch=None,
+        prefetch=setting,
     )
 
     _prefetch_index_manifests_if_enabled(
         project, ["default"], clear=False, default_enabled=True
     )
-    assert len(_RecordingFetcher.populate_calls) == 1
-
-    _RecordingFetcher.populate_calls.clear()
-    project.settings = _FakeSettings(prefetch_index_manifests=False)
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=False, default_enabled=True
-    )
-    assert _RecordingFetcher.populate_calls == []
+    assert len(_RecordingFetcher.populate_calls) == expected
 
 
 @pytest.mark.utils
