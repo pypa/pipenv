@@ -449,7 +449,8 @@ def test_missing_sha256_is_reported_before_index_lookup():
         _files_for_lockfile_hashes("six", "https://index.example/simple", ["sha512:abcd"])
 
 
-def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog, legacy):
     """An index varying on Accept must serve both clients from one cache entry."""
     from email.utils import formatdate
     from io import BytesIO
@@ -473,6 +474,7 @@ def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
     requests = []
 
     def send(adapter, request, *args, **kwargs):
+        assert "If-None-Match" not in request.headers
         requests.append(request.url)
         response = HTTPResponse(
             body=BytesIO(body),
@@ -483,6 +485,7 @@ def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
                 "Date": formatdate(usegmt=True),
                 "Cache-Control": "max-age=600",
                 "Vary": "Accept, Accept-Encoding",
+                "ETag": '"six-page"',
             },
         )
         adapter.controller.cache_response(request, response, body=body)
@@ -493,6 +496,16 @@ def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(HTTPAdapter, "send", send)
     monkeypatch.setattr("pipenv.utils.internet.get_requests_session", session)
+    if legacy:
+        # Seed the variant written by pylock before 2026.17.1.
+        old_accept = (
+            "application/vnd.pypi.simple.v1+json, "
+            "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
+        )
+        with session() as client:
+            client.get(index + "six/", headers={"Accept": old_accept})
+        requests.clear()
+
     for _ in range(2):
         with session() as client:
             assert PEP691Client(client).fetch(index, "six").status == "fresh"
@@ -501,3 +514,17 @@ def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, caplog):
 
     assert "Cache entry deserialization failed" not in caplog.text
     assert requests == [index + "six/"]
+
+
+def test_unreadable_cache_entry_still_warns(tmp_path, caplog):
+    from pipenv.patched.pip._vendor.requests import Request
+    from pipenv.utils.internet import get_requests_session
+
+    url = "https://index.example/simple/six/"
+    with get_requests_session(cache_dir=str(tmp_path)) as session:
+        adapter = session.get_adapter(url)
+        adapter.cache.set(url, b"unreadable metadata")
+        adapter.cache.set_body(url, b"unused")
+        request = session.prepare_request(Request("GET", url))
+        assert not adapter.controller.cached_request(request)
+    assert "Cache entry deserialization failed" in caplog.text
