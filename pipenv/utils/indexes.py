@@ -128,20 +128,23 @@ def get_source_list(
 ) -> list[TSource]:
     base_sources = project.sources.all if lockfile_sources is None else lockfile_sources
     sources = base_sources[:]
+
+    def _append_unique(source):
+        # The same URL can arrive via the configured sources, ``index``
+        # and ``extra_indexes`` (or twice in ``extra_indexes``); listing
+        # it twice makes prepare_pip_source_args emit repeated
+        # --extra-index-url/--trusted-host pairs for one index.
+        if source.get("url") not in {s.get("url") for s in sources}:
+            sources.append(source)
+
     if index:
-        sources.append(get_project_index(project, index))
+        _append_unique(get_project_index(project, index, trusted_hosts))
     if extra_indexes:
         if isinstance(extra_indexes, str):
             extra_indexes = [extra_indexes]
 
         for extra_index in extra_indexes:
-            extra_src = get_project_index(project, extra_index)
-            if not sources or extra_src["url"] != sources[0]["url"]:
-                sources.append(extra_src)
-
-        for source in base_sources:
-            if not sources or source["url"] != sources[0]["url"]:
-                sources.append(source)
+            _append_unique(get_project_index(project, extra_index, trusted_hosts))
 
     pypi_mirror = pypi_mirror or os.environ.get("PIPENV_PYPI_MIRROR")
     if pypi_mirror:

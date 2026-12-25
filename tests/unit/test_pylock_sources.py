@@ -8,6 +8,7 @@ from pipenv.routines import install
 from pipenv.routines.context import RoutineContext
 from pipenv.utils.indexes import get_source_list
 from pipenv.utils.pylock import PylockFile
+from pipenv.utils.sources import SourceNotFound
 
 LOCAL_ENTRIES = {
     "localpkg": {"path": "./localpkg"},
@@ -254,3 +255,75 @@ def test_convert_relative_vcs_path_from_another_tool(tmp_path, monkeypatch):
         "ref": commit_id,
         "subdirectory": "packages/gitpkg",
     }
+
+
+def test_get_source_list_does_not_duplicate_sources():
+    base = [
+        {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True},
+        {
+            "name": "private",
+            "url": "https://private.example.com/simple",
+            "verify_ssl": True,
+        },
+    ]
+    project = SimpleNamespace(
+        sources=SimpleNamespace(
+            all=base,
+            find_source=lambda url: next(
+                (s for s in base if s["url"] == url),
+                (_ for _ in ()).throw(
+                    SourceNotFound(url)
+                ),
+            ),
+            src_name_from_url=lambda url: "extra",
+        )
+    )
+
+    # An extra index must not re-append the configured sources after it.
+    sources = get_source_list(project, extra_indexes=["https://extra.example.com/simple"])
+    assert [s["url"] for s in sources] == [
+        "https://pypi.org/simple",
+        "https://private.example.com/simple",
+        "https://extra.example.com/simple",
+    ]
+
+    # Extras that repeat a configured source or each other list once.
+    sources = get_source_list(
+        project,
+        extra_indexes=[
+            "https://private.example.com/simple",
+            "https://extra.example.com/simple",
+            "https://extra.example.com/simple",
+        ],
+    )
+    assert [s["url"] for s in sources] == [
+        "https://pypi.org/simple",
+        "https://private.example.com/simple",
+        "https://extra.example.com/simple",
+    ]
+
+    # Same for an explicit index that is already configured.
+    sources = get_source_list(project, index="https://pypi.org/simple")
+    assert [s["url"] for s in sources] == [
+        "https://pypi.org/simple",
+        "https://private.example.com/simple",
+    ]
+
+
+def test_get_source_list_forwards_trusted_hosts():
+    project = SimpleNamespace(
+        sources=SimpleNamespace(
+            all=[],
+            find_source=lambda url: (_ for _ in ()).throw(
+                SourceNotFound(url)
+            ),
+            src_name_from_url=lambda url: "extra",
+        )
+    )
+
+    sources = get_source_list(
+        project,
+        extra_indexes=["https://extra.example.com/simple"],
+        trusted_hosts=["extra.example.com"],
+    )
+    assert sources[0]["verify_ssl"] is False
