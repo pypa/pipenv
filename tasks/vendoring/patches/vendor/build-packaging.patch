@@ -4,7 +4,7 @@
  import sys
 
 -import packaging.requirements
-+import pipenv.vendor.packaging.requirements as packaging_requirements
++import pipenv.patched.pip._vendor.packaging.requirements as packaging_requirements
 
  from ._compat import importlib
 @@ -34,5 +34,5 @@
@@ -29,7 +29,7 @@
 -            import packaging.version
              import virtualenv
 
-+            from pipenv.vendor.packaging.version import Version
++            from pipenv.patched.pip._vendor.packaging.version import Version
 +
              from ._compat import importlib
 

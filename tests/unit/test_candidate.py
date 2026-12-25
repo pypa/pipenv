@@ -14,7 +14,6 @@ import dataclasses
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Construction + frozen enforcement
 # ---------------------------------------------------------------------------
@@ -195,7 +194,7 @@ class TestHashNamedTuple:
 #
 # Test style matches T1: class-grouped, plain pytest asserts, no
 # ``pip._internal`` imports.  All ``packaging`` imports come from
-# :mod:`pipenv.vendor.packaging` (vendored, not patched pip).
+# :mod:`pipenv.patched.pip._vendor.packaging`.
 
 
 # ---------------------------------------------------------------------------
@@ -209,8 +208,7 @@ class TestAllFieldsConstruction:
         access (no silent coercion, no field swap)."""
         from datetime import datetime, timezone
 
-        from pipenv.vendor.packaging.tags import Tag
-
+        from pipenv.patched.pip._vendor.packaging.tags import Tag
         from pipenv.resolver.candidate import Candidate, Hash
 
         hashes = frozenset({Hash("sha256", "abc"), Hash("sha512", "def")})
@@ -376,12 +374,12 @@ def _build_wheel_candidate(filename: str):
 class TestFromFilenameWheelTagVariants:
     """One assert per platform-tag form pipenv users encounter.  For
     each form we re-derive the expected ``frozenset[Tag]`` via
-    :func:`pipenv.vendor.packaging.tags.parse_tag` (the same call site
+    :func:`pipenv.patched.pip._vendor.packaging.tags.parse_tag` (the same call site
     ``Candidate.from_filename`` uses) so the test pins the contract
     symmetrically without re-implementing tag expansion."""
 
     def test_legacy_manylinux2014(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-manylinux2014_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -393,7 +391,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "manylinux2014_x86_64"
 
     def test_pep600_manylinux_2_17(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-manylinux_2_17_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -403,7 +401,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "manylinux_2_17_x86_64"
 
     def test_musllinux(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-musllinux_1_2_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -413,7 +411,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "musllinux_1_2_x86_64"
 
     def test_macosx_arm64(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-macosx_11_0_arm64.whl"
         c = _build_wheel_candidate(filename)
@@ -423,7 +421,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "macosx_11_0_arm64"
 
     def test_win_amd64(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-win_amd64.whl"
         c = _build_wheel_candidate(filename)
@@ -433,7 +431,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "win_amd64"
 
     def test_pure_python_py3_none_any(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-py3-none-any.whl"
         c = _build_wheel_candidate(filename)
@@ -445,7 +443,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "any"
 
     def test_stable_abi_abi3(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-abi3-manylinux_2_17_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -455,7 +453,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.abi == "abi3"
 
     def test_non_manylinux_linux(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-linux_x86_64.whl"
         c = _build_wheel_candidate(filename)

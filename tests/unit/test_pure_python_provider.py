@@ -28,8 +28,8 @@ T4 bullets (per ``initiative-g-phase3-plan.md`` T4 validation matrix):
 4. ``requires_python`` filter: a candidate whose ``requires_python`` is
    incompatible with ``target_env["python_version"]`` is excluded.
 
-All ``packaging`` imports come from :mod:`pipenv.vendor.packaging`
-(vendored, not patched pip).  Zero ``pip._internal.*`` imports are
+All ``packaging`` imports come from :mod:`pipenv.patched.pip._vendor.packaging`.
+Zero ``pip._internal.*`` imports are
 permitted in this test file or the module it exercises — the Phase 1
 pre-commit gate enforces the constraint on the module; this file
 mirrors the discipline for consistency.
@@ -55,8 +55,8 @@ def _make_requirement(
     cares about.  Keeps the test bodies focused on the identifier
     contract rather than on dataclass-construction ceremony.
     """
+    from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
     from pipenv.resolver.pure_python_requirement import Requirement
-    from pipenv.vendor.packaging.specifiers import SpecifierSet
 
     return Requirement(
         name=name,
@@ -1173,9 +1173,9 @@ class TestIsSatisfiedByMarker:
     """
 
     def test_marker_evaluating_false_rejects(self):
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         req = Requirement(
             name="django",
@@ -1190,9 +1190,9 @@ class TestIsSatisfiedByMarker:
         assert provider.is_satisfied_by(req, cand) is False
 
     def test_marker_evaluating_true_accepts(self):
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         req = Requirement(
             name="django",
@@ -1217,9 +1217,9 @@ class TestIsSatisfiedByMarker:
         NOT the running Python's environment.  We pin
         ``python_version = "3.7"`` in the target env and verify the
         marker uses that even though CI is running on a newer Python."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         # ``python_version < '3.8'`` is True under the synthetic
         # target_env but typically False under the running interpreter
@@ -1253,8 +1253,8 @@ class TestIsSatisfiedByMarker:
         (``python_version``, ``sys_platform``, etc.), so install-time
         gates still fire.
         """
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
         from pipenv.resolver.pure_python_provider import _strip_extra_clauses
-        from pipenv.vendor.packaging.markers import Marker
 
         # Compound marker — extras clause stripped, python_version kept.
         stripped = _strip_extra_clauses(
@@ -1747,7 +1747,7 @@ class TestGetDependenciesMalformedRequiresDist:
     """
 
     def test_invalid_requires_dist_raises_invalid_requirement(self):
-        from pipenv.vendor.packaging.requirements import InvalidRequirement
+        from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 
         cand = _cand(
             name="django", version="4.2.0", is_wheel=True
@@ -2261,8 +2261,8 @@ class TestIsSatisfiedByMarkerEvaluationError:
     rather than crashing -- defensive ``except``."""
 
     def test_marker_evaluation_raises_returns_false(self):
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         class _RaisingMarker:
             def evaluate(self, env):
@@ -2330,7 +2330,7 @@ class TestGetDependenciesMarkerEvaluationException:
         a malformed METADATA line because we need a SPECIFIC failure
         mode (raise during evaluate, not parse-time failure).
         """
-        from pipenv.vendor.packaging import requirements as pkg_reqs
+        from pipenv.patched.pip._vendor.packaging import requirements as pkg_reqs
 
         real_init = pkg_reqs.Requirement.__init__
 
@@ -2429,7 +2429,7 @@ class TestGetDependenciesIntroducingMarker:
         marker-extras-active filter keeps the entry) -> resulting
         :class:`Requirement.introducing_marker` equals the parsed
         :class:`Marker`."""
-        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
 
         cand = _cand(name="django", version="4.2.0", is_wheel=True)
         meta = _metadata(
@@ -2504,7 +2504,7 @@ class TestGetDependenciesIntroducingMarker:
         ``extras=frozenset({'dev'})`` -> requirement yielded AND
         ``introducing_marker`` equals the parsed ``Marker("extra ==
         'dev'")``."""
-        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
 
         cand = _cand(
             name="django",
@@ -2571,7 +2571,7 @@ class TestGetDependenciesT_M5IntroducingMarkerCompound:
           carried verbatim so T_M3 can emit a single ``markers=...``
           clause on the lockfile entry.
         """
-        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
 
         cand = _cand(
             name="django",
@@ -2637,7 +2637,7 @@ class TestGetDependenciesT_M5IntroducingMarkerCompound:
           environment, where the same ``extra==`` clause filters the
           dep at install-time.
         """
-        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
 
         cand = _cand(
             name="django",

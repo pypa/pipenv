@@ -35,10 +35,8 @@ Flow inside :meth:`PurePythonBackend.resolve`:
 See ``docs/dev/initiative-g-phase3-design.md`` §5.4 and
 ``initiative-g-phase3-plan.md`` T9.
 
-NOTE: this module imports only from ``pipenv.patched.pip._vendor.resolvelib``
-(vendor, not internal — that's the resolvelib exception type lookup
-inside :meth:`resolve`).  The pipenv pure-Python backend deliberately
-sits on the typed schema surface, not on patched-pip internals.
+The backend uses packaging, resolvelib and urllib3 from patched pip's
+``_vendor`` namespace and keeps pip internals out of the resolver.
 """
 from __future__ import annotations
 
@@ -49,6 +47,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
+from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    Requirement as PackagingRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.specifiers import (
+    InvalidSpecifier,
+    SpecifierSet,
+)
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.resolver.auth import extract_url_credentials
 from pipenv.resolver.direct_refs import (
     DirectRefError,
@@ -78,14 +86,6 @@ from pipenv.resolver.schema import (
     ResolverSuccess,
     VCSPin,
 )
-from pipenv.vendor.packaging.requirements import InvalidRequirement
-from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
-from pipenv.vendor.packaging.specifiers import (
-    InvalidSpecifier,
-    SpecifierSet,
-)
-from pipenv.vendor.packaging.utils import canonicalize_name
-from pipenv.vendor.packaging.version import InvalidVersion, Version
 
 
 class PurePythonBackend:
@@ -644,7 +644,7 @@ class PurePythonBackend:
         # ``packaging.markers.default_environment`` is the canonical
         # PEP 508 source; we route through the vendored copy so this
         # module avoids any patched-pip-internal coupling.
-        from pipenv.vendor.packaging.markers import default_environment
+        from pipenv.patched.pip._vendor.packaging.markers import default_environment
 
         env = dict(default_environment())
         self._target_env = env

@@ -530,14 +530,14 @@ multiplier on an already-faster baseline.
 
 ### 6.3 Hashing / packaging
 
-- `pipenv.vendor.packaging` is the version / specifier / marker /
+- `pipenv.patched.pip._vendor.packaging` is the version / specifier / marker /
   tag library.  Already vendored, not pip-internal.  Initiative G
   uses it directly.
 
 ### 6.4 No new runtime dependencies in phase 1
 
 Phase 1's only requirement is the stdlib + already-vendored
-`pipenv.vendor.packaging` + already-vendored
+`pipenv.patched.pip._vendor.packaging` + already-vendored
 `pipenv.patched.pip._vendor.urllib3`.  Adding `httpx` is a phase 3
 decision; the design doc for that phase lays out the vendoring
 posture explicitly.

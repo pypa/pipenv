@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pipenv.vendor.packaging.version import Version
+    from pipenv.patched.pip._vendor.packaging.version import Version
 
 
 @dataclasses.dataclass

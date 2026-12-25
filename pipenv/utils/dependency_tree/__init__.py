@@ -11,8 +11,11 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from pipenv.vendor.packaging.requirements import InvalidRequirement, Requirement
-from pipenv.vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+    Requirement,
+)
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
 
 def graph_command(python, mode, *, reverse=False):

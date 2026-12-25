@@ -5,8 +5,11 @@
 import itertools
 import re
 import shutil
+import subprocess
+import sys
 import tarfile
 import zipfile
+from importlib.metadata import Distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,6 +21,7 @@ from urllib3.util import parse_url as urllib3_parse
 from pipenv.utils.fileutils import open_file
 
 TASK_NAME = "update"
+PIP_VENDOR_PINS = Path(__file__).with_name("pip-vendor.txt")
 
 LIBRARY_DIRNAMES = {
     "python-dotenv": "dotenv",
@@ -42,6 +46,7 @@ FILE_WHITE_LIST = (
 PATCHED_RENAMES = {}
 
 LIBRARY_RENAMES = {
+    "packaging": "pipenv.patched.pip._vendor.packaging",
     "pip": "pipenv.patched.pip",
     "requests": "pipenv.patched.pip._vendor.requests",
     # "pep517": "pipenv.patched.pip._vendor.pep517",
@@ -319,6 +324,8 @@ def apply_patches(ctx, patched=False, pre=False):
 
 
 def vendor(ctx, vendor_dir, package=None, rewrite=True):
+    if package and re.split(r"[=<>~!]", package)[0].lower() == "packaging":
+        raise ValueError("Use inv vendoring.revendor-pip --latest packaging")
     log("Reinstalling vendored libraries")
     is_patched = vendor_dir.name == "patched"
     install(ctx, vendor_dir, package=package)
@@ -350,6 +357,8 @@ def vendor(ctx, vendor_dir, package=None, rewrite=True):
             rewrite and not package or (package and item.stem.lower() in package)
         ):
             rewrite_file_imports(item, vendored_libs)
+    if is_patched:
+        revendor_pip(ctx)
     if not package:
         apply_patches(ctx, patched=is_patched, pre=False)
     elif not is_patched:
@@ -633,6 +642,76 @@ def generate_patch(ctx, package_path, patch_description, base="HEAD"):
     with ctx.cd(str(_get_git_root(ctx))):
         log(command)
         ctx.run(command)
+
+
+@invoke.task
+def revendor_pip(ctx, latest=None):
+    """Reapply pip vendor overrides or refresh one pin with --latest packaging."""
+    vendor_dir = _get_patched_dir(ctx) / "pip" / "_vendor"
+    manifest = vendor_dir / "vendor.txt"
+    overrides = dict(
+        line.split("==") for line in PIP_VENDOR_PINS.read_text().splitlines()
+    )
+    if latest and latest not in overrides:
+        raise ValueError(f"No pip vendor override for {latest!r}")
+
+    for name, version in overrides.items():
+        if latest and name != latest:
+            continue
+        # Only opt in pure Python packages with a single, matching import root.
+        target = vendor_dir / name
+        pattern = rf"(?m)^([ \t]*){re.escape(name)}==[^\s]+$"
+        contents = manifest.read_text()
+        if (
+            not name.isidentifier()
+            or not target.is_dir()
+            or not re.search(pattern, contents)
+        ):
+            raise ValueError(f"Expected {name} in pip's vendor tree and manifest")
+        with TemporaryDirectory(dir=vendor_dir) as tmp:
+            requirement = name if latest else f"{name}=={version}"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-deps",
+                    "--only-binary=:all:",
+                    "--no-compile",
+                    "--target",
+                    tmp,
+                    requirement,
+                ],
+                check=True,
+            )
+            root = Path(tmp)
+            (dist_info,) = root.glob("*.dist-info")
+            if "Root-Is-Purelib: true" not in (dist_info / "WHEEL").read_text():
+                raise ValueError(f"Expected a pure Python wheel for {name}")
+            version = Distribution.at(dist_info).version
+            source = root / name
+            licenses = dist_info / "licenses"
+            if (
+                not (source / "__init__.py").is_file()
+                or not (licenses / "LICENSE").is_file()
+            ):
+                raise ValueError(f"Unexpected wheel layout for {name}")
+            for license_file in licenses.glob("LICENSE*"):
+                shutil.copy2(license_file, source)
+            rewrite_imports(source, {name: f"pipenv.patched.pip._vendor.{name}"})
+            # Keep the old tree until the staged package is ready.
+            previous = root / "previous"
+            target.rename(previous)
+            try:
+                source.rename(target)
+            except OSError:
+                previous.rename(target)
+                raise
+        manifest.write_text(re.sub(pattern, rf"\g<1>{name}=={version}", contents))
+        overrides[name] = version
+    if latest:
+        PIP_VENDOR_PINS.write_text("".join(f"{k}=={v}\n" for k, v in overrides.items()))
 
 
 @invoke.task()

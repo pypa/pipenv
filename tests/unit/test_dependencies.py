@@ -13,9 +13,7 @@ from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
 )
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
-from pipenv.patched.pip._vendor.packaging.specifiers import (
-    SpecifierSet as PipSpecifierSet,
-)
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.version import Version as PipVersion
 from pipenv.utils.dependencies import (
     HackedPythonVersion,
@@ -31,7 +29,6 @@ from pipenv.utils.dependencies import (
     requirement_from_lockfile,
     translate_markers,
 )
-from pipenv.vendor.packaging.specifiers import SpecifierSet
 
 # T_F.3 Wave B1: the three former ``test_entry_get_cleaned_dict_*`` cases
 # pinned the legacy ``Entry`` dataclass at ``pipenv/resolver/main.py``.
@@ -420,7 +417,7 @@ class TestCandidateEvaluatorPrereleases:
             project_name="test-package",
             target_python=None,
             release_control=release_control,
-            specifier=PipSpecifierSet(specifier),
+            specifier=SpecifierSet(specifier),
         )
 
     def test_prerelease_only_package_allowed(self):
@@ -546,7 +543,7 @@ class TestCandidateEvaluatorPrereleases:
         evaluator = CandidateEvaluator.create(
             project_name="test-package",
             release_control=ReleaseControl(only_final={":all:"}),
-            specifier=PipSpecifierSet("~=2.11"),
+            specifier=SpecifierSet("~=2.11"),
         )
 
         assert evaluator.get_applicable_candidates(candidates) == []
@@ -556,7 +553,7 @@ class TestCandidateEvaluatorPrereleases:
         install_requirement.link = None
         install_requirement.extras = set()
         install_requirement.req.name = "test-package"
-        install_requirement.req.specifier = PipSpecifierSet("~=2.11")
+        install_requirement.req.specifier = SpecifierSet("~=2.11")
         requirement = SpecifierRequirement(install_requirement)
         candidate = MagicMock()
         candidate.name = requirement.name

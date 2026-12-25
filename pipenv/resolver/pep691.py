@@ -17,7 +17,7 @@ Critical constraint (enforced by the T17 pre-commit gate when it ships):
 **this module must not import from patched-pip's internal package.**  The
 whole point of Initiative G is to replace pip-internal data shapes with a
 pipenv-owned typed model.  Only stdlib + :mod:`pipenv.resolver.candidate`
-+ :mod:`pipenv.vendor.packaging` are permitted.
++ :mod:`pipenv.patched.pip._vendor.packaging` are permitted.
 
 Design highlights
 -----------------
@@ -52,6 +52,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from pipenv.patched.pip._vendor import urllib3
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.urllib3 import exceptions as urllib3_exceptions
 from pipenv.resolver.auth import (
     client_cert_from_env,
@@ -60,7 +61,6 @@ from pipenv.resolver.auth import (
 )
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
-from pipenv.vendor.packaging.utils import canonicalize_name
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -106,9 +106,9 @@ def prefetch_wheels(
     # for callers that never hit install/sync.
     try:
         from pipenv.patched.pip._vendor import urllib3
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
         from pipenv.resolver.manifest_cache import ParsedManifestCache
         from pipenv.utils.shell import project_python
-        from pipenv.vendor.packaging.utils import canonicalize_name
     except Exception as exc:  # noqa: BLE001
         _LOGGER.debug("prefetch_wheels: import failed (%s); skipping", exc)
         return None

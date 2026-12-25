@@ -34,8 +34,8 @@ import tempfile
 import typing
 import warnings
 
-from pipenv.vendor.packaging.requirements import InvalidRequirement, Requirement
-from pipenv.vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement, Requirement
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
 from . import _ctx
 from ._compat.importlib import metadata as importlib_metadata
@@ -89,7 +89,7 @@ def _has_dependency(
     if the version is sufficient for build, None if the package is missing or
     too old.
     """
-    from pipenv.vendor.packaging.version import Version
+    from pipenv.patched.pip._vendor.packaging.version import Version
 
     try:
         distribution = next(iter(importlib_metadata.distributions(name=name, **distargs)))
@@ -333,7 +333,7 @@ class _PipBackend(_EnvBackend):
         if self._create_with_virtualenv:
             import virtualenv
 
-            from pipenv.vendor.packaging.version import Version
+            from pipenv.patched.pip._vendor.packaging.version import Version
 
             from ._compat import importlib
 
