@@ -23,6 +23,17 @@ def test_get_lockfile_entry_version_parses_sdist_file_path():
     assert _get_lockfile_entry_version(lockfile_entry) == Version("0.3.1.post1")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.org/demo-1.2.3-py3-none-any.whl?download=1",
+        "https://example.org/demo-1.2.3.tar.gz#sha256=abcd",
+    ],
+)
+def test_get_lockfile_entry_version_parses_archive_urls(url):
+    assert _get_lockfile_entry_version({"file": url}) == Version("1.2.3")
+
+
 def test_get_lockfile_entry_version_returns_none_without_resolved_version():
     assert _get_lockfile_entry_version({"file": "/tmp/packages/local-package"}) is None
 
@@ -35,6 +46,9 @@ def test_skipped_update_message_names_the_required_version():
     project.environment.get_outdated_packages.return_value = [
         SimpleNamespace(name="requests", version="2.0.0", latest_version="3.0.0")
     ]
+    project.environment.reverse_dependencies.return_value = {
+        "requests": {"required": ">=1.0,<3"}
+    }
     project.pipfile.get_package_categories.return_value = ["default"]
     project.pipfile.get_package_name.return_value = "requests"
     project.pipfile.get_section.return_value = {"requests": "==2.0.0"}
@@ -49,5 +63,25 @@ def test_skipped_update_message_names_the_required_version():
             do_outdated(project)
 
     message = err.print.call_args.args[0]
-    assert "required" not in message
-    assert "(==2.0.0 set in Pipfile)" in message
+    assert ">=1.0,<3 required" in message
+    assert "{rdeps" not in message
+
+
+def test_package_with_local_version_is_up_to_date():
+    project = mock.MagicMock()
+    project.environment.get_installed_packages.return_value = [
+        SimpleNamespace(name="torch", version="2.1.0+cu118")
+    ]
+    project.environment.get_outdated_packages.return_value = []
+    project.environment.reverse_dependencies.return_value = {}
+    project.pipfile.get_package_categories.return_value = ["default"]
+    lockfile = {"default": {"torch": {"version": "==2.1.0+cu118"}}}
+
+    with mock.patch(
+        "pipenv.routines.outdated.do_lock", return_value=lockfile
+    ), mock.patch("pipenv.routines.outdated.console") as console:
+        with pytest.raises(SystemExit) as exc_info:
+            do_outdated(project)
+
+    assert not exc_info.value.code
+    assert "up to date" in console.print.call_args.args[0]

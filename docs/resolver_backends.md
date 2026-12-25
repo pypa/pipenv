@@ -34,6 +34,23 @@ In order of precedence:
 
 If none of these is set, the `pip` backend is used.
 
+## The pure-python Backend
+
+The pure-python backend resolves dependencies with Pipenv's own in-tree
+resolver, reading the configured indexes' simple (PEP 503/691) metadata.
+Direct references (PEP 508 `name @ url`, VCS references such as
+`git+https://…@ref`, archives and wheels by URL, local paths, and
+`-e`/editable sources) are prepared by the backend itself: the artifact is
+cloned or downloaded, its `Requires-Dist` metadata is read (building it
+with PEP 517 when needed), and those requirements are resolved exactly
+like registry requirements — including transitive direct references, VCS
+subdirectories, extras and markers. The lockfile records them as
+`git`/`file`/`path`/`editable` entries, mirroring pip's output.
+
+If a direct reference cannot be prepared (e.g. the VCS or archive cannot
+be fetched, or its metadata cannot be built), the lock fails with a
+`--backend pip` hint instead of silently falling back.
+
 ## The uv Backend
 
 ### Installing uv

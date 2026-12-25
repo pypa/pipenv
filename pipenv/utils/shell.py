@@ -8,6 +8,7 @@ import sys
 import warnings
 from contextlib import contextmanager
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path, PurePath
 
 from pipenv.utils import err, fileutils
@@ -46,6 +47,7 @@ def make_posix(path: str) -> str:
 def chdir(path):
     """Context manager to change working directories."""
     if not path:
+        yield
         return
 
     # Store the current working directory
@@ -177,13 +179,11 @@ def walk_up(bottom):
 
 def find_requirements(max_depth=3):
     """Returns the path of a requirements.txt file in parent directories."""
-    i = 0
-    for c, _, _ in walk_up(os.getcwd()):
-        i += 1
-        if i < max_depth:
-            r = Path(c) / "requirements.txt"
-            if r.is_file():
-                return str(r)
+    # The configured depth includes one extra level for the exclusive bound.
+    for directory, _, _ in islice(walk_up(os.getcwd()), max(0, max_depth - 1)):
+        candidate = Path(directory) / "requirements.txt"
+        if candidate.is_file():
+            return str(candidate)
 
     raise RuntimeError("No requirements.txt found!")
 
@@ -219,12 +219,23 @@ def _expand_with_mapping(text, mapping):
     explicit mapping, leaving unknown names unchanged. Pure-Python — does not
     touch ``os.environ`` and is therefore thread-safe."""
 
+    # Windows environment variable names are case-insensitive, and
+    # ``os.environ.copy()`` upper-cases them there, so ``%UserProfile%`` or
+    # ``$Path`` must still find ``USERPROFILE`` / ``PATH``.
+    folded = (
+        {key.upper(): value for key, value in mapping.items()}
+        if os.name == "nt"
+        else None
+    )
+
     def _sub(match):
         name = match.group(1)
         if name.startswith("{") and name.endswith("}"):
             name = name[1:-1]
         if name in mapping:
             return str(mapping[name])
+        if folded is not None and name.upper() in folded:
+            return str(folded[name.upper()])
         return match.group(0)
 
     result = _VAR_PROG.sub(_sub, text)
@@ -287,40 +298,31 @@ def expand_url_credentials(url):
     # Matches both '${VAR}' (single-quoted legacy) and ${VAR} / $VAR.
     _env_var_re = re.compile(r"'?\$\{([^}]+)\}'?|\$([A-Za-z_][A-Za-z0-9_]*)")
 
-    def _expand_only(s):
-        """Expand env-var references without URL-encoding."""
-        def _sub(m):
-            var_name = m.group(1) or m.group(2)
-            value = os.environ.get(var_name)
-            if value is None:
-                return m.group(0)  # var not set — leave token unchanged
-            return value
-
-        return _env_var_re.sub(_sub, s)
-
     # Split on the LAST '@' so any un-encoded '@' in unexpanded tokens
     # doesn't confuse the split.
     userinfo, _, hostinfo = parsed.netloc.rpartition("@")
 
-    # Expand env vars in userinfo FIRST (without encoding) so that we can
-    # correctly detect the user:password separator.  A single env var like
-    # ``${TOKEN}`` may expand to ``__token__:glpat-xxx`` and the ``:``
-    # must be treated as the delimiter, not URL-encoded.  (#6625)
-    expanded_userinfo = _expand_only(userinfo)
+    # A single env var like ``${TOKEN}`` may expand to ``__token__:glpat-xxx``
+    # and the ``:`` must be treated as the delimiter, not URL-encoded.  (#6625)
+    # That applies only while the userinfo has no user:password separator yet.
+    has_separator = ":" in _env_var_re.sub("", userinfo)
 
-    # If _expand_only() did not change anything we likely still have only
-    # unexpanded placeholders like ``${VAR}``.  Do not percent-encode them
-    # so that the URL structure is preserved and they can be expanded later.
-    if expanded_userinfo == userinfo:
-        encoded_userinfo = expanded_userinfo
-    # Split expanded userinfo on the FIRST ':' to isolate username and password.
-    elif ":" in expanded_userinfo:
-        raw_user, _, raw_pass = expanded_userinfo.partition(":")
-        encoded_userinfo = (
-            f"{quote(raw_user, safe='')}:{quote(raw_pass, safe='')}"
-        )
-    else:
-        encoded_userinfo = quote(expanded_userinfo, safe="")
+    def _expand_encoded(m):
+        """Expand one env-var reference and URL-encode the value."""
+        nonlocal has_separator
+        value = os.environ.get(m.group(1) or m.group(2))
+        if value is None:
+            return m.group(0)  # var not set — leave token unchanged
+        if not has_separator and ":" in value:
+            has_separator = True
+            raw_user, _, raw_pass = value.partition(":")
+            return f"{quote(raw_user, safe='')}:{quote(raw_pass, safe='')}"
+        return quote(value, safe="")
+
+    # Percent-encode only the expanded values.  Literal text is already
+    # encoded, and the placeholder of an unset variable must stay as written
+    # so that the URL structure is preserved and it can be expanded later.
+    encoded_userinfo = _env_var_re.sub(_expand_encoded, userinfo)
 
     # Expand the host without encoding (it may contain ${VAR} for the
     # registry hostname but must not be percent-encoded).
@@ -630,22 +632,7 @@ def project_python(project, system=False):
 
 def system_which(command, path=None):
     """Emulates the system's which. Returns None if not found."""
-    import shutil
-
-    result = shutil.which(command, path=path)
-    if result is None:
-        _which = "where" if os.name == "nt" else "which -a"
-        env = {"PATH": path} if path else None
-        c = subprocess_run(f"{_which} {command}", shell=True, env=env)
-        if c.returncode == 127:
-            err.print(
-                f"[bold][red]Warning[/red][/bold]: the [yellow]{_which}[/yellow]"
-                "system utility is required for Pipenv to find Python installations properly."
-                "\nPlease install it."
-            )
-        if c.returncode == 0:
-            result = next(iter(c.stdout.splitlines()), None)
-    return result
+    return shutil.which(command, path=path)
 
 
 def shorten_path(location, bold=False):

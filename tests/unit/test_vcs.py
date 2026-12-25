@@ -115,6 +115,28 @@ def test_install_req_from_pipfile_subdirectory():
     assert '#subdirectory=subdir' in req_str
 
 
+def test_install_req_from_pipfile_subdirectory_with_egg_fragment():
+    """A ``subdirectory`` joins an existing ``#egg=`` fragment with "&".
+
+    A second "#" lands inside the egg fragment, and pip rejects the whole
+    requirement with InvalidEggFragment.
+    """
+    pipfile = {
+        'git': 'https://github.com/myorg/myrepo.git#egg=package-name',
+        'subdirectory': 'subdir',
+        'ref': 'main',
+    }
+
+    install_req, markers, req_str = install_req_from_pipfile("package-name", pipfile)
+
+    assert req_str == (
+        "package-name @ "
+        "git+https://github.com/myorg/myrepo.git@main#egg=package-name&subdirectory=subdir"
+    )
+    assert install_req.link.egg_fragment == "package-name"
+    assert install_req.link.subdirectory_fragment == "subdir"
+
+
 @pytest.mark.parametrize("url_format,expected_url", [
     (
         "git+https://${HOST}/${REPO}.git",
@@ -308,3 +330,10 @@ def test_normalize_vcs_url_with_env_vars():
     # Environment variables should be preserved
     assert '${GIT_ORG}' in normalized_url
     assert ref == "main"
+
+
+def test_install_req_from_pipfile_puts_ref_before_egg_fragment():
+    pipfile = {"git": "https://github.com/org/repo.git#egg=package-name", "ref": "v1.0"}
+    install_req, markers, req_str = install_req_from_pipfile("package-name", pipfile)
+    assert req_str == "package-name @ git+https://github.com/org/repo.git@v1.0#egg=package-name"
+    assert install_req.link.url == "git+https://github.com/org/repo.git@v1.0#egg=package-name"

@@ -2,12 +2,85 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
+
+
+@pytest.mark.parametrize("command", [["sync"], ["install", "--ignore-pipfile"]])
+@pytest.mark.parametrize(
+    "body,field",
+    [
+        # Rejected by the structural check before extras/groups are read.
+        ("packages = [1]\n", "packages[0]"),
+        ('packages = [{name = "demo", version = 1}]\n', "version"),
+        # Only conversion rejects this, after the environment check.
+        (
+            (
+                "sources = [1]\n"
+                'packages = [{name = "demo", version = "1.0", wheels = '
+                '[{name = "demo-1.0-py3-none-any.whl", '
+                'hashes = {sha256 = "abc"}}]}]\n'
+            ),
+            "sources[0]",
+        ),
+    ],
+)
+def test_malformed_pylock_cli_error_has_no_traceback(tmp_path, command, body, field):
+    (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    (tmp_path / "pylock.toml").write_text(
+        'lock-version = "1.0"\ncreated-by = "test"\n' + body, encoding="utf-8"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "pipenv", *command, "--system"],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = " ".join((result.stdout + result.stderr).split())
+    assert result.returncode != 0, output
+    assert field in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("command", ["install", "sync"])
+@pytest.mark.parametrize("source_name", ["custom", "pypi"])
+def test_pylock_installs_from_custom_source(
+    pipenv_instance_file_pypi, tmp_path, command, source_name
+):
+    empty_index = tmp_path / "empty-index"
+    empty_index.mkdir()
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "{source_name}"\n'
+            f'url = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n'
+            '[pipenv]\nuse_pylock = true\n',
+            encoding="utf-8",
+        )
+        result = project.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        if command == "sync":
+            project.lockfile_path.unlink()
+        else:
+            legacy_lock = json.loads(project.lockfile_path.read_text(encoding="utf-8"))
+            legacy_lock["default"]["six"]["version"] = "==0"
+            project.lockfile_path.write_text(json.dumps(legacy_lock), encoding="utf-8")
+
+        result = project.pipenv(f"{command} --pypi-mirror {empty_index.as_uri()}")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Installing dependencies from pylock.toml" in result.stdout
+        installed = project.pipenv("run python -m pip show six")
+        assert installed.returncode == 0, installed.stderr
+        assert "Version: 1.16.0" in installed.stdout
 
 
 @pytest.mark.parametrize("selection, expected", [
@@ -48,6 +121,94 @@ def test_sync_installs_only_selected_pylock_groups(pipenv_instance_file_pypi, se
         assert installed.returncode == 0, installed.stderr
         names = {package["name"].lower() for package in json.loads(installed.stdout)}
         assert names & {"six", "tomli", "attrs", "docutils"} == expected
+
+
+@pytest.mark.parametrize("state", ["matching", "drifted", "hashless", "invalid_hash"])
+def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pypi, state):
+    with pipenv_instance_file_pypi() as project:
+        pipfile = (
+            f'[[source]]\nname = "pypi"\nurl = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n[pipenv]\nuse_pylock = true\n'
+        )
+        project.pipfile_path.write_text(pipfile, encoding="utf-8")
+        result = project.pipenv("lock")
+        assert result.returncode == 0, result.stdout + result.stderr
+        pylock_path = Path(project.path) / "pylock.toml"
+        project.lockfile_path.unlink()
+        if state == "drifted":
+            project.pipfile_path.write_text(pipfile.replace("1.16.0", "1.17.0"), encoding="utf-8")
+        elif state in ("hashless", "invalid_hash"):
+            pylock = PylockFile.from_path(pylock_path)
+            if state == "hashless":
+                del pylock.tool["pipenv"]["pipfile_hash"]
+            else:
+                pylock.tool["pipenv"]["pipfile_hash"] = 42
+            pylock.write()
+        original_pylock = pylock_path.read_bytes()
+
+        result = project.pipenv(f"install --deploy --pypi-mirror {project.index_url}")
+        # Rich treats a carriage return as a line overwrite, including in CRLF.
+        output = (result.stdout + result.stderr).replace("\r\n", "\n")
+        output = Text.from_ansi(output).plain
+        output = " ".join(output.split())
+        if state == "drifted":
+            assert result.returncode != 0, output
+            assert "pylock.toml" in output and "out of date" in output
+        elif state == "invalid_hash":
+            assert result.returncode != 0, output
+            assert "pipfile_hash field must be a string" in output
+        else:
+            assert result.returncode == 0, output
+            if state == "hashless":
+                assert "pylock.toml has no recorded Pipfile hash" in output
+            installed = project.pipenv("run python -m pip show six")
+            assert installed.returncode == 0, installed.stderr
+            assert "Version: 1.16.0" in installed.stdout
+        assert pylock_path.read_bytes() == original_pylock
+        assert not project.lockfile_path.exists()
+
+
+def test_lock_format_pylock_never_writes_pipfile_lock(pipenv_instance_file_pypi):
+    """GH-6910: with ``lock_format = "pylock"`` pylock.toml is the only lock."""
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname = "pypi"\nurl = "{project.index_url}"\nverify_ssl = true\n'
+            '[packages]\nsix = "==1.16.0"\n[pipenv]\nlock_format = "pylock"\n',
+            encoding="utf-8",
+        )
+        pylock_path = Path(project.path) / "pylock.toml"
+        outputs = {}
+        for command in (
+            "lock",
+            "lock --clear",
+            "sync",
+            f"install --deploy --pypi-mirror {project.index_url}",
+            "update",
+            "verify",
+            "requirements",
+        ):
+            result = project.pipenv(command)
+            assert result.returncode == 0, (command, result.stdout + result.stderr)
+            assert not project.lockfile_path.exists(), command
+            outputs[command] = result.stdout + result.stderr
+        assert "Updated pylock.toml" in outputs["lock"]
+        assert "pylock.toml is up-to-date" in outputs["verify"]
+        assert "six==1.16.0" in outputs["requirements"]
+        assert pylock_path.is_file()
+        installed = project.pipenv("run python -m pip show six")
+        assert installed.returncode == 0, installed.stderr
+        assert "Version: 1.16.0" in installed.stdout
+
+        result = project.pipenv("upgrade six==1.17.0")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        upgraded = PylockFile.from_path(pylock_path).packages
+        assert [(p["name"], p["version"]) for p in upgraded] == [("six", "1.17.0")]
+
+        result = project.pipenv("uninstall six")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not project.lockfile_path.exists()
+        assert PylockFile.from_path(pylock_path).packages == []
 
 
 @pytest.fixture

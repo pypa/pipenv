@@ -1,6 +1,36 @@
+import shutil
+from pathlib import Path
+
 import pytest
 
 from pipenv.utils.shell import temp_environ
+from tests.integration.package_fixtures import add_to_index
+
+
+@pytest.mark.install
+@pytest.mark.uninstall
+@pytest.mark.parametrize("package_arg", ["-e ./demo", "editable-demo"])
+def test_uninstall_local_editable(pipenv_instance_file_pypi, package_arg):
+    with pipenv_instance_file_pypi() as p:
+        package_dir = Path(p.path) / "demo"
+        package_dir.mkdir()
+        (package_dir / "setup.py").write_text(
+            'from setuptools import setup\n'
+            'setup(name="editable-demo", version="0.1", py_modules=[])\n'
+        )
+
+        c = p.pipenv("install -e ./demo")
+        assert c.returncode == 0
+        assert p.pipfile["packages"]["editable-demo"]["editable"] is True
+        c = p.pipenv("run python -m pip show editable-demo")
+        assert c.returncode == 0
+
+        c = p.pipenv(f"uninstall {package_arg}")
+        assert c.returncode == 0
+        assert "editable-demo" not in p.pipfile["packages"]
+        assert "editable-demo" not in p.lockfile["default"]
+        c = p.pipenv("run python -m pip show editable-demo")
+        assert c.returncode != 0
 
 
 @pytest.mark.uninstall
@@ -15,6 +45,34 @@ def test_uninstall_requests(pipenv_instance_file_pypi):
         assert c.returncode == 0
         assert "requests" not in p.pipfile["packages"]
         assert "requests" not in p.lockfile["default"]
+
+
+@pytest.mark.uninstall
+@pytest.mark.install
+def test_failed_uninstall_keeps_pipfile_and_lock(pipenv_instance_pypi, tmp_path):
+    index = tmp_path / "simple"
+    for name in ("okleaf", "goneleaf"):
+        add_to_index(index, name, "1.0.0")
+
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("okleaf", "==1.0.0")
+        p._pipfile.install("goneleaf", "==1.0.0")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        pipfile_before = p.pipfile_path.read_bytes()
+        lock_before = p.lockfile_path.read_bytes()
+
+        # Removing okleaf resolves goneleaf again, which the index no longer has.
+        shutil.rmtree(index / "goneleaf")
+        result = p.pipenv("uninstall okleaf")
+        assert result.returncode != 0
+        assert "Removed okleaf from Pipfile." in result.stdout
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert p.lockfile_path.read_bytes() == lock_before
+        assert "Restoring the Pipfile and lockfiles..." in result.stderr
+
+        result = p.pipenv("verify")
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.uninstall
@@ -92,74 +150,54 @@ def test_mirror_uninstall(pipenv_instance_pypi, local_pypi_index_root):
 @pytest.mark.install
 @pytest.mark.uninstall
 def test_uninstall_all_local_files(pipenv_instance_file_pypi, testsroot):
+    archive = Path(testsroot) / "pypi" / "jdcal" / "jdcal-1.4.tar.gz"
     with pipenv_instance_file_pypi() as p:
-        file_uri = p._pipfile.get_fixture_path(
-            "tablib/tablib-0.12.1.tar.gz", fixtures="pypi"
-        ).as_uri()
-        c = p.pipenv(f"install {file_uri}")
-        assert c.returncode == 0
-        # Capture the lockfile content *before* the purge so we can compare after.
-        lockfile_before = p.lockfile
-        assert "tablib" in lockfile_before["default"], "tablib should be locked before --all"
+        result = p.pipenv(f'install "{archive.as_uri()}"')
+        assert result.returncode == 0, result.stderr
+        assert "jdcal" in p.pipfile["packages"]
+        assert "jdcal" in p.lockfile["default"]
+        pipfile_before = p.pipfile_path.read_bytes()
+        lockfile_before = p.lockfile_path.read_bytes()
 
-        c = p.pipenv("uninstall --all")
-        assert c.returncode == 0
-        assert "tablib" in c.stdout
-        # Uninstall --all is not supposed to remove things from the pipfile
-        # Note that it didn't before, but that instead local filenames showed as hashes
-        assert "tablib" in p.pipfile["packages"]
-        # Pipfile.lock must be left completely intact so that a subsequent
-        # `pipenv install` / `pipenv sync` can restore the same environment.
-        # Regression test for https://github.com/pypa/pipenv/issues/6510
-        assert p.lockfile["default"] == lockfile_before["default"], (
-            "uninstall --all must not wipe Pipfile.lock"
-        )
+        result = p.pipenv("uninstall --all")
+        assert result.returncode == 0, result.stderr
+        assert "jdcal" in result.stdout
+        # A subsequent install or sync must be able to restore the environment.
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert p.lockfile_path.read_bytes() == lockfile_before
 
 
 @pytest.mark.install
 @pytest.mark.uninstall
-def test_uninstall_all_dev(pipenv_instance_file_pypi):
-    with pipenv_instance_file_pypi() as p:
-        with open(p.pipfile_path, "w") as f:
-            contents = f"""
-[[source]]
-name = "pypi"
-url = "{p.index_url}"
-verify_ssl = true
+def test_uninstall_all_dev(pipenv_instance_pypi, tmp_path):
+    add_to_index(tmp_path, "app", "1.0")
+    add_to_index(tmp_path, "devtool", "1.0")
+    add_to_index(tmp_path, "devhelper", "1.0")
 
-[packages]
-tablib = "*"
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        p._pipfile.install("app", "==1.0")
+        p._pipfile.install("devtool", "==1.0", dev=True)
+        p._pipfile.install("devhelper", "==1.0", dev=True)
+        result = p.pipenv("install --dev")
+        assert result.returncode == 0, result.stderr
+        assert set(p.lockfile["default"]) == {"app"}
+        assert set(p.lockfile["develop"]) == {"devtool", "devhelper"}
 
-[dev-packages]
-jinja2 = "==2.11.1"
-six = "==1.12.0"
-        """
-            f.write(contents)
-
-        c = p.pipenv("install -v --dev")
-        assert c.returncode == 0
-
-        assert "tablib" in p.pipfile["packages"]
-        assert "jinja2" in p.pipfile["dev-packages"]
-        assert "six" in p.pipfile["dev-packages"]
-        assert "tablib" in p.lockfile["default"]
-        assert "jinja2" in p.lockfile["develop"]
-        assert "six" in p.lockfile["develop"]
-        assert c.returncode == 0
-
-        c = p.pipenv("uninstall -v --all-dev")
-        assert c.returncode == 0
+        result = p.pipenv("uninstall --all-dev")
+        assert result.returncode == 0, result.stderr
         assert p.pipfile["dev-packages"] == {}
-        assert "jinja2" not in p.lockfile["develop"]
-        assert "six" not in p.lockfile["develop"]
-        assert "tablib" in p.pipfile["packages"]
-        assert "tablib" in p.lockfile["default"]
+        assert p.lockfile["develop"] == {}
+        assert "app" in p.pipfile["packages"]
+        assert "app" in p.lockfile["default"]
 
-        c = p.pipenv('run python -c "import jinja2"')
-        assert c.returncode > 0
-
-        c = p.pipenv('run python -c "import tablib"')
-        assert c.returncode == 0
+        check_modules = (
+            "from importlib.util import find_spec; "
+            "assert find_spec('app'); "
+            "assert find_spec('devtool') is None; "
+            "assert find_spec('devhelper') is None"
+        )
+        result = p.pipenv(f'run python -c "{check_modules}"')
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.install
@@ -409,5 +447,5 @@ atomicwrites = "*"
 
         c = p.pipenv("uninstall --all")
         assert c.returncode == 0
-        # uninstall --all shold not remove packages from Pipfile
+        # uninstall --all should not remove packages from Pipfile
         assert list(p.pipfile["packages"].keys()) == ["colorama", "atomicwrites"]

@@ -11,10 +11,12 @@ behaviours.
 from __future__ import annotations
 
 from unittest import mock
+from urllib.parse import quote
 
 import pytest
 
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.project import Project
 from pipenv.utils.sources import SourceNotFound, Sources
@@ -255,3 +257,128 @@ def test_sources_add_index_to_pipfile_returns_existing_name(project_multi):
     after = project_multi.sources.pipfile_sources()
     assert name == "example"
     assert len(before) == len(after)
+
+
+def _hashes_from_index(project, pages, requirement):
+    """Return the names whose fake hash is collected, and the pages requested.
+
+    ``pages`` maps the path of an index page to the links on it.  Each link has
+    its own name as the hash.
+    """
+    requested = []
+
+    def get(url, timeout):
+        path = url.partition("#")[0].removeprefix("https://idx.example.com/simple/pkg/")
+        requested.append(path)
+        links = [quote(link) for link in pages[path]]
+        text = "".join(f'<a href="{link}#sha256={link}">x</a>' for link in links)
+        return mock.Mock(text=text)
+
+    ireq = mock.Mock(specifier=SpecifierSet(requirement))
+    ireq.name = "pkg"
+    with mock.patch.object(
+        project.sources, "get_requests_session_for_source", return_value=mock.Mock(get=get)
+    ):
+        hashes = project.sources.get_hashes_from_remote_index_urls(
+            ireq, {"name": "private", "url": "https://idx.example.com/simple"}
+        )
+    return [value.removeprefix("sha256:") for value in hashes], requested
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    "requirement, matching, others",
+    [
+        (
+            "==1.0",
+            [
+                "pkg-1.0+local-py3-none-any.whl",
+                "pkg-1.0-py3-none-any.whl",
+                "pkg-1.0.0.zip",
+                "pkg-1.0.linux-x86_64.tar.bz2",
+                "pkg-1.0.tar.gz",
+            ],
+            [
+                "pkg-1.0.1-py3-none-any.whl",
+                "pkg-1.0.1.tar.gz",
+                "pkg-1.0.1.tar.bz2",
+                "pkg-1.0.1",
+                "pkg-11.0.tar.bz2",
+                "pkg-1.0rc1.tar.bz2",
+                "pkg-1.0rc1.tar.gz",
+                "pkg-11.0-py3-none-any.whl",
+                "pkg-2.0-py3-none-any.whl",
+                "../../files/1.0/pkg-2.0.tar.gz",
+            ],
+        ),
+        (
+            "==7",
+            ["pkg-7.tar.gz"],
+            ["pkg-6.7.tar.gz", "pkg-7.1.tar.gz", "pkg-8-cp37-abi3-any.whl"],
+        ),
+        ("==1.0rc1", ["pkg-1.0rc1.tar.gz"], ["pkg-1.0rc10.tar.gz", "pkg-1.0.tar.gz"]),
+    ],
+)
+def test_get_hashes_from_remote_index_urls_of_pinned_version(
+    project_single, requirement, matching, others
+):
+    """Files of 1.0.1 or 11.0 must not be hashed for ``==1.0``."""
+    hashes, _ = _hashes_from_index(project_single, {"": others + matching}, requirement)
+
+    assert hashes == matching
+
+
+@pytest.mark.utils
+def test_get_hashes_from_remote_index_urls_with_version_pages(project_single):
+    """Only the page of the pinned version is requested."""
+    pages = {
+        "": ["../", "1.0/", "1.0.1/", "11.0/"],
+        "1.0/": ["pkg-1.0.tar.gz", "pkg-1.0.1.tar.gz", "1.0/"],
+        "1.0.1/": ["pkg-1.0.1.tar.gz"],
+        "11.0/": ["pkg-11.0.tar.gz"],
+    }
+
+    hashes, requested = _hashes_from_index(project_single, pages, "==1.0")
+
+    assert hashes == ["pkg-1.0.tar.gz"]
+    assert requested == ["", "1.0/"]
+
+
+@pytest.mark.utils
+def test_legacy_version_ignores_directory_query_and_hash():
+    specifier = SpecifierSet("==7")
+    assert not Sources._is_link_of_version("pkg-8.tar.bz2#sha256=abc7", specifier)
+    assert not Sources._is_link_of_version("7/pkg-8.tar.bz2?build=7", specifier)
+
+
+@pytest.mark.utils
+def test_version_page_downloads_only_matching_files(project_single):
+    sources = project_single.sources
+    session = mock.Mock()
+    session.get.side_effect = [
+        mock.Mock(text='<a href="1/">1</a>'),
+        mock.Mock(
+            text='<a href="../">parent</a><a href="1.0/">directory</a>'
+            '<a href="pkg-1.tar.gz">matching</a><a href="pkg-2.tar.gz">other</a>'
+        ),
+    ]
+    ireq = mock.Mock(specifier=SpecifierSet("==1.0"))
+    ireq.name = "pkg"
+    with (
+        mock.patch.object(
+            sources, "get_requests_session_for_source", return_value=session
+        ),
+        mock.patch.object(
+            sources, "_get_file_hash", return_value="sha256:abc"
+        ) as download,
+    ):
+        hashes = sources.get_hashes_from_remote_index_urls(
+            ireq, {"name": "private", "url": "https://idx.example.com/simple"}
+        )
+
+    assert hashes == ["sha256:abc"]
+    download.assert_called_once_with(session, mock.ANY)
+    assert (
+        download.call_args.args[1].url
+        == "https://idx.example.com/simple/pkg/1/pkg-1.tar.gz"
+    )

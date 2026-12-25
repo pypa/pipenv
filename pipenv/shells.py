@@ -37,6 +37,16 @@ def detect_info(project):
     raise ShellDetectionFailure
 
 
+def _powershell_char(char):
+    """Returns ``char`` for use inside a PowerShell double-quoted string."""
+    if char in '`$"':
+        return "`" + char
+    if char.isascii():
+        return char
+    units = char.encode("utf-16-le")
+    return "".join(f"$([char]0x{int.from_bytes(units[i : i + 2], 'little'):04x})" for i in range(0, len(units), 2))
+
+
 def _get_activate_script(cmd, venv):
     """Returns the string to activate a virtualenv.
 
@@ -70,17 +80,41 @@ def _get_activate_script(cmd, venv):
     else:
         sys.exit(f"unknown shell {cmd}")
 
+    venv_str = str(venv)
+    # Windows virtualenvs keep their activation scripts in Scripts, not bin.
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+
+    if suffix == ".ps1":
+        # PowerShell has no backslash escapes, so a path with a space must be
+        # quoted rather than escaped; a single quote inside it is doubled.
+        if os.name == "nt":
+            script = os.path.join(venv_str, bin_dir, f"Activate{suffix}")
+        else:
+            script = f"{venv_str}/bin/activate{suffix}"
+        if script.isascii():
+            return ". '" + script.replace("'", "''") + "'"
+        # PowerShell decodes a native command's output with the console code
+        # page (often 437 or 850), not the ANSI code page Python writes with,
+        # so a non-ASCII path (an accented user name, say) would reach
+        # Invoke-Expression mangled.  Spell those characters as [char] codes
+        # inside a double-quoted string to keep the line ASCII.
+        return '. "' + "".join(_powershell_char(c) for c in script) + '"'
+
+    if os.name == "nt":
+        # POSIX shells on Windows (Git Bash, MSYS2) accept forward slashes,
+        # while unescaped backslashes would be consumed as escape characters.
+        venv_str = venv_str.replace("\\", "/")
+
     # Escape any special characters located within the virtualenv path to allow
-    # for proper activation.
-    venv_location = re.sub(r"([ &$()\[\]])", r"\\\1", str(venv))
+    # for proper activation. Quotes occur in real home directories, such as
+    # C:\Users\IanO'Neill (#6795), which hold the default virtualenv location.
+    venv_location = re.sub(r"""([ &$()\[\]'";|<>])""", r"\\\1", venv_str)
 
     if suffix == "nu":
         return f"overlay use {venv_location}"
-    elif suffix == ".ps1" and os.name == "nt":
-        return f". {venv_location}\\Scripts\\Activate{suffix}"
 
     # The leading space can make history cleaner in some shells.
-    return f" {command} {venv_location}/bin/activate{suffix}"
+    return f" {command} {venv_location}/{bin_dir}/activate{suffix}"
 
 
 def _get_deactivate_wrapper_script(cmd):
@@ -155,6 +189,28 @@ def _handover(cmd, args):
         sys.exit(subprocess.call(args, universal_newlines=True))
 
 
+def _venv_prompt(venv_path):
+    """Returns the prompt name recorded in the venv's ``pyvenv.cfg``.
+
+    Some venv tools record the configured prompt there (virtualenv writes
+    ``prompt = <name>`` when ``--prompt`` is passed, which is what pipenv does).
+    ``pyvenv.cfg`` is a simple ``key = value`` INI-ish file, not TOML, so it is
+    parsed line by line. Any error (missing file, unreadable, no ``prompt``
+    key) falls back to the venv directory name.
+    """
+    try:
+        text = (venv_path / "pyvenv.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return venv_path.name
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "prompt":
+            value = value.strip().strip("\"'")
+            if value:
+                return value
+    return venv_path.name
+
+
 class Shell:
     def __init__(self, cmd):
         self.cmd = cmd
@@ -173,10 +229,10 @@ class Shell:
             yield
 
     def fork(self, venv, cwd, args):
-        # FIXME: This isn't necessarily the correct prompt. We should read the
-        # actual prompt by peeking into the activation script.
         venv_path = Path(venv)
-        name = venv_path.name
+        # Shells interpret prompt escapes and expansions. Restrict only the
+        # inserted label, including when it comes from the directory name.
+        name = re.sub(r"[^\w .-]", "_", _venv_prompt(venv_path))
         os.environ["VIRTUAL_ENV"] = str(venv_path)
         if "PROMPT" in os.environ:
             os.environ["PROMPT"] = f"({name}) {os.environ['PROMPT']}"

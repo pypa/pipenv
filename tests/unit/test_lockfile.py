@@ -264,3 +264,13 @@ def test_lockfile_write_preserves_target_on_replace_error(
 
     assert target.exists()
     assert target.read_bytes() == original
+
+
+@pytest.mark.utils
+def test_lockfile_pylock_location_prefers_configured_name(project_bare, tmp_path):
+    (tmp_path / "Pipfile").write_text('[pipenv]\npylock_name = "dev"\n')
+    (tmp_path / "pylock.toml").touch()
+    configured = tmp_path / "pylock.dev.toml"
+    configured.touch()
+
+    assert project_bare.lockfile.pylock_location == str(configured)

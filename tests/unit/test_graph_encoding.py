@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from pipenv.routines import graph
+from pipenv.routines.graph import do_graph
 
 
 @pytest.mark.parametrize(
@@ -25,18 +25,28 @@ def test_graph_tree_uses_characters_stdout_can_encode(monkeypatch, encoding, bra
     project.venv_locator.exists = True
     project.s.is_verbose.return_value = False
 
-    monkeypatch.setattr(graph, "is_pipdeptree_installed", lambda *a, **kw: True)
-    fake = mock.Mock(
-        returncode=0,
-        stdout="pluggy==1.5.0\n  - requests==2.31.0 [required: ]\n",
-        stderr="",
-    )
-    monkeypatch.setattr(graph, "run_command", lambda *a, **kw: fake)
-
     with pytest.raises(SystemExit) as excinfo:
-        graph.do_graph(project)
+        do_graph(project)
 
     assert excinfo.value.code == 0
     stdout.flush()
-    decoded = stdout.buffer.getvalue().decode(encoding)
-    assert "requests" in decoded
+    assert branch in stdout.buffer.getvalue().decode(encoding)
+
+
+def test_graph_error_output_is_not_parsed_as_rich_markup(monkeypatch):
+    from io import StringIO
+
+    from pipenv.patched.pip._vendor.rich.console import Console
+
+    buf = StringIO()
+    monkeypatch.setattr("pipenv.routines.graph.err", Console(file=buf, width=200))
+    project = mock.MagicMock()
+    project.venv_locator.python.return_value = sys.executable
+    project.venv_locator.exists = True
+    project.s.is_verbose.return_value = False
+    fake = mock.MagicMock(returncode=1, stdout="", stderr="oops foo[bar] [/bold]")
+    monkeypatch.setattr("pipenv.routines.graph.run_command", lambda *a, **k: fake)
+
+    with pytest.raises(SystemExit):
+        do_graph(project)
+    assert "foo[bar] [/bold]" in buf.getvalue()

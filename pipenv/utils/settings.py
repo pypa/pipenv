@@ -29,6 +29,9 @@ from pipenv.utils.shell import env_to_bool
 # caller-supplied default.  Keep this mapping small — it's reserved for
 # settings explicitly documented as env-var-overridable so we don't
 # silently turn every Pipfile key into a magic env-var read.
+# ``[pipenv] lock_format`` values: which lock files ``pipenv lock`` writes.
+LOCK_FORMATS = ("pipfile", "pylock", "both")
+
 _ENV_OVERRIDE_KEYS: dict[str, str] = {
     "prefetch_index_manifests": "PIPENV_PREFETCH_INDEX_MANIFESTS",
 }
@@ -173,12 +176,40 @@ class Settings(MutableMapping):
     # ---- typed read accessors ---------------------------------------------
 
     @property
+    def lock_format(self) -> str:
+        """Return which lock files ``pipenv lock`` writes (GH-6910).
+
+        ``[pipenv] lock_format`` is ``"pipfile"`` (the default: only
+        ``Pipfile.lock``), ``"pylock"`` (only ``pylock.toml``) or ``"both"``.
+        ``use_pylock = true`` is the legacy spelling of ``"both"``; it
+        applies only when ``lock_format`` is unset.
+        """
+        value = self.get("lock_format")
+        if value is None:
+            return "both" if self.get("use_pylock", False) else "pipfile"
+        text = str(value).strip().lower()
+        if text not in LOCK_FORMATS:
+            from pipenv.exceptions import PipenvUsageError
+
+            raise PipenvUsageError(
+                f"[pipenv] lock_format must be one of {', '.join(LOCK_FORMATS)};"
+                f" got {value!r}"
+            )
+        return text
+
+    @property
     def use_pylock(self) -> bool:
         """Returns True if pylock.toml should be generated.
 
-        Was ``Project.use_pylock`` prior to T_D.3.
+        Was ``Project.use_pylock`` prior to T_D.3. True for
+        ``lock_format`` ``"pylock"`` and ``"both"``.
         """
-        return self.get("use_pylock", False)
+        return self.lock_format != "pipfile"
+
+    @property
+    def pylock_only(self) -> bool:
+        """Returns True if ``pylock.toml`` is the project's only lock file."""
+        return self.lock_format == "pylock"
 
     @property
     def resolver(self) -> str | None:

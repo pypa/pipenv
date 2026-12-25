@@ -72,3 +72,40 @@ six = "*"
         c = p.pipenv("sync")
         assert c.returncode == 0
         assert lockfile_content == p.lockfile
+
+
+@pytest.mark.lock
+@pytest.mark.deploy
+def test_deploy_works(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        with open(p.pipfile_path, "w") as f:
+            contents = f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+dataclasses-json = "==0.5.7"
+flask = "==1.1.2"
+
+[dev-packages]
+pytest = "==4.6.9"
+            """.strip()
+            f.write(contents)
+        c = p.pipenv("lock")
+        assert c.returncode == 0
+        with open(p.pipfile_path, "w") as f:
+            contents = f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+dataclasses-json = "==0.5.7"
+            """.strip()
+            f.write(contents)
+
+        c = p.pipenv("install --deploy")
+        assert c.returncode > 0

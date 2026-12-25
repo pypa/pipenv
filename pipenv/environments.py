@@ -8,8 +8,17 @@ from pipenv.patched.pip._vendor.platformdirs import user_cache_dir
 from pipenv.utils.fileutils import normalize_drive
 from pipenv.utils.shell import env_to_bool, is_env_truthy, isatty
 
-# HACK: avoid resolver.py uses the wrong byte code files.
-# I hope I can remove this one day.
+# Failure mode: importing this module sets PYTHONDONTWRITEBYTECODE=1 process-wide.
+# pipenv's patched resolver (pipenv/resolver.py) imports modules from the target
+# environment at resolve time; without this flag, imports can write __pycache__
+# bytecode into that environment or pick up stale bytecode compiled for a different
+# interpreter, which is how the resolver has historically ended up loading the
+# wrong bytecode files. Added in commit 5aeab06b2 ("attempt to fix #1738",
+# 2018-03-19); it is applied at import time so it is set before any patched-pip
+# module is imported. Documented limitation: the side effect is process-global,
+# not scoped to the resolver, and cannot be narrowed without restructuring the
+# import-time ordering; removing it is only safe once the resolver no longer
+# imports from the target environment during resolution.
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -50,6 +59,24 @@ def get_from_env(arg, prefix="PIPENV", check_for_negation=True, default=None):
     return default
 
 
+def _int_from_env(arg, default, check_for_negation=True):
+    """
+    Read an integer setting from the environment, falling back to *default*
+    when the variable is unset or set to a non-integer value, so a typo like
+    ``PIPENV_INSTALL_TIMEOUT=abc`` degrades to the documented default instead
+    of crashing every Pipenv command with a raw ``ValueError`` traceback.
+
+    Mirrors the ``PIPENV_RESOLVER_TIMEOUT_S`` handling below.
+    """
+    value = get_from_env(
+        arg, check_for_negation=check_for_negation, default=default
+    )
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def normalize_pipfile_path(p):
     if p is None:
         return None
@@ -70,8 +97,14 @@ def normalize_pipfile_path(p):
     return normalize_drive(str(path.absolute()))
 
 
-# HACK: Prevent invalid shebangs with Homebrew-installed Python:
-# https://bugs.python.org/issue22490
+# Failure mode (bugs.python.org/issue22490): Homebrew-installed Python launches
+# through a shim that sets __PYVENV_LAUNCHER__ for the initial process. The
+# variable is only meaningful to that launcher; if it leaks into subprocesses
+# pipenv spawns (venv creation, pip installs, shells), they inherit a stale
+# launcher path and generated scripts/shebangs end up pointing at the wrong or
+# non-existent interpreter. Popping it at import time, before any subprocess is
+# created, keeps it from leaking. This is an import-time side effect by design;
+# do not move it below subprocess creation.
 os.environ.pop("__PYVENV_LAUNCHER__", None)
 # Internal, to tell whether the command line session is interactive.
 SESSION_IS_INTERACTIVE = isatty(sys.stdout)
@@ -202,8 +235,8 @@ class Setting:
         and enables the user to use any user-built environments with Pipenv.
         """
 
-        self.PIPENV_INSTALL_TIMEOUT = int(
-            get_from_env("INSTALL_TIMEOUT", default=60 * 15)
+        self.PIPENV_INSTALL_TIMEOUT = _int_from_env(
+            "INSTALL_TIMEOUT", default=60 * 15
         )
         """Max number of seconds to wait for package installation.
 
@@ -211,14 +244,14 @@ class Setting:
         """
 
         # NOTE: +1 because of a temporary bug in Pipenv.
-        self.PIPENV_MAX_DEPTH = int(get_from_env("MAX_DEPTH", default=10)) + 1
+        self.PIPENV_MAX_DEPTH = _int_from_env("MAX_DEPTH", default=10) + 1
         """Maximum number of directories to recursively search for a Pipfile.
 
         Default is 3. See also ``PIPENV_NO_INHERIT``.
         """
 
         self.PIPENV_MAX_RETRIES = (
-            int(get_from_env("MAX_RETRIES", default=1)) if PIPENV_IS_CI else 0
+            _int_from_env("MAX_RETRIES", default=1) if PIPENV_IS_CI else 0
         )
         """Specify how many retries Pipenv should attempt for network requests.
 
@@ -301,8 +334,13 @@ class Setting:
 
         Default is to detect automatically what shell is currently in use.
         """
-        # Hack because PIPENV_SHELL is actually something else. Internally this
-        # variable is called PIPENV_SHELL_EXPLICIT instead.
+        # The user-facing environment variable is PIPENV_SHELL (read via
+        # get_from_env("SHELL", ...) above). It is stored internally as
+        # PIPENV_SHELL_EXPLICIT because the attribute name ``PIPENV_SHELL`` is
+        # used for the auto-detected fallback (from SHELL/PYENV_SHELL/COMSPEC,
+        # see below). The split is intentional: explicit user configuration
+        # takes precedence over shell detection. The user-facing variable name
+        # is part of the public interface and must not be renamed.
 
         self.PIPENV_SHELL_FANCY = bool(get_from_env("SHELL_FANCY"))
         """If set, always use fancy mode when invoking ``pipenv shell``.
@@ -310,16 +348,16 @@ class Setting:
         Default is to use the compatibility shell if possible.
         """
 
-        self.PIPENV_TIMEOUT = int(
-            get_from_env("TIMEOUT", check_for_negation=False, default=120)
+        self.PIPENV_TIMEOUT = _int_from_env(
+            "TIMEOUT", default=120, check_for_negation=False
         )
         """Max number of seconds Pipenv will wait for virtualenv creation to complete.
 
         Default is 120 seconds, an arbitrary number that seems to work.
         """
 
-        self.PIPENV_REQUESTS_TIMEOUT = int(
-            get_from_env("REQUESTS_TIMEOUT", check_for_negation=False, default=10)
+        self.PIPENV_REQUESTS_TIMEOUT = _int_from_env(
+            "REQUESTS_TIMEOUT", default=10, check_for_negation=False
         )
         """Timeout setting for requests.
 

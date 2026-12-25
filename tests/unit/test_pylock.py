@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils.pylock import (
     PylockEnvironmentError,
     PylockFile,
@@ -226,18 +227,12 @@ def test_from_lockfile(tmp_path):
     },
     "default": {
         "requests": {
-            "hashes": [
-                "sha256:b8aa58f8cf793ffd8782d3d8cb19e66ef36f7aba4353eec859e74678b01b07a7"
-            ],
             "index": "pypi",
             "version": "==2.28.1"
         }
     },
     "develop": {
         "pytest": {
-            "hashes": [
-                "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
-            ],
             "version": "==7.0.0"
         }
     }
@@ -268,11 +263,74 @@ def test_from_lockfile(tmp_path):
     assert pylock.tool["pipenv"]["generated_from"] == "Pipfile.lock"
 
 
-def test_wildcard_version_handling(tmp_path):
-    """Test that wildcard versions are handled correctly.
+def test_from_lockfile_omits_empty_environments_and_extras(tmp_path):
+    """An empty environments list is specified but can never match, so omit it."""
+    import json
 
-    When converting from Pipfile.lock to pylock.toml, wildcard versions should be skipped.
-    When converting back, packages without versions should get wildcard version.
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "hash": {"sha256": "abc123"},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {"requests": {"version": "==2.28.1"}},
+                "develop": {},
+            }
+        )
+    )
+    pylock_path = tmp_path / "pylock.toml"
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+    assert "environments" not in pylock.data
+    assert "extras" not in pylock.data
+
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+    loaded = PylockFile.from_path(pylock_path)
+    assert loaded.environments == []
+    assert loaded.extras == []
+    converted = loaded.convert_to_pipenv_lockfile()
+    assert converted["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_path_accepts_legacy_empty_environments(tmp_path):
+    """Older pylock files with environments = [] stay readable."""
+    pylock_path = tmp_path / "pylock.toml"
+    pylock_path.write_text(
+        "lock-version = '1.0'\n"
+        "environments = []\n"
+        "extras = []\n"
+        "created-by = 'old-tool'\n\n"
+        "[[packages]]\n"
+        "name = 'six'\n"
+        "version = '1.17.0'\n"
+    )
+
+    pylock = PylockFile.from_path(pylock_path)
+    assert pylock.environments == []
+    pylock.check_environment()
+    assert pylock.convert_to_pipenv_lockfile()["default"]["six"]["version"] == "==1.17.0"
+
+    # Rewriting drops the empty lists.
+    pylock.write()
+    content = pylock_path.read_text()
+    assert "environments" not in content
+    assert "extras" not in content
+
+
+def test_wildcard_version_handling(tmp_path, capsys):
+    """Wildcard versions have no pinned artifact and are omitted with a warning.
+
+    Pipfile.lock records platform-excluded packages with ``"version": "*"`` and
+    no hashes. Keeping them in pylock.toml produces an entry with no version,
+    wheels or sdist, which pip rejects as an invalid lock file.
     """
     # Create a Pipfile.lock with a wildcard version
     lockfile_content = """
@@ -304,10 +362,11 @@ def test_wildcard_version_handling(tmp_path):
     # Create a PylockFile from the Pipfile.lock
     pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
 
-    # Check that legacy-cgi has no version (wildcard was skipped)
-    legacy_cgi_pkg = next((p for p in pylock.packages if p["name"] == "legacy-cgi"), None)
-    assert legacy_cgi_pkg is not None
-    assert "version" not in legacy_cgi_pkg  # Wildcard version should not be stored
+    # The unpinned package is left out instead of writing an invalid entry.
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "legacy-cgi" in output
+    assert "pylock.toml" in output
 
     # Check that requests has a version
     requests_pkg = next((p for p in pylock.packages if p["name"] == "requests"), None)
@@ -321,13 +380,52 @@ def test_wildcard_version_handling(tmp_path):
     # Convert back to Pipfile.lock format
     converted_lockfile = loaded_pylock.convert_to_pipenv_lockfile()
 
-    # Check that legacy-cgi gets wildcard version back
-    assert "legacy-cgi" in converted_lockfile["default"]
-    assert converted_lockfile["default"]["legacy-cgi"]["version"] == "*"
+    # The omitted package cannot be restored from pylock.toml.
+    assert "legacy-cgi" not in converted_lockfile["default"]
 
     # Check that requests keeps its pinned version
     assert "requests" in converted_lockfile["default"]
     assert converted_lockfile["default"]["requests"]["version"] == "==2.28.1"
+
+
+def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
+    """Marker-excluded packages with a wildcard version must not break the lock."""
+    lockfile_content = """
+{
+    "_meta": {
+        "hash": {"sha256": "test"},
+        "pipfile-spec": 6,
+        "requires": {"python_version": "3.11"},
+        "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+    },
+    "default": {
+        "colorama": {
+            "markers": "sys_platform == 'win32'",
+            "version": "*"
+        },
+        "requests": {
+            "version": "==2.28.1"
+        }
+    },
+    "develop": {}
+}
+"""
+    lockfile_path = tmp_path / "Pipfile.lock"
+    pylock_path = tmp_path / "pylock.toml"
+    lockfile_path.write_text(lockfile_content)
+
+    pylock = PylockFile.from_lockfile(lockfile_path, pylock_path)
+
+    assert [p["name"] for p in pylock.packages] == ["requests"]
+    output = Text.from_ansi(capsys.readouterr().err).plain
+    assert "colorama" in output
+    assert "sys_platform == 'win32'" in output
+
+    pylock.write()
+    reloaded = PylockFile.from_path(pylock_path)
+    assert [p["name"] for p in reloaded.packages] == ["requests"]
+    for package in reloaded.packages:
+        assert package.get("version") or package.get("wheels") or package.get("sdist")
 
 
 def test_write_method(tmp_path):
@@ -488,6 +586,29 @@ marker = "'dev' in dependency_groups"
     assert "dev-only-tool" in package_names
 
 
+def test_from_lockfile_prefers_full_python_version(tmp_path):
+    import json
+
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "requires": {
+                        "python_version": "3.12",
+                        "python_full_version": "3.12.10",
+                    }
+                },
+                "default": {},
+                "develop": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert PylockFile.from_lockfile(lockfile_path).requires_python == "==3.12.10"
+
+
 def test_from_lockfile_with_custom_dev_groups(tmp_path):
     """Test from_lockfile with custom dev_groups parameter."""
     lockfile_content = {
@@ -498,10 +619,10 @@ def test_from_lockfile_with_custom_dev_groups(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {
-            "pytest": {"version": "==7.0.0", "hashes": ["sha256:def456"]},
+            "pytest": {"version": "==7.0.0"},
         },
     }
 
@@ -590,7 +711,7 @@ def test_from_lockfile_adds_package_index(tmp_path):
             "requires": {"python_version": "3.10"},
         },
         "default": {
-            "requests": {"version": "==2.28.1", "hashes": ["sha256:abc123"]},
+            "requests": {"version": "==2.28.1"},
         },
         "develop": {},
     }
@@ -665,12 +786,67 @@ dev = [
     assert "'dev' in dependency_groups" in pytest_pkg["marker"]
 
 
+def test_from_pyproject_expands_nested_dependency_group_includes(tmp_path):
+    pyproject_path = tmp_path / "pyproject.toml"
+    pyproject_path.write_text(
+        """
+[dependency-groups]
+test = ["pytest; python_version >= '3.12'"]
+qa = [{include-group = "TEST"}, "ruff"]
+ci = [{include-group = "qa"}, "coverage"]
+""",
+        encoding="utf-8",
+    )
+    pylock = PylockFile.from_pyproject(pyproject_path)
+
+    for groups in ({"ci"}, {"test", "qa", "ci"}):
+        packages = pylock.get_packages_for_environment(
+            dependency_groups=groups, environment={"python_version": "3.12"}
+        )
+        assert sorted(package["name"] for package in packages) == [
+            "coverage",
+            "pytest",
+            "ruff",
+        ]
+
+    packages = pylock.get_packages_for_environment(
+        dependency_groups={"ci"}, environment={"python_version": "3.11"}
+    )
+    assert sorted(package["name"] for package in packages) == ["coverage", "ruff"]
+
+
 def test_from_pyproject_missing_file(tmp_path):
     """Test from_pyproject raises error for missing file."""
     pyproject_path = tmp_path / "pyproject.toml"
 
     with pytest.raises(FileNotFoundError):
         PylockFile.from_pyproject(pyproject_path)
+
+
+def test_from_pyproject_normalizes_package_names(tmp_path):
+    pyproject_path = tmp_path / "pyproject.toml"
+    pyproject_path.write_text(
+        """
+[project]
+name = "example"
+dependencies = ["Example_Package"]
+
+[project.optional-dependencies]
+extra = ["Example.Tools"]
+
+[dependency-groups]
+dev = ["Example_Test"]
+""",
+        encoding="utf-8",
+    )
+
+    pylock = PylockFile.from_pyproject(pyproject_path)
+
+    assert [package["name"] for package in pylock.data["packages"]] == [
+        "example-package",
+        "example-tools",
+        "example-test",
+    ]
 
 
 
@@ -1040,3 +1216,270 @@ def test_install_aborts_when_pylock_excludes_target_python(tmp_path):
 
     with pytest.raises(PipenvException, match="requires-python '<3'"):
         _check_pylock_environment(project, ["packages"], allow_global=True)
+
+
+# --- GH-6879: ``--deploy`` with pipenv-generated ``pylock.toml`` ---
+
+_PIPFILE_TEMPLATE = """\
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = "=={version}"
+
+[pipenv]
+use_pylock = true
+"""
+
+
+def _write_project_pipfile(tmp_path, version="1.16.0"):
+    (tmp_path / "Pipfile").write_text(
+        _PIPFILE_TEMPLATE.format(version=version), encoding="utf-8"
+    )
+
+
+def _write_project_pylock(tmp_path, pipfile_hash=None):
+    tool = "[tool.pipenv]\ngenerated_from = 'Pipfile.lock'\n"
+    if pipfile_hash:
+        tool += f"pipfile_hash = '{pipfile_hash}'\n"
+    (tmp_path / "pylock.toml").write_text(
+        "lock-version = '1.0'\ncreated-by = 'pipenv'\n\n"
+        "[[packages]]\nname = 'six'\nversion = '1.16.0'\n\n" + tool,
+        encoding="utf-8",
+    )
+
+
+def test_from_lockfile_records_pipfile_hash(tmp_path):
+    import json
+
+    lockfile_path = tmp_path / "Pipfile.lock"
+    lockfile_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "hash": {"sha256": "abc123"},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {},
+                "develop": {},
+            }
+        )
+    )
+
+    pylock_path = tmp_path / "pylock.toml"
+    pylock = PylockFile.from_lockfile(
+        lockfile_path=lockfile_path, pylock_path=pylock_path
+    )
+    assert pylock.pipfile_hash == "abc123"
+
+    pylock.write()
+    assert PylockFile.from_path(pylock_path).pipfile_hash == "abc123"
+
+
+@pytest.mark.parametrize("with_legacy_lock", [False, True])
+def test_deploy_checks_selected_pylock_for_pipfile_drift(tmp_path, with_legacy_lock):
+    import json
+
+    from pipenv import exceptions
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        locked_hash = project.pipfile.calculate_hash()
+        _write_project_pylock(tmp_path, locked_hash)
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+
+        # Edit the Pipfile without re-locking.
+        _write_project_pipfile(tmp_path, "1.17.0")
+        legacy_lock = tmp_path / "Pipfile.lock"
+        if with_legacy_lock:
+            legacy_lock.write_text(json.dumps({
+                "_meta": {
+                    "hash": {"sha256": project.pipfile.calculate_hash()},
+                    "pipfile-spec": 6,
+                    "requires": {},
+                    "sources": [],
+                },
+                "default": {},
+                "develop": {},
+            }), encoding="utf-8")
+        original_legacy = legacy_lock.read_bytes() if with_legacy_lock else None
+
+        with pytest.raises(exceptions.DeployException):
+            handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        assert legacy_lock.exists() == with_legacy_lock
+        if with_legacy_lock:
+            assert legacy_lock.read_bytes() == original_legacy
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+@pytest.mark.parametrize("with_legacy_lock", [False, True])
+def test_deploy_accepts_matching_pylock_hash_without_relocking(tmp_path, with_legacy_lock):
+    import json
+
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, project.pipfile.calculate_hash())
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+        legacy_lock = tmp_path / "Pipfile.lock"
+        if with_legacy_lock:
+            meta = project.lockfile.meta()
+            meta["hash"]["sha256"] = "stale"
+            legacy_lock.write_text(json.dumps({
+                "_meta": meta,
+                "default": {"six": {"version": "==1.17.0"}},
+                "develop": {},
+            }), encoding="utf-8")
+        original_legacy = legacy_lock.read_bytes() if with_legacy_lock else None
+
+        handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        assert project.get_or_create_lockfile(["packages"])["default"]["six"]["version"] == "==1.16.0"
+        assert legacy_lock.exists() == with_legacy_lock
+        if with_legacy_lock:
+            assert legacy_lock.read_bytes() == original_legacy
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_deploy_warns_and_preserves_hashless_pylock(tmp_path, capsys):
+    """A pylock.toml without a recorded hash must not be silently rebuilt."""
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.17.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, None)
+        original_pylock = (tmp_path / "pylock.toml").read_bytes()
+
+        handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        output = Text.from_ansi(capsys.readouterr().err).plain
+        assert "pylock.toml has no recorded Pipfile hash" in " ".join(output.split())
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == original_pylock
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_non_deploy_drifted_pylock_relocks(tmp_path, monkeypatch):
+    from pipenv.project import Project
+    from pipenv.routines import install as install_routine
+    from pipenv.routines.context import RoutineContext
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        _write_project_pylock(tmp_path, project.pipfile.calculate_hash())
+        _write_project_pipfile(tmp_path, "1.17.0")
+
+        calls = []
+        monkeypatch.setattr(
+            install_routine,
+            "handle_outdated_lockfile",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+
+        install_routine.handle_lockfile(project, RoutineContext.from_cli())
+
+        assert len(calls) == 1
+    finally:
+        os.chdir(old_cwd)
+
+
+@pytest.mark.parametrize(("contents", "diagnostic"), [
+    ("not = valid [ toml", "corrupt or unreadable"),
+    ("tool = 'not a table'", "tool field must be a table"),
+    ("[tool]\npipenv = 'not a table'", "tool.pipenv field must be a table"),
+    ("[tool.pipenv]\npipfile_hash = 42", "pipfile_hash field must be a string"),
+])
+def test_deploy_aborts_on_corrupt_pylock(tmp_path, capsys, contents, diagnostic):
+    """``--deploy`` aborts instead of installing from an unreadable pylock.toml."""
+    from pipenv import exceptions
+    from pipenv.project import Project
+    from pipenv.routines.context import RoutineContext
+    from pipenv.routines.install import handle_lockfile
+
+    _write_project_pipfile(tmp_path, "1.16.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        (tmp_path / "pylock.toml").write_text(
+            "lock-version = '1.0'\ncreated-by = 'test'\n" + contents, encoding="utf-8"
+        )
+        corrupt_bytes = (tmp_path / "pylock.toml").read_bytes()
+
+        with pytest.raises(exceptions.DeployException):
+            handle_lockfile(project, RoutineContext.from_cli(deploy=True))
+
+        output = Text.from_ansi(capsys.readouterr().out).plain
+        assert diagnostic in " ".join(output.split())
+        assert not (tmp_path / "Pipfile.lock").exists()
+        assert (tmp_path / "pylock.toml").read_bytes() == corrupt_bytes
+    finally:
+        os.chdir(old_cwd)
+
+
+@pytest.mark.parametrize("metadata", ["", "[tool.pipenv]\npipfile_hash = 42"])
+def test_non_deploy_unverifiable_pylock_relocks(tmp_path, monkeypatch, capsys, metadata):
+    from pipenv.project import Project
+    from pipenv.routines import install as install_routine
+    from pipenv.routines.context import RoutineContext
+
+    _write_project_pipfile(tmp_path, "1.17.0")
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        project = Project(chdir=False)
+        (tmp_path / "pylock.toml").write_text(
+            "lock-version = '1.0'\ncreated-by = 'test'\n" + metadata, encoding="utf-8"
+        )
+
+        calls = []
+        outdated = []
+        monkeypatch.setattr(
+            install_routine,
+            "do_lock",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            install_routine,
+            "handle_outdated_lockfile",
+            lambda *args, **kwargs: outdated.append((args, kwargs)),
+        )
+
+        install_routine.handle_lockfile(project, RoutineContext.from_cli())
+
+        assert len(calls) == 1
+        assert not outdated
+        output = Text.from_ansi(capsys.readouterr().err).plain
+        assert "Re-locking because pylock.toml could not be verified." in " ".join(output.split())
+    finally:
+        os.chdir(old_cwd)

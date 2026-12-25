@@ -8,9 +8,10 @@ chain.
 
 Flow inside :meth:`PurePythonBackend.resolve`:
 
-1. **Pre-fetch** top-level package candidates via
+1. Build the active :class:`Requirement` set from ``request.packages.specs``.
+2. **Pre-fetch** active top-level package candidates via
    :meth:`ParallelFetcher.populate` (Q-B).
-2. **Top-level emptiness pre-check** (Phase 3b T_S4): scan cached
+3. **Top-level emptiness pre-check** (Phase 3b T_S4): scan cached
    candidates for each top-level package; abort with a structured
    :class:`ResolutionError` if any top-level has ZERO candidates
    across every configured index.  Catches typos, yanked-only
@@ -19,7 +20,6 @@ Flow inside :meth:`PurePythonBackend.resolve`:
    wheel-availability variant of this gate (which fired on
    sdist-only top-levels) is gone — T_S2/T_S3 build sdists
    transparently so sdist-only top-levels resolve normally.
-3. Build :class:`Requirement` set from ``request.packages.specs``.
 4. Drive :class:`resolvelib.Resolver` via
    :func:`pipenv.resolver.pure_python_provider._drive_resolver`; any
    sdist METADATA needed during expansion is built transparently via
@@ -43,10 +43,20 @@ sits on the typed schema surface, not on patched-pip internals.
 from __future__ import annotations
 
 import os
+import re
 import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
+from pipenv.resolver.auth import extract_url_credentials
+from pipenv.resolver.direct_refs import (
+    DirectRefError,
+    PreparedDirectRef,
+    direct_reference_from_requirement,
+    parse_direct_reference,
+    prepare_direct_reference,
+)
 from pipenv.resolver.pure_python_metadata import (
     MetadataCache,
     fetch_metadata,
@@ -59,17 +69,23 @@ from pipenv.resolver.pure_python_requirement import Requirement
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
     Diagnostics,
+    DistributionFile,
     InternalError,
     LockedRequirement,
     ResolutionError,
     ResolverRequest,
     ResolverResponse,
     ResolverSuccess,
+    VCSPin,
 )
+from pipenv.vendor.packaging.requirements import InvalidRequirement
+from pipenv.vendor.packaging.requirements import Requirement as PackagingRequirement
 from pipenv.vendor.packaging.specifiers import (
     InvalidSpecifier,
     SpecifierSet,
 )
+from pipenv.vendor.packaging.utils import canonicalize_name
+from pipenv.vendor.packaging.version import InvalidVersion, Version
 
 
 class PurePythonBackend:
@@ -173,31 +189,112 @@ class PurePythonBackend:
             s.url: s.name for s in request.sources
         }
 
-        # Top-level names per the typed schema:
-        # ``request.packages.specs`` is a Mapping[str, str].
-        top_level_names = tuple(sorted(request.packages.specs.keys()))
+        # Direct references need network access (clone / download) before
+        # the index pre-fetch happens; create the session here.  The
+        # Step 2 block below then reuses it (it only builds when missing).
+        self._ensure_session(request)
 
-        # ---- Step 1: pre-fetch (Q-B) -----------------------------------
+        # ---- Step 1: build Requirement set -----------------------------
+        # Inactive dependencies must not trigger the empty-index check
+        # or enter resolvelib as requirements no candidate can satisfy.
+        requirements: list[Requirement] = []
+        skipped = []
+        active_names = []
+        skipped_locked: list[LockedRequirement] = []
+        direct_prepared: dict[tuple[str, frozenset], PreparedDirectRef] = {}
+        skipped_entries = _skipped_pipfile_entries(getattr(request, "category", None))
+        for name, spec_value in request.packages.specs.items():
+            if canonicalize_name(name) in skipped_entries:
+                skipped_locked.append(
+                    _locked_skipped_pipfile_entry(name, skipped_entries[canonicalize_name(name)])
+                )
+                continue
+            line = spec_value.strip() if isinstance(spec_value, str) else ""
+            direct = parse_direct_reference(line) if line else None
+            if direct is not None:
+                env = self._resolved_target_env()
+                if direct.marker is not None and not direct.marker.evaluate(env):
+                    skipped_locked.append(_locked_skipped_direct(direct))
+                    continue
+                try:
+                    prepared = prepare_direct_reference(direct, session=self._session)
+                except DirectRefError as exc:
+                    return ResolverResponse(
+                        schema_version=SCHEMA_VERSION,
+                        result=ResolutionError(
+                            kind="resolution_error",
+                            conflicts=(),
+                            pip_message=(
+                                f"The pure-python backend cannot resolve the direct "
+                                f"reference {direct.raw!r}: {exc}"
+                            ),
+                        ),
+                        diagnostics=Diagnostics(),
+                    )
+                direct_prepared[(prepared.name, frozenset(prepared.extras))] = prepared
+                requirements.append(
+                    Requirement(
+                        name=prepared.name,
+                        specifier=SpecifierSet(""),
+                        extras=frozenset(prepared.extras),
+                        marker=direct.marker,
+                        source="pipfile",
+                        parent=None,
+                    )
+                )
+                continue
+            entry = self._spec_value_to_pipfile_entry(name, spec_value)
+            if entry is None:
+                return ResolverResponse(
+                    schema_version=SCHEMA_VERSION,
+                    result=ResolutionError(
+                        kind="resolution_error",
+                        conflicts=(),
+                        pip_message=(
+                            f"The pure-python backend cannot resolve the direct "
+                            f"reference for {name!r}. Run `pipenv lock --backend pip`."
+                        ),
+                    ),
+                    diagnostics=Diagnostics(),
+                )
+            requirement = Requirement.from_pipfile_entry(name, entry)
+            if requirement.marker and not requirement.marker.evaluate(
+                self._resolved_target_env()
+            ):
+                skipped.append(requirement)
+                continue
+            requirements.append(requirement)
+            active_names.append(name)
+        top_level_names = sorted(active_names)
+
+        # ---- Step 2: pre-fetch (Q-B) -----------------------------------
         targets = [
             (idx, name)
             for idx in request_index_urls
             for name in top_level_names
         ]
-        try:
-            self._fetcher.populate(targets)
-        except Exception:  # noqa: BLE001
-            # Pre-fetch failures are non-fatal in production (Q-B says
-            # the provider falls through to lazy ``populate`` on cache
-            # miss).  Surface the error to diagnostics-style behaviour
-            # but continue — let ``find_matches`` retry on miss.  The
-            # top-level emptiness pre-check below catches the case
-            # where pre-fetch *and* every lazy retry leave the cache
-            # empty for some top-level (typo / yanked-only / total
-            # network blackout); resolvelib's own error path covers
-            # the "candidates exist but none satisfy" case.
+        # Skip the pre-fetch entirely when every top-level requirement is
+        # a direct reference — there is nothing to populate from the
+        # index for them.
+        if not targets:
             pass
+        else:
+            try:
+                self._fetcher.populate(targets)
+            except Exception:  # noqa: BLE001
+                # Pre-fetch failures are non-fatal in production (Q-B
+                # says the provider falls through to lazy ``populate``
+                # on cache miss).  Surface the error to
+                # diagnostics-style behaviour but continue — let
+                # ``find_matches`` retry on miss.  The top-level
+                # emptiness pre-check below catches the case where
+                # pre-fetch *and* every lazy retry leave the cache
+                # empty for some top-level (typo / yanked-only / total
+                # network blackout); resolvelib's own error path covers
+                # the "candidates exist but none satisfy" case.
+                pass
 
-        # ---- Step 2: top-level emptiness pre-check (T_S4) --------------
+        # ---- Step 3: top-level emptiness pre-check (T_S4) --------------
         # For each top-level package, scan cached candidates across
         # configured indexes.  If a top-level has ZERO candidates on
         # *every* configured index → fail loud BEFORE driving
@@ -244,21 +341,6 @@ class PurePythonBackend:
                 diagnostics=Diagnostics(),
             )
 
-        # ---- Step 3: build Requirement set -----------------------------
-        requirements: list[Requirement] = []
-        for name, spec_value in request.packages.specs.items():
-            # The wire-shape ``spec_value`` is a pip-install argument
-            # line (e.g. ``"requests==2.31.0"``).  Pipfile entries flow
-            # through here too — Requirement.from_pipfile_entry accepts
-            # str values (parsed as a SpecifierSet directly) and dict
-            # values.  Handle both shapes.
-            requirements.append(
-                Requirement.from_pipfile_entry(
-                    name,
-                    self._spec_value_to_pipfile_entry(name, spec_value),
-                )
-            )
-
         # ---- Step 4: construct provider --------------------------------
         # Bind a metadata-fetcher closure around T2's fetch_metadata so
         # the provider's get_dependencies (T7) receives a callable that
@@ -276,6 +358,9 @@ class PurePythonBackend:
             target_env=self._resolved_target_env(),
             index_urls=request_index_urls,
             allow_prereleases=bool(request.options.pre),
+            constraints=self._default_constraints(request),
+            direct_refs=direct_prepared,
+            direct_prepare=self._prepare_transitive_direct,
         )
 
         # ---- Step 5: drive resolvelib ----------------------------------
@@ -324,8 +409,33 @@ class PurePythonBackend:
         # translator can emit the source NAME for the ``index`` field
         # instead of the URL (pip-parity).
         locked = self._translate_mapping(
-            result, request_index_urls, url_to_name
+            result,
+            request_index_urls,
+            url_to_name,
+            direct_refs=direct_prepared,
+            index_provenance=provider._provenance,
         )
+        # Like the pip and uv backends, keep inactive top-level entries
+        # for other platforms unless already resolved as a dependency.
+        if skipped:
+            resolved = {item.name for item in locked}
+            locked += tuple(
+                LockedRequirement(
+                    name=req.name,
+                    version=str(req.specifier) or "*",
+                    extras=tuple(sorted(req.extras)),
+                    markers=str(req.marker),
+                )
+                for req in skipped
+                if req.name not in resolved
+            )
+        # ``skip_resolver`` Pipfile entries are locked as-is, mirroring
+        # the pip and uv backends: they never touch the resolver.
+        if skipped_locked:
+            locked_names = {item.name for item in locked}
+            locked += tuple(
+                entry for entry in skipped_locked if entry.name not in locked_names
+            )
         return ResolverResponse(
             schema_version=SCHEMA_VERSION,
             result=ResolverSuccess(kind="success", locked=locked),
@@ -375,24 +485,9 @@ class PurePythonBackend:
         with collaborators pre-built, the FU2 per-policy fan-out at
         ``lock.py`` applies and this branch is skipped entirely.
         """
-        # Session: a urllib3 PoolManager (production) or a duck-typed
-        # mock (tests).  We follow ``pipenv.utils.internet.get_requests_session``
-        # — the same factory the production prefetch path uses — so
-        # cert/verify/cache-dir wiring is shared between the prefetcher
-        # and this backend.  Failure here is *not* fatal: if pip's
-        # internals aren't importable for any reason (e.g. a sandboxed
-        # test path), fall back to a bare PoolManager and surface the
-        # error downstream via the fetcher's own error envelope.
-        if self._session is None:
-            verify = bool(request.sources[0].verify_ssl) if request.sources else True
-            try:
-                from pipenv.utils.internet import get_requests_session
-
-                self._session = get_requests_session(verify_ssl=verify)
-            except Exception:  # noqa: BLE001 — last-resort fallback.
-                from pipenv.patched.pip._vendor.urllib3 import PoolManager
-
-                self._session = PoolManager()
+        # Session was created up front (before Step 1) so the
+        # direct-reference preparation can download/clone artefacts.
+        self._ensure_session(request)
 
         # Manifest cache: filesystem-backed, rooted under PIPENV_CACHE_DIR.
         if self._cache is None:
@@ -452,74 +547,88 @@ class PurePythonBackend:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _spec_value_to_pipfile_entry(name: str, spec_value: str) -> Any:
-        """Translate a wire-shape pip-install line into a value that
-        :meth:`Requirement.from_pipfile_entry` understands.
+    def _default_constraints(request: ResolverRequest) -> dict[str, Requirement]:
+        from pipenv.utils.dependencies import (
+            filter_disjoint_platform_constraints,
+            get_constraints_from_deps,
+            get_constraints_from_resolved_deps,
+            get_pipfile_category_using_lockfile_section,
+        )
 
-        The wire format is a full pip argument string like
-        ``"requests==2.31.0"``, ``"urllib3[brotli]>=2 -i https://…"``,
-        ``"psycopg[binary]"``, or just the package name (``"requests"``
-        ⇒ "any version").  Pip flags (``-i``, ``--index-url``,
-        ``--trusted-host``, etc.) appear after a whitespace separator;
-        the backend handles index URLs via
-        ``request.options.indexes``, so we drop everything past the
-        first whitespace token before extracting the specifier.
+        category = get_pipfile_category_using_lockfile_section(request.category)
+        if not category or category == "packages":
+            return {}
 
-        Return shape: a plain specifier string when the wire-shape
-        carries no extras (preserves backwards compatibility with the
-        existing test contract), or a dict with ``version`` + ``extras``
-        keys when ``name[extra1,extra2]`` is present.  The Pipfile
-        parser at :meth:`Requirement.from_pipfile_entry` accepts both
-        shapes — dict-form is how it normally consumes
-        ``pkg = { version = "*", extras = [...] }`` from a TOML file.
+        if request.resolved_default_deps is not None:
+            pins = {
+                entry.name: entry.to_lockfile_dict()
+                for entry in request.resolved_default_deps.entries
+            }
+            specs = get_constraints_from_resolved_deps(pins)
+        else:
+            # A category-only operation can reach the resolver without first
+            # locking [packages]. Match pip's fallback to the Pipfile.
+            from pipenv.project import Project
 
-        T_PARITY_REAL bench trigger (project 01 — ``psycopg[binary]``):
-        before this fix, the wire-shape ``"psycopg[binary]"`` returned
-        ``"*"`` outright (the bracketed extras section contains no
-        specifier-marker character, so the loop fell through), which
-        silently dropped the extras from the resulting
-        :class:`Requirement` and made the resolvelib identifier
-        ``("psycopg", frozenset())`` rather than
-        ``("psycopg", frozenset({"binary"}))``.  Without the right
-        identifier, T7's :meth:`get_dependencies` evaluated
-        ``Requires-Dist`` markers under ``extra=""`` and the
-        ``psycopg-binary; extra == "binary"`` transitive disappeared.
-        """
-        line = (spec_value or "").strip()
-        if not line:
-            return "*"
-        # First whitespace-separated token is the
-        # ``name[extras]<specifier>`` part; everything after is pip
-        # CLI flags which the backend doesn't consume here.
-        first_token = line.split(None, 1)[0]
-        # Strip ``[extras]`` from the name segment (if present) BEFORE
-        # scanning for specifier markers; otherwise the inner bracket
-        # contents (e.g. ``security,brotli``) can confuse the scan and
-        # we'd lose the extras anyway.
-        extras: list[str] = []
-        bracket_open = first_token.find("[")
-        if bracket_open != -1:
-            bracket_close = first_token.find("]", bracket_open + 1)
-            if bracket_close != -1:
-                extras = [
-                    e.strip()
-                    for e in first_token[bracket_open + 1 : bracket_close].split(",")
-                    if e.strip()
-                ]
-                # Rejoin around the bracket span so the specifier scan
-                # below works on a flat ``name<specifier>`` shape.
-                first_token = (
-                    first_token[:bracket_open] + first_token[bracket_close + 1 :]
+            project = Project(chdir=False)
+            if not project.pipfile.exists or not project.settings.get(
+                "use_default_constraints", True
+            ):
+                return {}
+            defaults = filter_disjoint_platform_constraints(
+                project.pipfile.packages, project.pipfile.get_section(category)
+            )
+            specs = get_constraints_from_deps(defaults)
+
+        constraints = {}
+        for spec in specs:
+            parsed = PackagingRequirement(spec)
+            if parsed.specifier:
+                constraint = Requirement.from_pipfile_entry(
+                    parsed.name, str(parsed.specifier), source="constraint"
                 )
-        specifier = "*"
-        for marker_char in ("==", ">=", "<=", "~=", "!=", ">", "<"):
-            idx = first_token.find(marker_char)
-            if idx != -1:
-                specifier = first_token[idx:]
+                constraints[constraint.name] = constraint
+        return constraints
+
+    @staticmethod
+    def _spec_value_to_pipfile_entry(
+        name: str, spec_value: str
+    ) -> str | dict[str, Any] | None:
+        """Parse a pip install line, returning None for unsupported direct references."""
+        line = (spec_value or "").strip()
+        if not line or line == "*":
+            return "*"
+
+        # Skip quoted marker values when looking for trailing pip options.
+        for match in re.finditer(r"""'[^']*'|"[^"]*"|\s+(?:-i\b|--)""", line):
+            if match[0][0].isspace():
+                line = line[: match.start()]
                 break
-        if extras:
-            return {"version": specifier, "extras": extras}
-        return specifier
+        if " @ " in line:
+            # As in the uv backend, separate a URL from its marker.
+            line = line.replace("; ", " ; ", 1)
+        if line.startswith(("=", ">", "<", "!", "~")):
+            line = name + line
+        try:
+            parsed = PackagingRequirement(line)
+        except InvalidRequirement:
+            # Legacy editable refs and bare paths also select specific artifacts.
+            first = line.split(maxsplit=1)[0]
+            if first in ("-e", "--editable") or "/" in first or "\\" in first:
+                return None
+            raise
+
+        if parsed.url:
+            return None
+        version = str(parsed.specifier) or "*"
+        if not parsed.extras and not parsed.marker:
+            return version
+        entry: dict[str, Any] = {"version": version}
+        if parsed.extras:
+            entry["extras"] = sorted(parsed.extras)
+        if parsed.marker:
+            entry["markers"] = str(parsed.marker)
+        return entry
 
     def _resolved_target_env(self) -> dict:
         """Return a marker-environment dict for the provider.
@@ -540,6 +649,57 @@ class PurePythonBackend:
         env = dict(default_environment())
         self._target_env = env
         return env
+
+    def _ensure_session(self, request: ResolverRequest) -> None:
+        """Create the shared HTTP session if none was injected.
+
+        Mirrors what Step 2 used to do inline; hoisted so the direct
+        reference preparation in Step 1 can download/clone artefacts
+        before the candidate manifests are fetched.
+        """
+        if self._session is not None:
+            return
+        verify = bool(request.sources[0].verify_ssl) if request.sources else True
+        try:
+            from pipenv.utils.internet import get_requests_session
+
+            self._session = get_requests_session(verify_ssl=verify)
+        except Exception:  # noqa: BLE001 — last-resort fallback.
+            from pipenv.patched.pip._vendor.urllib3 import PoolManager
+
+            self._session = PoolManager()
+
+
+    def _prepare_transitive_direct(self, parsed, parent_name: str) -> PreparedDirectRef:
+        """Build a direct reference discovered inside a package's
+        ``Requires-Dist`` (e.g. ``vistir @ git+https://...``)."""
+        ref = direct_reference_from_requirement(parsed)
+        if ref is None:
+            raise DirectRefError(
+                f"could not parse direct reference {parsed!r} in a dependency of {parent_name}"
+            )
+        return prepare_direct_reference(ref, session=self._session)
+
+    @staticmethod
+    def _merge_direct_entries(a: LockedRequirement, b: LockedRequirement) -> LockedRequirement:
+        """Merge a bare twin with the extras twin of the same direct ref."""
+        extras = tuple(sorted(set(a.extras) | set(b.extras)))
+        hashes = tuple(sorted(set(a.hashes) | set(b.hashes)))
+        markers = _combine_markers([a.markers, b.markers])
+        return LockedRequirement(
+            name=a.name,
+            version=a.version,
+            extras=extras,
+            markers=markers,
+            hashes=hashes,
+            index=None,
+            vcs=a.vcs,
+            file=a.file,
+            path=a.path,
+            editable=a.editable or b.editable,
+            no_binary=a.no_binary or b.no_binary,
+            subdirectory=a.subdirectory,
+        )
 
     @staticmethod
     def _format_resolution_impossible(exc: Any) -> str:
@@ -575,6 +735,8 @@ class PurePythonBackend:
         result: Any,
         index_urls: Sequence[str],
         url_to_name: dict[str, str] | None = None,
+        direct_refs: dict[tuple[str, frozenset], PreparedDirectRef] | None = None,
+        index_provenance: dict[Any, str] | None = None,
     ) -> tuple[LockedRequirement, ...]:
         """Translate the resolvelib ``Result`` into typed
         :class:`LockedRequirement` entries.
@@ -641,6 +803,7 @@ class PurePythonBackend:
         criteria = getattr(result, "criteria", {}) or {}
 
         locked: list[LockedRequirement] = []
+        direct_merge: dict[tuple, int] = {}
         for identifier, candidate in mapping.items():
             # identifier is (name, frozenset(extras)) per T3.
             try:
@@ -655,6 +818,71 @@ class PurePythonBackend:
                 # Skip non-versioned candidates defensively — resolvelib
                 # should never produce one but a malformed test fixture
                 # would otherwise crash the LockedRequirement constructor.
+                continue
+
+            extras_tuple = tuple(sorted(extras_set or frozenset()))
+            requires_python_marker = _requires_python_to_marker(
+                getattr(candidate, "requires_python", None)
+            )
+            criterion = criteria.get(identifier)
+            criterion_information = (
+                getattr(criterion, "information", ()) if criterion is not None else ()
+            )
+            introducing_marker = _introducing_marker_for(criterion_information)
+            marker_string = _combine_markers(
+                [requires_python_marker, introducing_marker]
+            )
+
+            direct = (direct_refs or {}).get(identifier)
+            if direct is not None:
+                # Direct reference (VCS / URL / local path): the lock entry
+                # records the locator rather than a version + index.
+                entry = LockedRequirement(
+                    name=cand_name,
+                    version=(
+                        None
+                        if direct.vcs or direct.editable
+                        else f"=={cand_version}"
+                    ),
+                    extras=extras_tuple,
+                    markers=marker_string,
+                    hashes=tuple(direct.hashes),
+                    editable=direct.editable,
+                    vcs=(
+                        VCSPin(
+                            backend=direct.vcs,
+                            url=direct.url or "",
+                            ref=direct.ref,
+                            subdirectory=direct.subdirectory,
+                        )
+                        if direct.vcs
+                        else None
+                    ),
+                    file=direct.url if (direct.url and not direct.vcs and not direct.path) else None,
+                    path=direct.path,
+                    subdirectory=direct.subdirectory,
+                )
+                # Bare-extras twins share the same artefact; merge them
+                # into a single lock entry instead of emitting a duplicate.
+                merge_key = (
+                    cand_name,
+                    entry.version,
+                    entry.editable,
+                    (
+                        (entry.vcs.backend, entry.vcs.url, entry.vcs.ref, entry.vcs.subdirectory)
+                        if entry.vcs
+                        else None
+                    ),
+                    entry.file,
+                    entry.path,
+                    entry.subdirectory,
+                )
+                prev = direct_merge.get(merge_key)
+                if prev is not None:
+                    locked[prev] = self._merge_direct_entries(locked[prev], entry)
+                else:
+                    direct_merge[merge_key] = len(locked)
+                    locked.append(entry)
                 continue
 
             # Hash translation (T_S5 — Initiative G Phase 3b):
@@ -674,7 +902,12 @@ class PurePythonBackend:
             # populating the cache), fall back to the resolved
             # candidate's own ``hashes``.  Preserves Phase 3a
             # fixture-injected-only workflows.
+            #
+            # The same siblings are reported as ``files`` so the parent
+            # can write ``pylock.toml`` without fetching every package's
+            # Simple API page again (GH-6909).
             hashes_iter: set[str] = set()
+            files: list[DistributionFile] = []
             for idx in index_urls:
                 manifest = self._cache.get(idx, cand_name)
                 if manifest is None:
@@ -682,6 +915,9 @@ class PurePythonBackend:
                 for sibling in getattr(manifest, "candidates", ()) or ():
                     if getattr(sibling, "version", None) != cand_version:
                         continue
+                    dist_file = _distribution_file(sibling, idx)
+                    if dist_file is not None:
+                        files.append(dist_file)
                     for h in getattr(sibling, "hashes", frozenset()) or ():
                         algo = getattr(h, "algo", None)
                         value = getattr(h, "value", None)
@@ -695,32 +931,26 @@ class PurePythonBackend:
                         hashes_iter.add(f"{algo}:{value}")
             hashes_tuple = tuple(sorted(hashes_iter))
 
-            extras_tuple = tuple(sorted(extras_set or frozenset()))
-
-            # T_M3 — marker emission.
-            requires_python_marker = _requires_python_to_marker(
-                getattr(candidate, "requires_python", None)
-            )
-            criterion = criteria.get(identifier)
-            criterion_information = (
-                getattr(criterion, "information", ()) if criterion is not None else ()
-            )
-            introducing_marker = _introducing_marker_for(criterion_information)
-            marker_string = _combine_markers(
-                [requires_python_marker, introducing_marker]
-            )
-
-            # T_M4: emit source NAME when the URL maps to a configured
-            # source; fall back to the URL verbatim if no source matches
-            # (defensive — the Phase 3 Candidate doesn't track WHICH
-            # configured source served it, so this lookup is approximate.
-            # Phase 4 will track per-candidate index provenance for
-            # exact attribution across multi-source resolutions).
-            index_value = (
-                url_to_name.get(default_index, default_index)
-                if default_index is not None
-                else None
-            )
+            # T_M4: emit source NAME for the source that served the
+            # candidate (exact, per-candidate provenance tracked by the
+            # provider); fall back to the first configured source when
+            # the provenance is unknown, or to the raw URL verbatim when
+            # there is no mapping at all.
+            source_url = (index_provenance or {}).get(candidate)
+            if source_url is not None:
+                index_value = (
+                    url_to_name.get(source_url, source_url)
+                    if url_to_name
+                    else source_url
+                )
+            elif default_index is not None:
+                index_value = (
+                    url_to_name.get(default_index, default_index)
+                    if url_to_name
+                    else default_index
+                )
+            else:
+                index_value = None
 
             locked.append(
                 LockedRequirement(
@@ -730,6 +960,7 @@ class PurePythonBackend:
                     markers=marker_string,
                     hashes=hashes_tuple,
                     index=index_value,
+                    files=tuple(files),
                 )
             )
 
@@ -741,6 +972,158 @@ class PurePythonBackend:
 # ---------------------------------------------------------------------------
 
 
+def _distribution_file(candidate: Any, index_url: str) -> DistributionFile | None:
+    """Describe a cached index file for ``pylock.toml`` (GH-6909).
+
+    Credentials are removed from both URLs so they never reach the
+    response file; the parent strips them from ``pylock.toml`` anyway.
+    """
+    filename = getattr(candidate, "filename", None)
+    url = getattr(candidate, "url", None)
+    if not filename or not url:
+        return None
+    hashes = sorted(
+        f"{h.algo}:{h.value}"
+        for h in getattr(candidate, "hashes", frozenset()) or ()
+        if getattr(h, "algo", None) and getattr(h, "value", None)
+    )
+    size = getattr(candidate, "size", None)
+    upload_time = getattr(candidate, "upload_time", None)
+    return DistributionFile(
+        name=filename,
+        url=extract_url_credentials(url)[0],
+        index_url=extract_url_credentials(index_url)[0],
+        hashes=tuple(hashes),
+        size=size if isinstance(size, int) and not isinstance(size, bool) else None,
+        upload_time=(
+            upload_time.isoformat() if isinstance(upload_time, datetime) else None
+        ),
+    )
+
+
+def _locked_skipped_direct(direct) -> LockedRequirement:
+    """LockedRequirement for a marker-inactive direct reference.
+
+    The entry is kept (with the locator intact, like the pip backend
+    does for skipped requirements) but no clone/build is attempted and
+    no hashes are recorded.
+    """
+    if direct.name:
+        name = direct.name
+    else:
+        tail = direct.url.rstrip("/").rsplit("/", 1)[-1].split("#")[0]
+        for suffix in sorted(
+            (".tar.gz", ".tar.bz2", ".tar", ".zip", ".tgz", ".whl"),
+            key=len,
+            reverse=True,
+        ):
+            if tail.lower().endswith(suffix):
+                tail = tail[: -len(suffix)]
+                break
+        name = tail or "direct-reference"
+    markers = str(direct.marker) if direct.marker is not None else None
+    return LockedRequirement(
+        name=name,
+        version="*",
+        extras=tuple(sorted(direct.extras)),
+        markers=markers,
+        hashes=(),
+        index=None,
+        vcs=(
+            VCSPin(
+                backend=direct.vcs,
+                url=direct.url,
+                ref=direct.ref,
+                subdirectory=direct.subdirectory,
+            )
+            if direct.vcs
+            else None
+        ),
+        file=None if direct.vcs or direct.is_path else direct.url,
+        path=direct.url if direct.is_path else None,
+        editable=direct.editable,
+        subdirectory=direct.subdirectory if not direct.vcs else None,
+    )
+
+
+def _skipped_pipfile_entries(category: str | None) -> dict[str, dict]:
+    """Read ``skip_resolver = true`` entries from the project's Pipfile.
+
+    The resolver request does not carry per-entry flags (the pip backend
+    re-reads the Pipfile inside the resolver subprocess, like the uv
+    backend does).  Best effort: no project on disk or an unreadable
+    Pipfile yields an empty mapping (the dependency then resolves like
+    any other).
+    """
+    try:
+        from pipenv.project import Project
+
+        project = Project(chdir=False)
+        if not project.pipfile.exists:
+            return {}
+        section = category if category and category != "default" else "packages"
+        try:
+            entries = project.pipfile.get_section(section) or {}
+        except Exception:
+            return {}
+        return {
+            canonicalize_name(name): entry
+            for name, entry in entries.items()
+            if isinstance(entry, dict) and entry.get("skip_resolver") is True
+        }
+    except Exception:
+        return {}
+
+
+def _locked_skipped_pipfile_entry(name: str, entry: dict) -> LockedRequirement:
+    """Build a LockedRequirement straight from a ``skip_resolver`` Pipfile
+    entry — the package is never handed to the resolver, matching what
+    the pip and uv backends emit for skipped entries (``editable``/``path``
+    inclusions, markers kept verbatim, no resolution artifacts)."""
+    from pipenv.utils.dependencies import translate_markers
+
+    entry = dict(entry)
+    extras = entry.get("extras") or ()
+    if isinstance(extras, str):
+        extras = tuple(e.strip() for e in extras.split(",") if e.strip())
+    translated = translate_markers(entry)
+    version = translated.get("version") or entry.get("version") or "*"
+    markers = translated.get("markers")
+    vcs = next(
+        (kind for kind in ("git", "hg", "svn", "bzr") if entry.get(kind)),
+        None,
+    )
+    return LockedRequirement(
+        name=name,
+        version=version,
+        extras=tuple(sorted(extras)),
+        markers=markers,
+        hashes=(),
+        index=None,
+        vcs=(
+            VCSPin(
+                backend=vcs,
+                url=entry[vcs],
+                ref=entry.get("ref"),
+                subdirectory=entry.get("subdirectory"),
+            )
+            if vcs
+            else None
+        ),
+        path=entry.get("path"),
+        file=entry.get("file"),
+        editable=bool(entry.get("editable")),
+        no_binary=bool(entry.get("no_binary", False)),
+        subdirectory=entry.get("subdirectory") if vcs is None else None,
+    )
+
+
+
+_SPEC_PART_RE = re.compile(
+    r"^(==|!=|>=|<=|>|<|~=|===)\s*(.+)$"
+)
+
+
 def _requires_python_to_marker(requires_python: str | None) -> str | None:
     """Translate a ``Requires-Python`` specifier-set string into a
     canonical marker string.
@@ -748,34 +1131,39 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
     Examples::
 
         ">=3.10"     → "python_version >= '3.10'"
-        ">=3.8,<4"   → "python_version < '4' and python_version >= '3.8'"
+        ">=3.8,<4"   → "python_version >= '3.8' and python_version < '4'"
+        ">=3.8.1"    → "python_full_version >= '3.8.1'"
         None / ""    → None
-        unparseable  → None  (defensive — mirrors T4's behaviour for
-                              malformed ``Requires-Python`` strings on
-                              index manifests)
+        unparseable  → None  (defensive)
 
-    Specs are joined in sorted lexicographic order so the emitted
-    marker string is stable across runs (resolvelib doesn't guarantee
-    spec-set iteration order — :class:`SpecifierSet` is backed by a
-    ``frozenset``).
+    The emitted clause order follows the source string (pip's
+    behaviour), and trailing ``.*`` wildcards on ``==``/``!=`` are
+    dropped, matching how pip stringifies these markers.
     """
     if not requires_python:
         return None
     try:
-        spec_set = SpecifierSet(requires_python)
+        SpecifierSet(requires_python)
     except (InvalidSpecifier, ValueError):
         return None
     parts: list[str] = []
-    for spec in spec_set:
-        op = spec.operator  # one of '==', '!=', '<=', '>=', '<', '>', '~=', '==='
-        ver = spec.version
-        parts.append(f"python_version {op} {ver!r}")
+    for raw in requires_python.split(","):
+        chunk = raw.strip()
+        m = _SPEC_PART_RE.match(chunk)
+        if not m:
+            continue
+        op, ver = m.groups()
+        ver = ver.strip().strip("'").strip('"')
+        if op in ("==", "!=") and ver.endswith(".*"):
+            ver = ver[:-2]
+        # ``python_version`` is only ``X.Y``, so a bound that names a micro
+        # version must compare against ``python_full_version`` (as the pip
+        # backend's ``format_pyversion`` does): ``python_version >= '3.8.1'``
+        # is false on every 3.8.x.
+        key = "python_full_version" if ver.count(".") >= 2 else "python_version"
+        parts.append(f"{key} {op} '{ver}'")
     if not parts:
         return None
-    # Stable order across runs: ``SpecifierSet`` iterates a frozenset
-    # under the hood, so iteration order is unspecified.  Sort here so
-    # the lockfile output is byte-identical on every invocation.
-    parts.sort()
     return " and ".join(parts)
 
 
@@ -794,22 +1182,29 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
     marker clause (e.g. the Requires-Python contribution combined in
     :meth:`_translate_mapping`).
 
-    Empty / all-None ``information`` → returns ``None`` (no
-    contribution).  Single non-None marker → its string verbatim (no
-    parens — readability over uniformity, matches what pip emits).
-    Duplicates (same marker string from multiple parents) are
-    deduplicated, preserving insertion order so the output is
-    fixture-stable.
+    Empty ``information`` → returns ``None`` (no contribution).  A
+    requirement with no marker at all (an unconditional Pipfile entry or
+    an unmarked ``Requires-Dist`` line) makes the union always true, so
+    it also returns ``None``: the candidate is needed everywhere and the
+    conditional parents must not narrow it.  Single non-None marker →
+    its string verbatim (no parens — readability over uniformity,
+    matches what pip emits).  Duplicates (same marker string from
+    multiple parents) are deduplicated, preserving insertion order so
+    the output is fixture-stable.
     """
     markers_seen: list[str] = []
     for info in criterion_information or ():
         req = getattr(info, "requirement", None)
         intro = getattr(req, "introducing_marker", None)
         if intro is None:
-            continue
-        text = str(intro).strip()
+            # Top-level (Pipfile) requirements carry no ``introducing_marker``
+            # — the requirement's own marker IS the lockfile marker pip
+            # records for them.
+            intro = getattr(req, "marker", None)
+        text = str(intro).strip() if intro is not None else ""
         if not text:
-            continue
+            # Unconditional requirement: ``x or True`` is ``True``.
+            return None
         if text in markers_seen:
             continue
         markers_seen.append(text)
@@ -820,7 +1215,102 @@ def _introducing_marker_for(criterion_information: Any) -> str | None:
     return " or ".join(f"({m})" for m in markers_seen)
 
 
+_MARKER_CLAUSE_RE = re.compile(
+    r"^\(?\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(==|!=|>=|<=|>|<|~=)\s*"
+    r"('[^']*'|\"[^\"]*\")\s*\)?\s*$"
+)
+
+
+def _simplify_marker_conjunction(marker: str) -> str:
+    """Collapse redundant clauses in a top-level ``and`` marker conjunction.
+
+    Only the simple shape ``a and b and c`` with single comparisons and no
+    ``or`` is rewritten: duplicate clauses are dropped, and for each
+    marker variable the tightest bound survives (largest lower bound,
+    smallest upper bound; ``>=`` preferred over ``>`` and ``<`` over
+    ``<=`` on ties). Anything richer is returned unchanged.
+    """
+    if " or " in marker:
+        return marker
+    clauses = [c.strip() for c in marker.split(" and ")]
+    parsed = []
+    for clause in clauses:
+        m = _MARKER_CLAUSE_RE.match(clause)
+        if m is None:
+            return marker
+        value = m.group(3)
+        parsed.append((m.group(1), m.group(2), value.strip("'\"")))
+
+    uniq = []
+    seen = set()
+    for item in parsed:
+        if item in seen:
+            continue
+        seen.add(item)
+        uniq.append(item)
+
+    drop = set()
+    groups: dict[tuple[str, str], list[int]] = {}
+    for i, (var, op, _val) in enumerate(uniq):
+        if op in (">=", ">"):
+            groups.setdefault((var, "lower"), []).append(i)
+        elif op in ("<=", "<"):
+            groups.setdefault((var, "upper"), []).append(i)
+    for (_var, kind), idxs in groups.items():
+        if len(idxs) < 2:
+            continue
+        try:
+            vals = [Version(uniq[i][2]) for i in idxs]
+        except InvalidVersion:
+            continue
+        if kind == "lower":
+            best = max(range(len(idxs)), key=lambda i: (vals[i], uniq[idxs[i]][1] == ">="))
+        else:
+            best = min(range(len(idxs)), key=lambda i: (vals[i], uniq[idxs[i]][1] == "<"))
+        for j in range(len(idxs)):
+            if j != best:
+                drop.add(idxs[j])
+
+    changed = len(uniq) != len(parsed) or bool(drop)
+    if not changed:
+        # Nothing was simplified — return the original string untouched
+        # so quote style and ordering survive.
+        return marker
+    return " and ".join(
+        f"{uniq[i][0]} {uniq[i][1]} '{uniq[i][2]}'" for i in range(len(uniq)) if i not in drop
+    )
+
+
+def _is_wrapped(marker: str) -> bool:
+    """Return ``True`` when one pair of parentheses encloses all of
+    ``marker``.
+
+    ``(a) or (b)`` starts with ``(`` and ends with ``)`` but is *not*
+    wrapped: its first parenthesis closes before the ``or``.  Quoted
+    marker values are skipped so a ``)`` inside a literal is ignored.
+    """
+    if not (marker.startswith("(") and marker.endswith(")")):
+        return False
+    depth = 0
+    quote = None
+    for i, ch in enumerate(marker):
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and i != len(marker) - 1:
+                return False
+    return depth == 0
+
+
 def _combine_markers(parts: Sequence[str | None]) -> str | None:
+
     """AND-join non-None marker strings.  Returns ``None`` when every
     contribution is ``None`` / empty.
 
@@ -830,12 +1320,19 @@ def _combine_markers(parts: Sequence[str | None]) -> str | None:
     ``" and "`` in the supplied order (caller controls ordering; the
     translator passes Requires-Python first then introducing markers).
     """
+    def _paren(part: str) -> str:
+        # ``a or b`` must bind tighter than the ``and`` being added,
+        # otherwise "a or b and c" silently changes meaning.
+        if " or " in part and not _is_wrapped(part):
+            return f"({part})"
+        return part
+
     non_none = [p for p in parts if p]
     if not non_none:
         return None
     if len(non_none) == 1:
-        return non_none[0]
-    return " and ".join(non_none)
+        return _simplify_marker_conjunction(non_none[0])
+    return _simplify_marker_conjunction(" and ".join(_paren(p) for p in non_none))
 
 
 __all__ = ["PurePythonBackend"]

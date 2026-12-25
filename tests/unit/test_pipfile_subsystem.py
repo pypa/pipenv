@@ -382,6 +382,54 @@ def test_remove_package_returns_false_when_missing(project_with_packages):
 
 
 @pytest.mark.utils
+def test_remove_package_matches_underscore_key_holding_vcs_name(tmp_path, monkeypatch):
+    """A key that holds a VCS name, such as ``python_gitlab``, is a plain name."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\npython_gitlab = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    name = project.pipfile.get_package_name("python-gitlab", "packages")
+    assert name == "python_gitlab"
+    assert project.pipfile.remove_package("python-gitlab", category="packages") is True
+    assert "python_gitlab" not in pipfile.read_text()
+
+
+@pytest.mark.utils
+def test_remove_package_matches_key_spelled_with_dots(tmp_path, monkeypatch):
+    """Names that differ only in ``.``, ``_`` or ``-`` are the same project."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\n"zope.interface" = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    name = project.pipfile.get_package_name("zope-interface", "packages")
+    assert name == "zope.interface"
+    assert project.pipfile.remove_package("zope-interface", category="packages") is True
+    assert "zope" not in pipfile.read_text()
+
+
+@pytest.mark.utils
+def test_remove_packages_matches_key_spelled_with_dots(tmp_path, monkeypatch):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace("[packages]\n", '[packages]\n"zope.interface" = "*"\n')
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    project.pipfile.remove_packages(["zope_interface"])
+    assert "zope" not in pipfile.read_text()
+
+
+@pytest.mark.utils
 def test_reset_category_clears_entries(project_with_packages, tmp_path):
     project_with_packages.pipfile.reset_category("packages")
     parsed = project_with_packages.pipfile.parsed
@@ -468,6 +516,57 @@ def test_add_package_records_per_package_pip_args(project_bare):
 
     entry = project_bare.pipfile.parsed["packages"]["requests"]
     assert entry["pip_args"] == ["--config-settings", "editable_mode=strict"]
+
+
+@pytest.fixture
+def project_with_separator_keys(tmp_path, monkeypatch):
+    """Project whose Pipfile keys use ``_`` and ``.`` instead of ``-``."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        PIPFILE_BARE.replace(
+            "[packages]\n",
+            '[packages]\nmy_pkg = "==1.0"\n"zope.interface" = "==5.0"\n',
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    return Project(chdir=False)
+
+
+@pytest.mark.utils
+def test_add_entry_replaces_key_spelled_with_other_separators(
+    project_with_separator_keys,
+):
+    pipfile = project_with_separator_keys.pipfile
+    pipfile.add_entry("my_pkg", "my-pkg", "==2.0", category="packages")
+    pipfile.add_entry("zope-interface", "zope-interface", "==6.0", category="packages")
+
+    assert dict(pipfile.parsed["packages"]) == {
+        "my-pkg": "==2.0",
+        "zope-interface": "==6.0",
+    }
+
+
+@pytest.mark.utils
+def test_add_packages_batch_replaces_key_spelled_with_other_separators(
+    project_with_separator_keys,
+):
+    pipfile = project_with_separator_keys.pipfile
+    pipfile.add_packages_batch(
+        [
+            ("my_pkg==2.0", "my_pkg==2.0"),
+            {
+                "name": "zope-interface",
+                "normalized_name": "zope-interface",
+                "entry": "==6.0",
+            },
+        ]
+    )
+
+    assert dict(pipfile.parsed["packages"]) == {
+        "my-pkg": "==2.0",
+        "zope-interface": "==6.0",
+    }
 
 
 # ---- hash ----------------------------------------------------------------
@@ -632,3 +731,122 @@ def test_normalize_package_name_case(raw, expected):
     from pipenv.utils.pipfile import _normalize_package_name_case
 
     assert _normalize_package_name_case(raw) == expected
+
+
+@pytest.fixture
+def project_sorted(tmp_path, monkeypatch):
+    """Project that sorts its packages and has comments between them."""
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        "[pipenv]\n"
+        "sort_pipfile = true\n"
+        "\n"
+        "[packages]\n"
+        "# HTTP client\n"
+        "# pinned for the old API\n"
+        'requests = "==2.0"\n'
+        "\n"
+        "# web\n"
+        'flask = "*"  # for the status page\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
+    monkeypatch.chdir(tmp_path)
+    return Project(chdir=False)
+
+
+def _package_lines(project):
+    """Return the lines of the ``[packages]`` section without blank lines."""
+    _, _, section = project.pipfile.read().partition("[packages]\n")
+    return [line for line in section.partition("\n[")[0].splitlines() if line]
+
+
+def test_sort_pipfile_keeps_comments_when_adding(project_sorted):
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
+    assert project_sorted.pipfile.parsed["packages"]["requests"] == "==2.0"
+
+
+def test_sort_pipfile_keeps_comments_when_removing(project_sorted):
+    """The comment of a removed package stays, as without sorting."""
+    project_sorted.pipfile.remove_package("flask", "packages")
+
+    assert _package_lines(project_sorted) == [
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+        "# web",
+    ]
+
+
+def test_sort_pipfile_sorts_package_tables(project_sorted):
+    """Packages with their own table are sorted together with the others."""
+    path = project_sorted.pipfile.location
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('\n# formatter\n[packages.black]\nversion = "*"\nextras = ["d"]\n')
+
+    project_sorted.pipfile.add_package("django", "django")
+
+    assert _package_lines(project_sorted) == [
+        "# formatter",
+        'black = {version = "*", extras = ["d"]}',
+        'django = "*"',
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.0"',
+    ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_comments_on_replaced_pin(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    line = "requests==2.1"
+    if batch:
+        pipfile.add_packages_batch([(line, line)])
+    else:
+        pipfile.add_package(line, line)
+
+    assert _package_lines(project_sorted) == [
+        "# web",
+        'flask = "*"  # for the status page',
+        "# HTTP client",
+        "# pinned for the old API",
+        'requests = "==2.1"',
+    ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sort_pipfile_keeps_footer_after_all_packages(project_sorted, batch):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write("# End of dependencies\n")
+
+    if batch:
+        pipfile.add_packages_batch([("django", "django"), ("zipp", "zipp")])
+    else:
+        pipfile.add_package("django", "django")
+
+    lines = _package_lines(project_sorted)
+    assert lines[0] == 'django = "*"'
+    assert lines[-1] == "# End of dependencies"
+
+
+def test_sort_pipfile_keeps_comment_when_key_is_normalized(project_sorted):
+    pipfile = project_sorted.pipfile
+    with open(pipfile.location, "a", encoding="utf-8") as f:
+        f.write('# build tool\nMy_Tool = "*"\n')
+
+    pipfile.add_package("my-tool==1", "my-tool==1")
+
+    lines = _package_lines(project_sorted)
+    assert lines[lines.index("# build tool") + 1] == 'my-tool = "==1"'

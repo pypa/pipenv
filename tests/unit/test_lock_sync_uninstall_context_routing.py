@@ -205,6 +205,63 @@ class TestDoLockFlagRouting:
         lockfile_call = lock_project_stub.lockfile.as_dict.call_args
         assert lockfile_call.kwargs["categories"] == ["develop"]
 
+    @pytest.mark.parametrize("category", ["develop", "test"])
+    @pytest.mark.parametrize(
+        "pipfile_markers",
+        [
+            {"markers": "sys_platform == 'darwin'"},
+            {"sys_platform": "== 'darwin'"},
+            {"markers": "(sys_platform == 'darwin')"},
+        ],
+    )
+    @pytest.mark.parametrize("resolved_name", ["demo-pkg", "demo.pkg"])
+    def test_disjoint_platform_pins(
+        self,
+        category,
+        pipfile_markers,
+        resolved_name,
+        lock_project_stub,
+        patch_lock_pipeline,
+    ):
+        """A Windows-only pin must not constrain or overwrite a macOS-only pin."""
+        from pipenv.routines.lock import do_lock
+
+        windows = {"version": "==2", "markers": "sys_platform == 'win32'"}
+        macos = {"version": "==1", "markers": 'sys_platform == "darwin"'}
+        section = "dev-packages" if category == "develop" else category
+        project = lock_project_stub
+        project.pipfile.get_package_categories.return_value = ["default", category]
+        project.pipfile.parsed = {
+            "packages": {"demo-pkg": windows},
+            section: {"Demo_Pkg": {"version": "==1", **pipfile_markers}},
+        }
+
+        def resolve(packages, *, pipfile_category, lockfile, **kwargs):
+            if pipfile_category == "packages":
+                lockfile["default"] = {resolved_name: windows}
+            else:
+                lockfile[category] = {resolved_name: macos}
+
+        resolver = patch_lock_pipeline["venv_resolve_deps"]
+        resolver.side_effect = resolve
+        result = do_lock(project, RoutineContext.from_cli(write=False))
+
+        assert resolver.call_args.kwargs["resolved_default_deps"] == {}
+        assert result["default"][resolved_name] == windows
+        assert result[category][resolved_name] == macos
+
+    @pytest.mark.parametrize(
+        "markers", [None, "sys_platform == 'win32'", "sys_platform != 'darwin'"]
+    )
+    def test_overlapping_pins_keep_default(self, markers):
+        from pipenv.routines.lock import overwrite_with_default
+
+        default = {"demo": {"version": "==2", "markers": "sys_platform == 'win32'"}}
+        dev = {"demo": {"version": "==1"}}
+        if markers:
+            dev["demo"]["markers"] = markers
+        assert overwrite_with_default(default, dev) == default
+
     def test_write_false_returns_lockfile(
         self, lock_project_stub, patch_lock_pipeline
     ):
@@ -463,6 +520,59 @@ class TestDoUninstallFlagRouting:
         assert uninstall_env.call_args.kwargs["system"] is False
         exit_mock.assert_called()  # final sys.exit(int(failure))
 
+    @pytest.mark.parametrize("system", [False, True])
+    def test_package_ensures_project_before_resolving(self, monkeypatch, system):
+        """Removing a named package resolves the remaining packages in the
+        project's interpreter, so ``ensure_project`` runs first and creates
+        a missing virtualenv, with ``python`` / ``system`` / ``pypi_mirror``
+        taken from ctx.
+        """
+        from pipenv.routines.uninstall import do_uninstall
+
+        project = mock.MagicMock()
+        project.lockfile.content = {"default": {}}
+        project.lockfile.meta.return_value = {}
+        project.pipfile.generate_entry.return_value = (
+            "requests",
+            "requests",
+            {"version": "*"},
+        )
+        project.pipfile.get_section.return_value = {"six": "*"}
+        calls = mock.MagicMock()
+        calls.venv_resolve_deps.return_value = {}
+        for name in ("ensure_project", "venv_resolve_deps"):
+            monkeypatch.setattr(
+                f"pipenv.routines.uninstall.{name}", getattr(calls, name)
+            )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall._uninstall_from_environment",
+            mock.MagicMock(return_value=True),
+        )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall.expansive_install_req_from_line",
+            mock.MagicMock(return_value=(mock.MagicMock(), None)),
+        )
+
+        ctx = RoutineContext.from_cli(
+            packages=("requests",),
+            python="3.12",
+            system=system,
+            pypi_mirror="https://mirror.example.org/simple",
+        )
+        with mock.patch("pipenv.routines.uninstall.sys.exit"):
+            do_uninstall(project, ctx)
+
+        assert [call[0] for call in calls.mock_calls] == [
+            "ensure_project",
+            "venv_resolve_deps",
+        ]
+        calls.ensure_project.assert_called_once_with(
+            project,
+            python="3.12",
+            system=system,
+            pypi_mirror="https://mirror.example.org/simple",
+        )
+
     def test_lock_triggers_post_uninstall_lock(self, monkeypatch):
         """When ``lock=True`` is set in ctx.install_policy, the post-
         uninstall ``do_lock`` call fires with target_env propagated.
@@ -475,6 +585,9 @@ class TestDoUninstallFlagRouting:
         do_lock_mock = mock.MagicMock()
         monkeypatch.setattr(
             "pipenv.routines.uninstall.do_lock", do_lock_mock
+        )
+        monkeypatch.setattr(
+            "pipenv.routines.uninstall.ensure_project", mock.MagicMock()
         )
         monkeypatch.setattr(
             "pipenv.routines.uninstall._uninstall_from_environment",

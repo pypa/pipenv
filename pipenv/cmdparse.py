@@ -1,4 +1,5 @@
 import itertools
+import os
 import re
 import shlex
 
@@ -20,15 +21,68 @@ class ScriptParseError(ValueError):
 _ENV_VAR_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
+def _protect_windows_backslashes(value: str) -> str:
+    r"""Make POSIX ``shlex`` keep the backslashes of Windows paths.
+
+    ``shlex.split`` in POSIX mode treats a backslash as an escape, so an
+    unquoted ``scripts\run.py`` became ``scriptsrun.py`` and ``\\server``
+    became ``\server``.  On Windows a backslash is a path separator, and
+    CreateProcess only gives it a special meaning before a double quote, so
+    double every run of backslashes that is not followed by a quote (outside
+    single quotes, where shlex already keeps them).  ``\"`` still escapes
+    a quote as before.
+    """
+    out = []
+    quote = None
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and quote != "'":
+            j = i
+            while j < n and value[j] == "\\":
+                j += 1
+            run = value[i:j]
+            out.append(run if j < n and value[j] == '"' else run * 2)
+            if j < n and value[j] == '"' and (j - i) % 2:
+                # An escaped quote: keep it and stay in the same state.
+                out.append('"')
+                j += 1
+            i = j
+            continue
+        if quote is None and ch in "'\"":
+            quote = ch
+        elif ch == quote:
+            quote = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_script(value: str) -> list[str]:
+    if os.name == "nt":
+        value = _protect_windows_backslashes(value)
+    try:
+        return shlex.split(value)
+    except ValueError as exc:
+        raise ScriptParseError(str(exc)) from exc
+
+
 def _quote_if_contains(value, pattern):
-    if next(iter(re.finditer(pattern, value)), None):
-        return '"{}"'.format(re.sub(r'(\\*)"', r'\1\1\\"', value))
+    if not value or '"' in value or next(iter(re.finditer(pattern, value)), None):
+        escaped = re.sub(r'(\\*)"', r'\1\1\\"', value)
+        # Double a trailing run of backslashes so it cannot escape the
+        # closing quote under CreateProcess-style parsing.
+        escaped = re.sub(r"(\\+)\Z", r"\1\1", escaped)
+        return f'"{escaped}"'
     return value
 
 
-def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
-    """parses the [scripts] in pipfile and converts: `{call = "package.module:func('arg')"}` into an executable command"""
+def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> list[str]:
+    """Build the argument list for a callable Pipfile script."""
     keys_list = list(value.keys())
+    if not keys_list:
+        raise ScriptEmptyError(value)
     if len(keys_list) > 1:
         raise ScriptParseError("More than 1 key in toml script line")
     cmd_key = keys_list[0]
@@ -41,9 +95,10 @@ def _parse_toml_inline_table(value: tomlkit.items.InlineTable) -> str:
         raise ScriptParseError(
             "Callable must be like: name = {call = \"package.module:func('arg')\"}"
         )
-    if re.search(r"\(.*?\)", func) is None:
+    if re.search(r"\(.*?\)", func, re.DOTALL) is None:
         func += "()"
-    return f'python -c "import {module} as _m; _m.{func}"'
+    # Shell splitting would strip quotes and backslashes from Python literals.
+    return ["python", "-c", f"import {module} as _m; _m.{func}"]
 
 
 class Script:
@@ -73,26 +128,33 @@ class Script:
 
     script_types = ["call"]
 
-    def __init__(self, command, args=None):
+    def __init__(self, command, args=None, *, is_callable=False):
         self._parts = [command]
         if args:
             self._parts.extend(args)
         # When the script was parsed from a TOML array, _sequence holds an
         # ordered list of Script objects to execute one after the other.
         self._sequence = None  # type: list[Script] | None
+        self._is_callable = is_callable
 
     @classmethod
     def parse(cls, value):
         if isinstance(value, list):
             return cls._parse_sequence(value)
         if isinstance(value, tomlkit.items.InlineTable):
-            cmd_string = _parse_toml_inline_table(value)
-            value = shlex.split(cmd_string)
+            value = _parse_toml_inline_table(value)
+            is_callable = True
         elif isinstance(value, str):
-            value = shlex.split(value)
+            value = _split_script(value)
+            is_callable = False
+        else:
+            raise ScriptParseError(
+                "Script must be a string, a list of strings, or an inline "
+                f"table with a 'call' key; got {type(value).__name__}"
+            )
         if not value:
             raise ScriptEmptyError(value)
-        return cls(value[0], value[1:])
+        return cls(value[0], value[1:], is_callable=is_callable)
 
     @classmethod
     def _parse_sequence(cls, items):
@@ -113,7 +175,7 @@ class Script:
                 raise ScriptParseError(
                     f"Each item in a script sequence must be a string, got {type(item)!r}"
                 )
-            parts = shlex.split(item)
+            parts = _split_script(item)
             if not parts:
                 raise ScriptEmptyError(item)
             scripts.append(cls(parts[0], parts[1:]))
@@ -128,6 +190,11 @@ class Script:
     def is_sequence(self):
         """True when this script represents multiple sequential commands."""
         return self._sequence is not None
+
+    @property
+    def is_callable(self):
+        """True when this script was parsed from an inline ``call`` table."""
+        return self._is_callable
 
     def __repr__(self):
         if self._sequence is not None:
@@ -175,7 +242,12 @@ class Script:
         env-var tokens removed and *env_dict* maps each extracted name to its
         value string.  If no inline env vars are present the original script
         object and an empty dict are returned unchanged.
+
+        A sequence is also returned unchanged: each of its steps extracts its
+        own inline env vars when it runs.
         """
+        if self._sequence is not None:
+            return self, {}
         parts = list(self._parts)  # [command, *args]
         inline_env = {}
         i = 0
@@ -188,7 +260,7 @@ class Script:
             i += 1
         if not inline_env:
             return self, {}
-        new_script = Script(parts[i], parts[i + 1 :])
+        new_script = Script(parts[i], parts[i + 1 :], is_callable=self._is_callable)
         return new_script, inline_env
 
     def cmdify(self):
@@ -215,6 +287,9 @@ class Script:
         * Whitespaces.
         * Carets (^). (pypa/pipenv#3307)
         * Parentheses in the command. (pypa/pipenv#3168)
+        * Shell operators (&, |, <, >), which cmd.exe would otherwise
+          treat as command separators or redirections instead of
+          argument text on the ``shell=True`` fallback path.
 
         Carets introduce a difficult situation since they are essentially
         "lossy" when parsed. Consider this in cmd.exe::
@@ -237,7 +312,7 @@ class Script:
         """
         return " ".join(
             itertools.chain(
-                [_quote_if_contains(self.command, r"[\s^()]")],
-                (_quote_if_contains(arg, r"[\s^]") for arg in self.args),
+                [_quote_if_contains(self.command, r"[\s^()&|<>]")],
+                (_quote_if_contains(arg, r"[\s^&|<>]") for arg in self.args),
             )
         )

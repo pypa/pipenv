@@ -230,6 +230,24 @@ If you encounter dependency conflicts:
 
 ## Performance
 
+### Can projects share a large package such as PyTorch?
+
+Pipenv can reuse cached downloads, but separate installs still take up disk space in each virtual environment.
+There is no central store that shares installed packages by version.
+
+If a trusted Python interpreter already has the package, use that same interpreter when creating each project's environment.
+
+```bash
+$ pipenv --python /path/to/python --site-packages
+```
+
+This exposes **all** of the interpreter's site-packages.
+Upgrading a shared package can affect every project that uses it.
+For reproducible environments, keep the default isolation and declare the dependency in each project's Pipfile.
+
+Setting `PIPENV_SITE_PACKAGES=1` also enables sharing when creating an environment.
+Use `--no-site-packages` to override it for a new project.
+
 ### Why is Pipenv slow?
 
 Dependency resolution can be computationally intensive, especially for projects with many dependencies. To improve performance:
@@ -409,17 +427,17 @@ steps:
 Pipenv enhances security in several ways:
 
 1. **Hash verification**: Pipfile.lock includes hashes for all packages, which are verified during installation
-2. **Vulnerability scanning**: `pipenv scan` checks for known security vulnerabilities
+2. **Vulnerability scanning**: `pipenv audit` checks for known security vulnerabilities
 3. **Dependency pinning**: Exact versions in Pipfile.lock prevent unexpected updates
 4. **Encourages updates**: Makes it easy to keep dependencies up-to-date
 
 ### How do I check for security vulnerabilities?
 
 ```bash
-$ pipenv scan
+$ pipenv audit
 ```
 
-This command checks your dependencies against the PyUp Safety database of known vulnerabilities.
+This command checks your dependencies for known vulnerabilities using pip-audit.
 
 ## Miscellaneous
 

@@ -20,6 +20,7 @@ def _project():
 
 @pytest.fixture(autouse=True)
 def _patch_resolution(monkeypatch):
+    monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.MagicMock())
     monkeypatch.setattr("pipenv.routines.uninstall.venv_resolve_deps", mock.MagicMock(return_value={}))
     monkeypatch.setattr(
         "pipenv.routines.uninstall.expansive_install_req_from_line",
@@ -64,3 +65,35 @@ def test_uninstall_without_virtualenv_explains_the_failure():
     message = print_mock.call_args.args[0]
     assert "No virtualenv found" in message
     assert "requests" in message
+
+
+def test_uninstall_from_environment_reports_failure_instead_of_raising(monkeypatch):
+    """A failing ``pip uninstall`` must give ``False``, not a PipenvCmdError."""
+    project = mock.MagicMock()
+    project.environment.activated.return_value.__enter__.return_value = True
+    monkeypatch.setattr("pipenv.routines.uninstall.project_python", lambda *a, **k: "py")
+    monkeypatch.setattr("pipenv.routines.uninstall.get_runnable_pip", lambda: "pip")
+    monkeypatch.setattr(
+        "pipenv.utils.processes.subprocess_run",
+        lambda *a, **k: mock.MagicMock(returncode=1, stdout="", stderr="boom"),
+    )
+
+    assert _uninstall_from_environment(project, "requests") is False
+
+
+def test_uninstall_from_environment_prints_pip_stderr_on_failure(monkeypatch):
+    """The reason ``pip uninstall`` failed lives on stderr and must be shown."""
+    project = mock.MagicMock()
+    project.environment.activated.return_value.__enter__.return_value = True
+    monkeypatch.setattr("pipenv.routines.uninstall.project_python", lambda *a, **k: "py")
+    monkeypatch.setattr("pipenv.routines.uninstall.get_runnable_pip", lambda: "pip")
+    monkeypatch.setattr(
+        "pipenv.utils.processes.subprocess_run",
+        lambda *a, **k: mock.MagicMock(returncode=1, stdout="", stderr="Permission denied: site-packages"),
+    )
+
+    with mock.patch("pipenv.routines.uninstall.console.print") as print_mock:
+        assert _uninstall_from_environment(project, "requests") is False
+
+    printed = " ".join(str(call.args[0]) for call in print_mock.call_args_list)
+    assert "Permission denied: site-packages" in printed

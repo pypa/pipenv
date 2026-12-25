@@ -29,6 +29,10 @@ encoded as T0 tasks below:
    is actually project-owned glue and should be removed from the triage
    set.
 
+Marker-tag governance (the `TODO(pylock)` / `TODO(T_F.8)` / `TODO(swarm)`
+tags and the pre-commit gate that rejects untagged `TODO`/`FIXME`/`HACK`
+markers) lives in [`docs/dev/marker-tags.md`](marker-tags.md).
+
 ## Prerequisites
 
 - Branch `maintenance/code-cleanup-2026-05` exists locally (already cut).

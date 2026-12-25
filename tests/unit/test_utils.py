@@ -363,7 +363,8 @@ class TestUtils:
         # Mock the requests session to avoid external network calls
         mock_response = mock.MagicMock()
         mock_response.ok = True
-        mock_response.content = expected_content
+        mock_response.iter_content.return_value = iter([expected_content])
+        mock_response.__enter__.return_value = mock_response
 
         mock_session = mock.MagicMock()
         mock_session.get.return_value = mock_response
@@ -2311,6 +2312,90 @@ class TestDoCreateVirtualenvFallback:
         assert call_count["n"] == 1, "Fallback must not be attempted when creator is explicit"
 
 
+class TestVirtualenvRichMarkupEscaping:
+    """Paths and errors printed by virtualenv helpers must render literally.
+
+    Square brackets in a venv/Pipfile path or an ``OSError`` message are
+    otherwise parsed as Rich markup: style-like tokens are stripped and
+    closing-tag sequences raise ``MarkupError``.
+    """
+
+    def _use_real_err_console(self, monkeypatch):
+        from pipenv.patched.pip._vendor.rich.console import Console
+        from pipenv.utils import virtualenv as venv_mod
+
+        monkeypatch.setattr(venv_mod, "err", Console(width=240, stderr=True))
+        return venv_mod
+
+    @pytest.mark.parametrize(
+        "location, error",
+        [
+            (
+                "/tmp/[dev]/.venv",
+                OSError(13, "Permission denied", "/tmp/[dev]/.venv"),
+            ),
+            (
+                "/tmp/proj[/green]/.venv",
+                OSError(13, "Permission denied", "/tmp/proj[/green]/.venv"),
+            ),
+            (
+                "/tmp/proj/.venv",
+                OSError(13, "Permission denied", "/tmp/proj/.venv/foo[/cyan].py"),
+            ),
+        ],
+    )
+    def test_cleanup_virtualenv_prints_bracketed_paths_literally(
+        self, monkeypatch, capsys, location, error
+    ):
+        venv_mod = self._use_real_err_console(monkeypatch)
+        project = mock.MagicMock()
+        project.venv_locator.location = location
+
+        def _raise(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(venv_mod.shutil, "rmtree", _raise)
+
+        venv_mod.cleanup_virtualenv(project, bare=True)
+
+        stderr = capsys.readouterr().err
+        assert location in stderr
+        assert str(error) in stderr
+
+    @pytest.mark.parametrize(
+        "pipfile_location",
+        ["/tmp/[dev]/Pipfile", "/tmp/proj[/yellow]/Pipfile"],
+    )
+    def test_do_create_virtualenv_prints_bracketed_pipfile_path_literally(
+        self, monkeypatch, capsys, tmp_path, pipfile_location
+    ):
+        venv_mod = self._use_real_err_console(monkeypatch)
+
+        project = mock.MagicMock()
+        project.pipfile.location = pipfile_location
+        project.pipfile.project_directory = str(tmp_path)
+        project.pipfile.parsed = {}
+        project.venv_locator.location = str(tmp_path / "venv")
+        project.s.PIPENV_SPINNER = "dots"
+        project.s.is_verbose.return_value = False
+        (tmp_path / "venv").mkdir(parents=True, exist_ok=True)
+
+        success_result = mock.MagicMock()
+        success_result.returncode = 0
+        success_result.stdout = ""
+        success_result.stderr = ""
+
+        monkeypatch.setattr(venv_mod, "subprocess_run", lambda cmd, **kw: success_result)
+        monkeypatch.setattr(venv_mod, "create_tracked_tempdir", lambda: str(tmp_path))
+        monkeypatch.setattr(venv_mod, "python_version", lambda p: "3.10.0")
+        monkeypatch.setattr(venv_mod, "do_where", lambda *a, **kw: None)
+        monkeypatch.setattr("pipenv.environment.Environment.__init__", lambda *a, **kw: None)
+
+        venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
+
+        assert pipfile_location in capsys.readouterr().err
+
+
 class TestResolverCreateCrossGroupIndexLookup:
     """Tests for issue #5782: When locking a non-default category (e.g.
     dev-packages), transitive dependencies that are explicitly declared with a
@@ -2552,6 +2637,40 @@ def test_expand_url_credentials_unset_var_left_unchanged():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "userinfo, expected",
+    [
+        # Literal username that is already percent-encoded.
+        ("john%40example.com:${MY_PASS}", "john%40example.com:p%40ssw0rd%21"),
+        # Literal password that is already percent-encoded.
+        ("${MY_USER}:p%40ss", "myuser:p%40ss"),
+        # Unset variable beside a set one.
+        ("${MY_USER}:${UNSET_VAR_12345}", "myuser:${UNSET_VAR_12345}"),
+        ("${UNSET_VAR_12345}:${MY_PASS}", "${UNSET_VAR_12345}:p%40ssw0rd%21"),
+        # The literal ``:`` is the separator, so a ``:`` in a value is encoded.
+        ("${MY_USER}:${COLON_VALUE}", "myuser:a%3Ab"),
+        ("${COLON_VALUE}:${MY_PASS}", "a%3Ab:p%40ssw0rd%21"),
+    ],
+)
+def test_expand_url_credentials_encodes_only_expanded_values(
+    monkeypatch, userinfo, expected
+):
+    """Only the expanded values are URL-encoded.  Literal text and the
+    placeholder of an unset variable must pass through unchanged when
+    another variable in the userinfo is expanded.
+    """
+    monkeypatch.setenv("MY_USER", "myuser")
+    monkeypatch.setenv("MY_PASS", "p@ssw0rd!")
+    monkeypatch.setenv("COLON_VALUE", "a:b")
+    monkeypatch.delenv("UNSET_VAR_12345", raising=False)
+
+    result = shell.expand_url_credentials(
+        f"https://{userinfo}@pypi.example.com/simple"
+    )
+    assert result == f"https://{expected}@pypi.example.com/simple"
+
+
+@pytest.mark.utils
 def test_is_virtual_environment_returns_false_for_directory_without_bindir(tmp_path):
     """``is_virtual_environment`` must tolerate a directory that exists
     but lacks both ``bin`` and ``Scripts`` subdirectories.
@@ -2591,6 +2710,28 @@ def test_safe_expandvars_with_explicit_env_does_not_leak_ambient_vars(monkeypatc
     )
 
     assert result == "$PIPENV_PROJECT_DIR/marker.txt"
+
+
+@pytest.mark.utils
+def test_safe_expandvars_with_explicit_env_is_case_insensitive_on_windows(
+    monkeypatch,
+):
+    # os.environ.copy() upper-cases names on Windows, while [scripts] entries
+    # are often written with %UserProfile% / %Temp% as in Windows docs.
+    monkeypatch.setattr(shell.os, "name", "nt")
+    env = {"USERPROFILE": r"C:\Users\me", "PATH": r"C:\bin", "Custom": "x"}
+
+    assert shell.safe_expandvars("%UserProfile%", env=env) == r"C:\Users\me"
+    assert shell.safe_expandvars("$Path;${path}", env=env) == r"C:\bin;C:\bin"
+    assert shell.safe_expandvars("%Custom% %CUSTOM%", env=env) == "x x"
+    assert shell.safe_expandvars("%Missing%", env=env) == "%Missing%"
+
+
+@pytest.mark.utils
+def test_safe_expandvars_with_explicit_env_is_case_sensitive_on_posix(monkeypatch):
+    monkeypatch.setattr(shell.os, "name", "posix")
+
+    assert shell.safe_expandvars("$home", env={"HOME": "/home/me"}) == "$home"
 
 
 class TestTargetMarkerEnvironment:
@@ -2677,3 +2818,16 @@ class TestTargetMarkerEnvironment:
         assert marker.evaluate(environment=env) is True
         env_low = {"python_version": "3.10", "python_full_version": "3.10.0"}
         assert marker.evaluate(environment=env_low) is False
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("in_virtualenv", [False, True])
+def test_do_where_bare_prints_long_path_on_one_line(tmp_path, capsys, in_virtualenv):
+    """`pipenv --where` must not fold a long path when stdout is not a terminal."""
+    long_dir = tmp_path.joinpath(*(["some-fairly-long-directory-name"] * 4), "[project]")
+    project = mock.MagicMock()
+    project.pipfile.exists = True
+    project.pipfile.project_directory = str(long_dir)
+    project.venv_locator.location = str(long_dir)
+    virtualenv.do_where(project, virtualenv=in_virtualenv, bare=True)
+    assert capsys.readouterr().out == f"{long_dir}\n"

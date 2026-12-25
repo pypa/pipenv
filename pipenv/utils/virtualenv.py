@@ -7,6 +7,7 @@ import sysconfig
 from pathlib import Path
 
 from pipenv import environments, exceptions
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.environment import ensure_environment
@@ -51,7 +52,9 @@ def warn_in_virtualenv(project):
 def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv."""
     err.print("[bold]Creating a virtualenv for this project[/bold]")
-    err.print(f"Pipfile: [bold][yellow]{project.pipfile.location}[/yellow][/bold]")
+    err.print(
+        f"Pipfile: [bold][yellow]{rich_escape(str(project.pipfile.location))}[/yellow][/bold]"
+    )
 
     # Default to using sys.executable, if Python wasn't provided.
     using_string = "Using"
@@ -87,7 +90,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
         temp_dir = create_tracked_tempdir()
         c = subprocess_run(cmd, env=pip_config, cwd=temp_dir)
 
-        err.print(f"[cyan]{c.stdout}[/cyan]")
+        err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
         if c.returncode != 0:
             virtualenv_error = (
                 c.stderr if project.s.is_verbose() else exceptions.prettify_exc(c.stderr)
@@ -107,7 +110,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
                     project, python, site_packages=site_packages
                 )
                 c2 = subprocess_run(fallback_cmd, env=pip_config, cwd=temp_dir)
-                err.print(f"[cyan]{c2.stdout}[/cyan]")
+                err.print(f"[cyan]{rich_escape(c2.stdout)}[/cyan]")
                 if c2.returncode == 0:
                     err.print(
                         environments.PIPENV_SPINNER_OK_TEXT.format(
@@ -286,9 +289,10 @@ def cleanup_virtualenv(project, bare=True):
         shutil.rmtree(project.venv_locator.location)
     except OSError as e:
         err.print(
-            f"[bold][red]Error:[/red][/bold] An error occurred while removing [green]{project.venv_locator.location}[/green]!"
+            "[bold][red]Error:[/red][/bold] An error occurred while removing "
+            f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
         )
-        err.print(f"[cyan]{e}[/cyan]")
+        err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
 
 
 def ensure_python(project, python=None):
@@ -450,11 +454,11 @@ def ensure_python(project, python=None):
                 except InstallerError as e:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
                     err.print("Something went wrong...")
-                    err.print(f"[cyan]{e.err}[/cyan]")
+                    err.print(f"[cyan]{rich_escape(e.err)}[/cyan]")
                 else:
                     console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
                     # Print the results, in a beautiful blue...
-                    err.print(f"[cyan]{c.stdout}[/cyan]")
+                    err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
             # Find the newly installed Python, hopefully.
             version = str(version)
             path_to_python = find_a_system_python(
@@ -470,6 +474,11 @@ def ensure_python(project, python=None):
                 )
                 sys.exit(1)
     return path_to_python
+
+
+def _is_pypy(python_info) -> bool:
+    """Whether this interpreter is a PyPy (its executable path carries the name)."""
+    return "pypy" in f"{python_info.path} {python_info.executable or ''}".lower()
 
 
 def _find_python_for_specifier(specifier_str, pyenv_only=False):
@@ -503,8 +512,15 @@ def _find_python_for_specifier(specifier_str, pyenv_only=False):
     if not candidates:
         return None
 
-    # find_all_python_versions already sorts descending; pick first.
-    best = sorted(candidates, key=lambda x: x.version_sort, reverse=True)[0]
+    # version_sort ranks PythonCore first via company_sort, but company is only
+    # populated for registry/py-launcher discoveries; PATH-found interpreters
+    # (path_finder) have company=None, so version ties between CPython and
+    # PyPy fall through to listing order and PyPy can win. Break ties explicitly.
+    best = sorted(
+        candidates,
+        key=lambda x: (x.version_sort, 0 if _is_pypy(x) else 1),
+        reverse=True,
+    )[0]
     path = (
         best.path if best.path else (Path(best.executable) if best.executable else None)
     )
@@ -628,19 +644,21 @@ def do_where(project, virtualenv=False, bare=True):
         if not bare:
             location = shorten_path(location)
             err.print(
-                f"Pipfile found at [green]{location}[/green].\nConsidering this to be the project home."
+                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\nConsidering this to be the project home."
             )
         else:
-            console.print(project.pipfile.project_directory)
+            # Plain print: Rich folds lines at 80 columns when stdout is not a
+            # terminal, which would split a long path in `$(pipenv --where)`.
+            print(project.pipfile.project_directory)
     else:
         location = project.venv_locator.location
         if not bare:
             _width = err.width
             err.width = 1000
-            err.print(f"[green]Virtualenv location: {location}[/green]")
+            err.print(f"[green]Virtualenv location: {rich_escape(str(location))}[/green]")
             err.width = _width
         else:
-            console.print(location)
+            print(location)
 
 
 def inline_activate_virtual_environment(project):

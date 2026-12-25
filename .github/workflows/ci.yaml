@@ -119,7 +119,14 @@ jobs:
           PYTHONIOENCODING: "utf-8"
           GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new -o CheckHostIP=no
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace tests
+          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+      - name: Upload smoke test report
+        if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-smoke-${{ matrix.os }}-3.12-attempt-${{ github.run_attempt }}
+          path: test-reports/junit.xml
+          retention-days: 7
 
   tests:
     name: ${{matrix.os}} / ${{ matrix.python-version }}
@@ -179,7 +186,14 @@ jobs:
           PYTHONIOENCODING: "utf-8"
           GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new -o CheckHostIP=no
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace tests
+          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+      - name: Upload matrix test report
+        if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-${{ matrix.os }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          path: test-reports/junit.xml
+          retention-days: 7
 
   tests-pure-python-backend:
     # Initiative G phase 3b (T_CI1): run the full pipenv test suite
@@ -233,7 +247,14 @@ jobs:
           # parent-side CLI / Pipfile chain falls through.
           PIPENV_RESOLVER: pure-python
         run: |
-          pipenv run pytest -ra -n auto -v --fulltrace tests
+          pipenv run pytest -ra -n auto -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
+      - name: Upload pure-Python test report
+        if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-pure-python-Ubuntu-3.12-attempt-${{ github.run_attempt }}
+          path: test-reports/junit.xml
+          retention-days: 7
       - name: Report pure-python dogfood result
         if: always()
         run: |
@@ -262,6 +283,7 @@ jobs:
           python -m pip install coverage pytest-cov
       - name: Run resolver-module suite with coverage gate
         run: |
+          mkdir -p test-reports
           python -m pytest \
             tests/unit/test_candidate.py \
             tests/unit/test_resolver_auth.py \
@@ -275,8 +297,20 @@ jobs:
             --cov=pipenv.resolver.pep691 \
             --cov=pipenv.resolver.pep691_types \
             --cov=pipenv.resolver.fetcher \
+            --cov-report=term \
+            --cov-report=xml:test-reports/coverage.xml \
+            --cov-report=html:test-reports/coverage-html \
             --cov-fail-under=90 \
+            --durations=30 \
+            --junitxml=test-reports/junit.xml \
             --override-ini="addopts=-ra"
+      - name: Upload resolver test and coverage reports
+        if: ${{ !cancelled() && hashFiles('test-reports/*.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-resolver-coverage-Ubuntu-3.12-attempt-${{ github.run_attempt }}
+          path: test-reports/
+          retention-days: 7
 
   benchmark:
     name: Package Manager Benchmark (${{ matrix.backend }})

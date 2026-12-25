@@ -1,5 +1,7 @@
 """Converting a pylock.toml back to Pipfile.lock keeps dev groups and the Python requirement."""
 
+import json
+
 import pytest
 
 from pipenv.patched.pip._vendor.packaging.markers import Marker
@@ -57,6 +59,19 @@ def test_complex_requires_python_is_kept_as_is(tmp_path):
     lockfile = _convert(tmp_path, PYLOCK.format(requires=">=3.9,<3.13"))
 
     assert lockfile["_meta"]["requires"] == {"python_version": ">=3.9,<3.13"}
+
+
+@pytest.mark.parametrize("requires", [">=3.9,<3.13", "==3.12.*", "~=3.11.0"])
+def test_requires_python_specifier_survives_round_trip(tmp_path, requires):
+    content = (
+        "lock-version = '1.0'\ncreated-by = 'test'\n"
+        f"requires-python = '{requires}'\n"
+    )
+    lockfile = _convert(tmp_path, content)
+    path = tmp_path / "Pipfile.lock"
+    path.write_text(json.dumps(lockfile), encoding="utf-8")
+
+    assert PylockFile.from_lockfile(path).requires_python == requires
 
 
 SHARED_PYLOCK = """

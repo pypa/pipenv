@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from pipenv import pep508checker
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
@@ -52,7 +53,12 @@ def build_safety_options(
         temp_requirements_path = str(Path(temp_requirements_name).absolute())
         options.extend(["--file", temp_requirements_path])
         if not quiet:
-            console.print(f"[dim]Using requirements file: {temp_requirements_path}[/dim]")
+            console.print(
+                f"Using requirements file: {temp_requirements_path}",
+                style="dim",
+                markup=False,
+                emoji=False,
+            )
 
     return options
 
@@ -67,7 +73,9 @@ def run_pep508_check(project, system, python):
             return json.loads(c.stdout.strip())
         except json.JSONDecodeError:
             err.print(
-                f"Failed parsing pep508 results:\n{c.stdout.strip()}\n{c.stderr.strip()}"
+                f"Failed parsing pep508 results:\n{c.stdout.strip()}\n{c.stderr.strip()}",
+                markup=False,
+                emoji=False,
             )
             sys.exit(1)
     return {}
@@ -84,8 +92,8 @@ def check_pep508_requirements(project, results, quiet):
             if results[marker] != specifier:
                 failed = True
                 err.print(
-                    f"Specifier [green]{marker}[/green] does not match [cyan]{specifier}[/cyan] "
-                    f"([yellow]{results[marker]}[/yellow])."
+                    f"Specifier [green]{rich_escape(str(marker))}[/green] does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
+                    f"([yellow]{rich_escape(str(results[marker]))}[/yellow])."
                 )
 
     if failed:
@@ -129,11 +137,17 @@ def create_temp_requirements(project, requirements, quiet=False):
     if os.path.exists(temp_file_path):
         if not quiet:
             console.print(
-                f"[dim]Created temporary requirements file: {temp_file_path}[/dim]"
+                f"Created temporary requirements file: {temp_file_path}",
+                style="dim",
+                markup=False,
+                emoji=False,
             )
     else:
         err.print(
-            f"[red]Failed to create temporary requirements file at {temp_file_path}[/red]"
+            f"Failed to create temporary requirements file at {temp_file_path}",
+            style="red",
+            markup=False,
+            emoji=False,
         )
 
     return Path(temp_file_path).absolute()
@@ -216,7 +230,7 @@ def run_safety_check(cmd, quiet):
         )
         return result.stdout, result.stderr, result.returncode
     except Exception as e:
-        err.print(f"[red]Error running safety: {str(e)}[/red]")
+        err.print(f"Error running safety: {e}", style="red", markup=False, emoji=False)
         sys.exit(1)
 
 
@@ -230,27 +244,27 @@ def parse_safety_output(output, quiet):
         if quiet:
             color = "red" if vulnerabilities_found else "green"
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
         else:
             color = "red" if vulnerabilities_found else "green"
             message = f"Scan complete using Safety's {db_type} vulnerability database."
             console.print()
             console.print(
-                f"[{color}]{vulnerabilities_found} vulnerabilities found.[/{color}]"
+                f"[{color}]{rich_escape(str(vulnerabilities_found))} vulnerabilities found.[/{color}]"
             )
             console.print()
 
             for vuln in json_report.get("vulnerabilities", []):
                 console.print(
-                    f"[bold red]{vuln['vulnerability_id']}[/bold red]: "
-                    f"[green]{vuln['package_name']}[/green] "
-                    f"[yellow bold]{vuln['analyzed_version']}[/yellow bold] "
-                    f"open to vulnerability [bold]{vuln['vulnerability_id']}[/bold] "
-                    f"([yellow]{vuln['vulnerable_spec']}[/yellow]). "
-                    f"More info: [bold]{vuln['more_info_url']}[/bold]"
+                    f"[bold red]{rich_escape(str(vuln['vulnerability_id']))}[/bold red]: "
+                    f"[green]{rich_escape(str(vuln['package_name']))}[/green] "
+                    f"[yellow bold]{rich_escape(str(vuln['analyzed_version']))}[/yellow bold] "
+                    f"open to vulnerability [bold]{rich_escape(str(vuln['vulnerability_id']))}[/bold] "
+                    f"([yellow]{rich_escape(str(vuln['vulnerable_spec']))}[/yellow]). "
+                    f"More info: [bold]{rich_escape(str(vuln['more_info_url']))}[/bold]"
                 )
-                console.print(f"{vuln['advisory']}")
+                console.print(vuln["advisory"], markup=False, emoji=False)
                 console.print()
 
             console.print(f"[white bold]{message}[/white bold]")
@@ -334,7 +348,8 @@ def do_check(  # noqa: PLR0913
     results = run_pep508_check(project, system, python)
     check_pep508_requirements(project, results, quiet)
 
-    if not project.lockfile.exists:
+    # Either lock file: ``pipenv requirements`` reads whichever is primary.
+    if not project.lockfile.any_exists:
         return
 
     if not quiet and not project.s.is_quiet():
@@ -344,7 +359,7 @@ def do_check(  # noqa: PLR0913
             )
         else:
             console.print(
-                "[bold]Checking Pipfile.lock packages for vulnerabilities...[/bold]"
+                "[bold]Checking locked packages for vulnerabilities...[/bold]"
             )
 
     if ignore:
@@ -353,7 +368,7 @@ def do_check(  # noqa: PLR0913
             err.print(
                 "Notice: Ignoring Vulnerabilit{} {}".format(
                     "ies" if len(ignore) > 1 else "y",
-                    f"[yellow]{', '.join(ignore)}[/yellow]",
+                    f"[yellow]{rich_escape(', '.join(ignore))}[/yellow]",
                 )
             )
 
@@ -388,9 +403,10 @@ def do_check(  # noqa: PLR0913
 
                 try:
                     python = project_python(project, system=system)
-                    subprocess.check_call(
+                    subprocess.run(
                         [python, "-m", "pip", "install", "safety>=3.0.0", "typer>=0.9.0"],
                         capture_output=True,
+                        check=True,
                     )
                 except Exception:
                     pass  # The explicit availability check below reports failure.
@@ -407,7 +423,7 @@ def do_check(  # noqa: PLR0913
 
         if db:
             if not quiet and not project.s.is_quiet():
-                console.print(f"Using {db} database")
+                console.print(f"Using {db} database", markup=False, emoji=False)
             cmd.append(f"--db={db}")
         elif key or project.s.PIPENV_PYUP_API_KEY:
             cmd.append(f"--key={key or project.s.PIPENV_PYUP_API_KEY}")
@@ -442,5 +458,8 @@ def do_check(  # noqa: PLR0913
                 temp_requirements.unlink()
             except Exception as e:
                 err.print(
-                    f"[yellow]Warning: Failed to delete temporary file {temp_requirements}: {e}[/yellow]"
+                    f"Warning: Failed to delete temporary file {temp_requirements}: {e}",
+                    style="yellow",
+                    markup=False,
+                    emoji=False,
                 )

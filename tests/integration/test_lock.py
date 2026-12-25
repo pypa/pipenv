@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -159,9 +160,16 @@ yarl = "==1.3.0"
 
 @pytest.mark.lock
 def test_resolve_skip_unmatched_requirements(pipenv_instance_file_pypi):
+    # Pip prints the marker-excluded requirement to stderr; the
+    # pure-python backend silently drops marker-excluded top-level
+    # requirements instead.  Pin this pip-behaviour assertion to the pip
+    # backend so the test documents pip's behaviour rather than the
+    # resolver's.
     with pipenv_instance_file_pypi() as p:
-        p._pipfile.add("missing-package", {"markers": "os_name=='FakeOS'"})
-        c = p.pipenv("lock")
+        with temp_environ():
+            os.environ["PIPENV_RESOLVER"] = "pip"
+            p._pipfile.add("missing-package", {"markers": "os_name=='FakeOS'"})
+            c = p.pipenv("lock")
         assert c.returncode == 0
         assert (
             'Could not find a matching version of missing-package; os_name == "FakeOS"'
@@ -645,9 +653,8 @@ def test_lock_package_with_compatible_release_specifier(pipenv_instance_file_pyp
         assert p.pipfile["packages"]["six"] == "~=1.11"
         assert "six" in p.lockfile["default"]
         assert "version" in p.lockfile["default"]["six"]
-        # Newest six satisfying ~=1.11 (>=1.11, <2.0) in the offline index;
-        # was ==1.12.0 before six==1.16.0 was vendored for other tests.
-        assert p.lockfile["default"]["six"]["version"] == "==1.16.0"
+        # Newest six satisfying ~=1.11 (>=1.11, <2.0) in the offline index.
+        assert p.lockfile["default"]["six"]["version"] == "==1.17.0"
 
 
 @pytest.mark.lock
@@ -731,7 +738,8 @@ requests = {requirement}
 @pytest.mark.dev
 @pytest.mark.lock
 @pytest.mark.install
-def test_dev_lock_use_default_packages_as_constraint(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_dev_lock_use_default_packages_as_constraint(pipenv_instance_file_pypi, backend):
     # See https://github.com/pypa/pipenv/issues/4371
     # See https://github.com/pypa/pipenv/issues/2987
     with pipenv_instance_file_pypi() as p:
@@ -750,7 +758,7 @@ requests = "*"
                 """.strip()
             f.write(contents)
 
-        c = p.pipenv("lock --dev")
+        c = p.pipenv(f"lock --dev --backend {backend}")
         assert c.returncode == 0
         assert "requests" in p.lockfile["default"]
         assert p.lockfile["default"]["requests"]["version"] == "==2.14.0"
@@ -762,6 +770,41 @@ requests = "*"
         assert "certifi" not in p.lockfile["develop"]
         assert "urllib3" not in p.lockfile["develop"]
         assert "chardet" not in p.lockfile["develop"]
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("category", [None, "dev-packages", "prereq"])
+def test_lock_disjoint_platform_pins(pipenv_instance_file_pypi, category):
+    other_platform = "darwin" if sys.platform == "win32" else "win32"
+    pipfile_category = category or "dev-packages"
+    lockfile_category = (
+        "develop" if pipfile_category == "dev-packages" else pipfile_category
+    )
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        Path(p.pipfile_path).write_text(
+            f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "test"
+
+[packages]
+six = {{version = "==1.12.0", sys_platform = "== '{other_platform}'"}}
+
+[{pipfile_category}]
+six = {{version = "==1.11.0", markers = "(sys_platform == '{sys.platform}')"}}
+""",
+            encoding="utf-8",
+        )
+
+        c = p.pipenv(f"lock --categories {category}" if category else "lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile[lockfile_category]["six"]["version"] == "==1.11.0"
+        if category is None:
+            assert p.lockfile["default"]["six"]["version"] == "==1.12.0"
+            assert p.lockfile["default"]["six"]["markers"] == (
+                f"sys_platform == '{other_platform}'"
+            )
 
 
 @pytest.mark.lock

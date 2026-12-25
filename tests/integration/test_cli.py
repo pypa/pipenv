@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from pipenv.utils.processes import subprocess_run
-from pipenv.utils.shell import normalize_drive
+from pipenv.utils.shell import normalize_drive, temp_environ
+from tests.integration.package_fixtures import write_wheel
 
 
 @pytest.mark.cli
@@ -99,68 +100,55 @@ def test_pipenv_rm_deprecated(pipenv_instance_file_pypi):
         assert not os.path.isdir(venv_path)
 
 
-@pytest.mark.cli
-def test_pipenv_graph(pipenv_instance_file_pypi):
-    with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install tablib")
-        assert c.returncode == 0
-        graph = p.pipenv("graph")
-        assert graph.returncode == 0
-        assert "tablib" in graph.stdout
-        graph_json = p.pipenv("graph --json")
-        assert graph_json.returncode == 0
-        assert "tablib" in graph_json.stdout
-        graph_json_tree = p.pipenv("graph --json-tree")
-        assert graph_json_tree.returncode == 0
-        assert "tablib" in graph_json_tree.stdout
+@pytest.fixture()
+def graph_project(pipenv_instance_pypi, tmp_path):
+    write_wheel(tmp_path, "graphaux", "1.0")
+    write_wheel(tmp_path, "graphleaf", "1.0")
+    write_wheel(tmp_path, "graphmiddle", "1.0", requires=["graphleaf==1.0"])
+    root = write_wheel(
+        tmp_path, "graphroot", "1.0", requires=["graphaux==1.0", "graphmiddle==1.0"]
+    )
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as project:
+        result = project.pipenv(
+            f'run python -m pip install --no-index --find-links "{tmp_path}" "{root}"'
+        )
+        assert result.returncode == 0, result.stderr
+        yield project
 
 
 @pytest.mark.cli
-def test_pipenv_graph_reverse(pipenv_instance_file_pypi):
-    with pipenv_instance_file_pypi() as p:
-        c = p.pipenv("install tablib==0.13.0")
-        assert c.returncode == 0
+def test_pipenv_graph(graph_project):
+    graph = graph_project.pipenv("graph")
+    assert graph.returncode == 0, graph.stderr
+    assert "graphroot==1.0" in graph.stdout
+    assert "graphmiddle" in graph.stdout
 
-        c = p.pipenv("graph --reverse --json-tree")
-        assert c.returncode == 0
+    graph_json = graph_project.pipenv("graph --json")
+    assert graph_json.returncode == 0, graph_json.stderr
+    edges = {
+        entry["package"]["key"]: [dep["key"] for dep in entry["dependencies"]]
+        for entry in json.loads(graph_json.stdout)
+    }
+    assert set(edges["graphroot"]) == {"graphaux", "graphmiddle"}
+    assert edges["graphmiddle"] == ["graphleaf"]
 
-        output = c.stdout
-        try:
-            json_output = json.loads(output)
-        except json.JSONDecodeError:
-            pytest.fail(f"Failed to parse JSON from output:\n{output}")
+    graph_tree = graph_project.pipenv("graph --json-tree")
+    assert graph_tree.returncode == 0, graph_tree.stderr
+    root = next(node for node in json.loads(graph_tree.stdout) if node["key"] == "graphroot")
+    branches = {node["key"]: node["dependencies"] for node in root["dependencies"]}
+    assert set(branches) == {"graphaux", "graphmiddle"}
+    assert [node["key"] for node in branches["graphmiddle"]] == ["graphleaf"]
 
-        # Define the expected dependencies and their structure
-        expected_dependencies = {
-            "backports.csv": ["tablib"],
-            "et_xmlfile": ["openpyxl"],
-            "jdcal": ["openpyxl"],
-            "odfpy": ["tablib"],
-            "PyYAML": ["tablib"],
-            "xlrd": ["tablib"],
-            "xlwt": ["tablib"],
-        }
 
-        # Helper function to find a dependency in the JSON tree
-        def find_dependency(package_name, tree):
-            for dep in tree:
-                if dep["package_name"] == package_name:
-                    return dep
-                if dep["dependencies"]:
-                    found = find_dependency(package_name, dep["dependencies"])
-                    if found:
-                        return found
-            return None
-
-        # Check each expected dependency in the JSON output
-        for dep_name, sub_deps in expected_dependencies.items():
-            dep = find_dependency(dep_name, json_output)
-            assert dep is not None, f"{dep_name} not found in JSON output:\n{json_output}"
-
-            # Check for sub-dependencies if any
-            for sub_dep in sub_deps:
-                sub_dep_found = find_dependency(sub_dep, dep.get("dependencies", []))
-                assert sub_dep_found is not None, f"{sub_dep} not found under {dep_name} in JSON output:\n{json_output}"
+@pytest.mark.cli
+def test_pipenv_graph_reverse(graph_project):
+    result = graph_project.pipenv("graph --reverse --json-tree")
+    assert result.returncode == 0, result.stderr
+    roots = {node["key"]: node["dependencies"] for node in json.loads(result.stdout)}
+    assert [node["key"] for node in roots["graphaux"]] == ["graphroot"]
+    (middle,) = roots["graphleaf"]
+    assert middle["key"] == "graphmiddle"
+    assert [dep["key"] for dep in middle["dependencies"]] == ["graphroot"]
 
 
 @pytest.mark.skip(
@@ -379,3 +367,14 @@ def test_pipenv_version_envvar_does_not_interfere(pipenv_instance_file_pypi, mon
         c = p.pipenv("--version")
         assert c.returncode == 0
         assert "pipenv, version" in c.stdout
+
+
+@pytest.mark.cli
+def test_directory_with_leading_dash(pipenv_instance_file_pypi):
+    with temp_environ(), pipenv_instance_file_pypi() as p:
+        c = p.pipenv("run pip freeze")
+        assert c.returncode == 0
+        c = p.pipenv("--venv")
+        assert c.returncode == 0
+        venv_path = c.stdout.strip()
+        assert os.path.isdir(venv_path)

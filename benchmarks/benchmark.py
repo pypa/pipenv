@@ -400,7 +400,7 @@ class PipenvBenchmark:
             ]
 
             with open(requirements_path, "w") as f:
-                f.write("\n".join(filtered_lines))
+                f.write("\n".join(filtered_lines).strip("\n") + "\n")
 
             print(f"Downloaded {len(filtered_lines)} requirements")
 

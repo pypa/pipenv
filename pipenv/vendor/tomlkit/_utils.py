@@ -115,48 +115,55 @@ _escaped = {
     "\\": "\\",
 }
 _compact_escapes = {
-    **{v: f"\\{k}" for k, v in _escaped.items()},
+    # ``\e`` is TOML 1.1 only; write ESC as ``\u001b`` so TOML 1.0 parsers
+    # (e.g. ``tomllib``) can read the output.
+    **{v: f"\\{k}" for k, v in _escaped.items() if k != "e"},
     '"""': '""\\"',
 }
 _basic_escapes = CONTROL_CHARS | {'"', "\\"}
+
+
+def validate_comment(comment: str, *, multiline: bool = False) -> None:
+    """Reject forbidden controls, optionally allowing LF and CRLF line endings."""
+    if not multiline and ("\n" in comment or "\r" in comment):
+        raise ValueError("Comment cannot contain line breaks")
+    for char in comment.replace("\r\n", "\n"):
+        if char in CONTROL_CHARS and char not in "\t\n":
+            raise ValueError(f"Comment cannot contain control character {char!r}")
 
 
 def _unicode_escape(seq: str) -> str:
     return "".join(f"\\u{ord(c):04x}" for c in seq)
 
 
+def _escape_match(match: re.Match[str]) -> str:
+    seq = match.group()
+    return _compact_escapes.get(seq) or _unicode_escape(seq)
+
+
 def escape_string(s: str, escape_sequences: Collection[str] = _basic_escapes) -> str:
     s = decode(s)
 
-    res = []
-    start = 0
+    found_sequences = [seq for seq in escape_sequences if seq in s]
+    if not found_sequences:
+        # always return a plain str, also for str subclasses such as String
+        return str(s)
 
-    def flush(inc: int = 1) -> int:
-        if start != i:
-            res.append(s[start:i])
-
-        return i + inc
-
-    found_sequences = {seq for seq in escape_sequences if seq in s}
-
-    i = 0
-    while i < len(s):
-        for seq in found_sequences:
-            seq_len = len(seq)
-            if s[i:].startswith(seq):
-                start = flush(seq_len)
-                res.append(_compact_escapes.get(seq) or _unicode_escape(seq))
-                i += seq_len - 1  # fast-forward escape sequence
-        i += 1
-
-    flush()
-
-    return "".join(res)
+    # Replace every sequence in a single left-to-right pass. Longer sequences
+    # come first so that '"""' is matched as a whole.
+    pattern = "|".join(
+        re.escape(seq) for seq in sorted(found_sequences, key=len, reverse=True)
+    )
+    return re.sub(pattern, _escape_match, s)
 
 
 def merge_dicts(d1: dict[str, Any], d2: dict[str, Any]) -> None:
     for k, v in d2.items():
         if k in d1 and isinstance(d1[k], dict) and isinstance(v, Mapping):
             merge_dicts(d1[k], dict(v))
+        elif k in d1 and type(d1[k]) is list and type(v) is list:
+            # AoT.value creates plain lists for each fragment. Arrays retain
+            # their Array wrapper and must keep the usual replacement behavior.
+            d1[k].extend(v)
         else:
             d1[k] = d2[k]

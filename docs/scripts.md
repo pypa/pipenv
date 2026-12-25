@@ -197,7 +197,7 @@ lint = "flake8 ."
 type_check = "mypy ."
 format = "black ."
 check_format = "black --check ."
-security = "pipenv scan"
+security = "pipenv audit"
 ```
 
 ### Build and Deployment
@@ -300,7 +300,7 @@ If you get "Command 'script-name' not found":
 #### Script Execution Fails
 
 If a script fails to execute:
-- Run with `pipenv run --verbose script-name` for more information
+- Run with `pipenv --verbose run script-name` for more information
 - Check if all required packages are installed
 - Verify the command works when run directly in the virtual environment
 

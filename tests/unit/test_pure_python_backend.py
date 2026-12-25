@@ -31,9 +31,12 @@ behaviours validated below:
 
 Mocks everything (no HTTP, no real resolvelib drive).
 """
+
 from __future__ import annotations
 
 from unittest import mock
+
+import pytest
 
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.schema import (
@@ -229,6 +232,7 @@ class TestResolutionImpossible:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
+
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -799,6 +803,7 @@ class TestResolutionImpossibleFormattingEdges:
 
     def test_empty_causes_yields_header_only_message(self):
         from pipenv.patched.pip._vendor.resolvelib import ResolutionImpossible
+
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
         cache = _FakeCache(
@@ -828,6 +833,7 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
+
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -861,6 +867,7 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
+
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -1000,6 +1007,103 @@ class TestSpecValueTranslation:
             "requests",
             "requests --trusted-host pypi.example",
         ) == "*"
+
+    def test_spaced_specifiers_and_markers_before_pip_flags(self):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        entry = PurePythonBackend._spec_value_to_pipfile_entry(
+            "six", "six>=1.15.0, <1.17.0 -i https://example.org/simple"
+        )
+        assert SpecifierSet(entry) == SpecifierSet(">=1.15.0,<1.17.0")
+        assert PurePythonBackend._spec_value_to_pipfile_entry(
+            "pkg", "pkg[foo]==1.0; sys_platform == 'darwin' --trusted-host example.org"
+        ) == {"version": "==1.0", "extras": ["foo"], "markers": 'sys_platform == "darwin"'}
+
+    def test_pip_options_do_not_split_quoted_marker_values(self):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        entry = PurePythonBackend._spec_value_to_pipfile_entry(
+            "pkg", "pkg; platform_version == 'a -- b' --hash=sha256:abcd"
+        )
+        assert entry == {"version": "*", "markers": 'platform_version == "a -- b"'}
+
+    def test_local_path_direct_reference_resolves(self, tmp_path):
+        """Direct references (URLs, VCS, local paths) are first-class:
+        the resolver prepares them locally instead of routing them to
+        the index.  A local path is used so the test needs no network."""
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        pkg = tmp_path / "demopkg"
+        (pkg / "demopkg").mkdir(parents=True)
+        (pkg / "demopkg" / "__init__.py").write_text("__version__ = '0.1'\n")
+        (pkg / "setup.py").write_text(
+            "from setuptools import setup\n"
+            "setup(name='demopkg', version='0.1', packages=['demopkg'])\n"
+        )
+
+        fetcher = _FakeFetcher()
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=fetcher,
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        response = backend.resolve(_build_request({"demopkg": f"-e {pkg}"}))
+
+        assert isinstance(response.result, ResolverSuccess)
+        (locked,) = response.result.locked
+        assert locked.name == "demopkg"
+        assert locked.path == str(pkg)
+        assert locked.editable is True
+        assert fetcher.populate_calls == []
+
+    def test_url_direct_reference_fails_cleanly(self):
+        """An unreachable direct URL surfaces a ResolutionError with a
+        helpful message rather than a crash."""
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        fetcher = _FakeFetcher()
+        session = mock.MagicMock()
+        session.request.return_value.status = 404
+        session.request.return_value.status_code = 404
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=fetcher,
+            session=session,
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        response = backend.resolve(
+            _build_request({"pkg": "pkg @ https://example.invalid/pkg-1.0.whl"})
+        )
+
+        assert isinstance(response.result, ResolutionError)
+        assert "direct reference" in response.result.pip_message
+
+
+    def test_inactive_top_level_marker_skips_lookup(self):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        fetcher = _FakeFetcher()
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=fetcher,
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        request = _build_request({"six": "six; sys_platform == 'win32'"})
+        response = backend.resolve(request)
+
+        assert isinstance(response.result, ResolverSuccess)
+        assert not any(fetcher.populate_calls)
+        (skipped,) = response.result.locked
+        assert skipped.name == "six"
+        assert skipped.version == "*"
+        assert skipped.markers == 'sys_platform == "win32"'
+        assert not skipped.hashes
 
     def test_extras_with_no_specifier_returns_dict(self):
         """``name[extras]`` with no version pin now surfaces the extras
@@ -1715,7 +1819,8 @@ class TestTranslateMappingMarkers:
 
     def test_requires_python_range_emits_combined_marker(self):
         """``requires_python=">=3.8,<4"`` → ``python_version`` lower-
-        and upper-bound joined with ``and`` in stable sorted order.
+        and upper-bound joined with ``and`` in declared specifier order
+        (matching pip's emission order).
         """
         cand = self._candidate_with_requires_python("foo", "1.0", ">=3.8,<4")
         entry = self._resolve_for(
@@ -1723,10 +1828,10 @@ class TestTranslateMappingMarkers:
             criteria_info=(),
             top_name="foo",
         )
-        # The translator sorts specs to keep cross-run output stable.
-        # ``"python_version < '4'"`` sorts before ``"python_version >= '3.8'"``
-        # under default string comparison (``<`` (0x3c) < ``>`` (0x3e)).
-        assert entry.markers == "python_version < '4' and python_version >= '3.8'"
+        # Clauses follow the declaration order of the Requires-Python
+        # specifier (pip's behaviour) — deterministic across runs and
+        # byte-identical to what pip emits for the same metadata.
+        assert entry.markers == "python_version >= '3.8' and python_version < '4'"
 
     def test_introducing_marker_alone_emits_marker(self):
         """Candidate has no ``requires_python``; one ``Requirement``
@@ -1835,6 +1940,110 @@ class TestTranslateMappingMarkers:
         # ``packaging.markers.Marker.__str__`` (double-quoted literals).
         assert entry.markers == (
             '(python_version < "3.10") or (python_version >= "3.12")'
+        )
+
+    def test_unconditional_requirement_absorbs_conditional_markers(self):
+        """An unmarked Pipfile entry plus a transitive that introduces the
+        same package under a marker → the package is needed everywhere, so
+        only the Requires-Python clause survives (regression: the
+        transitive's marker used to narrow a top-level dependency)."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        top = Requirement(
+            name="cryptography",
+            specifier=SpecifierSet(">=38.0.3"),
+            extras=frozenset(),
+            marker=None,
+            source="pipfile",
+        )
+        transitive = Requirement(
+            name="cryptography",
+            specifier=SpecifierSet(""),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="some-parent",
+            introducing_marker=Marker("python_version < '3.14'"),
+        )
+        cand = self._candidate_with_requires_python(
+            "cryptography", "51.0.1", ">=3.9"
+        )
+        for rows in ((top, transitive), (transitive, top)):
+            entry = self._resolve_for(
+                candidate=cand,
+                criteria_info=self._info_rows(*rows),
+                top_name="cryptography",
+            )
+            assert entry.markers == "python_version >= '3.9'"
+
+    def test_unmarked_transitive_absorbs_conditional_markers(self):
+        """Same as above when the unconditional edge is another
+        transitive's unmarked ``Requires-Dist`` line."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        conditional = Requirement(
+            name="typing-extensions",
+            specifier=SpecifierSet(""),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="parent-a",
+            introducing_marker=Marker("python_version < '3.13'"),
+        )
+        unconditional = Requirement(
+            name="typing-extensions",
+            specifier=SpecifierSet(">=4.6"),
+            extras=frozenset(),
+            marker=None,
+            source="transitive",
+            parent="parent-b",
+        )
+        cand = self._candidate_with_requires_python(
+            "typing-extensions", "4.16.0", ">=3.9"
+        )
+        entry = self._resolve_for(
+            candidate=cand,
+            criteria_info=self._info_rows(conditional, unconditional),
+            top_name="typing-extensions",
+        )
+        assert entry.markers == "python_version >= '3.9'"
+
+    def test_requires_python_and_multiple_introducing_markers_parenthesized(self):
+        """The OR-joined introducing markers must be wrapped as a whole
+        before AND-joining with Requires-Python; ``(a) or (b)`` only looks
+        wrapped (regression: emitted ``rp and (a) or (b)``)."""
+        from pipenv.resolver.pure_python_requirement import Requirement
+        from pipenv.vendor.packaging.markers import Marker
+        from pipenv.vendor.packaging.specifiers import SpecifierSet
+
+        reqs = [
+            Requirement(
+                name="grpcio",
+                specifier=SpecifierSet(""),
+                extras=frozenset(),
+                marker=None,
+                source="transitive",
+                parent=parent,
+                introducing_marker=Marker(marker),
+            )
+            for parent, marker in (
+                ("parent-a", "python_version < '3.14'"),
+                ("parent-b", "python_version >= '3.11'"),
+            )
+        ]
+        cand = self._candidate_with_requires_python("grpcio", "1.86.1", ">=3.10")
+        entry = self._resolve_for(
+            candidate=cand,
+            criteria_info=self._info_rows(*reqs),
+            top_name="grpcio",
+        )
+        assert entry.markers == (
+            "python_version >= '3.10' and "
+            '((python_version < "3.14") or (python_version >= "3.11"))'
         )
 
     def test_no_requires_python_no_introducing_marker_emits_none(self):
@@ -2211,6 +2420,31 @@ class TestTranslateMappingT_M5Edges:
 
         assert _requires_python_to_marker(">= 3.10") == "python_version >= '3.10'"
 
+    @pytest.mark.parametrize(
+        "requires_python, expected",
+        [
+            (">=3.8.1", "python_full_version >= '3.8.1'"),
+            (
+                ">=3.8.1,<4.0",
+                "python_full_version >= '3.8.1' and python_version < '4.0'",
+            ),
+            ("!=3.9.1", "python_full_version != '3.9.1'"),
+            ("==3.8.*", "python_version == '3.8'"),
+        ],
+    )
+    def test_requires_python_micro_version_uses_full_version(
+        self, requires_python, expected
+    ):
+        """A bound naming a micro version must use ``python_full_version``:
+        ``python_version`` is only ``X.Y``, so ``python_version >= '3.8.1'``
+        would be false on every 3.8.x.  Matches the pip backend's markers.
+        """
+        from pipenv.resolver.backends.pure_python import (
+            _requires_python_to_marker,
+        )
+
+        assert _requires_python_to_marker(requires_python) == expected
+
     def test_multiple_candidates_with_same_requires_python_no_cross_pollination(
         self,
     ):
@@ -2413,8 +2647,8 @@ class TestBootstrapFromRequest:
         """
         import sys
 
-        from pipenv.patched.pip._vendor.urllib3 import PoolManager
         from pipenv.resolver.backends.pure_python import PurePythonBackend
+        from pipenv.patched.pip._vendor.urllib3 import PoolManager
 
         # Force the canonical-factory import to fail by shadowing the
         # parent module with a broken stub that raises at attribute time.

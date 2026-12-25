@@ -8,7 +8,7 @@ import tomllib
 import zipfile
 from contextlib import contextmanager
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import (
     TYPE_CHECKING,
@@ -37,7 +37,13 @@ from pipenv.exceptions import PipenvUsageError
 # pip-internal chain.
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
-from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.markers import (
+    InvalidMarker,
+    Marker,
+    Op,
+    Value,
+    Variable,
+)
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import parse
@@ -61,7 +67,6 @@ from .constants import (
     INSTALLABLE_EXTENSIONS,
     RELEVANT_PROJECT_FILES,
     REMOTE_SCHEMES,
-    SCHEME_LIST,
     VCS_LIST,
     VCS_SCHEMES,
 )
@@ -105,6 +110,11 @@ def clean_pkg_version(version):
     return pep440_version(str(version).replace("==", ""))
 
 
+def parse_categories(value):
+    """Split a category list on commas and whitespace."""
+    return re.findall(r"[^,\s]+", value or "")
+
+
 def get_lockfile_section_using_pipfile_category(category):
     if category == "dev-packages":
         return "develop"
@@ -121,18 +131,41 @@ def get_pipfile_category_using_lockfile_section(category):
     return category
 
 
+_PIP_PYTHON_PATH_UNSET = object()
+
+
 class HackedPythonVersion:
-    """A hack, which allows us to tell resolver which version of Python we're using."""
+    """Scoped override of the interpreter pip resolves against.
+
+    Sets ``PIP_PYTHON_PATH`` for the duration of the ``with`` block so the
+    patched pip resolver targets the given interpreter, then restores the
+    prior state of the variable on exit: unset if it was unset on entry,
+    the previous value otherwise. If ``python_path`` is falsy, both
+    ``__enter__`` and ``__exit__`` are no-ops (an existing
+    ``PIP_PYTHON_PATH`` is left untouched).
+    """
 
     def __init__(self, python_path):
         self.python_path = python_path
+        self._previous = _PIP_PYTHON_PATH_UNSET
+        self._active = False
 
     def __enter__(self):
-        if self.python_path:
-            os.environ["PIP_PYTHON_PATH"] = str(self.python_path)
+        if not self.python_path:
+            return
+        self._previous = os.environ.get("PIP_PYTHON_PATH", _PIP_PYTHON_PATH_UNSET)
+        os.environ["PIP_PYTHON_PATH"] = str(self.python_path)
+        self._active = True
 
-    def __exit__(self, *args):
-        pass
+    def __exit__(self, exc_type, exc_value, traceback):
+        if not self._active:
+            return False
+        if self._previous is _PIP_PYTHON_PATH_UNSET:
+            os.environ.pop("PIP_PYTHON_PATH", None)
+        else:
+            os.environ["PIP_PYTHON_PATH"] = self._previous
+        self._active = False
+        return False
 
 
 def get_canonical_names(packages):
@@ -155,11 +188,10 @@ def pep423_name(name):
     """Normalize package name to PEP 423 style standard.
 
     Lowercases ``name`` and rewrites ``_`` to ``-`` for plain
-    distribution names. If ``name`` contains a VCS scheme token
-    (``git``, ``svn``, ``hg``, ``bzr``) or URL scheme token
-    (``http://``, ``https://``, ``ftp://``, ``ftps://``, ``file://``)
-    the underscore rewrite is skipped so URL/VCS specifiers are not
-    mangled (e.g. ``git+ssh://host/path/some_repo``).
+    distribution names. If ``name`` contains a URL scheme separator
+    (``://``) or a VCS scheme prefix (``git+``, ``svn+``, ``hg+``,
+    ``bzr+``) the underscore rewrite is skipped so URL/VCS specifiers
+    are not mangled (e.g. ``git+ssh://host/path/some_repo``).
 
     Note: prior to the W4 cleanup this function had an inverted
     predicate (``any(token not in name ...)``) that made the early
@@ -169,9 +201,63 @@ def pep423_name(name):
     unchanged.
     """
     name = name.lower()
-    if not any(token in name for token in (VCS_LIST + SCHEME_LIST)):
+    # A bare VCS name is also part of plain distribution names such as
+    # ``python_gitlab``, so only ``://`` and ``<vcs>+``, which no name can
+    # hold, mark a URL or VCS specifier.
+    url_tokens = ("://",) + tuple(f"{vcs}+" for vcs in VCS_LIST)
+    if not any(token in name for token in url_tokens):
         return name.replace("_", "-")
     return name
+
+
+def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
+    """Return ``marker`` without comparisons against the ``extra`` variable.
+
+    Extra gates are resolved by the time a dependency is locked or converted
+    to an install line, but the remaining platform and Python constraints are
+    still meaningful.  Which extras were asked for is not known here, so a gate
+    counts as true: an ``or`` that holds one no longer limits the install, as
+    one package too many is better than a missing one.  Removing textually would
+    also remove values such as ``"5.15-extra"``, so filter the parsed marker
+    tree instead.
+    """
+    from pipenv.patched.pip._vendor.packaging.markers import _format_marker
+
+    def is_extra_clause(node):
+        if not isinstance(node, tuple) or len(node) != 3:
+            return False
+        lhs, _op, rhs = node
+        return any(isinstance(n, Variable) and n.value == "extra" for n in (lhs, rhs))
+
+    def walk(markers):
+        # Each "or" alternative is a list of nodes joined by "and".
+        alternatives = [[]]
+        for node in markers:
+            if node == "or":
+                alternatives.append([])
+                continue
+            if isinstance(node, list):
+                node = walk(node)
+            if node and node != "and" and not is_extra_clause(node):
+                alternatives[-1].append(node)
+
+        # An alternative that only asked for an extra is met, and so is the "or".
+        if not all(alternatives):
+            return []
+        cleaned = []
+        for alternative in alternatives:
+            for node in alternative:
+                cleaned += [node, "and"]
+            cleaned[-1] = "or"
+        return cleaned[:-1]
+
+    stripped = walk(list(marker._markers))
+    if not stripped:
+        return None
+    try:
+        return Marker(_format_marker(stripped))
+    except Exception:
+        return None
 
 
 def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
@@ -185,21 +271,149 @@ def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
     if "markers" in new_pipfile:
         marker_str = new_pipfile.pop("markers")
         if marker_str:
-            marker = str(Marker(marker_str))
-            if "extra" not in marker:
-                marker_set.add(marker)
+            stripped_marker = _strip_extra_marker_clauses(Marker(marker_str))
+            if stripped_marker is not None:
+                marker_set.add(str(stripped_marker))
     for m in pipfile_markers:
         entry = f"{pipfile_entry[m]}"
         if m != "markers":
-            if m != "os_name":
-                marker_set.add(str(Marker(f"{m} {entry}")))
+            marker_set.add(str(Marker(f"{m} {entry}")))
             new_pipfile.pop(m)
     if marker_set:
+        # "and" binds tighter than "or", so group alternatives before joining.
         markers_str = " and ".join(
-            f"{s}" if " and " in s else s for s in sorted(dict.fromkeys(marker_set))
+            f"({s})" if " or " in s else s for s in sorted(dict.fromkeys(marker_set))
         )
         new_pipfile["markers"] = str(Marker(markers_str)).replace('"', "'")
     return new_pipfile
+
+
+# Single-valued platform identity markers: equality clauses on the same
+# field with disjoint values can never hold at the same time, exactly like
+# ``sys_platform``. ``extra`` is deliberately absent (several extras can be
+# active at once) and the Python version fields keep their specifier logic
+# in ``pipenv.routines.requirements``.
+_EQUALITY_MARKER_FIELDS = frozenset(
+    {
+        "sys_platform",
+        "os_name",
+        "platform_system",
+        "platform_machine",
+        "implementation_name",
+        "platform_python_implementation",
+    }
+)
+
+
+def _equality_marker_constraints(entry):
+    """Collect platform equality constraints from an AND-only marker.
+
+    Returns a ``{field: (allowed, excluded)}`` mapping of value sets, or
+    ``None`` when the marker cannot be reasoned about safely (an ``or``
+    branch anywhere or an unparseable marker). In an AND-only marker every
+    clause must hold, so an equality clause stays decisive regardless of
+    the other clauses: a clause this collector cannot fold into value sets
+    (``in``, ``===``, relational, ``.*`` prefix) is skipped, never allowed
+    to discard the decisive clauses beside it.
+    """
+    # Check the original marker for ``or`` before translate_markers strips
+    # ``extra`` clauses: stripping ``platform_machine == 'arm64' or
+    # extra != 'fast'`` would leave a bare equality that also holds on
+    # x86_64, and the OR branch must stay unanalyzable instead.
+    original = entry.get("markers")
+    if original:
+        try:
+            tree = Marker(original)._markers
+        except (InvalidMarker, TypeError):
+            return None
+        stack = [tree]
+        while stack:
+            for node in stack.pop():
+                if node == "or":
+                    return None
+                if isinstance(node, list):
+                    stack.append(node)
+    try:
+        markers = translate_markers(entry).get("markers", "")
+    except (InvalidMarker, TypeError):
+        return None
+    if not markers:
+        return None
+    try:
+        parsed = Marker(markers)
+    except InvalidMarker:
+        return None
+
+    constraints = {}
+
+    def walk(nodes):
+        for node in nodes:
+            if node == "or":
+                return False
+            if node == "and":
+                continue
+            if isinstance(node, list):
+                if not walk(node):
+                    return False
+                continue
+            lhs, op, rhs = node
+            field = None
+            value = None
+            for variable, other in ((lhs, rhs), (rhs, lhs)):
+                if (
+                    isinstance(variable, Variable)
+                    and variable.value in _EQUALITY_MARKER_FIELDS
+                ):
+                    field = variable.value
+                    value = other.value if isinstance(other, Value) else None
+                    break
+            if field is None or value is None or not isinstance(op, Op):
+                continue
+            if op.value == "==" and not value.endswith(".*"):
+                constraints.setdefault(field, (set(), set()))[0].add(value)
+            elif op.value == "!=" and not value.endswith(".*"):
+                constraints.setdefault(field, (set(), set()))[1].add(value)
+            # Any other operator on a tracked field is skipped: in an
+            # AND-only marker it can only narrow where the entry applies,
+            # so the equality clauses beside it remain decisive.
+        return True
+
+    # Marker._markers is a private attribute of the vendored packaging;
+    # re-check this walk on vendor bumps.
+    if not walk(parsed._markers) or not constraints:
+        return None
+    return constraints
+
+
+def disjoint_platforms(default, other):
+    """Check whether two entries' platform markers cannot both hold."""
+    if not isinstance(default, Mapping) or not isinstance(other, Mapping):
+        return False
+
+    left = _equality_marker_constraints(default)
+    right = _equality_marker_constraints(other)
+    if left is None or right is None:
+        return False
+    for field in left.keys() & right.keys():
+        left_allowed, left_excluded = left[field]
+        right_allowed, right_excluded = right[field]
+        if left_allowed and right_allowed and left_allowed.isdisjoint(right_allowed):
+            return True
+        if left_allowed and left_allowed <= right_excluded:
+            return True
+        if right_allowed and right_allowed <= left_excluded:
+            return True
+    return False
+
+
+def filter_disjoint_platform_constraints(default_deps, category_deps):
+    """Drop default constraints for direct dependencies on disjoint platforms."""
+    direct = {canonicalize_name(name): entry for name, entry in category_deps.items()}
+    return {
+        name: entry
+        for name, entry in default_deps.items()
+        if not disjoint_platforms(entry, direct.get(canonicalize_name(name)))
+    }
 
 
 def unearth_hashes_for_dep(project, dep):
@@ -266,11 +480,20 @@ def extract_vcs_url(vcs_url):
 
 
 @overload
-def add_ssh_scheme_to_git_uri(uri: str) -> str: ...
+def add_ssh_scheme_to_git_uri(uri: str) -> str:
+    pass
+
+
 @overload
-def add_ssh_scheme_to_git_uri(uri: bytes) -> bytes: ...
+def add_ssh_scheme_to_git_uri(uri: bytes) -> bytes:
+    pass
+
+
 @overload
-def add_ssh_scheme_to_git_uri(uri: None) -> None: ...
+def add_ssh_scheme_to_git_uri(uri: None) -> None:
+    pass
+
+
 def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
     """Clean VCS URIs from pip format, preserving ``None`` unchanged."""
     if uri is None:
@@ -312,7 +535,8 @@ def _file_url_to_relative_path(file_url, base_dir):
     machines.  See https://github.com/pypa/pipenv/issues/6119.
 
     Returns *file_url* unchanged when it is not a ``file://`` URL (e.g. an
-    already-relative path, an HTTP URL, or a VCS URL).
+    already-relative path, an HTTP URL, or a VCS URL), or when it has a
+    ``#subdirectory=``, which pip only accepts on a URL.
     """
     if not isinstance(file_url, str) or not file_url.startswith("file://"):
         return file_url
@@ -320,14 +544,42 @@ def _file_url_to_relative_path(file_url, base_dir):
 
     try:
         parsed = urlparse(file_url)
+        if "subdirectory=" in parsed.fragment:
+            return file_url
         local_path = url2pathname(parsed.path)
         rel = os.path.relpath(local_path, base_dir)
         # Normalise to forward slashes for cross-platform lockfile portability.
-        return rel.replace(os.sep, "/") if os.sep != "/" else rel
+        rel = rel.replace(os.sep, "/") if os.sep != "/" else rel
+        # A path inside the project gets a "./" prefix, as top-level entries
+        # do (ensure_path_is_relative); pip reads a bare "pkg" as a package
+        # name to fetch from the index, not a local directory.
+        if rel != "." and not rel.startswith(".."):
+            rel = "./" + rel
+        return rel
     except (ValueError, TypeError):
         # os.path.relpath raises ValueError on Windows when source and target
         # are on different drives.  Fall back to the original URL.
         return file_url
+
+
+def _merge_markers(existing, extra):
+    """AND-merge two marker strings, preserving pip's historical shape.
+
+    ``existing`` may be ``None``/empty (only ``extra`` survives).  If
+    ``extra`` is already contained in ``existing`` the merged string is
+    returned unchanged (keeps the pure-python and pip resolver paths
+    byte-identical when both merge the same Pipfile marker twice).
+    ``or``-clusters are parenthesised so the AND binding is preserved.
+    """
+    if not existing or not existing.strip():
+        return extra
+    if extra in existing:
+        return existing
+    if " or " in existing:
+        existing = f"({existing})"
+    if " or " in extra:
+        return f"{existing} and ({extra})"
+    return f"{existing} and {extra}"
 
 
 def clean_resolved_dep(  # noqa: PLR0912
@@ -339,6 +591,14 @@ def clean_resolved_dep(  # noqa: PLR0912
 
     name = dep["name"]
     lockfile = {}
+
+    # Top-level Pipfile entries carrying the ``os_name`` shorthand get
+    # their marker AND-merged into whatever markers the resolver produced
+    # (or none, when the resolver didn't emit any).
+    if is_top_level:
+        os_name = dep.pop("os_name", None)
+        if os_name:
+            dep["markers"] = _merge_markers(dep.get("markers"), f"os_name {os_name}")
 
     # Evaluate Markers
     if "markers" in dep and dep.get("markers", "").strip():
@@ -358,7 +618,8 @@ def clean_resolved_dep(  # noqa: PLR0912
                 pass  # Invalid optional markers are omitted from the lock entry.
 
     version = dep.get("version", None)
-    if version and not version.startswith("=="):
+    # A skipped platform requirement can still carry its original specifier.
+    if version and not COMPARE_OP.match(version):
         version = f"=={version}"
     if version == "==*":
         if current_entry:
@@ -616,12 +877,17 @@ def dependency_as_pip_install_line(
         vcs_url = dep[vcs]
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
         if is_editable_path(dep[vcs]) or "file://" in dep[vcs]:
+            # The ref belongs to the URL path, before any fragment the URL
+            # already carries (``#egg=``); appended after it, it ends up in
+            # the egg name and pip rejects the line with InvalidEggFragment.
+            url, fragment_sep, fragment = dep[vcs].partition("#")
+            editable_url = f"{include_vcs}{url}{ref}{fragment_sep}{fragment}"
             if "#egg=" not in dep[vcs]:
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                git_req = f"-e {include_vcs}{dep[vcs]}{ref}#egg={dep_name}"
+                git_req = f"-e {editable_url}#egg={dep_name}"
             else:
-                git_req = f"-e {include_vcs}{dep[vcs]}{ref}"
+                git_req = f"-e {editable_url}"
             if "subdirectory" in dep:
                 git_req += f"&subdirectory={dep['subdirectory']}"
             git_req += extras
@@ -631,8 +897,7 @@ def dependency_as_pip_install_line(
             if "#egg=" in vcs_url:
                 vcs_url = vcs_url.split("#egg=")[0]
             git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}{ref}"
-            if "subdirectory" in dep:
-                git_req += f"#subdirectory={dep['subdirectory']}"
+            git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
                 git_req = f'{git_req}; {dep["markers"]}'
@@ -678,7 +943,11 @@ def parse_metadata_file(content: str):
 
     for line in content.splitlines():
         if line.startswith("Name:"):
-            return line.split("Name: ")[1].strip()
+            # The space after the colon is optional in hand-written metadata;
+            # "Name:pypa" must be parsed rather than raising IndexError.
+            name = line.split(":", 1)[1].strip()
+            if name:
+                return name
 
     return None
 
@@ -695,7 +964,10 @@ def parse_pkginfo_file(content: str):
     """
     for line in content.splitlines():
         if line.startswith("Name:"):
-            return line.split("Name: ")[1].strip()
+            # Same as parse_metadata_file: tolerate a missing space.
+            name = line.split(":", 1)[1].strip()
+            if name:
+                return name
 
     return None
 
@@ -744,7 +1016,7 @@ def parse_setup_file(content):
                                 ):
                                     if isinstance(keyword.value.slice.value, str):
                                         return keyword.value.slice.value
-    except ValueError:
+    except (ValueError, SyntaxError):
         pass  # We will not exec unsafe code to determine the name pre-resolver
 
     return None
@@ -752,7 +1024,13 @@ def parse_setup_file(content):
 
 def parse_cfg_file(content):
     config = configparser.ConfigParser()
-    config.read_string(content)
+    try:
+        config.read_string(content)
+    except configparser.Error:
+        # Malformed config files (missing section headers, duplicate options,
+        # bad indentation, ...) mean the name cannot be determined here;
+        # callers treat None as best-effort "not found".
+        return None
     try:
         return config["metadata"]["name"]
     except configparser.NoSectionError:
@@ -762,38 +1040,76 @@ def parse_cfg_file(content):
 
 
 def parse_toml_file(content):
-    toml_dict = tomllib.loads(content)
-    if "project" in toml_dict and "name" in toml_dict["project"]:
-        return toml_dict["project"]["name"]
-    if "tool" in toml_dict and "poetry" in toml_dict["tool"]:
-        return toml_dict["tool"]["poetry"]["name"]
+    try:
+        toml_dict = tomllib.loads(content)
+    except tomllib.TOMLDecodeError:
+        # Malformed pyproject.toml - the name cannot be determined here.
+        return None
+    project = toml_dict.get("project")
+    if isinstance(project, dict):
+        name = project.get("name")
+        if isinstance(name, str):
+            return name
+
+    tool = toml_dict.get("tool")
+    poetry = tool.get("poetry") if isinstance(tool, dict) else None
+    if isinstance(poetry, dict):
+        name = poetry.get("name")
+        if isinstance(name, str):
+            return name
 
     return None
 
 
-def find_package_name_from_tarball(tarball_filepath):
+def _project_metadata_files(names, subdirectory=None):
+    """Return the archive members that can name the project to install.
+
+    Only files in the project root and metadata in an ``.egg-info`` or
+    ``.dist-info`` directory there, or in ``src``, count. Nested projects
+    (examples, tests) have names of their own. As for pip, the root is the
+    top-level folder when the archive holds just one, plus *subdirectory*.
+    """
+    paths = [(name, PurePosixPath(name).parts) for name in names]
+    top_levels = {parts[0] for _, parts in paths if parts}
+    root = tuple(top_levels) if len(top_levels) == 1 else ()
+    root += PurePosixPath(subdirectory or "").parts
+    result = []
+    for name, parts in paths:
+        if len(parts) <= len(root) or parts[: len(root)] != root:
+            continue
+        *parents, filename = parts[len(root) :]
+        if (not parents and filename in RELEVANT_PROJECT_FILES) or (
+            parents
+            and parents[:-1] in ([], ["src"])
+            and parents[-1].endswith((".egg-info", ".dist-info"))
+            and filename in ("METADATA", "PKG-INFO")
+        ):
+            result.append((len(parents), name))
+    # The root's own files first; metadata committed below it can be outdated.
+    return [name for _, name in sorted(result, key=lambda item: item[0])]
+
+
+def find_package_name_from_tarball(tarball_filepath, subdirectory=None):
     if tarball_filepath.startswith("file://") and os.name != "nt":
         tarball_filepath = tarball_filepath[7:]
     with tarfile.open(tarball_filepath, "r") as tar_ref:
-        for filename in tar_ref.getnames():
-            if filename.endswith(RELEVANT_PROJECT_FILES):
-                with tar_ref.extractfile(filename) as file:
-                    possible_name = find_package_name_from_filename(filename, file)
-                    if possible_name:
-                        return possible_name
+        for filename in _project_metadata_files(tar_ref.getnames(), subdirectory):
+            with tar_ref.extractfile(filename) as file:
+                possible_name = find_package_name_from_filename(filename, file)
+                if possible_name:
+                    return possible_name
     return None
 
 
-def find_package_name_from_zipfile(zip_filepath):
+def find_package_name_from_zipfile(zip_filepath, subdirectory=None):
     if zip_filepath.startswith("file://") and os.name != "nt":
         zip_filepath = zip_filepath[7:]
     with zipfile.ZipFile(zip_filepath, "r") as zip_ref:
-        for filename in zip_ref.namelist():
-            if filename.endswith(RELEVANT_PROJECT_FILES):
-                with zip_ref.open(filename) as file:
-                    possible_name = find_package_name_from_filename(file.name, file)
-                    if possible_name:
-                        return possible_name
+        for filename in _project_metadata_files(zip_ref.namelist(), subdirectory):
+            with zip_ref.open(filename) as file:
+                possible_name = find_package_name_from_filename(file.name, file)
+                if possible_name:
+                    return possible_name
     return None
 
 
@@ -876,7 +1192,13 @@ def ensure_path_is_relative(file_path):
     they already carry the necessary ``..`` prefix.
     """
     abs_path = Path(file_path).resolve()
-    current_dir = Path.cwd()
+    # Resolve the working directory as well so that both sides use the same
+    # drive spelling.  On Windows, ``Path.cwd()`` reports the drive letter as
+    # the shell typed it (``c:`` after ``cd /d c:\proj`` in cmd.exe) and a
+    # ``subst`` or mapped drive by its letter, while ``resolve()`` returns the
+    # canonical drive; comparing the two unresolved would wrongly treat the
+    # project's own directory as a foreign drive.
+    current_dir = Path.cwd().resolve()
 
     # On Windows, different drives cannot share a relative path.
     if abs_path.drive != current_dir.drive:
@@ -911,7 +1233,9 @@ def ensure_path_is_relative(file_path):
 def determine_path_specifier(package: InstallRequirement):
     if package.link:
         if package.link.scheme in ["http", "https"]:
-            return package.link.url_without_fragment
+            url = package.link.url_without_fragment
+            subdirectory = package.link.subdirectory_fragment
+            return f"{url}#subdirectory={subdirectory}" if subdirectory else url
         if package.link.scheme == "file":
             return ensure_path_is_relative(package.link.file_path)
     return None
@@ -997,11 +1321,15 @@ def determine_package_name(package: InstallRequirement):
                     verbosity=1,
                 )
                 if local_file.path.endswith(".whl") or local_file.path.endswith(".zip"):
-                    req_name = find_package_name_from_zipfile(local_file.path)
+                    req_name = find_package_name_from_zipfile(
+                        local_file.path, package.link.subdirectory_fragment
+                    )
                 elif local_file.path.endswith(".tar.gz") or local_file.path.endswith(
                     ".tar.bz2"
                 ):
-                    req_name = find_package_name_from_tarball(local_file.path)
+                    req_name = find_package_name_from_tarball(
+                        local_file.path, package.link.subdirectory_fragment
+                    )
                 else:
                     req_name = find_package_name_from_directory(local_file.path)
         except PermissionError:
@@ -1023,11 +1351,15 @@ def determine_package_name(package: InstallRequirement):
         if package.link.file_path.endswith(".whl") or package.link.file_path.endswith(
             ".zip"
         ):
-            req_name = find_package_name_from_zipfile(package.link.file_path)
+            req_name = find_package_name_from_zipfile(
+                package.link.file_path, package.link.subdirectory_fragment
+            )
         elif package.link.file_path.endswith(
             ".tar.gz"
         ) or package.link.file_path.endswith(".tar.bz2"):
-            req_name = find_package_name_from_tarball(package.link.file_path)
+            req_name = find_package_name_from_tarball(
+                package.link.file_path, package.link.subdirectory_fragment
+            )
         else:
             req_name = find_package_name_from_directory(package.link.file_path)
     if req_name:
@@ -1199,6 +1531,7 @@ def expansive_install_req_from_line(
     )
 
     name = None
+    name_extras = set()
     # Only strip outer quotes if the entire line is quoted, not internal quotes
     pip_line = pip_line.lstrip(" ")
     if pip_line.startswith("'") and pip_line.endswith("'") and pip_line.count("'") == 2:
@@ -1211,11 +1544,18 @@ def expansive_install_req_from_line(
     for new_req_symbol in ("@ ", " @ "):  # Check for new style pip lines
         if new_req_symbol in pip_line:
             pip_line_parts = pip_line.split(new_req_symbol, 1)
-            name = pip_line_parts[0]
-            pip_line = pip_line_parts[1]
+            # "-e name[extra] @ url": only "name" identifies the package.
+            name, _, extras = pip_line_parts[0].removeprefix("-e ").partition("[")
+            name = name.strip()
+            extras = extras.strip().removesuffix("]")
+            name_extras = {e.strip() for e in extras.split(",")} - {""}
+            pip_line = pip_line_parts[1].strip()
     if pip_line.startswith("-e "):  # Editable requirements
-        pip_line = pip_line.split("-e ")[1]
-        return install_req_from_editable(pip_line, line_source), name
+        target, marker = split_target_and_marker(pip_line[3:])
+        install_req = install_req_from_editable(target, line_source)
+        if marker:
+            install_req.markers = Marker(marker)
+        return install_req, name
 
     if expand_env:
         pip_line = expand_env_variables(pip_line)
@@ -1227,8 +1567,6 @@ def expansive_install_req_from_line(
             # Extract markers from VCS line if present (e.g., "git+https://...@ref; sys_platform == 'win32'")
             if "; " in vcs_part:
                 vcs_url, markers_str = vcs_part.split("; ", 1)
-                from pipenv.patched.pip._vendor.packaging.markers import Marker
-
                 vcs_markers = Marker(markers_str.strip())
                 vcs_part = vcs_url
             link = get_link_from_line(vcs_part)
@@ -1240,9 +1578,15 @@ def expansive_install_req_from_line(
                 isolated=isolated,
                 hash_options=hash_options,
                 constraint=constraint,
+                extras=name_extras,
                 user_supplied=user_supplied,
             )
             return install_req, name
+    if pip_line.startswith("file:"):
+        # pip expects a space after the semicolon for URL markers.
+        target, marker = split_target_and_marker(pip_line)
+        if marker:
+            pip_line = f"{target} ; {marker}"
     if urlparse(pip_line).scheme in ("http", "https", "file") or any(
         pip_line.endswith(s) for s in INSTALLABLE_EXTENSIONS
     ):
@@ -1253,9 +1597,6 @@ def expansive_install_req_from_line(
             pip_line = pip_line.split("--index")[0]
         if " -i " in pip_line:
             pip_line = pip_line.split(" -i ")[0]
-        # handle local version identifiers (like the ones torch uses in their public index)
-        if "+" in pip_line:
-            pip_line = pip_line.split("+")[0]
         parts = parse_req_from_line(pip_line, line_source)
 
     install_req = InstallRequirement(
@@ -1267,7 +1608,7 @@ def expansive_install_req_from_line(
         hash_options=hash_options,
         config_settings=config_settings,
         constraint=constraint,
-        extras=parts.extras,
+        extras=parts.extras or name_extras,
         user_supplied=user_supplied,
     )
     return install_req, name
@@ -1278,6 +1619,49 @@ def normalize_editable_path_for_pip(path_str):
     # Windows paths need to be converted to POSIX paths otherwise path
     # separators (back slashes) are interpreted as escape characters.
     return path_str.replace(os.path.sep, "/")
+
+
+def split_target_and_marker(target):
+    # The path and the marker's quoted values can both contain semicolons.
+    for separator in re.finditer(";", target):
+        marker = target[separator.end() :].strip()
+        try:
+            Marker(marker)
+        except InvalidMarker:
+            continue
+        return target[: separator.start()].rstrip(), marker
+    return target, ""
+
+
+def quote_editable_line_for_requirements_file(line):
+    """Quote the target of an ``-e <path>`` line for a pip requirements file.
+
+    pip tokenizes the option part of a requirements-file line with
+    ``shlex.split()``, so ``-e ./my pkg`` is read as ``-e ./my`` plus a stray
+    ``pkg`` and pip rejects it as "not a valid editable requirement".  Quote
+    targets containing whitespace, quotes, or backslashes so shlex preserves
+    them as a single, literal argument.
+    Keep any environment marker separate and preserve semicolons in the target.
+    Already quoted targets are returned unchanged.
+    """
+    for prefix in ("-e ", "--editable "):
+        if line.startswith(prefix):
+            break
+    else:
+        return line
+    target = line[len(prefix) :].strip()
+    if target.startswith(("'", '"')):
+        return line
+
+    target, marker = split_target_and_marker(target)
+    if re.search(r"""[\s'"\\]""", target):
+        escaped = target.replace("\\", "\\\\").replace('"', '\\"')
+        target = f'"{escaped}"'
+    elif not marker:
+        return line
+
+    marker_suffix = f" ; {marker}" if marker else ""
+    return f"{prefix}{target}{marker_suffix}"
 
 
 def file_path_from_pipfile(path_str, pipfile_entry, name=None):
@@ -1321,6 +1705,37 @@ def normalize_vcs_url(vcs_url):
             vcs_url = url_parts[0]
             vcs_ref = url_parts[1]
     return vcs_url, vcs_ref
+
+
+def _vcs_url_with_ref(vcs_url, ref=""):
+    """Put ``ref`` at the end of the URL path, before any query or fragment.
+
+    A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
+    empty. An "@" in the netloc (credentials, ssh user) is not a ref.
+    """
+    parsed_url = urlparse(vcs_url)
+    repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
+    if not separator:
+        repository_path, inline_ref = parsed_url.path, ""
+    ref = ref or inline_ref
+    path = f"{repository_path}@{ref}" if ref else repository_path
+    return parsed_url._replace(path=path).geturl()
+
+
+def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
+    """Append a ``subdirectory`` fragment to ``vcs_url``.
+
+    pip reads ``subdirectory`` from the URL fragment, where several values are
+    joined with "&" (``#egg=name&subdirectory=src``).  A URL that already has a
+    fragment, the ``#egg=`` form for instance, therefore needs "&" and not a
+    second "#": pip reads everything up to the next "&" as the egg fragment, so
+    a second "#" ends up inside it and the line is rejected with
+    ``InvalidEggFragment``.
+    """
+    if not subdirectory:
+        return vcs_url
+    separator = "&" if "#" in vcs_url else "#"
+    return f"{vcs_url}{separator}subdirectory={subdirectory}"
 
 
 class VCSURLProcessor:
@@ -1431,23 +1846,27 @@ def install_req_from_pipfile(
         try:
             vcs_url = _pipfile[vcs]
             subdirectory = _pipfile.get("subdirectory", "")
-            if subdirectory:
-                subdirectory = f"#subdirectory={subdirectory}"
+            ref = _pipfile.get("ref", "")
 
-            # Process VCS URL with environment variable handling
-            vcs_url, fallback_ref = normalize_vcs_url(vcs_url)
-            ref = _pipfile.get("ref", fallback_ref)
-
-            # Construct requirement string
-            req_str = f"{vcs_url}@{ref}{extras_str}"
+            # Construct requirement string.  Only append the "@<ref>" suffix
+            # when a ref actually exists — an unconditional "@" leaves a
+            # trailing empty-revision URL (the common refless git Pipfile
+            # entry) that pip's VCS parser rejects with
+            # "The URL ... has an empty revision (after @) which is not
+            # supported", breaking e.g. `pipenv install --skip-lock` for
+            # VCS dependencies.  Extras belong on the name in the PEP 508
+            # "name[extras] @ url" form — appending them to the URL would
+            # make pip read the revision as "<ref>[extras]", which git
+            # cannot check out because brackets are invalid in refnames.
+            req_str = _vcs_url_with_ref(vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
+            req_str = _vcs_url_with_subdirectory(req_str, subdirectory)
 
             if _pipfile.get("editable", False):
-                req_str = f"-e {name}{extras_str} @ {req_str}{subdirectory}"
+                req_str = f"-e {name}{extras_str} @ {req_str}"
             else:
-                req_str = f"{name}{extras_str} @ {req_str}{subdirectory}"
-
+                req_str = f"{name}{extras_str} @ {req_str}"
         except PipenvUsageError as e:
             raise PipenvUsageError(
                 f"Error processing VCS URL for requirement '{name}': {str(e)}"
@@ -1596,16 +2015,26 @@ def prepare_constraint_file(
     )
 
     if sources and pip_args:
-        skip_args = ("build-isolation", "use-pep517", "cache-dir")
-        args_to_add = [
-            arg for arg in pip_args if not any(bad_arg in arg for bad_arg in skip_args)
-        ]
+        skip_args = ("build-isolation", "use-pep517")
+        args_to_add = []
+        args_iter = iter(pip_args)
+        for arg in args_iter:
+            if arg == "--cache-dir":
+                next(args_iter, None)
+                continue
+            if arg.startswith("--cache-dir=") or any(
+                bad_arg in arg for bad_arg in skip_args
+            ):
+                continue
+            args_to_add.append(arg)
         requirementstxt_sources = " ".join(args_to_add) if args_to_add else ""
         requirementstxt_sources = requirementstxt_sources.replace(" --", "\n--")
         constraints_file.write(f"{requirementstxt_sources}\n")
 
     if constraints:
-        constraints_file.write("\n".join(constraints))
+        constraints_file.write(
+            "\n".join(quote_editable_line_for_requirements_file(c) for c in constraints)
+        )
     constraints_file.close()
     return constraints_file.name
 
@@ -1877,6 +2306,17 @@ def add_index_to_pipfile_with_trust_check(project, index, trusted_hosts=None):
     return index_name
 
 
+def _location_with_extras(name, location, extras):
+    """Return a pip line for a file/path dependency, keeping its extras."""
+    if not extras:
+        return location
+    extras_str = f"[{','.join(extras)}]"
+    if location.startswith(("http:", "https:", "ftp:", "file:")):
+        # URLs need the PEP 508 "name[extras] @ url" form.
+        return f"{name}{extras_str} @ {location}"
+    return f"{location}{extras_str}"
+
+
 def requirement_from_lockfile(
     package_name, package_info, include_hashes=True, include_markers=True
 ):
@@ -1902,12 +2342,7 @@ def requirement_from_lockfile(
     for vcs in VCS_LIST:
         if vcs in package_info:
             vcs_url = package_info[vcs]
-            ref = package_info.get("ref", "")
-            # We have to handle the fact that some vcs urls have a ref in them
-            # and some have a netloc with a username and password in them, and some have both
-            vcs_url, fallback_ref = normalize_vcs_url(vcs_url)
-            if not ref:
-                ref = fallback_ref
+            vcs_url = _vcs_url_with_ref(vcs_url, package_info.get("ref", ""))
             extras = (
                 "[{}]".format(",".join(package_info.get("extras", [])))
                 if "extras" in package_info
@@ -1916,7 +2351,6 @@ def requirement_from_lockfile(
             subdirectory = package_info.get("subdirectory", "")
             include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
             egg_fragment = "" if "#egg=" in vcs_url else f"#egg={package_name}"
-            ref_str = "" if not ref or f"@{ref}" in vcs_url else f"@{ref}"
             if (
                 is_editable_path(vcs_url)
                 or "file://" in vcs_url
@@ -1924,12 +2358,12 @@ def requirement_from_lockfile(
             ):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                pip_line = f"-e {include_vcs}{vcs_url}{ref_str}{egg_fragment}"
+                pip_line = f"-e {include_vcs}{vcs_url}{egg_fragment}"
                 pip_line += f"&subdirectory={subdirectory}" if subdirectory else ""
                 pip_line += extras
             else:
-                pip_line = f"{package_name}{extras} @ {include_vcs}{vcs_url}{ref_str}"
-                pip_line += f"#subdirectory={subdirectory}" if subdirectory else ""
+                url = _vcs_url_with_subdirectory(f"{include_vcs}{vcs_url}", subdirectory)
+                pip_line = f"{package_name}{extras} @ {url}"
                 # pip ignores markers on an editable line, so only the direct
                 # reference form carries them. PEP 508 wants a space before ';'
                 # after a URL.
@@ -1941,11 +2375,28 @@ def requirement_from_lockfile(
         line = []
         if k in package_info:
             path = package_info[k]
-            if package_info.get("editable") and is_editable_path(path):
+            # The editable flag is the authoritative source of truth, as in
+            # dependency_as_pip_install_line: an editable local path must keep
+            # -e even when the directory does not exist on this machine (CI or
+            # cross-machine lockfile consumption). Only remote URLs are never
+            # editable.
+            if package_info.get("editable") and not path.startswith(
+                ("http:", "https:", "ftp:")
+            ):
                 line.append("-e")
-            line.append(f"{package_info[k]}")
+            line.append(
+                _location_with_extras(
+                    package_name, package_info[k], package_info.get("extras")
+                )
+            )
             if markers:
                 line.append(markers)
+            # The lock records a hash for archive files (local or remote) so
+            # that ``install --deploy`` can verify them like index packages.
+            # pip can't hash a directory or an editable install, and the lock
+            # has no hashes for those.
+            if include_hashes and package_info.get("hashes") and line[0] != "-e":
+                line.extend(f"--hash={h}" for h in package_info["hashes"])
             pip_line = " ".join(line)
             return pip_line
 
@@ -2015,12 +2466,19 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
     # Process markers
     markers = ""
     if include_markers:
-        # Handle sys_platform and other common markers
-        marker_parts = []
-        if "markers" in package_spec and package_spec["markers"]:
-            marker_parts.append(package_spec["markers"])
-        if "sys_platform" in package_spec and package_spec["sys_platform"]:
-            marker_parts.append(f"sys_platform {package_spec['sys_platform']}")
+        # Handle "markers" and the shorthand keys (sys_platform, platform_machine, ...)
+        from pipenv.patched.pip._vendor.packaging.markers import default_environment
+
+        marker_parts = [
+            f"{key} {package_spec[key]}"
+            for key in default_environment()
+            if package_spec.get(key)
+        ]
+        explicit = package_spec.get("markers")
+        if explicit:
+            if marker_parts and re.search(r"\bor\b", explicit):
+                explicit = f"({explicit})"
+            marker_parts.insert(0, explicit)
 
         if marker_parts:
             markers = "; " + " and ".join(marker_parts)
@@ -2038,7 +2496,10 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            ref_str = f"@{ref}" if ref and f"@{ref}" not in vcs_url else ""
+            if ref:
+                vcs_url = _vcs_url_with_ref(vcs_url, ref)
+            prefix = f"{vcs_type}+"
+            export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
 
             if (
@@ -2048,14 +2509,13 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             ):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                line = f"-e {vcs_type}+{vcs_url}{ref_str}{egg_fragment}"
+                line = f"-e {export_url}{egg_fragment}"
                 if subdirectory:
                     line += f"&subdirectory={subdirectory}"
                 line += extras
             else:
-                line = f"{package_name}{extras} @ {vcs_type}+{vcs_url}{ref_str}"
-                if subdirectory:
-                    line += f"#subdirectory={subdirectory}"
+                url = _vcs_url_with_subdirectory(export_url, subdirectory)
+                line = f"{package_name}{extras} @ {url}"
                 # pip ignores markers on an editable line, so only the direct
                 # reference form carries them (as requirement_from_lockfile does).
                 if markers:
@@ -2067,13 +2527,16 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
         if key in package_spec:
             path = package_spec[key]
             parts = []
-            if package_spec.get("editable") and is_editable_path(path):
+            if package_spec.get("editable") and not path.startswith(
+                ("http:", "https:", "ftp:")
+            ):
                 parts.append("-e")
-            parts.append(path)
+            parts.append(
+                _location_with_extras(package_name, path, package_spec.get("extras"))
+            )
 
-            if include_markers:
-                if "markers" in package_spec and package_spec["markers"]:
-                    parts.append(f"; {package_spec['markers']}")
+            if markers:
+                parts.append(markers.strip())
             return " ".join(parts)
 
     # Handle standard version specifications

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 
@@ -121,23 +122,27 @@ def get_source_list(
     extra_indexes: str | list[str] | None = None,
     trusted_hosts: list[str] | None = None,
     pypi_mirror: str | None = None,
+    *,
+    lockfile_sources: list[TSource] | None = None,
 ) -> list[TSource]:
-    sources = project.sources.all[:]
+    base_sources = project.sources.all if lockfile_sources is None else lockfile_sources
+    sources = base_sources[:]
     if index:
         sources.append(get_project_index(project, index))
     if extra_indexes:
         if isinstance(extra_indexes, str):
             extra_indexes = [extra_indexes]
 
-        for source in extra_indexes:
-            extra_src = get_project_index(project, source)
+        for extra_index in extra_indexes:
+            extra_src = get_project_index(project, extra_index)
             if not sources or extra_src["url"] != sources[0]["url"]:
                 sources.append(extra_src)
 
-        for source in project.sources.all:
+        for source in base_sources:
             if not sources or source["url"] != sources[0]["url"]:
                 sources.append(source)
 
+    pypi_mirror = pypi_mirror or os.environ.get("PIPENV_PYPI_MIRROR")
     if pypi_mirror:
         sources = [
             (

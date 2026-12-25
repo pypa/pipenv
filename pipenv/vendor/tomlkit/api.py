@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _datetime
+import re
 
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ from typing import Any
 from typing import TypeVar
 
 from pipenv.vendor.tomlkit._utils import parse_rfc3339
+from pipenv.vendor.tomlkit._utils import validate_comment
 from pipenv.vendor.tomlkit.container import Container
 from pipenv.vendor.tomlkit.exceptions import UnexpectedCharError
 from pipenv.vendor.tomlkit.items import CUSTOM_ENCODERS
@@ -63,8 +65,18 @@ def dumps(data: Mapping[str, Any], sort_keys: bool = False) -> str:
 
         return item(data, _sort_keys=True).as_string()
 
-    table = item(dict(data), _sort_keys=sort_keys)
-    return table.as_string()
+    if isinstance(data, Mapping):
+        return item(dict(data), _sort_keys=sort_keys).as_string()
+
+    try:
+        # mapping-like wrappers (e.g. dotty_dict's Dotty) delegate
+        # ``as_string`` to the document they wrap; rendering it directly
+        # preserves the original layout, which re-encoding through a plain
+        # dict would lose
+        return data.as_string()  # type: ignore[attr-defined]
+    except AttributeError as ex:
+        msg = f"Expecting Mapping or TOML Table or Container, {type(data)} given"
+        raise TypeError(msg) from ex
 
 
 def load(fp: IO[str] | IO[bytes]) -> TOMLDocument:
@@ -104,8 +116,33 @@ def document() -> TOMLDocument:
 
 
 # Items
+_INTEGER_RE = re.compile(
+    r"(?:"
+    r"0x[0-9a-fA-F](?:_?[0-9a-fA-F])*"  # hex: lowercase prefix only, no sign
+    r"|0o[0-7](?:_?[0-7])*"  # octal: lowercase prefix only, no sign
+    r"|0b[01](?:_?[01])*"  # binary: lowercase prefix only, no sign
+    r"|[+-]?(?:0|[1-9](?:_?[0-9])*)"  # decimal: optional sign, no leading zeros
+    r")"
+)
+"""Valid TOML v1.0.0 integer literals (https://toml.io/en/v1.0.0#integer).
+
+Underscores may only appear between digits; hex/octal/binary use a
+lowercase prefix and take no sign, mirroring ``Parser._parse_number``.
+"""
+
+
 def integer(raw: str | int) -> Integer:
-    """Create an integer item from a number or string."""
+    """Create an integer item from a number or string.
+
+    When ``raw`` is a string it must be a valid TOML v1.0.0 integer
+    literal; the original text is then preserved verbatim so grouping
+    underscores (e.g. ``"1_000"``) survive ``dumps()``. Anything else
+    raises ``ValueError``.
+    """
+    if isinstance(raw, str):
+        if not _INTEGER_RE.fullmatch(raw):
+            raise ValueError(f"Invalid TOML integer: {raw!r}")
+        return Integer(int(raw, 0), Trivia(), raw)
     return item(int(raw))
 
 
@@ -134,10 +171,12 @@ def string(
 
     For more information, please check the spec: `<https://toml.io/en/v1.0.0#string>`__.
 
-    Common escaping rules will be applied for basic strings.
-    This can be controlled by explicitly setting ``escape=False``.
-    Please note that, if you disable escaping, you will have to make sure that
-    the given strings don't contain any forbidden character or sequence.
+    Dumping produces a TOML string that faithfully represents the given string.
+    This includes character escaping for basic strings.
+    This behaviour can be disabled by setting ``escape=False``.
+    In that case, the given string is used verbatim for the content of the TOML string.
+    Please note that this makes you responsible for ensuring the given string does not
+    contain any forbidden character or sequence.
     """
     type_ = _StringType.select(literal, multiline)
     return String.from_raw(raw, type_, escape)
@@ -146,7 +185,7 @@ def string(
 def date(raw: str) -> Date:
     """Create a TOML date."""
     value = parse_rfc3339(raw)
-    if not isinstance(value, _datetime.date):
+    if isinstance(value, _datetime.datetime) or not isinstance(value, _datetime.date):
         raise ValueError("date() only accepts date strings.")
 
     return item(value)
@@ -252,7 +291,10 @@ def key(k: str | Iterable[str]) -> Key:
     """
     if isinstance(k, str):
         return SingleKey(k)
-    return DottedKey([SingleKey(_k) for _k in k])
+    keys = [SingleKey(_k) for _k in k]
+    if len(keys) == 1:
+        return keys[0]
+    return DottedKey(keys)
 
 
 def value(raw: str) -> _Item:
@@ -277,12 +319,19 @@ def value(raw: str) -> _Item:
 def key_value(src: str) -> tuple[Key, _Item]:
     """Parse a key-value pair from a string.
 
+    Anything other than whitespace or a comment after the pair is an error,
+    as it is when the same text is given to :func:`parse`.
+
     :Example:
 
     >>> key_value("foo = 1")
     (Key('foo'), 1)
     """
-    return Parser(src)._parse_key_value()
+    parser = Parser(src)
+    k, v = parser._parse_key_value(parse_comment=True)
+    if not parser.end():
+        raise parser.parse_error(UnexpectedCharError, char=parser._current)
+    return k, v
 
 
 def ws(src: str) -> Whitespace:
@@ -296,8 +345,15 @@ def nl() -> Whitespace:
 
 
 def comment(string: str) -> Comment:
-    """Create a comment item."""
-    return Comment(Trivia(comment_ws="  ", comment="# " + string))
+    """Create a comment item.
+
+    A multiline string produces one ``#``-prefixed line per line so that the
+    result is still valid TOML.
+    """
+    validate_comment(string, multiline=True)
+    lines = string.split("\n")
+    rendered = "\n".join(f"# {line}" if line else "#" for line in lines)
+    return Comment(Trivia(comment_ws="  ", comment=rendered))
 
 
 def register_encoder(encoder: E) -> E:
@@ -306,7 +362,8 @@ def register_encoder(encoder: E) -> E:
 
     The encoder should return a TOMLKit item or raise a ``ConvertError``.
 
-    Example:
+    Example::
+
         @register_encoder
         def encode_custom_dict(obj, _parent=None, _sort_keys=False):
             if isinstance(obj, CustomDict):

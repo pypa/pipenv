@@ -69,6 +69,8 @@ def test_load_dot_env_warns_if_file_doesnt_exist(monkeypatch, capsys, project):
         load_dot_env(project)
         output, err = capsys.readouterr()
         assert "WARNING" in err.upper()
+        message = " ".join(err.split())
+        assert ".env does not exist! Not loading environment variables." in message
 
 
 @pytest.mark.core
@@ -162,6 +164,32 @@ def test_do_run_posix_expands_project_dir_from_child_env():
     execve.assert_called_once_with(
         "/usr/bin/python",
         ["/usr/bin/python", "-c", "print('ok')", "/tmp/project-root/marker.txt"],
+        {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"},
+    )
+
+
+@pytest.mark.core
+def test_do_run_posix_preserves_callable_source_env_text():
+    from pipenv.vendor import tomlkit
+
+    table = tomlkit.inline_table()
+    table["call"] = 'pkg.mod:func("$PIPENV_PROJECT_DIR/literal")'
+    script = Script.parse(table)
+    script.extend(["$PIPENV_PROJECT_DIR/arg.txt"])
+    env = {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"}
+
+    with patch("pipenv.routines.shell.system_which", return_value="/usr/bin/python"):
+        with patch("os.execve") as execve:
+            do_run_posix(project=MagicMock(), script=script, command="call", env=env)
+
+    execve.assert_called_once_with(
+        "/usr/bin/python",
+        [
+            "/usr/bin/python",
+            "-c",
+            'import pkg.mod as _m; _m.func("$PIPENV_PROJECT_DIR/literal")',
+            "/tmp/project-root/arg.txt",
+        ],
         {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"},
     )
 
@@ -419,6 +447,63 @@ def test_get_activate_script_windows_full_path():
 
     script = _get_activate_script("powershell", venv)
     assert ".ps1" in script
+
+
+def test_get_activate_script_powershell_quotes_path_with_space():
+    """PowerShell has no backslash escapes, so the path is quoted instead."""
+    if os.name == "nt":
+        venv = r"C:\Users\Jae Min\.virtualenvs\proj-abc"
+        expected = r". 'C:\Users\Jae Min\.virtualenvs\proj-abc\Scripts\Activate.ps1'"
+    else:
+        venv = "/home/jae min/.virtualenvs/proj-abc"
+        expected = ". '/home/jae min/.virtualenvs/proj-abc/bin/activate.ps1'"
+    assert _get_activate_script("pwsh", venv).strip() == expected
+    assert _get_activate_script("powershell", venv).strip() == expected
+
+
+def test_get_activate_script_powershell_non_ascii_path_is_ascii():
+    """PowerShell decodes pipenv's output with the console code page, which is
+    not the one Python writes with, so non-ASCII characters are spelled as
+    [char] codes to keep ``pipenv activate | Invoke-Expression`` working.
+    """
+    if os.name == "nt":
+        venv = "C:\\Users\\Jos\u00e9 $x\\.virtualenvs\\proj-abc"
+        expected = (
+            r'. "C:\Users\Jos$([char]0x00e9) `$x\.virtualenvs\proj-abc'
+            r'\Scripts\Activate.ps1"'
+        )
+    else:
+        venv = "/home/jos\u00e9 $x/.virtualenvs/proj-abc"
+        expected = '. "/home/jos$([char]0x00e9) `$x/.virtualenvs/proj-abc/bin/activate.ps1"'
+    script = _get_activate_script("pwsh", venv).strip()
+    assert script == expected
+    assert script.isascii()
+    emoji = _get_activate_script("powershell", venv.replace("\u00e9", "\U0001f600"))
+    assert "$([char]0xd83d)$([char]0xde00)" in emoji
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows virtualenv layout only")
+def test_get_activate_script_posix_shell_on_windows():
+    r"""Git Bash on Windows needs forward slashes and the Scripts directory.
+
+    Backslashes are escape characters to bash, so ``source C:\Users\...``
+    loses them, and a Windows virtualenv has no ``bin/activate`` at all.
+    """
+    venv = r"C:\Users\Jae Min\.virtualenvs\proj-abc"
+    script = _get_activate_script("bash", venv).strip()
+    assert script == r"source C:/Users/Jae\ Min/.virtualenvs/proj-abc/Scripts/activate"
+    script = _get_activate_script(r"C:\Program Files\Git\bin\bash.exe", venv)
+    assert script.strip().endswith("/Scripts/activate")
+
+
+def test_get_activate_script_escapes_quotes_for_posix_shells():
+    """A quote in the path (C:\\Users\\IanO'Neill, #6795) must not open an
+    unterminated string in bash, zsh or fish."""
+    venv = "/home/IanO'Neill/x\"y;z/.virtualenvs/proj-abc"
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+    expected = f"source /home/IanO\\'Neill/x\\\"y\\;z/.virtualenvs/proj-abc/{bin_dir}/activate"
+    assert _get_activate_script("bash", venv).strip() == expected
+    assert _get_activate_script("fish", venv).strip() == expected + ".fish"
 
 
 @pytest.mark.core
@@ -783,6 +868,17 @@ def test_parse_extras_multiple_space():
 
 
 @pytest.mark.core
+def test_parse_categories_mixed_separators():
+    from pipenv.cli.options import parse_categories
+
+    assert parse_categories(" \tsystemd, monitoring\n docs\t") == [
+        "systemd",
+        "monitoring",
+        "docs",
+    ]
+
+
+@pytest.mark.core
 def test_extras_option_adds_packages_category():
     """Test that --extras ensures 'packages' is in the categories list."""
     from pipenv.cli.options import InstallState
@@ -967,6 +1063,38 @@ def test_python_flag_defaults_to_none_when_absent():
             setattr(args, attr, None)
 
     assert args.python is None
+
+
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "argv, value, expected",
+    [
+        (["install"], None, None),
+        (["install"], "0", False),
+        (["install"], "false", False),
+        (["install"], "off", False),
+        (["install"], "1", True),
+        (["install"], "invalid", None),
+        (["--site-packages", "install"], "0", True),
+        (["--no-site-packages", "install"], "1", False),
+        (["install", "--site-packages"], "0", True),
+        (["install", "--no-site-packages"], "1", False),
+    ],
+)
+def test_install_site_packages(monkeypatch, tmp_path, argv, value, expected):
+    """Explicit flags on either side of install override PIPENV_SITE_PACKAGES."""
+    from pipenv.cli.command import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["pipenv", *argv])
+    if value is None:
+        monkeypatch.delenv("PIPENV_SITE_PACKAGES", raising=False)
+    else:
+        monkeypatch.setenv("PIPENV_SITE_PACKAGES", value)
+
+    with patch("pipenv.routines.install.do_install") as install:
+        assert cli() == 0
+    assert install.call_args.args[1].target_env.site_packages is expected
 
 
 @pytest.mark.core

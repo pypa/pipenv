@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import sys
@@ -7,6 +8,7 @@ import pytest
 
 from pipenv.utils.shell import temp_environ
 from pipenv.vendor.packaging import version
+from tests.integration.package_fixtures import add_to_index, write_wheel
 
 
 @pytest.mark.extras
@@ -155,9 +157,8 @@ testpipenv = {{path = ".", editable = true, extras = ["dev"]}}
 
             if install_method == "pipfile":
                 assert p.pipfile["packages"]["testpipenv"]["extras"] == ["dev"]
-
-            c = p.pipenv("uninstall --all")
-            assert c.returncode == 0
+                c = p.pipenv("uninstall --all")
+                assert c.returncode == 0
 
 @pytest.mark.local
 @pytest.mark.install
@@ -395,16 +396,65 @@ def test_outdated_should_compare_postreleases_without_failing(
 
 
 @pytest.mark.install
-@pytest.mark.needs_internet
-def test_install_remote_wheel_file_with_extras(pipenv_instance_pypi):
-    with pipenv_instance_pypi() as p:
-        c = p.pipenv(
-            "install -v fastapi[standard]@https://files.pythonhosted.org/packages/c9/14/bbe7776356ef01f830f8085ca3ac2aea59c73727b6ffaa757abeb7d2900b/fastapi-0.115.2-py3-none-any.whl"
-        )
-        assert c.returncode == 0
-        assert "httpx" in p.lockfile["default"]
-        assert "jinja2" in p.lockfile["default"]
-        assert "uvicorn" in p.lockfile["default"]
+def test_install_remote_wheel_file_with_extras(
+    pipenv_instance_pypi, local_package_server
+):
+    root, url = local_package_server
+    index = root / "simple"
+    add_to_index(index, "wheelhelper", "1.0")
+    wheel = add_to_index(
+        index,
+        "wheelapp",
+        "1.0",
+        extras=["standard"],
+        requires=['wheelhelper==1.0; extra == "standard"'],
+    )
+    wheel_url = f"{url}/simple/wheelapp/{wheel.name}"
+    with pipenv_instance_pypi(index_url=f"{url}/simple") as p:
+        result = p.pipenv(f'install "wheelapp[standard]@{wheel_url}"')
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["wheelapp"]["file"] == wheel_url
+        assert locked["wheelapp"]["extras"] == ["standard"]
+        assert locked["wheelhelper"]["version"] == "==1.0"
+        result = p.pipenv('run python -c "import wheelapp, wheelhelper"')
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.install
+def test_failed_package_addition_restores_lockfile(pipenv_instance_pypi, tmp_path):
+    index = tmp_path / "simple"
+    add_to_index(index, "okleaf", "1.0.0")
+    wheel = write_wheel(index / "badleaf", "badleaf", "1.0.0")
+    # Resolution can read the PEP 658 metadata, but installation needs the wheel.
+    corrupt_wheel = b"not a zip file"
+    wheel.write_bytes(corrupt_wheel)
+    wheel.with_suffix(".whl.metadata").write_bytes(
+        b"Metadata-Version: 2.1\nName: badleaf\nVersion: 1.0.0\n"
+    )
+    digest = hashlib.sha256(corrupt_wheel).hexdigest()
+    (wheel.parent / "index.html").write_text(
+        f'<a href="{wheel.name}#sha256={digest}" data-core-metadata="true">'
+        f"{wheel.name}</a>",
+        encoding="utf-8",
+    )
+
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("okleaf", "==1.0.0")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        pipfile_before = p.pipfile_path.read_bytes()
+        lock_before = p.lockfile_path.read_bytes()
+
+        result = p.pipenv("install badleaf==1.0.0")
+        assert result.returncode == 1, result.stderr
+        assert "Package installation failed" in result.stderr
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert "badleaf" not in p.lockfile["default"]
+        assert p.lockfile_path.read_bytes() == lock_before
+
+        result = p.pipenv("install --deploy")
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.install

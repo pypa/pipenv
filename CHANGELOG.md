@@ -1,3 +1,641 @@
+2026.15.0 (2026-12-24)
+======================
+pipenv 2026.15.0 (2026-12-24)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- Audit every lock category by default or select groups with ``--categories``.
+  Locked scans use exact pins without pip resolution and retain hashes by default for fully hashed inputs.
+  ``--no-deps`` (alias ``--disable-pip``) sends only pins unless ``--require-hashes`` is also set.
+  Installed audits now reject ``--no-deps`` with exit status 2.
+  ``--dry-run`` requires ``--fix`` so an empty scan cannot appear to pass.
+  Use ``--require-hashes`` to reject incomplete coverage.
+  ``pipenv audit --locked --fix`` now resolves and audits a candidate before writing it,
+  so a reported fix survives the command.
+  Use ``--dry-run`` to preview the result without changing the lock.
+  Set temporary exceptions with reasons and expiry dates in ``[pipenv.audit_ignore]``.
+  Expired or unmatched IDs produce warnings on stderr, keeping stdout usable for reports.
+  Locked audits evaluate markers with the scanner's Python interpreter.
+  If writing the second lock fails with ``lock_format = "both"``,
+  Pipenv restores the previous ``Pipfile.lock`` (#6975).
+
+Bug Fixes
+---------
+
+- Keep comments in the ``Pipfile`` when ``sort_pipfile`` is on.
+  Installing or uninstalling a package deleted all comments on their own lines in that section.
+  Updating a pin keeps its leading comments, and adding packages leaves section footers in place (#6970).
+- Keep the local version and the marker
+  when a package such as ``torch==2.1.0+cu118`` is given on the command line.
+  Pipenv cut the requirement at the ``+``,
+  so it could lock and install another build of the same release.
+- Only lock the hashes of the pinned version for packages from private indexes.
+  For ``==1.0``, ``Pipfile.lock`` also got the hashes of versions such as 1.0.1 and 11.0,
+  and these files were downloaded if the index had no hashes in its links.
+  This also applies to legacy archives and files on version-specific index pages (#6969).
+- Pass the credentials of all package indexes on to pip.
+  An index URL with only a token, such as ``https://token@host/simple``,
+  could make pip ignore the credentials of every index.
+  Whitespace, backslashes and leading double quotes in passwords were misread, too.
+- Preserve quotes and backslashes in editable paths such as ``./O'Brien``
+  when running ``pipenv lock`` and ``pipenv sync``.
+  ``pipenv requirements`` now quotes these paths for ``pip install -r``.
+- Write ``name @ url`` packages to the Pipfile without a trailing space in the name.
+  ``pipenv uninstall`` did not find such an entry and left it in the Pipfile.
+- Preserve quotes, backslashes, and environment-variable-like text in arguments
+  to Pipfile ``call`` scripts. Previously, ``pipenv run`` could split a string
+  at spaces, expand ``$VAR`` or ``%VAR%`` inside a Python literal, or pass a
+  different value to the Python function.  `#5294 <https://github.com/pypa/pipenv/issues/5294>`_
+- Respect false values such as ``PIPENV_SITE_PACKAGES=0`` when creating a virtual environment.
+  Keep ``--site-packages`` and ``--no-site-packages`` in effect when passed before
+  ``install``, ``sync`` or ``upgrade``.  `#6077 <https://github.com/pypa/pipenv/issues/6077>`_
+- Fix ``pipenv pylock --validate`` reporting success for malformed
+  ``environments``, ``extras``, ``dependency-groups``, and ``default-groups``.
+  The validator now identifies each non-string entry by its position in the array.  `#6905 <https://github.com/pypa/pipenv/issues/6905>`_
+- Converting a ``pylock.toml`` package that carries both
+  ``archive.hashes`` and ``tool.pipenv.hashes`` now keeps both hash
+  sets in the Pipfile.lock entry, deduplicated, instead of silently
+  dropping the archive hashes.  `#pylock-archive-tool-hashes <https://github.com/pypa/pipenv/issues/pylock-archive-tool-hashes>`_
+- Converting a malformed ``pylock.toml`` on the install/sync path now
+  rejects non-string package names, versions, markers, hash values and
+  nested ``vcs.commit-id``/``subdirectory`` values, a non-array
+  ``wheels`` or ``packages``, and malformed top-level
+  ``requires-python``, ``extras`` and group lists with a format error
+  naming the field, instead of crashing or writing values such as
+  ``==1`` and ``sha256:1`` into the Pipfile.lock entry. The structural
+  check runs before extras or dependency groups are read, and later
+  conversion errors surface as a CLI error rather than a traceback.
+  A ``None`` package field counts as absent, as it does in validation.  `#pylock-malformed-convert-fields <https://github.com/pypa/pipenv/issues/pylock-malformed-convert-fields>`_
+- ``pylock --validate`` now reports a malformed ``sources`` value, and
+  conversion raises ``PylockFormatError`` for it instead of splitting a
+  string into per-character sources or a table into its keys. Each source
+  must carry a non-empty ``name`` and a parseable ``url``, and a malformed
+  package ``index`` URL is likewise rejected in both paths instead of
+  crashing or surfacing later as a ``KeyError``.  `#pylock-malformed-sources <https://github.com/pypa/pipenv/issues/pylock-malformed-sources>`_
+- ``pylock --validate`` now reports a malformed package
+  ``tool.pipenv.hashes`` value, and conversion raises
+  ``PylockFormatError`` for it instead of splitting a string into
+  per-character hashes or crashing on a non-table ``tool`` value.  `#pylock-malformed-tool-hashes <https://github.com/pypa/pipenv/issues/pylock-malformed-tool-hashes>`_
+- ``pylock --validate`` now rejects non-string nested package fields
+  (``vcs``/``directory``/``archive``/``sdist``/``wheels`` names, URLs,
+  subdirectories, and hash values), and ``check_environment()`` raises a
+  format error instead of crashing on non-string ``requires-python``,
+  ``environments``, ``marker``, or package ``name`` values.  `#pylock-nested-nonstring-fields <https://github.com/pypa/pipenv/issues/pylock-nested-nonstring-fields>`_
+- Reject non-string ``requires-python``, ``version``, ``marker``,
+  ``requires-python`` and ``index`` values in ``pipenv pylock --validate``
+  instead of reporting such lock files as valid.  `#pylock-nonstring-fields <https://github.com/pypa/pipenv/issues/pylock-nonstring-fields>`_
+- Reject pylock packages whose vcs, directory, or archive source is missing its required location fields, instead of passing validation and crashing during conversion.  `#pylock-required-source-fields <https://github.com/pypa/pipenv/issues/pylock-required-source-fields>`_
+
+2026.14.5 (2026-12-23)
+======================
+pipenv 2026.14.5 (2026-12-23)
+=============================
+
+
+Bug Fixes
+---------
+
+- Keep a package whose marker joins an ``extra`` clause with ``or``, such as
+  ``python_version < '3.8' or extra == 'socks'``. Only the other half of the marker
+  was kept, so the package could be missing after ``pipenv sync``.  `#6810 <https://github.com/pypa/pipenv/issues/6810>`_
+- Installing Pipenv no longer requires or upgrades ``setuptools``,
+  avoiding conflicts with packages such as PyTorch and vLLM.  `#6954 <https://github.com/pypa/pipenv/issues/6954>`_
+- Fixed ``pipenv requirements`` dropping a pin split by ``platform_machine``, ``os_name``, ``platform_system``, ``implementation_name`` or ``platform_python_implementation`` markers across categories, the same way disjoint ``sys_platform`` pins are already kept.  `#6955 <https://github.com/pypa/pipenv/issues/6955>`_
+- Fixed the ``os_name`` shorthand marker being dropped when a Pipfile entry
+  is converted to a pip install line, so an ``os_name``-gated dependency is
+  no longer treated as unconditional.  `#os-name-shorthand-marker <https://github.com/pypa/pipenv/issues/os-name-shorthand-marker>`_
+- Escape bracketed paths, errors, and vulnerability details when printing
+  ``pipenv audit``, ``pipenv check``, and ``pipenv scan`` output, so they
+  are no longer parsed as Rich markup.  `#rich-markup <https://github.com/pypa/pipenv/issues/rich-markup>`_
+- Fixed bracketed paths and package names being parsed as Rich markup in
+  ``pipenv --rm``, ``pipenv --py``, ``pipenv --venv``, ``pipenv open``,
+  ``pipenv verify``, ``pipenv init`` and ``pipenv uninstall`` output, which
+  could swallow text or raise ``MarkupError``.  `#rich-markup-cli-paths <https://github.com/pypa/pipenv/issues/rich-markup-cli-paths>`_
+
+2026.14.4 (2026-12-22)
+======================
+pipenv 2026.14.4 (2026-12-22)
+=============================
+
+
+Bug Fixes
+---------
+
+- Accept arguments in the ``EDITOR`` value of ``pipenv open``, such as ``EDITOR="code --wait"``.
+  The command used to stop with ``FileNotFoundError`` for such a value.
+- Back up a corrupt ``Pipfile.lock`` on Windows
+  when a ``Pipfile.lock.bak`` from an earlier corrupt lockfile is still there.
+  The rename used to fail with ``FileExistsError``,
+  so pipenv stopped instead of recovering the lockfile.
+- Match Pipfile keys to package names by their normalized form,
+  so ``pipenv uninstall my-pkg`` removes a ``"my.pkg"`` Pipfile entry
+  as it already did for ``my_pkg``.
+  The command used to uninstall the package from the virtualenv but keep it in the Pipfile and the lockfile.
+- Quote editable paths containing spaces in the output of ``pipenv requirements``
+  so ``pip install -r`` reads the full path, including with ``--no-lock``.
+- Replace a Pipfile entry whose key spells the name with ``_`` or ``.``,
+  such as ``my_pkg`` or ``zope.interface``, when ``pipenv install`` adds the same package again.
+  The command used to add a second ``my-pkg`` entry next to the old one,
+  and locking then failed with ``ResolutionImpossible`` when the two versions differed.
+- Run every command of a ``[scripts]`` entry written as a list
+  when its first command starts with an inline variable such as ``FOO=1``.
+  ``pipenv run`` used to run only that first command and skip the rest.
+- Show the ``No virtualenv has been created for this project yet!`` warning
+  when ``pipenv graph`` runs in a project without a virtualenv.
+  The command used to print ``Please run within a Pipenv project.`` instead,
+  because it looked up the virtualenv's interpreter before checking that the virtualenv exists.
+- Verify the locked hash of a local or remote archive file on ``pipenv install --deploy``,
+  and include it in ``pipenv requirements --hash``.
+  Preserve package-specific build arguments for hashed archives
+  when pipenv removes dependency group conditions from install lines (#6924).  `#6924 <https://github.com/pypa/pipenv/issues/6924>`_
+- ``pipenv clean`` and ``pipenv sync --clean`` no longer uninstall
+  packages whose ``pylock.toml`` marker requires several dependency
+  groups together, such as ``lint`` and ``docs``.
+  Cleanup now also protects every locked package that some
+  dependency-group combination could select,
+  while packages with unsatisfiable group conditions
+  are still removed.
+  Fixes #6931.  `#6931 <https://github.com/pypa/pipenv/issues/6931>`_
+- When selecting a Python interpreter for a new virtualenv, prefer CPython
+  over PyPy when both satisfy the requested version. PATH-discovered
+  interpreters carry no implementation metadata, so a version tie could pick
+  PyPy over CPython; ties now break in CPython's favor.  `#6944 <https://github.com/pypa/pipenv/issues/6944>`_
+- Fix ``download_file()`` in ``pipenv/utils/internet.py`` writing a 0-byte file.
+  The streaming response was closed before its body was read, so the
+  destination file was left empty. The response is now consumed chunk by chunk
+  and closed only after the download completes.  `#download-file-streaming <https://github.com/pypa/pipenv/issues/download-file-streaming>`_
+- Keep ``-e`` for editable local-path dependencies in ``pipenv requirements`` output even when the directory is absent on the current machine. ``requirement_from_lockfile`` and ``requirement_from_pipfile`` now trust the ``editable`` flag (as ``dependency_as_pip_install_line`` already does) instead of a ``Path.is_dir()`` filesystem check, which silently dropped ``-e`` on CI and cross-machine runs.  `#editable-path-requirements <https://github.com/pypa/pipenv/issues/editable-path-requirements>`_
+- Escape dynamic text in exception messages before Rich rendering,
+  so extras brackets such as ``requests[security]`` survive error output
+  and closing-tag shapes in resolver output no longer raise ``MarkupError``
+  inside the error handler.  `#exception-markup-escape <https://github.com/pypa/pipenv/issues/exception-markup-escape>`_
+- Print install progress, tracebacks, script commands, and requirement
+  errors literally, so extras brackets and closing-tag shapes in dynamic
+  output no longer corrupt messages or raise ``MarkupError``.  `#install-output-markup <https://github.com/pypa/pipenv/issues/install-output-markup>`_
+- Print dynamic paths, metadata, and error messages literally in ``pipenv pylock`` so Rich markup tokens in filenames, package names, or TOML errors no longer raise ``MarkupError`` or corrupt output.  `#pylock-rich-markup <https://github.com/pypa/pipenv/issues/pylock-rich-markup>`_
+- Print pylock.toml paths and generation errors literally when locking or
+  loading a pylock.toml, so bracketed directory names no longer corrupt
+  output or crash with a Rich markup error.  `#pylock-write-rich-markup <https://github.com/pypa/pipenv/issues/pylock-write-rich-markup>`_
+- ``pipenv requirements`` now keeps pins whose compound ``sys_platform``
+  markers are provably disjoint (for example ``sys_platform == 'win32' and
+  python_version < '3.12'`` against ``sys_platform == 'linux'``) instead of
+  dropping one pin by category precedence.  `#requirements-compound-platform-markers <https://github.com/pypa/pipenv/issues/requirements-compound-platform-markers>`_
+- Keep disjoint Python pins across requirements categories when the bounds
+  are part of compound markers (for example combined with a platform clause)
+  or use ``python_full_version``, instead of dropping the pin that applies
+  to the older interpreter.  `#requirements-compound-python-markers <https://github.com/pypa/pipenv/issues/requirements-compound-python-markers>`_
+- When combining categories, ``pipenv requirements`` now treats names that differ
+  only in case or separators as the same project.
+  This prevents conflicting pins for names such as ``zope.interface`` and
+  ``zope-interface`` in both locked and ``--no-lock`` exports.
+  Within a category, entries with different environment markers are preserved
+  so pip can select the applicable version.
+  Across categories, mutually exclusive simple ``python_version`` comparisons
+  also keep both pins (#6929).  `#requirements-project-names <https://github.com/pypa/pipenv/issues/requirements-project-names>`_
+- Print virtualenv and Pipfile paths, and removal errors, literally so Rich
+  markup tokens in paths or ``OSError`` messages no longer raise
+  ``MarkupError`` or corrupt ``cleanup_virtualenv`` and
+  ``do_create_virtualenv`` output.  `#virtualenv-rich-markup <https://github.com/pypa/pipenv/issues/virtualenv-rich-markup>`_
+
+2026.14.3 (2026-12-20)
+======================
+pipenv 2026.14.3 (2026-12-20)
+=============================
+
+
+Bug Fixes
+---------
+
+- ``pipenv lock`` now retries Simple API requests used while generating
+  ``pylock.toml`` with the configured retry count and request timeout,
+  fails with a message naming the package and index when its files cannot
+  be found instead of writing a degraded entry, and exits non-zero when
+  ``pylock.toml`` generation fails and the selected lock format includes pylock. Commands
+  that lock before installation stop on this failure. In dual-output mode
+  ``Pipfile.lock`` may already have been updated. Re-run ``pipenv lock``
+  before relying on the generated files.  `#6904 <https://github.com/pypa/pipenv/issues/6904>`_
+- ``pipenv clean`` now rejects a selected ``pylock.toml`` that has no ``packages``
+  array, naming the file and the field, instead of reading it as a lock that holds
+  nothing and uninstalling every package in the environment.  `#6930 <https://github.com/pypa/pipenv/issues/6930>`_
+- Print the subprocess output literally when ``pipenv check`` or ``pipenv scan`` fails to parse the PEP 508 checker results, so Rich markup no longer raises ``MarkupError`` or alters the real error.  `#6934 <https://github.com/pypa/pipenv/issues/6934>`_
+- ``pipenv clean`` and ``pipenv sync --clean`` now use the same lock file as
+  installation when both ``Pipfile.lock`` and ``pylock.toml`` exist.
+  If the selected pylock cannot be read, cleanup stops before uninstalling
+  any packages.  `#clean-install-lock <https://github.com/pypa/pipenv/issues/clean-install-lock>`_
+
+2026.14.2 (2026-12-18)
+======================
+pipenv 2026.14.2 (2026-12-18)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- With the pure-python resolver and ``use_pylock = true``,
+  ``pipenv lock`` now writes ``pylock.toml`` from the distribution files
+  the resolver already saw,
+  instead of requesting every locked package's Simple API page again.
+  The pip and uv resolvers keep the per-package lookup,
+  which also remains the fallback for any package the resolver's files do not cover.
+  The pure-python resolver's manifest cache format changes to record file sizes,
+  so its cache is rebuilt once.  `#6909 <https://github.com/pypa/pipenv/issues/6909>`_
+- Add ``[pipenv] lock_format`` (``"pipfile"``, ``"both"`` or ``"pylock"``) to choose which lock files are written.
+  With ``lock_format = "pylock"``, ``pylock.toml`` is the only lock file: ``Pipfile.lock`` is never written,
+  and ``install``, ``sync``, ``update``, ``upgrade``, ``uninstall``, ``verify``, ``requirements``, ``check``, ``scan`` and ``audit --locked`` read ``pylock.toml``.
+  ``use_pylock = true`` remains as the legacy spelling of ``"both"``.  `#6910 <https://github.com/pypa/pipenv/issues/6910>`_
+
+Bug Fixes
+---------
+
+- Omit unpinned marker-excluded packages from ``pylock.toml`` and print a
+  warning naming each skipped package, instead of writing entries without a
+  version or artifact that pip rejects as an invalid lock file.  `#6903 <https://github.com/pypa/pipenv/issues/6903>`_
+- Lockfile markers built from a package's ``Requires-Python`` now keep a bound
+  that names a micro version exact, as a ``python_full_version`` comparison.
+  With the pip resolver, ``>3.8.1`` used to become ``python_version >= '3.9'``
+  (skipping the package on Python 3.8.2 and later) and ``<=3.10.4`` used to
+  become ``python_version < '3.11'`` (keeping it on 3.10.5 and later). With the
+  pure-python resolver, ``>=3.8.1`` used to become
+  ``python_version >= '3.8.1'``, which is false on every Python 3.8.x.  `#6920 <https://github.com/pypa/pipenv/issues/6920>`_
+- Restore the Pipfile and lockfiles when ``pipenv install <package>`` fails,
+  removing any lockfiles created by the failed command.  `#6923 <https://github.com/pypa/pipenv/issues/6923>`_
+- Treat file URLs with a localhost authority as local paths when opening files.  `#file-localhost <https://github.com/pypa/pipenv/issues/file-localhost>`_
+
+Removals and Deprecations
+-------------------------
+
+- Removed the unused ``merge_markers`` and ``normalize_marker_str`` helpers from ``pipenv.utils.markers``,
+  along with the private helpers only they used.
+  Nothing in pipenv has called them since the resolver ``Entry`` class was replaced in v2024.3.0.  `#6918 <https://github.com/pypa/pipenv/issues/6918>`_
+
+2026.14.1 (2026-12-16)
+======================
+pipenv 2026.14.1 (2026-12-16)
+=============================
+
+
+Behavior Changes
+----------------
+
+- ``pylock.toml`` output now omits empty ``environments`` and ``extras``
+  lists, which strict installers could reject, and records ``size`` and
+  ``upload-time`` on wheel and sdist entries when the Simple API provides
+  them.  `#6906 <https://github.com/pypa/pipenv/issues/6906>`_
+
+Bug Fixes
+---------
+
+- The pure-python resolver backend no longer narrows the markers of a
+  package that is required unconditionally by one parent and
+  conditionally by another.
+  Previously, a Pipfile entry such as ``cryptography`` could be locked
+  with ``python_version < '3.14'`` (taken from a transitive
+  ``Requires-Dist`` line), so it was skipped at install time on newer
+  interpreters.
+  OR-joined markers are now also parenthesised correctly when combined
+  with a ``Requires-Python`` marker.  `#6895 <https://github.com/pypa/pipenv/issues/6895>`_
+- ``pipenv pylock --validate`` now checks the structural rules from PEP 751
+  instead of only parsing the file. Invalid lock files exit with status 1
+  and list each violation with its package index.  `#6905 <https://github.com/pypa/pipenv/issues/6905>`_
+
+Relates to dev process changes
+------------------------------
+
+- The pull request template now asks for a summary, user-visible changes,
+  testing notes and a required ``Models used`` disclosure,
+  tells authors to run the ``pre-commit`` lint hooks that CI enforces,
+  and lists every valid news fragment type.
+
+2026.14.0 (2026-12-15)
+======================
+pipenv 2026.14.0 (2026-12-15)
+=============================
+
+
+Behavior Changes
+----------------
+
+- The pure-python resolver backend now resolves direct references —
+  ``git+https://…`` VCS dependencies, ``file://`` / HTTPS archives and
+  wheels, local paths, and editable installs (including transitive
+  ``Requires-Dist`` entries that name a direct URL) — instead of failing
+  with "The pure-python backend cannot resolve the direct reference".
+  GitHub-flavoured refs, subdirectories, extras and markers are
+  supported, and the locked file records ``git``/``file``/``path`` and
+  ``editable`` entries.
+
+  Marker parity with the pip resolver: the Pipfile ``os_name`` marker is
+  AND-merged into locked markers, ``Requires-Python`` markers keep pip's
+  specifier order, redundant ``python_version`` constraints in markers are
+  collapsed, and OR branches are parenthesised when AND-joined. Direct
+  references whose markers exclude the current platform are kept in the
+  lock with markers and no hashes. ``skip_resolver`` entries are locked
+  as-is.  `#6872 <https://github.com/pypa/pipenv/issues/6872>`_
+
+Bug Fixes
+---------
+
+- Fix missing spaces in the warning shown when ``PIPENV_DOTENV_LOCATION`` points to a file that does not exist.  `#6821 <https://github.com/pypa/pipenv/issues/6821>`_
+- Allow the chdir context manager to run its body without changing directories when given None or an empty string.  `#6892 <https://github.com/pypa/pipenv/issues/6892>`_
+- Stop listing ancestor directories once the configured Pipfile and requirements.txt search depth is reached.  `#6893 <https://github.com/pypa/pipenv/issues/6893>`_
+- Fix broken OR handling for marker-derived specifiers. ``parse_marker_dict``
+  crashed with ``TypeError`` whenever a marker used ``or`` (e.g. ``python_version >= '3.6' or python_version >= '3.8'``)
+  because it tried to join the side marker sets directly. The OR branch now
+  keeps the disjunction as verbatim residual marker text instead of reducing it
+  to a specifier set, and non-python-version comparisons (e.g. ``sys_platform ==
+  'linux'``) are kept as residual text instead of being silently dropped. Markers
+  with a python constraint under an ``or`` are likewise kept verbatim by
+  ``normalize_marker_str`` rather than being collapsed into an ``and``.  `#markers-or-branch <https://github.com/pypa/pipenv/issues/markers-or-branch>`_
+
+Improved Documentation
+----------------------
+
+- Added ``AGENTS.md`` documenting expectations for AI coding agents contributing
+  to pipenv, including the vendored-code policy and the requirement that
+  agent-opened PRs disclose the model(s) used to produce them.  `#agents-md <https://github.com/pypa/pipenv/issues/agents-md>`_
+
+Relates to dev process changes
+------------------------------
+
+- Added a ``no-untagged-markers`` pre-commit gate (``pygrep``) that rejects
+  ``TODO``/``FIXME``/``HACK`` markers in ``pipenv/`` and ``tasks/`` unless
+  they carry one of the blessed tags ``TODO(pylock)``, ``TODO(T_F.8)`` or
+  ``TODO(swarm)``. The blessed tags, their gating initiatives and sign-off
+  dates are documented in ``docs/dev/marker-tags.md``. ``tests/`` is
+  deliberately not covered, matching the existing top-level pre-commit
+  ``exclude`` trade-off. Development-process change; no runtime behavior
+  changes.
+- Added a ``no-untagged-markers`` pre-commit gate (``pygrep``) that rejects
+  ``TODO``/``FIXME``/``HACK`` markers in ``pipenv/`` and ``tasks/`` unless
+  they carry the blessed tags ``TODO(pylock)``, ``TODO(T_F.8)`` or
+  ``TODO(swarm)``, documented in ``docs/dev/marker-tags.md``. The sweep also
+  reworded or removed every remaining untagged marker across the codebase:
+  resolver, marker and dependency helpers now carry no bare
+  ``TODO``/``FIXME``/``HACK`` markers, and the acceptance suite
+  (``grep`` sweep, unit tests, pre-commit) is green. Development-process
+  change; no runtime behavior changes.
+
+2026.13.1 (2026-12-14)
+======================
+pipenv 2026.13.1 (2026-12-14)
+=============================
+
+
+Bug Fixes
+---------
+
+- Keep both requirements when the same package has distinct
+  ``sys_platform`` equality markers across categories in
+  ``pipenv requirements --dev`` or ``--categories``, including with ``--no-lock``.  `#6856 <https://github.com/pypa/pipenv/issues/6856>`_
+
+2026.13.0 (2026-12-14)
+======================
+pipenv 2026.13.0 (2026-12-14)
+=============================
+
+
+Bug Fixes
+---------
+
+- A local sub-dependency whose directory sits directly in the project root is now locked as ``./pkg`` instead of ``pkg``, so ``pipenv sync`` installs the local directory instead of looking ``pkg`` up on the package index.
+- Create the missing virtualenv before ``pipenv uninstall <package>`` resolves the remaining packages,
+  as ``pipenv lock`` and ``pipenv clean`` do.
+  The command no longer fails with ``RuntimeError: location not created nor specified``
+  in a project that has no virtualenv.
+- Editable local packages whose path contains a space (``pipenv install -e "./my pkg"``)
+  no longer fail to lock or sync with ``./my is not a valid editable requirement``:
+  the path is quoted in the requirements files pipenv hands to pip.
+- Escape Rich markup in ``JSONParseError.show()`` so bracketed text or closing-tag-like sequences in ``pipdeptree`` output are displayed literally instead of being dropped or raising ``MarkupError``.
+- Escape the brackets around Pipfile section and lockfile category names in console output,
+  so Rich prints ``[packages]``, ``[develop]``, ``[dev-packages]``, ``[build-system]`` and ``[[source]]``
+  instead of dropping them as markup tags in ``pipenv lock``, ``pipenv install``, ``pipenv sync``,
+  ``pipenv upgrade``, ``pipenv uninstall --all-dev``, the unknown ``--index`` hint,
+  the error for a ``[[source]]`` without a URL,
+  and the ``[pipenv]`` resolver setting hint shown for an unknown or unavailable resolver backend.
+- Fix ``pipenv activate`` and ``pipenv shell`` for bash, zsh, fish and csh when the virtualenv path contains a quote or a semicolon, such as a home directory named ``C:\Users\IanO'Neill``.
+- Fixed ``pipenv --where`` and ``pipenv scripts`` folding long lines at 80 columns when their output is redirected or captured, so ``cd "$(pipenv --where)"`` works with a long project path.
+- Keep an existing pylock.toml when running ``pipenv clean``,
+  instead of resolving again and overwriting the pinned versions.
+- Lock a package whose ``Requires-Python`` is a major-only wildcard such as ``==3.*``
+  with the marker ``python_version >= "3.0" and python_version < "4.0"`` instead of
+  ``python_version == "3"``, which matched no interpreter, so ``pipenv sync`` skipped it.
+  The comma-separated clauses of ``Requires-Python`` must now all hold when bounds are merged:
+  ``>=3.6, >=3.8`` gives ``python_version >= "3.8"``.
+- Normalize underscores in package names that contain ``git``, ``hg``, ``svn`` or ``bzr``,
+  so that ``pipenv uninstall python-gitlab`` removes a ``python_gitlab`` Pipfile entry
+  and ``pipenv lock`` writes the lockfile key ``python-gitlab``.
+- On Windows, ``%UserProfile%``, ``%Temp%`` and other environment variables written in mixed case in ``[scripts]`` entries are expanded again, as Windows variable names are case-insensitive.
+- On Windows, ``pipenv run`` keeps the backslashes in unquoted ``[scripts]`` paths such as
+  ``python scripts\hello.py`` instead of running ``scriptshello.py``.
+- Prefer the configured named pylock file when reading a project lockfile.
+- Preserve conjunctive equality constraints and major-version exclusions in
+  lockfile markers derived from ``Requires-Python``.
+  Report unsupported top-level direct references in the pure-Python resolver and
+  point users to the pip backend.
+- Put the ``ref`` of an editable or ``file://`` VCS entry before an ``#egg=``
+  fragment already in its URL, so that locking it no longer fails with
+  ``InvalidEggFragment``.
+- Redact a literal suffix after an environment variable placeholder in a
+  URL credential, instead of keeping the whole value because it starts
+  with ``${...}``.
+- Reject non-string lock-version values when reading pylock.toml files.
+- Report invalid quoting in Pipfile scripts without an internal traceback.
+- Stop encoding literal credentials a second time in a ``[[source]]`` URL that also holds an environment variable,
+  such as ``https://john%40example.com:${TOKEN}@host/simple``.
+  Only the expanded values are URL-encoded,
+  and the placeholder of an unset variable stays as written.
+- The pure-Python resolver now supports local ``file://`` package indexes and
+  uses default-category version constraints when locking other categories.
+- ``pipenv activate`` in PowerShell now works when the virtualenv path has non-ASCII characters, such as an accented user name: those characters are written as ``[char]`` codes so the console code page can no longer mangle them.
+- Keep separate lock entries for dependencies with mutually exclusive
+  ``sys_platform`` equality markers across package categories.  `#6856 <https://github.com/pypa/pipenv/issues/6856>`_
+- Fixed the pure-Python resolver dropping version constraints after whitespace
+  and mishandling environment markers on top-level packages.  `#6878 <https://github.com/pypa/pipenv/issues/6878>`_
+- ``pipenv install --deploy`` checks the recorded Pipfile hash when installing
+  from ``pylock.toml`` and aborts if the Pipfile has changed. For pylocks without
+  a recorded hash, deploy warns and installs from the existing lock.  `#6879 <https://github.com/pypa/pipenv/issues/6879>`_
+- Honor custom package indexes when installing or syncing from ``pylock.toml``.  `#6880 <https://github.com/pypa/pipenv/issues/6880>`_
+
+Vendored Libraries
+------------------
+
+- Updated the bundled pip to 26.3.1, packaging to 26.4, pipdeptree to 3.1.1,
+  and tomlkit to 0.15.3. Rebased Pipenv's distutils fallback patch for pip 26.3.1.
+
+Improved Documentation
+----------------------
+
+- Replace removed and redundant pip options in the ``--extra-pip-args`` examples.
+- Use the supported ``pipenv audit`` command in vulnerability scanning examples.
+
+Relates to dev process changes
+------------------------------
+
+- Publish JUnit test reports and resolver coverage reports as GitHub Actions artifacts with seven-day retention.
+
+2026.12.6 (2026-12-08)
+======================
+pipenv 2026.12.6 (2026-12-08)
+=============================
+
+
+Bug Fixes
+---------
+
+- ``pipenv run`` now exits with status 1, and names the script in the message, when a ``[scripts]`` entry is empty or malformed, instead of exiting 0 without running anything.  `#run-invalid-script-exit-code <https://github.com/pypa/pipenv/issues/run-invalid-script-exit-code>`_
+
+2026.12.5 (2026-12-06)
+======================
+pipenv 2026.12.5 (2026-12-06)
+=============================
+
+
+Bug Fixes
+---------
+
+- Expand dependency group includes when generating a ``pylock.toml`` skeleton from ``pyproject.toml``.
+- Fix ``pipenv requirements --from-pipfile`` dropping direct dependencies when
+  their Pipfile and lockfile names differ in punctuation or case.
+- Fix ``pipenv update --outdated`` to detect versions of archives linked by URLs with query strings or fragments.
+- Fix ``pipenv upgrade`` missing dependent-version conflicts and dropping still-needed transitive dependencies for packages whose metadata name differs from their normalized name (e.g. ``Django``).
+- Fix ``pipenv upgrade`` without arguments treating Pipfile entries whose names are not normalized,
+  such as ``Django`` or ``typing_extensions``,
+  as new packages and re-resolving them even though they are already locked.
+- Honor the global ``--pypi-mirror`` option when preparing the environment and lockfile for ``pipenv clean``.
+- Join a VCS ``subdirectory`` to an existing URL fragment such as ``#egg=name``
+  with ``&``, so that exporting and installing such a requirement no longer fails
+  with ``InvalidEggFragment``.
+- Normalize package names when generating a ``pylock.toml`` skeleton from ``pyproject.toml``.
+- Preserve Python version specifiers when converting a ``pylock.toml`` through ``Pipfile.lock`` and back.
+- Preserve archive subdirectories when converting between ``Pipfile.lock`` and ``pylock.toml``.
+- Preserve bracketed text such as package extras in the output of ``pipenv scripts``.
+- Preserve native extension filenames and use the exact package initializer name in ``pipenv open``.
+- Preserve the exact Python version in ``pylock.toml`` when a Pipfile lock contains both version fields.
+- Put the VCS ``ref`` before a query or fragment such as ``#egg=name`` when locking
+  and exporting requirements from a lockfile.
+- Resolve local version control paths relative to the pylock.toml file when converting to Pipfile.lock.
+- ``pipenv activate`` now prints a line that works on Windows: the PowerShell
+  form quotes the virtualenv path instead of escaping spaces with a backslash,
+  and the Git Bash form uses forward slashes and the ``Scripts`` directory
+  instead of ``bin``.  A path such as ``C:\Users\Jae Min\.virtualenvs\...``
+  used to make both shells report that the script was not found.  `#activate-script-windows-paths <https://github.com/pypa/pipenv/issues/activate-script-windows-paths>`_
+- Escape Rich markup in subprocess output and paths printed by uninstall, purge, virtualenv creation and environment path loading, so bracketed text such as ``/tmp/[/x]/lib`` is shown verbatim instead of raising ``MarkupError``.  `#escape-rich-markup-subprocess-output <https://github.com/pypa/pipenv/issues/escape-rich-markup-subprocess-output>`_
+
+2026.12.4 (2026-12-03)
+======================
+pipenv 2026.12.4 (2026-12-03)
+=============================
+
+
+Bug Fixes
+---------
+
+- Preserve the requested Git revision when exporting dependencies from an SSH host.
+- Escape Rich markup in the command, output and stderr printed by ``PipenvCmdError``, so bracketed text such as ``requests[socks]`` or ``[/tmp/build]`` is shown verbatim instead of being swallowed or raising ``MarkupError``.  `#cmd-error-escape-rich-markup <https://github.com/pypa/pipenv/issues/cmd-error-escape-rich-markup>`_
+
+2026.12.3 (2026-12-02)
+======================
+pipenv 2026.12.3 (2026-12-02)
+=============================
+
+
+Bug Fixes
+---------
+
+- Handle invalid metadata types when looking up a package name in ``pyproject.toml``.
+- Keep the grouping of an ``or`` expression in ``markers`` when ``PipenvMarkers.from_pipfile`` combines it with shorthand marker keys such as ``python_version``, so ``pipenv install --skip-lock`` no longer installs packages on platforms where the combined marker is false.
+- Preserve existing VCS URL prefixes in ``pipenv requirements --no-lock`` exports.
+- Recognize tabs and line breaks as separators in Pipenv category lists.
+- Local ``path`` dependencies are written to the Pipfile as relative paths
+  again on Windows when the shell reports the working directory with a
+  lowercase drive letter (``cd /d c:\proj`` in cmd.exe) or through a ``subst``
+  or mapped drive.  Both used to be mistaken for a different drive, so
+  ``pipenv install -e .`` recorded the machine-specific absolute path instead
+  of ``.``.  `#relative-path-drive-case <https://github.com/pypa/pipenv/issues/relative-path-drive-case>`_
+
+2026.12.2 (2026-11-30)
+======================
+pipenv 2026.12.2 (2026-11-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Fix ``pipenv requirements --categories default`` / ``develop`` printing no packages when combined with ``--from-pipfile`` or ``--no-lock``.
+- Keep the grouping of an ``or`` expression in ``markers`` when it is combined with shorthand marker keys such as ``python_version``.
+- Shorthand Pipfile marker keys such as ``sys_platform = "== 'linux'"`` and
+  ``platform_machine = "== 'arm64'"`` are converted to PEP 508 markers again.
+  They were silently dropped, so packages with those entries could be resolved
+  on platforms where their markers do not match.  `#5884 <https://github.com/pypa/pipenv/issues/5884>`_
+- Fixed marker translation so extra-gated dependencies retain their remaining PEP 508 environment conditions instead of dropping the whole marker.  `#6810 <https://github.com/pypa/pipenv/issues/6810>`_
+- ``pipenv scripts`` now reports a malformed ``[scripts]`` entry with a
+  one-line message and exit status 1 instead of raising an unhandled
+  ``TypeError``.  A non-string value such as ``bad = 42`` is rejected the
+  same way ``pipenv run bad`` already rejects it.  `#6812 <https://github.com/pypa/pipenv/issues/6812>`_
+- Keep ``${ENV_VAR}`` placeholders in the username of a credential-bearing URL intact when redacting credentials, instead of percent-encoding them into ``%24%7BENV_VAR%7D``; ordinary usernames are still quoted.  `#env-var-username-redaction <https://github.com/pypa/pipenv/issues/env-var-username-redaction>`_
+- Fix VCS entries whose URL carries a user in the netloc (``git+ssh://git@github.com/org/repo.git``) being written to the Pipfile with the host mistaken for the revision (``git = "ssh://git"``, ``ref = "github.com/org/repo.git"``); the revision is now split off only when it appears after the netloc, so refless ssh URLs are recorded intact and branch names containing ``/`` are still detected.  `#vcs-ref-netloc <https://github.com/pypa/pipenv/issues/vcs-ref-netloc>`_
+
+2026.12.1 (2026-11-25)
+======================
+pipenv 2026.12.1 (2026-11-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Normalize package names in generated ``pylock.toml`` files as PEP 751 requires, so that pip no longer rejects dependencies such as ``jaraco.classes``.  `#6807 <https://github.com/pypa/pipenv/issues/6807>`_
+- ``pipenv clean`` now displays pip's error output when a package cannot be uninstalled.  `#clean-uninstall-stderr <https://github.com/pypa/pipenv/issues/clean-uninstall-stderr>`_
+- Fixed ``pipenv requirements --no-lock`` dropping shorthand environment markers such as ``platform_machine`` from Pipfile entries.  `#no-lock-shorthand-markers <https://github.com/pypa/pipenv/issues/no-lock-shorthand-markers>`_
+
+2026.12.0 (2026-11-24)
+======================
+pipenv 2026.12.0 (2026-11-24)
+=============================
+
+
+Bug Fixes
+---------
+
+- Keep the ``sys_platform`` key of path and file entries in the output of ``pipenv requirements --from-pipfile``,
+  as is already done for version and VCS entries.
+- Uninstall editable packages by their resolved distribution name instead of passing
+  editable install arguments to pip, so ``pipenv uninstall -e ./package`` also
+  removes the installed package from the environment.
+- ``pipenv install -r <url>`` now imports the downloaded requirements file.
+  The temporary file was deleted before it was read,
+  and on Windows the download could not open it.  `#6786 <https://github.com/pypa/pipenv/issues/6786>`_
+- Preserve literal percent escapes in local file paths when converting file URLs,
+  so requirements files with names such as ``requirements%20dev.txt`` can be opened.  `#6790 <https://github.com/pypa/pipenv/issues/6790>`_
+- Fix ``pipenv graph --json``, ``--json-tree`` and ``--bare`` printing invalid JSON when a line is wider than the terminal, by no longer letting Rich wrap or interpret markup in the output.  `#6793 <https://github.com/pypa/pipenv/issues/6793>`_
+- Constraint files no longer keep the ``--cache-dir`` path as a stray option,
+  which broke ``pipenv install`` when the cache path contained a quote.  `#6795 <https://github.com/pypa/pipenv/issues/6795>`_
+- ``pipenv install --skip-lock`` no longer generates VCS requirement URLs with an empty ``@`` revision for Pipfile entries without a ``ref``, and metadata parsing no longer raises ``IndexError`` for ``Name:`` fields without a trailing space.  `#6798 <https://github.com/pypa/pipenv/issues/6798>`_,
+  `#6799 <https://github.com/pypa/pipenv/issues/6799>`_
+- Numeric ``PIPENV_*`` environment variables (``PIPENV_INSTALL_TIMEOUT``, ``PIPENV_MAX_DEPTH``, ``PIPENV_TIMEOUT``, ``PIPENV_REQUESTS_TIMEOUT``, ``PIPENV_MAX_RETRIES``) no longer crash every Pipenv command with a ``ValueError`` traceback when set to a non-integer value; the documented default is used instead.  `#env-int-settings-fallback <https://github.com/pypa/pipenv/issues/env-int-settings-fallback>`_
+- Keep the ``extras`` of file/path dependencies in ``pipenv requirements`` output
+  (with and without ``--no-lock``) instead of silently dropping them.  `#requirements-path-extras <https://github.com/pypa/pipenv/issues/requirements-path-extras>`_
+- Escape Rich markup in pip's stdout/stderr when printing ``Locking Failed!`` and ``pipenv graph`` errors, so bracketed text such as ``requests[security]`` is no longer swallowed or misparsed.  `#resolver-escape-rich-markup <https://github.com/pypa/pipenv/issues/resolver-escape-rich-markup>`_
+- Fix the direct ``pip install safety`` retry in ``pipenv check`` and ``pipenv scan``, which raised a swallowed ``TypeError`` and never ran.  `#safety-direct-install-retry <https://github.com/pypa/pipenv/issues/safety-direct-install-retry>`_
+- ``pipenv run`` no longer crashes with a raw ``IndexError``/``TypeError`` traceback when a ``[scripts]`` entry is malformed (e.g. an empty inline table ``name = {}`` or a non-string value); a clean error naming the script is printed instead.  `#scripts-malformed-entry <https://github.com/pypa/pipenv/issues/scripts-malformed-entry>`_
+- Fix ``pipenv clean`` and ``pipenv uninstall`` aborting with a traceback at the first failing ``pip uninstall`` instead of continuing with the remaining packages and exiting non-zero.  `#uninstall-failure-continues <https://github.com/pypa/pipenv/issues/uninstall-failure-continues>`_
+- Show pip's error output when ``pipenv uninstall`` fails to uninstall a package, instead of only a generic message.  `#uninstall-stderr <https://github.com/pypa/pipenv/issues/uninstall-stderr>`_
+
+Relates to dev process changes
+------------------------------
+
+- Quote release tag messages safely so changelog backticks, dollar signs, quotes,
+  and backslashes are preserved instead of being interpreted by the shell.
+- Fix the vendoring license download on Python 3.15 CI runners:
+  install ``setuptools`` for ``--no-build-isolation`` sdist builds,
+  skip ``# via`` annotation lines in ``vendor.txt``,
+  and find the missing build backend anywhere in pip's error output.
+
 2026.11.0 (2026-11-08)
 ======================
 pipenv 2026.11.0 (2026-11-08)

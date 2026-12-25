@@ -8,6 +8,8 @@ from pipenv.exceptions import ResolutionFailure
 from pipenv.routines.context import RoutineContext
 from pipenv.utils import err
 from pipenv.utils.dependencies import (
+    disjoint_platforms,
+    filter_disjoint_platform_constraints,
     get_pipfile_category_using_lockfile_section,
 )
 
@@ -388,7 +390,7 @@ def do_lock(project, ctx: RoutineContext):
         if write:
             if not quiet:  # Alert the user of progress.
                 err.print(
-                    f"Locking [yellow][{pipfile_category}][/yellow] dependencies..."
+                    f"Locking [yellow]\\[{pipfile_category}][/yellow] dependencies..."
                 )
 
         # Prune old lockfile category as new one will be created.
@@ -428,8 +430,14 @@ def do_lock(project, ctx: RoutineContext):
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
-        if category != "default" and use_default_constraints:
-            category_default_deps = resolved_default_deps
+        if (
+            category != "default"
+            and use_default_constraints
+            and resolved_default_deps is not None
+        ):
+            category_default_deps = filter_disjoint_platform_constraints(
+                resolved_default_deps, packages
+            )
 
         try:
             # Mutates the lockfile
@@ -486,10 +494,20 @@ def do_lock(project, ctx: RoutineContext):
                 )
     if write:
         lockfile.update({"_meta": project.lockfile.meta()})
-        project.lockfile.write(lockfile)
+        from pipenv.utils.pylock import PylockError
+
+        try:
+            project.lockfile.write(lockfile)
+        except PylockError:
+            sys.exit(1)
         if not quiet:
+            lock_name = (
+                os.path.basename(project.lockfile.pylock_output_path)
+                if project.settings.pylock_only
+                else "Pipfile.lock"
+            )
             err.print(
-                f"Updated Pipfile.lock ({project.lockfile.hash()})!",
+                f"Updated {lock_name} ({project.lockfile.hash()})!",
                 style="bold",
             )
     else:
@@ -499,5 +517,6 @@ def do_lock(project, ctx: RoutineContext):
 
 def overwrite_with_default(default, dev):
     for pkg in set(dev) & set(default):
-        dev[pkg] = default[pkg]
+        if not disjoint_platforms(default[pkg], dev[pkg]):
+            dev[pkg] = default[pkg]
     return dev

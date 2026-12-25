@@ -7,10 +7,11 @@ no network access.
 import hashlib
 import shutil
 import subprocess
-import zipfile
 from pathlib import Path
 
 import pytest
+
+from tests.integration.package_fixtures import add_to_index, write_wheel
 
 pytestmark = [
     pytest.mark.lock,
@@ -33,35 +34,6 @@ def _strip_requires_python_markers(section):
             del entry["markers"]
         cleaned[name] = entry
     return cleaned
-
-
-def _write_wheel(directory, name, version, requires=()):
-    """Write a minimal wheel into ``directory`` and return its path."""
-    directory.mkdir(parents=True, exist_ok=True)
-    wheel = directory / f"{name}-{version}-py3-none-any.whl"
-    dist_info = f"{name}-{version}.dist-info"
-    metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-    metadata += "".join(f"Requires-Dist: {r}\n" for r in requires)
-    with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr(f"{name}.py", "")
-        archive.writestr(f"{dist_info}/METADATA", metadata)
-        archive.writestr(
-            f"{dist_info}/WHEEL",
-            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
-            "Tag: py3-none-any\n",
-        )
-        archive.writestr(f"{dist_info}/RECORD", "")
-    return wheel
-
-
-def _add_to_index(root, name, version, requires=()):
-    """Add a package to the simple index at ``root``; return the wheel."""
-    wheel = _write_wheel(root / name, name, version, requires)
-    links = "".join(
-        f'<a href="{w.name}">{w.name}</a>' for w in sorted((root / name).glob("*.whl"))
-    )
-    (root / name / "index.html").write_text(f"<html><body>{links}</body></html>")
-    return wheel
 
 
 def _write_two_index_pipfile(p, public, private, packages, dev_packages):
@@ -90,9 +62,9 @@ def test_uv_backend_pin_in_other_category_restricts_transitive_use(
     pipenv_instance_file_pypi, tmp_path
 ):
     public, private = tmp_path / "public", tmp_path / "private"
-    _add_to_index(public, "shared", "2.0")
-    _add_to_index(public, "devtool", "1.0", requires=["shared"])
-    wheel = _add_to_index(private, "shared", "1.0")
+    add_to_index(public, "shared", "2.0")
+    add_to_index(public, "devtool", "1.0", requires=["shared"])
+    wheel = add_to_index(private, "shared", "1.0")
     with pipenv_instance_file_pypi() as p:
         _write_two_index_pipfile(
             p,
@@ -115,10 +87,10 @@ def test_uv_backend_unused_pin_in_other_category_is_not_locked(
     pipenv_instance_file_pypi, tmp_path
 ):
     public, private = tmp_path / "public", tmp_path / "private"
-    _add_to_index(public, "devtool", "1.0")
-    _add_to_index(private, "helper", "1.0")
-    _add_to_index(private, "shared", "1.0", requires=["helper"])
-    _add_to_index(public, "helper", "1.0")
+    add_to_index(public, "devtool", "1.0")
+    add_to_index(private, "helper", "1.0")
+    add_to_index(private, "shared", "1.0", requires=["helper"])
+    add_to_index(public, "helper", "1.0")
     with pipenv_instance_file_pypi() as p:
         _write_two_index_pipfile(
             p,
@@ -135,8 +107,8 @@ def test_uv_backend_unused_pin_in_other_category_is_not_locked(
 def test_uv_backend_local_requirements(pipenv_instance_file_pypi, tmp_path):
     """Each local form the Pipfile can express, through a real uv run."""
     index = tmp_path / "index"
-    _add_to_index(index, "helper", "1.0")
-    wheel = _write_wheel(tmp_path / "wheels", "localwheel", "1.0")
+    add_to_index(index, "helper", "1.0")
+    wheel = write_wheel(tmp_path / "wheels", "localwheel", "1.0")
 
     def write_project(root, name):
         root.mkdir(parents=True)

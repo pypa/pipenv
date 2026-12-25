@@ -1,19 +1,35 @@
+import os
+import shlex
 from unittest.mock import MagicMock
+
+import pytest
 
 from pipenv.patched.pip._internal.index.package_finder import CandidateEvaluator
 from pipenv.patched.pip._internal.models.candidate import InstallationCandidate
 from pipenv.patched.pip._internal.models.release_control import ReleaseControl
+from pipenv.patched.pip._internal.req.req_file import get_line_parser
 from pipenv.patched.pip._internal.resolution.resolvelib.requirements import (
     SpecifierRequirement,
 )
+from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import (
     SpecifierSet as PipSpecifierSet,
 )
 from pipenv.patched.pip._vendor.packaging.version import Version as PipVersion
 from pipenv.utils.dependencies import (
+    HackedPythonVersion,
     _file_url_to_relative_path,
     clean_resolved_dep,
+    expansive_install_req_from_line,
     file_path_from_pipfile,
+    install_req_from_pipfile,
+    parse_metadata_file,
+    parse_pkginfo_file,
+    prepare_constraint_file,
+    quote_editable_line_for_requirements_file,
+    requirement_from_lockfile,
+    translate_markers,
 )
 from pipenv.vendor.packaging.specifiers import SpecifierSet
 
@@ -73,6 +89,11 @@ def test_file_path_from_pipfile_with_extras_appends_bracket_for_bare_paths():
     )
 
     assert req_str == "./local/pkg[dev]"
+
+
+def test_clean_resolved_dep_preserves_skipped_version_specifier():
+    dep = {"name": "demo", "version": ">=1.16.0", "markers": "sys_platform == 'darwin'"}
+    assert clean_resolved_dep(None, dep)["demo"]["version"] == ">=1.16.0"
 
 
 def test_clean_resolved_dep_with_vcs_url():
@@ -136,7 +157,17 @@ class TestFileUrlToRelativePath:
         base = "/home/user/my-project"
         url = "file:///home/user/my-project/vendor/local-pkg"
         result = _file_url_to_relative_path(url, base)
-        assert result == "vendor/local-pkg"
+        assert result == "./vendor/local-pkg"
+
+    def test_direct_child_keeps_dot_prefix(self):
+        # pip reads a bare "local-pkg" as a package name to fetch from the
+        # index; "./local-pkg" is the local directory.
+        base = "/home/user/my-project"
+        url = "file:///home/user/my-project/local-pkg"
+        result = _file_url_to_relative_path(url, base)
+        assert result == "./local-pkg"
+        line = requirement_from_lockfile("local-pkg", {"file": result}, include_hashes=False)
+        assert line == "./local-pkg"
 
 
 def test_clean_resolved_dep_converts_file_url_subdep():
@@ -689,6 +720,16 @@ class TestConfigSettingsPipArgs:
             ["--no-build-isolation"],
         )
 
+    def test_single_pip_arg_stays_one_argument(self):
+        from pipenv.routines.install import _pip_args_for_dependency
+
+        dependency = MagicMock()
+        dependency.name = "demo"
+        arg = "--config-settings=message=hello world"
+        lockfile = {"demo": {"pip_args": arg}}
+
+        assert _pip_args_for_dependency(dependency, lockfile) == (arg,)
+
     def test_package_args_match_normalized_lockfile_name(self):
         from pipenv.routines.install import _pip_args_for_dependency
 
@@ -798,6 +839,24 @@ class TestEnsurePathIsRelative:
         assert "\\" not in result
         assert result == "./a/b/c"
 
+    @pytest.mark.skipif(os.name != "nt", reason="Windows drive letters only")
+    def test_lowercase_drive_letter_in_cwd_is_still_same_drive(self, tmp_path):
+        r"""A lowercase drive letter in cwd must not be mistaken for another drive.
+
+        cmd.exe keeps the drive letter exactly as typed in ``cd /d c:\proj``,
+        so ``Path.cwd()`` reports ``c:`` while ``Path(...).resolve()`` reports
+        ``C:``.  The two refer to the same drive, so the result must still be
+        a relative path, not the absolute one written for a foreign drive.
+        """
+        pkg_dir = tmp_path / "mypackage"
+        pkg_dir.mkdir()
+        lowered_cwd = tmp_path.drive.lower() + str(tmp_path)[len(tmp_path.drive) :]
+        assert lowered_cwd != str(tmp_path)
+        result = self._call(str(pkg_dir), cwd=lowered_cwd)
+        assert result == "./mypackage"
+        result = self._call(str(tmp_path), cwd=lowered_cwd)
+        assert result == "."
+
 
 # ---------------------------------------------------------------------------
 # Tests for dependency_as_pip_install_line – editable local-path handling
@@ -868,6 +927,102 @@ class TestDependencyAsPipInstallLineEditable:
         result = self._call("pkg", dep)
         assert result == "pkg @ https://example.com/pkg-1.0-py3-none-any.whl"
 
+    @pytest.mark.parametrize(
+        "dep, expected",
+        [
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1"},
+                "-e git+file:///repo@v1#egg=pkg",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "editable": True},
+                "-e git+file:///repo@v1#egg=pkg",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "subdirectory": "sub"},
+                "-e git+file:///repo@v1#egg=pkg&subdirectory=sub",
+            ),
+            (
+                {"git": "file:///repo#egg=pkg", "ref": "v1", "extras": ["x"]},
+                "-e git+file:///repo@v1#egg=pkg[x]",
+            ),
+            # Without a fragment the line is unchanged.
+            ({"git": "file:///repo", "ref": "v1"}, "-e git+file:///repo@v1#egg=pkg"),
+            ({"git": "file:///repo#egg=pkg"}, "-e git+file:///repo#egg=pkg"),
+        ],
+    )
+    def test_editable_vcs_ref_goes_before_url_fragment(self, dep, expected):
+        """The ref must go before an ``#egg=`` fragment already in the URL.
+
+        Appended after it, the egg name became ``pkg@v1`` and pip rejected the
+        line with InvalidEggFragment, so ``pipenv lock`` failed.
+        """
+        from pipenv.patched.pip._internal.req.constructors import parse_editable
+
+        result = self._call("pkg", dep)
+        assert result == expected
+        name, url, _ = parse_editable(result[len("-e ") :])
+        assert name == "pkg"
+        assert url.startswith("git+file:///repo")
+
+
+class TestRequirementFromLockfileEditable:
+    """Editable local-path handling for the lockfile -> pip line readers.
+
+    ``requirement_from_lockfile`` and ``requirement_from_pipfile`` must
+    prepend ``-e`` whenever ``editable=True`` regardless of whether the
+    directory exists on the current filesystem, matching
+    ``dependency_as_pip_install_line`` (issue #5925).  On a CI or
+    cross-machine run the directory is often absent, and a bare path with
+    no ``-e`` would install the package non-editable or fail outright.
+    """
+
+    def _lockfile(self, path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        return requirement_from_lockfile(
+            "mylib", {"path": path, "editable": True}, include_hashes=False
+        )
+
+    def test_editable_absent_path_keeps_dash_e(self, tmp_path):
+        """Editable local path that does not exist keeps '-e'."""
+        missing = tmp_path / "does-not-exist"
+        assert not missing.exists()
+        result = self._lockfile(str(missing))
+        assert result.startswith("-e ")
+
+    def test_editable_existing_dir_keeps_dash_e(self, tmp_path):
+        result = self._lockfile(str(tmp_path))
+        assert result.startswith("-e ")
+
+    def test_pipfile_variant_matches(self, tmp_path):
+        """requirement_from_pipfile agrees on the absent-dir case."""
+        from pipenv.utils.dependencies import requirement_from_pipfile
+
+        missing = tmp_path / "does-not-exist"
+        result = requirement_from_pipfile(
+            "mylib", {"path": str(missing), "editable": True}, include_markers=True
+        )
+        assert result.startswith("-e ")
+
+    def test_non_editable_path_no_dash_e(self, tmp_path):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib", {"path": str(tmp_path)}, include_hashes=False
+        )
+        assert not result.startswith("-e ")
+
+    def test_editable_remote_url_no_dash_e(self):
+        from pipenv.utils.dependencies import requirement_from_lockfile
+
+        result = requirement_from_lockfile(
+            "mylib",
+            {"file": "https://example.com/mylib-1.0.tar.gz", "editable": True},
+            include_hashes=False,
+        )
+        assert "-e" not in result
+
 
 
 class TestPep423Name:
@@ -875,8 +1030,8 @@ class TestPep423Name:
 
     These tests pin the post-W4 behaviour:
     * Plain names get lowercased and have ``_`` rewritten to ``-``.
-    * Inputs that contain a VCS scheme token (``git``, ``svn``, ``hg``, ``bzr``)
-      or URL scheme token (``http://``, ``https://`` ...) are returned with
+    * Inputs that contain a VCS scheme prefix (``git+``, ``svn+``, ``hg+``, ``bzr+``)
+      or URL scheme separator (``://``) are returned with
       only the lowercase rewrite applied; the ``_``->``-`` rewrite is
       *skipped* so URL/VCS specifiers are not mangled.
 
@@ -925,6 +1080,28 @@ class TestPep423Name:
         result = self._call("git+ssh://github.com/foo/some_repo")
         assert "_" in result
         assert result == "git+ssh://github.com/foo/some_repo"
+
+    @pytest.mark.parametrize(
+        "name, expected",
+        [
+            ("python_gitlab", "python-gitlab"),
+            ("Flask_GitHub", "flask-github"),
+            ("python_digitalocean", "python-digitalocean"),
+            ("hg_evolve", "hg-evolve"),
+            ("pysvn_tools", "pysvn-tools"),
+            ("bzr_fastimport", "bzr-fastimport"),
+        ],
+    )
+    def test_vcs_name_inside_plain_name_still_rewrites_underscore(self, name, expected):
+        # "git", "hg", "svn" and "bzr" are also substrings of plain distribution
+        # names, so only ``://`` or the ``<vcs>+`` prefix marks a URL or VCS line.
+        assert self._call(name) == expected
+
+    @pytest.mark.parametrize(
+        "url", ["ssh://git@host/some_repo", "git+git@github.com:foo/some_repo.git"]
+    )
+    def test_other_url_and_vcs_forms_skip_underscore_rewrite(self, url):
+        assert self._call(url) == url
 
     def test_https_url_skips_underscore_rewrite(self):
         result = self._call("https://example.com/pkg_with_underscore.tar.gz")
@@ -1093,3 +1270,539 @@ class TestIsEditable:
         )
         assert self._call(doc["packages"]["foo"]) is True
         assert self._call(doc["packages"]["bar"]) is False
+
+
+class TestInstallReqFromPipfileVcsRef:
+    """A VCS Pipfile entry without a ``ref`` must not produce a URL with an
+    empty revision.
+
+    ``install_req_from_pipfile`` formatted the requirement as
+    ``f"{vcs_url}@{ref}"`` unconditionally, so the common refless entry
+    (``{"git": "https://github.com/user/repo.git"}``) produced
+    ``git+https://github.com/user/repo.git@``.  pip's VCS parser rejects
+    such a URL with ``InstallationError: The URL ... has an empty revision
+    (after @) which is not supported``, which broke e.g.
+    ``pipenv install --skip-lock`` for VCS dependencies (the lockfile path
+    via ``dependency_as_pip_install_line`` already guards the ``@`` with
+    ``if dep.get("ref")``).
+    """
+
+    def test_refless_git_link_has_no_empty_revision(self):
+        from pipenv.patched.pip._internal.vcs.versioncontrol import VcsSupport
+
+        install_req, _, req_str = install_req_from_pipfile(
+            "requests", {"git": "https://github.com/psf/requests.git"}
+        )
+        assert install_req.link.url == "git+https://github.com/psf/requests.git"
+        # The produced URL must survive pip's own VCS URL parser.
+        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
+            install_req.link.url
+        )
+        assert url == "https://github.com/psf/requests.git"
+        assert rev is None
+
+    def test_refless_git_editable_link_has_no_empty_revision(self):
+        from pipenv.patched.pip._internal.vcs.versioncontrol import VcsSupport
+
+        install_req, _, req_str = install_req_from_pipfile(
+            "requests", {"git": "https://github.com/psf/requests.git", "editable": True}
+        )
+        assert req_str == "-e requests @ git+https://github.com/psf/requests.git"
+        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
+            install_req.link.url
+        )
+        assert rev is None
+
+    def test_explicit_ref_is_preserved(self):
+        from pipenv.patched.pip._internal.vcs.versioncontrol import VcsSupport
+
+        install_req, _, req_str = install_req_from_pipfile(
+            "requests", {"git": "https://github.com/psf/requests.git", "ref": "v1.0"}
+        )
+        assert req_str == "requests @ git+https://github.com/psf/requests.git@v1.0"
+        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
+            install_req.link.url
+        )
+        assert url == "https://github.com/psf/requests.git"
+        assert rev == "v1.0"
+
+
+class TestParseMetadataFile:
+    """``parse_metadata_file``/``parse_pkginfo_file`` contract: return the
+    project name, or None when it cannot be found — never raise.
+
+    Both functions used ``line.split("Name: ")[1]``, which raised an
+    IndexError on metadata lines without the space after the colon
+    (``Name:pypa``), crashing best-effort package-name discovery for local
+    directories and archives.
+    """
+
+    def test_name_with_space(self):
+        assert parse_metadata_file("Metadata-Version: 2.1\nName: pypa\n") == "pypa"
+
+    def test_name_without_space(self):
+        assert parse_metadata_file("Metadata-Version: 2.1\nName:pypa\n") == "pypa"
+
+    def test_empty_name_value_returns_none(self):
+        assert parse_metadata_file("Name:\nVersion: 1.0\n") is None
+
+    def test_missing_name_returns_none(self):
+        assert parse_metadata_file("Version: 1.0\n") is None
+
+    def test_pkginfo_name_without_space(self):
+        assert parse_pkginfo_file("Name:no-space\nVersion: 1.0\n") == "no-space"
+
+
+class TestInstallReqFromPipfileVcsExtras:
+    """A Pipfile VCS entry that carries ``extras`` must not glue the extras
+    onto the VCS URL.
+
+    ``install_req_from_pipfile`` builds the PEP 508 direct-reference form
+    ``name[extras] @ <vcs_url>@<ref>`` itself, so appending the extras a
+    second time to the raw URL produces ``...@<ref>[extra]`` — pip then
+    treats ``<ref>[extra]`` as the VCS revision, and ``git checkout`` of
+    that revision fails (brackets are invalid in git refnames).
+    """
+
+    def _build(self, pipfile_entry):
+        from pipenv.utils.dependencies import install_req_from_pipfile
+
+        return install_req_from_pipfile("requests", pipfile_entry)
+
+    def test_vcs_with_ref_and_extras_keeps_extras_off_url(self):
+        _install_req, _markers, req_str = self._build(
+            {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0", "extras": ["socks"]}
+        )
+        assert req_str == (
+            "requests[socks] @ git+https://github.com/psf/requests.git@v2.31.0"
+        )
+
+    def test_vcs_with_ref_and_extras_link_has_clean_revision(self):
+        from pipenv.utils.dependencies import get_vcs_backend
+
+        install_req, _markers, _req_str = self._build(
+            {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0", "extras": ["socks"]}
+        )
+        url, rev, _auth = get_vcs_backend("git").get_url_rev_and_auth(install_req.link.url)
+        assert url == "https://github.com/psf/requests.git"
+        assert rev == "v2.31.0"
+
+    def test_vcs_without_extras_with_ref_unchanged(self):
+        _install_req, _markers, req_str = self._build(
+            {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0"}
+        )
+        assert req_str == (
+            "requests @ git+https://github.com/psf/requests.git@v2.31.0"
+        )
+
+
+class TestNameDiscoveryParsersMalformedInput:
+    """The name-discovery parsers feed ``determine_package_name`` (best-effort,
+    contract: return None when the name cannot be determined).  Malformed
+    input files must not raise — ``determine_package_name`` only guards
+    PermissionError, so any parser exception aborts ``pipenv install ./dir``.
+    """
+
+    def _setup(self, content):
+        from pipenv.utils.dependencies import parse_setup_file
+
+        return parse_setup_file(content)
+
+    def _cfg(self, content):
+        from pipenv.utils.dependencies import parse_cfg_file
+
+        return parse_cfg_file(content)
+
+    def _toml(self, content):
+        from pipenv.utils.dependencies import parse_toml_file
+
+        return parse_toml_file(content)
+
+    # --- valid input still works (guards against over-broad try/except) ---
+
+    def test_valid_setup_py(self):
+        assert self._setup("NAME = 'mypkg'\nsetup(name=NAME)\n") == "mypkg"
+
+    def test_valid_cfg(self):
+        assert self._cfg("[metadata]\nname = mypkg\n") == "mypkg"
+
+    def test_valid_toml_project(self):
+        assert self._toml('[project]\nname = "mypkg"\n') == "mypkg"
+
+    # --- malformed input must return None, not raise ---
+
+    def test_setup_py_syntax_error_returns_none(self):
+        assert self._setup("def broken(\n") is None
+
+    def test_cfg_duplicate_option_returns_none(self):
+        assert self._cfg("[metadata]\nname = a\nname = b\n") is None
+
+    def test_cfg_missing_section_header_returns_none(self):
+        assert self._cfg("name = mypkg\n") is None
+
+    def test_toml_decode_error_returns_none(self):
+        assert self._toml("not [valid") is None
+
+    def test_toml_poetry_without_name_returns_none(self):
+        content = '[tool.poetry]\npackages = [{include = "mylib"}]\n'
+        assert self._toml(content) is None
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "project = 1",
+            'project = ["name"]',
+            "[project]\nname = 123",
+            "tool = false",
+            '[tool]\npoetry = "mylib"',
+            '[tool.poetry]\nname = ["mylib"]',
+        ],
+    )
+    def test_toml_invalid_metadata_shape_returns_none(self, content):
+        assert self._toml(content) is None
+
+    def test_toml_invalid_project_name_can_use_poetry_name(self):
+        content = '[project]\nname = 123\n[tool.poetry]\nname = "mylib"\n'
+        assert self._toml(content) == "mylib"
+
+
+def test_prepare_constraint_file_drops_cache_dir_value(tmp_path):
+    cache_dir = "/home/Testin'User/.cache/pipenv"
+    path = prepare_constraint_file(
+        ["six==1.16.0"],
+        directory=str(tmp_path),
+        sources=[
+            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+        ],
+        pip_args=[
+            "-i",
+            "https://pypi.org/simple",
+            "--cache-dir",
+            cache_dir,
+            "--pre",
+            "--cache-dir=/other/cache",
+            "--no-build-isolation",
+        ],
+    )
+    with open(path) as f:
+        lines = f.read().splitlines()
+
+    assert lines[0] == "-i https://pypi.org/simple"
+    assert "--pre" in lines
+    assert "six==1.16.0" in lines
+    assert not any("cache" in line for line in lines)
+    assert not any("build-isolation" in line for line in lines)
+    for line in lines:
+        shlex.split(line)
+
+
+def test_translate_markers_strips_extra_clause_and_preserves_sibling_conditions():
+    entry = {
+        "version": "==1.0.0",
+        "markers": "sys_platform == 'win32' and extra == 'socks'",
+    }
+
+    assert translate_markers(entry) == {
+        "version": "==1.0.0",
+        "markers": "sys_platform == 'win32'",
+    }
+
+
+def test_translate_markers_preserves_non_extra_marker_literal_containing_extra():
+    entry = {
+        "version": "==1.0.0",
+        "markers": "platform_release != '5.15-extra'",
+    }
+
+    assert translate_markers(entry) == {
+        "version": "==1.0.0",
+        "markers": "platform_release != '5.15-extra'",
+    }
+
+
+@pytest.mark.parametrize(
+    "marker, expected",
+    [
+        ("python_version < '3.8' or extra == 'socks'", None),
+        ("extra == 'socks' or python_version < '3.8'", None),
+        (
+            "sys_platform == 'win32' and (python_version < '3.8' or extra == 'socks')",
+            "sys_platform == 'win32'",
+        ),
+        (
+            "python_version < '3.8' or sys_platform == 'win32' and extra == 'socks'",
+            "python_version < '3.8' or sys_platform == 'win32'",
+        ),
+        ("platform_release == 'extra'", "platform_release == 'extra'"),
+    ],
+)
+def test_translate_markers_treats_extra_clause_as_met(marker, expected):
+    entry = {"version": "==1.0.0", "markers": marker}
+
+    assert translate_markers(entry).get("markers") == expected
+
+
+def test_translate_markers_omits_bare_extra_clause():
+    entry = {"version": "==1.0.0", "markers": "extra == 'socks'"}
+
+    assert translate_markers(entry) == {"version": "==1.0.0"}
+
+
+def test_translate_markers_keeps_os_name_shorthand():
+    entry = {"version": "==1.0.0", "os_name": "== 'nt'"}
+
+    assert translate_markers(entry) == {
+        "version": "==1.0.0",
+        "markers": "os_name == 'nt'",
+    }
+
+
+def test_translate_markers_merges_os_name_shorthand_with_markers():
+    entry = {
+        "version": "==1.0.0",
+        "markers": "python_version >= '3.10'",
+        "os_name": "== 'nt'",
+    }
+
+    marker = Marker(translate_markers(entry)["markers"])
+    assert marker.evaluate({"os_name": "nt", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "posix", "python_version": "3.12"})
+    assert not marker.evaluate({"os_name": "nt", "python_version": "3.9"})
+
+
+def test_dependency_as_pip_install_line_keeps_os_name_shorthand_marker():
+    from pipenv.utils.dependencies import dependency_as_pip_install_line
+
+    line = dependency_as_pip_install_line(
+        "six",
+        {"version": "==1.17.0", "os_name": "== 'nt'"},
+        include_hashes=False,
+        include_markers=True,
+        include_index=False,
+        indexes=[],
+    )
+
+    assert line == "six==1.17.0; os_name == 'nt'"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {
+            "version": "*",
+            "markers": "sys_platform == 'linux' or sys_platform == 'darwin'",
+            "python_version": ">= '3.12'",
+        },
+        {
+            "version": "*",
+            "markers": "(sys_platform == 'linux' or sys_platform == 'darwin')",
+            "python_version": ">= '3.12'",
+        },
+    ],
+)
+def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
+    marker = Marker(translate_markers(entry)["markers"])
+
+    def matches(platform, python):
+        return marker.evaluate({"sys_platform": platform, "python_version": python})
+
+    assert not matches("linux", "3.11")
+    assert not matches("darwin", "3.11")
+    assert matches("linux", "3.12")
+    assert matches("darwin", "3.12")
+    assert not matches("win32", "3.12")
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("-e ./my pkg", '-e "./my pkg"'),
+        ("--editable C:/Users/First Last/pkg", '--editable "C:/Users/First Last/pkg"'),
+        ("-e ./pkg", "-e ./pkg"),
+        ('-e "./my pkg"', '-e "./my pkg"'),
+        ("./my pkg", "./my pkg"),
+        ("requests==2.0; python_version >= '3.8'", "requests==2.0; python_version >= '3.8'"),
+    ],
+)
+def test_quote_editable_line_for_requirements_file(line, expected):
+    assert quote_editable_line_for_requirements_file(line) == expected
+
+
+@pytest.mark.parametrize(
+    "target, marker_suffix",
+    [
+        ("./my pkg", "; python_version >= '3.8'"),
+        ("./my pkg", " ; python_version >= '3.8'"),
+        ("./pkg", "; python_version >= '3.8'"),
+        ("./my pkg;sub dir", ""),
+        ("./my pkg; sub dir", " ; platform_version == 'one;two'"),
+        ("C:\\Users\\First Last\\pkg\\", ""),
+        ("\\\\server\\my share\\pkg\\", ""),
+        ('./my "pkg"', ""),
+        ("./O'Brien", ""),
+        ('./my"pkg"', " ; python_version >= '3.8'"),
+        (r"C:\Users\Dev\pkg", ""),
+    ],
+)
+def test_quoted_editable_line_preserves_target_for_pip(target, marker_suffix):
+    line = quote_editable_line_for_requirements_file(f"-e {target}{marker_suffix}")
+    _, options = get_line_parser(None)(line)
+    assert options.editables == [target]
+    if marker_suffix:
+        assert line.endswith(f" {marker_suffix.lstrip()}")
+
+
+def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
+    """pip shlex-splits the option part of a requirements line, so an
+    editable path containing a space must be quoted or pip reads ``-e ./my``."""
+    path = prepare_constraint_file(["-e ./my pkg", "six==1.16.0"], directory=str(tmp_path))
+    with open(path) as f:
+        lines = f.read().splitlines()
+    assert '-e "./my pkg"' in lines
+    assert "six==1.16.0" in lines
+
+
+def _raise_in_python_version(path):
+    with HackedPythonVersion(path):
+        raise ValueError("boom")
+
+
+class TestHackedPythonVersion:
+    """PIP_PYTHON_PATH must be scoped to the ``with`` block."""
+
+    def test_exit_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion("/path/to/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/path/to/python"
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_exit_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with HackedPythonVersion("/new/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/new/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_restores_prior_value(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/prior/python")
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version("/new/python")
+        assert os.environ["PIP_PYTHON_PATH"] == "/prior/python"
+
+    def test_exception_inside_with_unsets_var_when_unset_on_entry(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version("/new/python")
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_is_noop_and_preserves_existing_var(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with HackedPythonVersion(None):
+            assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_falsy_python_path_is_noop_and_stays_unset(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        with HackedPythonVersion(""):
+            assert "PIP_PYTHON_PATH" not in os.environ
+        assert "PIP_PYTHON_PATH" not in os.environ
+
+    def test_falsy_python_path_exit_is_noop_even_with_exception(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        with pytest.raises(ValueError, match="boom"):
+            _raise_in_python_version(None)
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+    def test_restore_same_value_case(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/same/python")
+        with HackedPythonVersion("/same/python"):
+            assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+        assert os.environ["PIP_PYTHON_PATH"] == "/same/python"
+
+    def test_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.delenv("PIP_PYTHON_PATH", raising=False)
+        ctx = HackedPythonVersion("/path/to/python")
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+
+    def test_falsy_path_exit_returns_falsy(self, monkeypatch):
+        monkeypatch.setenv("PIP_PYTHON_PATH", "/existing/python")
+        ctx = HackedPythonVersion(None)
+        ctx.__enter__()
+        assert not ctx.__exit__(None, None, None)
+        assert os.environ["PIP_PYTHON_PATH"] == "/existing/python"
+
+
+@pytest.mark.parametrize(
+    "markers",
+    [
+        None,
+        "python_version >= '3.8'",
+        "'dev' in dependency_groups",
+        "('dev' in dependency_groups) and (python_version >= '3.8')",
+    ],
+)
+def test_pip_args_survive_hashed_archive_install_line(markers):
+    """An unnamed archive is matched to its lock entry by its install line.
+
+    That line carries the locked hashes (and markers), so the match must still
+    find the entry's package-specific ``pip_args``.
+    """
+    from pipenv.routines.install import _pip_args_for_dependency
+    from pipenv.utils.locking import Lockfile
+
+    entry = {
+        "file": "https://example.com/demo-1.0.tar.gz",
+        "hashes": ["sha256:" + "0" * 64],
+        "pip_args": ["--config-settings", "demo=1"],
+    }
+    if markers:
+        entry["markers"] = markers
+    section = {"demo": entry}
+    lockfile = Lockfile(
+        lockfile={"default": section, "develop": {}, "_meta": {}},
+        projectfile=MagicMock(),
+    )
+
+    ((dependency, pip_line),) = lockfile.get_requirements(categories=["default"])
+
+    assert "--hash=sha256:" in pip_line
+    assert _pip_args_for_dependency(dependency, section, pip_line) == (
+        "--config-settings",
+        "demo=1",
+    )
+
+
+@pytest.mark.parametrize(
+    "line, requirement, marker",
+    [
+        ("torch==2.1.0+cu118", "torch==2.1.0+cu118", None),
+        ("torch===2.1.0+cu118", "torch===2.1.0+cu118", None),
+        ("torch[opt]!=2.0.0+cpu,>=2", "torch[opt]!=2.0.0+cpu,>=2", None),
+        (
+            "torch==2.1.0+cu118 ; sys_platform == 'linux'",
+            "torch==2.1.0+cu118",
+            'sys_platform == "linux"',
+        ),
+        (
+            "torch==2.1.0+cu118 -i https://example.com/a+b/simple",
+            "torch==2.1.0+cu118",
+            None,
+        ),
+    ],
+)
+def test_expansive_install_req_keeps_local_version_and_marker(line, requirement, marker):
+    """Everything after a "+" used to be cut off, the marker included."""
+    install_req, _ = expansive_install_req_from_line(line)
+
+    assert install_req.req == Requirement(requirement)
+    assert (str(install_req.markers) if install_req.markers else None) == marker
+
+
+def test_expansive_install_req_keeps_vcs_link_without_spaces():
+    """"name@git+https://..." used to be cut to "name@git"."""
+    install_req, _ = expansive_install_req_from_line(
+        "six@git+https://github.com/benjaminp/six.git@1.16.0"
+    )
+
+    assert install_req.name == "six"
+    assert install_req.link.url == "git+https://github.com/benjaminp/six.git@1.16.0"

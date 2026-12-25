@@ -1,14 +1,13 @@
 import json
 import os
 import re
+import sys
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Dict, Set, Tuple
 
-from pipenv.patched.pip._vendor.packaging.requirements import (
-    InvalidRequirement,
-    Requirement,
-)
+from pipenv.exceptions import JSONParseError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -25,6 +24,8 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.dependency_tree import graph_command
+from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
 from pipenv.utils.resolver import venv_resolve_deps
 
@@ -107,7 +108,7 @@ def do_update(project, ctx: RoutineContext):
             )
             do_lock(project, lock_ctx)
         else:
-            # Pre-sync packages for pipdeptree resolution to avoid conflicts
+            # Sync before inspecting the installed dependency graph.
             if project.lockfile.any_exists:
                 do_sync(project, sync_ctx)
             upgrade(
@@ -136,53 +137,18 @@ def do_update(project, ctx: RoutineContext):
 
 
 def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
-    """Map each installed package to the installed packages that depend on it.
+    """Get reverse dependencies from the project interpreter's installed metadata."""
+    cmd_args = graph_command(project.venv_locator.python(), "--dependents")
+    result = run_command(cmd_args, is_verbose=project.s.is_verbose())
+    try:
+        dependents = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise JSONParseError(result.stdout, result.stderr) from exc
 
-    Built from the project environment's installed distributions, so no
-    external tool is needed. The result maps a canonical package name to a set
-    of ``(dependent_name, required_version)`` tuples. Transitive dependents are
-    included. ``required_version`` is the specifier a *direct* dependent places
-    on the package, or ``"Any"`` when it has none or the dependent is only
-    transitive.
-    """
-    direct: Dict[str, Dict[str, str]] = defaultdict(dict)
-    installed = {}
-    for dist in project.environment.get_installed_packages():
-        name = dist.metadata["Name"]
-        if name:
-            installed[canonicalize_name(name)] = dist
-
-    for dependent, dist in installed.items():
-        for line in dist.requires or []:
-            try:
-                req = Requirement(line)
-            except InvalidRequirement:  # noqa: PERF203
-                continue
-            # Extras-only requirements are optional, and markers are not
-            # evaluated because the environment's interpreter may differ from
-            # pipenv's: only edges to packages that are installed count.
-            if req.marker is not None and "extra" in str(req.marker):
-                continue
-            target = canonicalize_name(req.name)
-            if target in installed and target != dependent:
-                direct[target][dependent] = str(req.specifier) or "Any"
-
-    reverse_deps = defaultdict(set)
-    for package in installed:
-        seen = {package}
-        queue = []
-        for dependent, spec in direct.get(package, {}).items():
-            seen.add(dependent)
-            reverse_deps[package].add((dependent, spec))
-            queue.append(dependent)
-        while queue:
-            current = queue.pop()
-            for dependent in direct.get(current, {}):
-                if dependent not in seen:
-                    seen.add(dependent)
-                    reverse_deps[package].add((dependent, "Any"))
-                    queue.append(dependent)
-    return reverse_deps
+    return {
+        name: {(dependent, spec) for dependent, spec in entries}
+        for name, entries in dependents.items()
+    }
 
 
 def check_version_conflicts(
@@ -286,14 +252,17 @@ def get_modified_pipfile_entries(project, pipfile_categories):
         lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
         pipfile_packages = project.pipfile.parsed.get(pipfile_category, {})
         locked_packages = lockfile.get(lockfile_category, {})
+        # Lockfile keys are normalized, Pipfile keys may not be (e.g. "Django").
+        normalized_locked = {pep423_name(name): name for name in locked_packages}
 
         for package_name, pipfile_entry in pipfile_packages.items():
-            if package_name not in locked_packages:
+            locked_name = normalized_locked.get(pep423_name(package_name))
+            if locked_name is None:
                 # New package
                 modified[lockfile_category][package_name] = pipfile_entry
                 continue
 
-            locked_entry = locked_packages[package_name]
+            locked_entry = locked_packages[locked_name]
             is_modified = False
             locked_version = locked_entry.get("version", "")
 
@@ -467,10 +436,26 @@ def _process_package_args(
             install_req, package, category=pipfile_category, index_name=index_name
         )
 
+        # A bare package name asks for a newer version of what the Pipfile already
+        # describes, so keep its specifier, extras, markers, index or VCS source.
+        existing_entry = None
+        if not index_name and canonicalize_name(package.strip()) == canonicalize_name(
+            normalized_name
+        ):
+            existing_entry = project.pipfile.get_entry(normalized_name, pipfile_category)
+            # Leave out invalid entries such as the number in ``six = 1.11``.
+            if not isinstance(existing_entry, (str, Mapping)):
+                existing_entry = None
+        if existing_entry:
+            pipfile_entry = existing_entry
+        # The section is still rewritten when the Pipfile has to be kept sorted.
+        pipfile_up_to_date = existing_entry and not project.settings.get("sort_pipfile")
+
         # Only add to Pipfile if this category was explicitly requested for this package
         # and lock_only is not set
         if (
-            not lock_only
+            not pipfile_up_to_date
+            and not lock_only
             and has_package_args
             and (
                 normalized_name not in explicitly_requested
@@ -554,7 +539,7 @@ def _resolve_and_update_lockfile(
         else list(requested_packages[pipfile_category].keys())
     )
     err.print(
-        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in [{category}] dependencies."
+        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in \\[{category}] dependencies."
     )
 
     # Resolve package to generate constraints of new package data
@@ -759,18 +744,16 @@ def upgrade(
     additional_categories = _find_additional_categories(packages, lockfile, categories)
     categories.extend(additional_categories)
 
-    # Early conflict detection. The installed dependents only constrain the
-    # packages as currently locked; the resolver may be able to move them to
-    # compatible versions, so warn and let it have the final say.
+    # Early conflict detection
     conflicts_found = _detect_conflicts(package_args, reverse_deps, lockfile)
     if conflicts_found:
         err.print(
-            "\nThe resolver will try to upgrade the conflicting packages. If it "
-            "cannot, try:\n"
+            "\nTo resolve conflicts, try:\n"
             "1. Explicitly upgrade conflicting packages together\n"
             "2. Use compatible versions\n"
             "3. Remove version constraints from Pipfile"
         )
+        sys.exit(1)
 
     # Flag for tracking if we have package arguments
     has_package_args = bool(package_args)
@@ -787,7 +770,7 @@ def upgrade(
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
 
         # Get modified entries if no explicit packages specified
-        if not package_args and project.lockfile.exists:
+        if not package_args and project.lockfile.any_exists:
             modified_entries = get_modified_pipfile_entries(project, [pipfile_category])
             for name, entry in modified_entries[category].items():
                 requested_packages[pipfile_category][name] = entry
@@ -877,4 +860,9 @@ def upgrade(
 
     # Update and write lockfile
     lockfile.update({"_meta": project.lockfile.meta()})
-    project.lockfile.write(lockfile)
+    from pipenv.utils.pylock import PylockError
+
+    try:
+        project.lockfile.write(lockfile)
+    except PylockError:
+        sys.exit(1)

@@ -906,13 +906,22 @@ class InstallCommand(RequirementCommand):
 def installed_packages_summary(
     installed: list[InstallationResult], env: BaseEnvironment
 ) -> str:
+    if not installed:
+        return ""
+
     # Format a summary of installed packages, with extra care to
     # display a package name as it was requested by the user.
     installed.sort(key=operator.attrgetter("name"))
     summary = []
+
+    # Only read versions for packages included in the summary.
+    installed_names = {canonicalize_name(package.name) for package in installed}
     installed_versions = {}
     for distribution in env.iter_all_distributions():
-        installed_versions[distribution.canonical_name] = distribution.version
+        name = distribution.canonical_name
+        if name in installed_names:
+            installed_versions[name] = distribution.version
+
     for package in installed:
         display_name = package.name
         version = installed_versions.get(canonicalize_name(display_name), None)
@@ -922,8 +931,6 @@ def installed_packages_summary(
             text = display_name
         summary.append(text)
 
-    if not summary:
-        return ""
     return f"Successfully installed {' '.join(summary)}"
 
 

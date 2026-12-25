@@ -22,6 +22,9 @@ import sys
 
 try:
     from distutils.cmd import Command as DistutilsCommand
+
+    # Finalizing the install scheme loads the build command under the import guard.
+    from distutils.command import build  # noqa: F401
     from distutils.command.install import install as distutils_install_command
     from distutils.sysconfig import get_python_lib
 except ModuleNotFoundError as _distutils_missing_exc:
