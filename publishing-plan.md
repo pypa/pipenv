@@ -1,0 +1,644 @@
+# Plan: `pipenv build` and `pipenv publish` (per docs/dev/publishing-prd.md)
+
+**Generated**: 2026-12-25 (revised after subagent review)
+
+## Overview
+
+Implement the 2027 publishing roadmap item: two new subcommands, `pipenv build`
+and `pipenv publish`, plus supporting machinery, tests, docs, and the adoption
+changes for pipenv's own release workflow.
+
+Scope decisions (confirmed with maintainer):
+
+- All PRD increments are in scope: **Build**, **Preview**, **Upload**, and
+  **Adoption** (TestPyPI promotion docs, PyPA publishing action docs, and the
+  `pypi_upload.yml` trusted-publisher switch gated on manual PyPI registration).
+- Build and upload tools (`build`, `twine`) are **explicitly provisioned
+  tools invoked via subprocess** — never vendored, never imported. When they
+  are missing, fail with an actionable error. No new pipenv dependencies.
+- The "last successful build" selection is stored in
+  `PIPENV_CACHE_DIR/publish/<sha256(resolved absolute project_directory)>.json`
+  (same `user_cache_dir("pipenv")` root used by the manifest cache).
+- `pipenv publish --build` is in scope, rejected together with `--dry-run` or
+  explicit paths.
+- No new pipenv dependencies are added anywhere, including test extras; CI
+  installs `build`/`twine` ad hoc (see T9/T12).
+
+Key PRD constraints honored throughout:
+
+- Build backend is whatever the project declares (setuptools, hatchling,
+  flit-core, poetry-core, ...). Never hard-code setuptools.
+- Never initialize a manifest, never relock, never convert locked pins into
+  package metadata. A buildable project with a sibling Pipfile is built as-is;
+  the sibling Pipfile is ignored, not processed.
+- Never implicitly glob `dist/`; selection is explicit paths or the saved
+  build selection only.
+- Never derive the upload target from the configured pip index /
+  `default_source`; never fall back to another index after an upload error.
+- Never log, persist or display secrets. Credentials go through Twine
+  (keyring / `.pypirc` / env / prompt) only.
+- Dry run = `twine check --strict` + report only; **zero** network access,
+  zero credential lookup, zero backend execution.
+
+## Prerequisites
+
+- `pipenv` dev checkout (this repo), Python ≥ 3.11.
+- For running the new commands: `python -m pip install build twine` in the
+  environment that runs pipenv (NOT added to `dependencies`; documented in
+  docs and in error messages).
+- For tests: existing `tests/` harness; fixtures add local package sources.
+  `build` and `twine` must be importable in the test env for the integration
+  tests; otherwise those tests skip loudly (see T9).
+- PyPA docs already consulted: `build` (how-to/basic-usage, cli), `twine`
+  (commands, `.pypirc`, keyring, env vars). No Context7 available in this
+  environment; `webfetch` was used instead.
+
+## CLI surface (target UX)
+
+```console
+$ pipenv build [--wheel-only | --sdist-only] [--outdir DIR] [--no-isolation]
+              [--json]
+$ pipenv publish [FILES ...] [--repository NAME | --repository-url URL]
+                 [--config-file PATH] [--dry-run] [--skip-existing]
+                 [--non-interactive] [--build] [--json]
+```
+
+- `build` defaults to isolated sdist → wheel-from-sdist (PyPA `build`
+  default). `--wheel-only` passes `--wheel`, `--sdist-only` passes `--sdist`,
+  `--outdir DIR` sets the final output dir (default `<project>/dist`).
+  Human output lists each artifact with size + sha256; `--json` prints the
+  same data as JSON on **stdout** (human/log chatter goes to **stderr**).
+- `publish` with no positional paths uses the saved build selection. With
+  positional paths it uses exactly those files (never globs).
+- `--repository` is a **name** resolved via twine (built-in `pypi`/`testpypi`,
+  env, or `.pypirc`); `--repository-url` is a direct URL. Mutually exclusive;
+  conflict is a hard error.
+- `--skip-existing` is only honored for the PyPI/TestPyPI hosts
+  (`upload.pypi.org`, `test.pypi.org`); anywhere else it is a hard error.
+- `--non-interactive` required for CI; without it, upload asks for
+  confirmation and aborts on non-TTY stdin.
+- Exit codes everywhere: `0` success; `1` failure (upload/check/build);
+  `2` usage/selection errors (bad flags, empty selection, conflicting
+  options, selection verification failure, prompt refused/EOF).
+
+## Dependency Graph
+
+```
+T1, T2, T3            (no dependencies — Wave 1)
+T4 depends on T1, T2, T3
+T5 depends on T1, T2, T3
+T6 depends on T4, T5
+T7 depends on T4, T6
+T8 depends on T6, T7
+T9 depends on T4, T6, T7
+T10 depends on T7 (docs cover T6/T7 behavior)
+T11 depends on T10
+T12 depends on T8, T9, T10, T11
+```
+
+## Tasks
+
+### T1: Distribution metadata + validation helpers
+- **depends_on**: []
+- **location**: `pipenv/utils/distributions.py` (new), `tests/unit/test_distributions.py`
+- **description**:
+  - `DistributionInfo` dataclass: `path`, `filename`, `kind` (`wheel`|`sdist`),
+    `name` (original), `normalized_name` (`packaging.utils.canonicalize_name`
+    via `pipenv.patched.pip._vendor.packaging`), `version` (normalized via
+    `packaging.version.Version`), `size`, `sha256`.
+  - Wheel: read `*.dist-info/METADATA` from the zip via `zipfile`.
+    Sdist: read `PKG-INFO` from a top-level dir inside `.tar.gz`/`.zip` via
+    `tarfile`/`zipfile`, **member-by-member reads only — never `extractall`**.
+    `.tgz` is **rejected** (unsupported) — or explicitly normalized by the
+    caller before validation; the validator itself accepts exactly
+    `.tar.gz`, `.zip`, and `.whl`. Parse metadata with stdlib `email.parser`.
+  - Cross-check filename vs. metadata when parseable
+    (`packaging.utils.parse_wheel_filename` / `parse_sdist_filename` from the
+    vendored packaging). Any `InvalidWheelFilename`/`InvalidSdistFilename`
+    or `Version(...)` failure → raise `DistributionError` (hard error), never
+    a traceback. Metadata is authoritative for name/version; mismatch with a
+    parseable filename is also a hard error.
+  - `inspect_distribution(path) -> DistributionInfo`;
+    `validate_selection(files)` enforcing: non-empty list (empty → hard
+    error "nothing selected"); every file exists; no duplicate paths or
+    duplicate basenames; all artifacts share one normalized `(name, version)`
+    (mixed-release rejection); each artifact is a valid wheel or sdist.
+  - `sha256_file(path)` streaming helper.
+- **validation**: unit tests cover wheel, sdist (.tar.gz), sdist (.zip),
+  dynamic-version metadata (version present only in METADATA/PKG-INFO),
+  rejection of invalid filenames/versions, mixed-version set rejected,
+  duplicate basename rejected, corrupt metadata rejected, empty selection
+  rejected. `pipenv` imports without `build`/`twine` installed (helpers are
+  stdlib + vendored packaging only).
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T2: Build-selection state store
+- **depends_on**: []
+- **location**: `pipenv/utils/build_state.py` (new), `tests/unit/test_build_state.py`
+- **description**:
+  - Path: `Path(project.s.PIPENV_CACHE_DIR) / "publish" /
+    f"{sha256(str(project_dir))}.json"` where `project_dir =
+    Path(project.pipfile.project_directory).resolve()` (works without a
+    Pipfile via the cwd fallback already in `Pipfile.project_directory`;
+    consistent `resolve()` semantics everywhere — no `abs()`/`resolve()` mix).
+  - `mkdir(parents=True, exist_ok=True)` on the `publish/` dir before first
+    write; state file written with mode `0o600`.
+  - Schema v1: `{ "schema": 1, "project_directory": str, "built_at": iso8601,
+    "name": str, "version": str, "files": [ {path, filename, kind, size,
+    sha256} ] }`. Absolute paths only.
+  - API: `load_selection(project_dir)`, `write_selection(project_dir, infos)`,
+    `invalidate(project_dir)` (unlink, `missing_ok=True`), `selection_path(project_dir)`.
+    Atomic write (tempfile + `os.replace`), mirroring `ParsedManifestCache`.
+    Corrupt/unreadable state → treated as "no selection" with a warning,
+    never a crash.
+  - `verify_selection(sel)` re-checks existence + size + sha256 of every
+    recorded file and returns `(ok, problems)`.
+  - Document the known race (two concurrent builds in one project) in the
+    module docstring; last-writer-wins is accepted and noted as
+    out-of-scope to fix (no lockfile).
+- **validation**: unit tests: round-trip, invalidation, corrupt JSON,
+  digest-mismatch detection, `publish/` dir missing at first write, key
+  stability across cwd changes, `0o600` mode.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T3: CLI wiring for `build` and `publish` + tool probe
+- **depends_on**: []
+- **location**: `pipenv/cli/options.py`, `pipenv/cli/command.py`,
+  `pipenv/utils/publish_tools.py` (new)
+- **description**:
+  - New parsers `build` and `publish` in `build_parser()` following the
+    existing `add_help=False` + explicit `-h/--help` pattern:
+    - `build`: `--wheel-only`, `--sdist-only` (reject both together at the
+      pipenv level with a clear error), `--outdir DIR` (default `dist`),
+      `--no-isolation`, `--json`, `-h/--help`.
+    - `publish`: positional `paths` (`nargs="*"`), `--repository`,
+      `--repository-url` (pipenv-level mutual exclusion, error not argparse
+      group, consistent with existing CLI style), `--config-file PATH`,
+      `--dry-run`, `--skip-existing`, `--non-interactive`, `--build`,
+      `--json`, `-h/--help`.
+  - `_DISPATCH` entries `"build"` / `"publish"`; `cmd_build` / `cmd_publish`
+    in `command.py` that lazily import the routines and call them. These are
+    thin wrappers; the routines never edit `cli/command.py` (so T4–T7 can run
+    without touching it). Exit codes per the CLI-surface table above.
+  - No `require_pipfile`-style gating exists in this codebase; instead note
+    that both commands run without a Pipfile and without a virtualenv — this
+    works because `Project(chdir=True)` falls back to cwd when no Pipfile
+    exists (`pipenv/utils/pipfile.py`). Add a code comment to that effect.
+    Running under `pipenv` inside a virtualenv triggers the usual
+    `warn_in_virtualenv` notice, which is acceptable and unchanged.
+  - `pipenv/utils/publish_tools.py`: `require_tool(module: str, purpose: str)`
+    → probes `sys.executable -m <module> --version` (import check) and
+    raises `ToolUnavailableError` with an actionable message
+    (`python -m pip install build` / `python -m pip install twine`), or
+    `shutil.which("twine")` fallback for the entry-point form. Never
+    auto-installs.
+- **validation**: `pipenv build --help` / `pipenv publish --help` render;
+  unknown flags error; both commands dispatch and fail with the actionable
+  error when `build`/`twine` are absent (test by running with a PATH/env
+  that hides them); `pipenv build` works from a directory with no Pipfile.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T4: `pipenv build` — routine implementation
+- **depends_on**: [T1, T2, T3]
+- **location**: `pipenv/routines/build.py` (new) only — NOT `cli/command.py`
+- **description**:
+  1. Resolve project dir via `project.pipfile.project_directory` (cwd fallback).
+  2. `invalidate()` the saved selection immediately; on build failure the
+     user is told in the error message that the saved selection was
+     discarded (PRD: "Invalidate the previous selection when a new build
+     starts").
+  3. Create staging as a **sibling of the output dir**:
+     `<outdir>/.pipenv-build-<random>` (same filesystem as the final
+     destination, so `os.replace` is atomic). `mkdir` requires the outdir's
+     parent to be writable — if not, fail with a clear message before
+     running anything. Create outdir if missing. Sweep stale
+     `.pipenv-build-*` directories in the outdir before starting (best
+     effort); always `rmtree` staging in `finally`.
+  4. Run `subprocess.run([sys.executable, "-m", "build", *flags, "--outdir",
+     staging], cwd=project_dir)`. Flags: default → no format flags (PyPA
+     default = sdist → wheel-from-sdist); `--wheel-only` → `--wheel`;
+     `--sdist-only` → `--sdist`; `--no-isolation` → `--no-isolation`.
+     Build subprocess env is scrubbed of **all** `TWINE_*` variables
+     (not just PASSWORD/USERNAME) — upload credentials must never flow into
+     a build backend that executes project code.
+  5. Non-zero exit → fail; output dir untouched; nothing recorded. (Covers
+     broken sdists: default build fails, `dist/` not modified.)
+  6. Inspect staged artifacts (T1); validate name/version.
+     **Before moving anything**: if any staged file's target name in the
+     outdir already exists with **different bytes**, abort the whole move and
+     report every conflict (nothing is replaced). If target exists with
+     identical bytes, it is simply replaced (no error). Unrelated pre-existing
+     files are never touched or reported.
+  7. Move staged files into outdir (`os.replace` — same fs).
+  8. Re-inspect moved files (digests), `write_selection()`.
+  9. Human output lists `filename  size  sha256` per file + normalized
+     name/version; `--json` emits the same as JSON on **stdout**; logs go to
+     stderr.
+  - Behavior is independent of any Pipfile/lockfile: building never locks,
+    installs, or reads dependency pins. `sys.executable` (the interpreter
+    running pipenv) is the build frontend; `--no-isolation` expects build
+    deps preinstalled there. A sibling Pipfile is ignored entirely.
+- **validation**: setuptools fixture, hatchling fixture, dynamic-version
+  fixture (attr-based, no VCS dependency), all build; wheel installs into a
+  clean venv and imports; broken-sdist fixture exits non-zero, `dist/`
+  untouched/absent; `--outdir` respected; unrelated pre-existing file in
+  `dist/` preserved; stale `.pipenv-build-*` dirs cleaned; state file
+  written and re-read; byte-identical pre-existing artifact replaced without
+  error; different-bytes conflict aborts the whole move.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T5: `pipenv publish` — selection & destination resolution
+- **depends_on**: [T1, T2, T3]
+- **location**: `pipenv/routines/publish.py` (new, first half),
+  `pipenv/utils/pypirc.py` (new, minimal `.pypirc` reader)
+- **description**:
+  - **Selection**: positional paths (resolve to absolute, reject duplicate
+    paths/basenames, validate via T1) or fall back to
+    `build_state.load_selection()` + `verify_selection` (every problem
+    listed, hard error on any mismatch — this is the "saved selection can't
+    protect against malicious local changes" check, documented as such).
+    No saved selection → error message: how to build (`pipenv build`) or
+    pass files explicitly; exit code 2. Empty selection (e.g. empty
+    positional list is impossible, but a saved selection with zero files)
+    → exit 2 with a clear message.
+  - **Destination resolution** (never derived from pipenv's configured pip
+    index/`default_source`), precedence:
+    1. Explicit flags: `--repository NAME` or `--repository-url URL` (both →
+       hard error).
+    2. Env: `TWINE_REPOSITORY` / `TWINE_REPOSITORY_URL` (both set → hard
+       error). Flag-vs-env of the *opposite kind* (e.g. `--repository` +
+       `TWINE_REPOSITORY_URL`) → hard error too (defines the mixed-source
+       case; mirrors twine's own refusal to guess).
+    3. `.pypirc` (path from `--config-file` or `TWINE_CONFIG_FILE` or
+       `~/.pypirc`): parse `[distutils] index-servers` + named sections with
+       `repository = <url>`; support the legacy single `[pypi]` section with
+       `repository =` as a fallback; supported out of the box: the built-in
+       names `pypi` (`https://upload.pypi.org/legacy/`) and `testpypi`
+       (`https://test.pypi.org/legacy/`) with no config required.
+       - `--repository NAME` not found in built-ins or config → hard error
+         naming the missing section and the config path consulted (before
+         any upload is attempted).
+       - Missing file is fine (falls through); a file that exists but is
+         unparseable → hard error with path + parse error. Never silently
+         fall back to PyPI.
+    4. Default: `https://upload.pypi.org/legacy/`.
+  - HTTPS enforcement: final URL must be `https://` unless the host is
+    loopback (`localhost`, `127.0.0.1`, `::1`), which may use http (needed
+    for the integration fixture and local dev). Any other scheme/host mix →
+    hard error.
+  - Display: `scheme://host[:port]/path` only — userinfo is always stripped
+    from anything printed; if the URL embedded credentials, print a warning.
+  - Resolution yields a `ResolvedRepository(url, source, display)`; the
+    `source` (one of `flag`, `env`, `pypirc`, `builtin`, `default`) is
+    shown in the dry-run output for transparency.
+- **validation**: unit tests for every branch: both built-ins, pypirc
+  parsing (both formats), name-not-found, flag/env/flag-vs-env conflicts,
+  unparseable config, missing config fall-through, default fallback,
+  http-rejected non-loopback, loopback allowed (http, incl. `[::1]`),
+  userinfo stripped from display.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T6: `pipenv publish` — check, dry-run, upload execution
+- **depends_on**: [T4, T5]
+- **location**: `pipenv/routines/publish.py` (second half) only — NOT `cli/command.py`
+- **description**:
+  1. Run selection (T5). Print release summary (human or `--json`):
+     target (`scheme://host/path`), normalized name + version, per-file
+     `filename size sha256`. `--json` → stdout only; logs → stderr.
+  2. `twine check --strict <files...>` via subprocess (probe via T3 helper;
+     missing `twine` → actionable error even in `--dry-run`, exit 1).
+     Non-zero → abort before any upload, exit 1.
+     **Dry-run performs no network access, no credential lookup, no backend
+     execution — `twine check` is the only external call, and it is offline.**
+  3. `--dry-run`: print summary + "Dry run: <N> file(s) would be uploaded
+     to <display>. No files were uploaded."; exit 0. No keyring, no config
+     resolution beyond what's needed to *display* the target (config read is
+     allowed, no secrets are read).
+  4. Confirmation gate (non-dry-run, no `--non-interactive`): prompt
+     `Upload <name> <version> to <display>? [y/N]`; default no; non-TTY stdin
+     or EOF → error exit 2 (never hangs, never proceeds); `n`/EOF → exit 2
+     with "aborted".
+  5. Immediately before upload, re-hash every selected file; any digest/size
+     change vs the selection snapshot → abort listing changed files, exit 1.
+     (Note: the window between this check and twine's read still exists —
+     documented in docs as the PRD's accepted TOCTOU caveat; we never upload
+     bytes we haven't hashed at selection time.)
+  6. Upload: construct argv `[sys.executable? no: "twine"]
+     upload [--skip-existing] [--config-file PATH] (--repository NAME |
+     --repository-url URL) files...`. Use `--repository NAME` when resolved
+     from a name (lets twine apply env/config/keyring natively), else
+     `--repository-url URL`. `--skip-existing` is accepted **only** when the
+     effective host is exactly `upload.pypi.org` or `test.pypi.org`;
+     anywhere else → usage error (exit 2). It never implies uploaded bytes
+     were identical — reported as "skipped", never "verified".
+  7. Parse twine's combined output to classify per-file
+     **uploaded / skipped / failed / unattempted** (lines matching
+     `(Uploading|Skipping|Failed|…)` per file). If parsing yields no
+     per-file verdicts (format change, crash), classify every file as
+     failed, exit 1. Stop on first failure: twine aborts the batch; remaining
+     files are reported **unattempted**. **Never retry** the batch; **never**
+     fall back to a different repository/URL.
+  8. Redaction: capture combined output, then scrub (a) every `TWINE_*` env
+     value, (b) userinfo (`user:pass@`) from any URL in the output, (c) any
+     `password`/`token` query params — before printing or logging. Upload
+     never places credentials on argv (twine reads env/keyring/config).
+  9. Exit codes: 0 = all uploaded or skipped; 1 = check/upload failure or
+     unparseable output; 2 = usage/selection/prompt refusal. Report prints
+     four groups: uploaded, skipped, failed, unattempted.
+- **validation**: unit tests with mocked subprocess for every branch:
+  check-failure, check-missing-twine, upload failure mid-batch (2nd file
+  reported unattempted), unparseable output → all-failed, redaction,
+  `--skip-existing` host gating, prompt EOF → exit 2, digest-changed-abort,
+  dry-run performs zero network/keyring calls (patch `socket`/`subprocess`
+  to assert call count).
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T7: `pipenv publish --build` convenience flag
+- **depends_on**: [T4, T6]
+- **location**: `pipenv/routines/publish.py` (extension of T6), `pipenv/routines/build.py` (called in-process)
+- **description**:
+  - `--build` runs the T4 build routine first (fresh staging, default
+    `dist/` output unless build's own options apply — publish does not gain
+    `--outdir`; it uses the build default), produces a fresh selection,
+    then proceeds through the T5/T6 flow.
+  - Rejected (exit 2) with: `--dry-run` (no side effects allowed),
+    positional paths (mutually exclusive), and `--non-interactive` (combined
+    build+publish requires a human review gate; CI uses separate jobs —
+    this is stricter than the PRD minimum, documented in help text).
+  - The confirmation prompt wording states the build backend executed
+    project-controlled code and lists exactly what will upload.
+  - Credential separation: the build subprocess receives an env scrubbed of
+    all `TWINE_*` vars (T4 handles); the upload step receives the normal
+    environment. `--build` never changes how `--dry-run` or selection work.
+  - If the build fails, publish exits before selection/upload; the previous
+    saved selection is already invalidated per T4 and the error says so.
+- **validation**: unit tests: `--build --dry-run` → exit 2; `--build` +
+  positional paths → exit 2; `--build --non-interactive` → exit 2; happy path
+  with the build routine mocked (build called, then publish proceeds on the
+  fresh selection); upload-env contains `TWINE_*`, build env does not.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T8: Unit tests for build/publish logic
+- **depends_on**: [T6, T7]
+- **location**: `tests/unit/test_publish_exec.py`, `tests/unit/test_publish_selection.py`,
+  `tests/unit/test_publish_destination.py`, plus **augmentation** of T1/T2's
+  `test_distributions.py` / `test_build_state.py` (T8 owns only the
+  branch-heavy cases; T1/T2 files are owned by T1/T2 — no rewrites, append-only)
+- **description**: Consolidated branch coverage: selection rejection matrix
+  (missing/changed/duplicate/mixed/corrupt state/empty), destination
+  resolution matrix (T5 branches), digest recheck, redaction, exit-code
+  taxonomy, `--build` rejection matrix, `--json` stdout/stderr separation,
+  saved-selection error message includes `PIPENV_CACHE_DIR` path.
+  `tests/integration/` cases stay in T9.
+- **validation**: `python -m pytest tests/unit -x -k "publish or build or distribution"` green. Coverage is reported but not gated (no new tooling added).
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T9: Integration tests + fixtures
+- **depends_on**: [T4, T6, T7]
+- **location**: `tests/integration/test_build.py`, `tests/integration/test_publish.py`,
+  `tests/integration/fixtures/{setuptools_project,hatchling_fixture,dynamic_version_fixture,broken_sdist_fixture}/`,
+  `tests/integration/conftest.py` (extend with a recording upload repository fixture)
+- **description**:
+  - Fixtures: minimal setuptools project; minimal hatchling project;
+    dynamic-version project (**attr-based** `__version__`, avoiding a
+    `setuptools-scm` dependency); broken-sdist project (default build must
+    fail: e.g. `MANIFEST.in` that drops a required file so the wheel built
+    from the sdist fails).
+  - **Build-from-isolation decision (CI)**: `python -m build` builds in an
+    isolated env and needs an index for the backend. Two supported modes,
+    chosen by env var `PIPENV_BUILD_TEST_MODE`:
+    - `no-isolation` (default in CI): pass `--no-isolation` and rely on
+      `setuptools`+`wheel`+`hatchling` preinstalled in the test venv
+      (CI installs them ad hoc: `pipenv run python -m pip install build
+      twine setuptools wheel hatchling` — **not** added to `pyproject.toml`).
+    - `local-index`: reuse `local_pypi_index_root`-style fixture serving the
+      needed backends from `tests/pypi` over loopback http.
+    Tests skip (loudly, `pytest.skip` with reason) when `build`/`twine` are
+    not importable, so local runs without them stay green; CI explicitly
+    installs them so acceptance tests actually execute.
+  - **Build acceptance (PRD "Build")**: all three good fixtures build;
+    resulting wheel installs into a clean venv (`pip install --no-deps
+    --no-index --find-links <dist>`) and imports; broken-sdist exits
+    non-zero and leaves `dist/` absent/empty.
+  - **Sibling-Pipfile test**: run `pipenv build` in a directory containing a
+    `Pipfile` (+ optional `Pipfile.lock`) and assert the lock is untouched
+    (hash before/after) and no `pipenv lock` runs (no network to the index).
+  - **Preview acceptance (PRD "Preview")**: seed `dist/` with an older
+    release, rebuild, and assert the saved selection references **only** the
+    new files; byte-flip a selected file → publish aborts pre-upload;
+    mixed-version selection → rejected; invalid-metadata artifact → rejected;
+    dry-run passes with network *and* keyring blocked (monkeypatch
+    `socket.socket` and `keyring` to raise).
+  - **Upload acceptance (PRD "Upload")**: recording HTTP repository
+    (ThreadingHTTPServer on loopback, storing path+bytes+Authorization
+    header per file, returning configurable status per file):
+    - received bytes == bytes measured at preview time;
+    - auth failure (401) → exit 1, logs contain no token, and **no**
+      redirect to any other host is attempted;
+    - duplicate file (upload same file twice) → second reported skipped/failed
+      per `--skip-existing` semantics, never "byte-identical" claim;
+    - second-file failure → first file reported uploaded, second failed,
+      remaining unattempted; exit 1; no implicit retry.
+    - Note: `--skip-existing` is host-gated to `upload.pypi.org` /
+      `test.pypi.org` (T5/T6), so it cannot be exercised against the loopback
+      fixture; exercise that gate at unit level (T8) instead.
+  - **Empty-cwd publish**: `pipenv publish --dry-run FILE.whl` in a directory
+    with no project markers works (no `Project` crash).
+- **validation**: `python -m pytest tests/integration/test_build.py
+  tests/integration/test_publish.py -x` green; tests skip cleanly without
+  `build`/`twine`.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T10: Documentation + news fragment
+- **depends_on**: [T7]
+- **location**: `docs/commands.md`, `docs/cli.md`, new `docs/publishing.md`
+  (+ `docs/index.md` toctree), `news/publishing.feature.rst`,
+  `docs/credentials.md` (cross-link only)
+- **description**:
+  - `docs/commands.md`: `build` and `publish` sections (usage, options,
+    examples, exit codes); add rows to the overview table.
+  - `docs/publishing.md` (new): end-to-end guide —
+    TestPyPI promotion (`pipenv build` → `pipenv publish --repository
+    testpypi` → install-check from TestPyPI → `pipenv publish --repository
+    pypi`); `--dry-run` semantics **and its limits** (cannot guarantee
+    repository acceptance); the "saved selection" model and what it can and
+    cannot protect (TOCTOU caveat, explicit); where the state file lives
+    (`PIPENV_CACHE_DIR/publish/…`) and that it is invalidated on every
+    build; credential handling (keyring, `.pypirc`, `TWINE_*`, never in
+    project files, never in logs); HTTPS-only uploads; `--skip-existing`
+    semantics (never implies byte-identical bytes); exit codes; `--json`
+    stdout contract; CI guidance (two jobs: `build` without `id-token`,
+    `publish` with `id-token: write` + `pypa/gh-action-pypi-publish`,
+    artifact transfer via `actions/upload-artifact`, routine CI never
+    publishes); `--build` as local-only convenience with the interactive
+    confirmation gate; behavior when `build`/`twine` are missing.
+    Cross-link `docs/credentials.md`.
+  - `docs/cli.md`: add both commands to the command list.
+  - `news/publishing.feature.rst`: Towncrier fragment, semantic line breaks.
+  - `pipenv/pipenv.1` is regenerated by the release process
+    (`tasks/release.py`) — do not hand-edit.
+- **validation**: `make -C docs html` (or `python -m sphinx -b html docs
+  docs/_build`) builds without warnings for changed files;
+  `pre-commit run --all-files` passes (news-fragment filename check);
+  `docs/index.md` toctree includes `publishing`.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T11: Adoption — pipenv's own release workflow → trusted publishing
+- **depends_on**: [T10]
+- **location**: `.github/workflows/pypi_upload.yml`, `RELEASING.md`,
+  `docs/publishing.md` (cross-check)
+- **description**:
+  - **Manual gate (before this merges, not automatable)**: register the
+    trusted publisher on PyPI
+    (https://pypi.org/manage/project/pipenv/settings/publishing/) — owner
+    `pypa`, repo `pipenv`, workflow `pypi_upload.yml`; then exercise a
+    **staging release**. Concrete mechanism: add to the workflow a
+    `workflow_dispatch` input `repository-url` (default
+    `https://test.pypi.org/legacy/`) so `gh workflow run pypi_upload.yml -f
+    ref=<tag> -f repository-url=...` publishes to TestPyPI for verification
+    without moving tags. Note explicitly: **a tag push before registration
+    completes will fail at the publish step with 403 by design.**
+  - **Workflow change** (lands only after the gate): split into `build` and
+    `publish` jobs. `build`: checkout, setup-python, install, `python -m
+    build`, `actions/upload-artifact` the `dist/` dir; no `id-token`.
+    `publish`: `needs: build`, `permissions: id-token: write` only
+    (drops `contents: write`? — keep `contents: write` on the release-creation
+    step's job only), download artifact,
+    `pypa/gh-action-pypi-publish@release/v1` with `packages-dir: dist/`,
+    **no** `user`/`password`, attestations retained (default). Release
+    creation stays in a separate job retaining `contents: write`.
+    `PYPI_TOKEN` usage removed entirely.
+  - **RELEASING.md** updated: document registration prerequisite, the
+    staging-verification procedure, rollback (re-add token step or
+    re-register), and that routine CI never publishes.
+  - If the manual gate cannot be confirmed during this work: deliver the
+    workflow edit on the branch **documented as blocked**, do not merge to
+    `main`, and call it out in the PR body — the PR itself does not publish
+    anything.
+- **validation**: `actionlint` (or YAML parse + manual review) of the
+  workflow; checklist in PR body: (1) publisher registered on PyPI,
+  (2) staging release to TestPyPI succeeded, (3) token removed only after
+  (1)+(2). No workflow is run against real PyPI as part of this task.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+### T12: Final verification & lint
+- **depends_on**: [T8, T9, T10, T11]
+- **location**: whole repo
+- **description**: `ruff check pipenv/ tests/`, `black --check .`
+  (line length 90), `python -m pytest tests/unit -x`,
+  `pytest tests/integration/test_build.py tests/integration/test_publish.py -x`,
+  `pre-commit run --all-files`. Manual smoke: create a toy package;
+  `pipenv build`; `pipenv publish --dry-run --repository testpypi`; confirm
+  zero network calls during dry-run (e.g. `strace`-free check: run with
+  `http_proxy`/`https_proxy` pointed at a dead port and confirm success);
+  confirm the actionable error when `build`/`twine` are unavailable (run in
+  an env without them); confirm publish from an **empty directory** with an
+  explicit file argument works; confirm byte-identical rebuild replaces
+  rather than errors, and different-bytes artifact aborts the move.
+- **validation**: all commands exit 0; integration tests actually ran (not
+  skipped) — report their pass/fail explicitly in the PR body.
+- **status**: Not Completed
+- **log**:
+- **files edited/created**:
+
+## Parallel Execution Groups
+
+| Wave | Tasks | Can Start When |
+|------|-------|----------------|
+| 1 | T1, T2, T3 | Immediately (T1/T2 own new `pipenv/utils/` modules + their own tests; T3 owns `cli/options.py`, `cli/command.py`, `utils/publish_tools.py` — no file overlap) |
+| 2 | T4, T5 | T1, T2, T3 complete (T4 → `routines/build.py`; T5 → `routines/publish.py` + `utils/pypirc.py` — no file overlap) |
+| 3 | T6 | T4, T5 complete (only `routines/publish.py`) |
+| 4 | T7 | T6 complete |
+| 5 | T8, T9, T10 | T7 complete (T8: T6+T7; T9: T4+T6+T7; T10: T7) |
+| 6 | T11 | T10 complete and manual PyPI gate confirmed |
+| 7 | T12 | T8, T9, T10, T11 complete |
+
+Serialization notes: `cmd_build`/`cmd_publish` in `cli/command.py` are
+created by T3 as thin lazy-import wrappers; no later task edits
+`cli/command.py` or `cli/options.py`. T1/T2 own their test files; T8 only
+appends new files. `docs/publishing.md` is created only in T10.
+
+## Testing Strategy
+
+- Unit: `tests/unit/test_distributions.py`, `test_build_state.py`,
+  `test_publish_selection.py`, `test_publish_destination.py`,
+  `test_publish_exec.py` — fast, no network, `subprocess` mocked.
+- Integration: `tests/integration/test_build.py`, `test_publish.py` with
+  local fixtures (setuptools/hatchling/attr-dynamic-version/broken-sdist) and
+  a loopback recording repository; network-blocked dry-run test; CI installs
+  `build twine setuptools wheel hatchling` ad hoc (never added to
+  `pyproject.toml`) so these tests run rather than skip.
+- Acceptance mapping (PRD → tasks): Build → T4/T9; Preview → T5/T6/T9
+  (stale-release seeding, byte-flip, mixed-version, invalid metadata,
+  network-blocked dry-run); Upload → T6/T9 (recording repo, digest compare,
+  auth failure, duplicate, second-file failure, no PyPI redirect, no token in
+  logs); Adoption → T10/T11.
+- Regression: full `pytest tests/unit` plus the two integration modules.
+
+## Risks & Mitigations
+
+- **Saved selection confusion** (user reruns publish after `dist/` changed):
+  verify digests every time (T5); error message names the state file path and
+  how to rebuild. Documented in `docs/publishing.md`.
+- **TOCTOU between digest check and twine's read**: inherent; mitigated by
+  selection-time + pre-upload verification; documented as a known caveat
+  (per PRD: a saved selection cannot protect against malicious local
+  changes). Never claim "verified identical" for skip-existing.
+- **Byte-identical rebuilds**: identical files are replaced silently;
+  only *different-bytes* collisions abort (PRD: "Reject conflicting
+  artifacts"). Prevents the "rebuild always fails" trap.
+- **Credential leakage**: no secrets on argv; scrub `TWINE_*` + URL userinfo
+  + `password=`/`token=` patterns from captured output; `--verbose` documented
+  as risky; `--json` carries no secrets.
+- **Build backend executing project code**: `--build` is interactive-only,
+  rejected with `--dry-run`/explicit paths/`--non-interactive`; docs push CI
+  toward separate jobs; build subprocess env scrubbed of `TWINE_*`.
+- **HTTPS enforcement**: only loopback may use http; typo'd or malicious
+  repository URLs fail before any network call.
+- **Twine output drift**: parser is conservative; unparseable ⇒ all files
+  "failed", exit 1; never "uploaded" without an explicit twine success line.
+- **pypirc edge cases**: built-in `pypi`/`testpypi` always work; legacy
+  single `[pypi]` section supported; unknown `--repository NAME` errors out
+  before upload; unparseable config errors out loudly.
+- **PyPI trusted-publisher registration timing**: T11 gated on the manual
+  step; until then the workflow branch may carry the change with a BLOCKED
+  note; PyPI rejects the publish (403) until registered — by design.
+- **CI without `build`/`twine`**: tests skip loudly by default; CI workflow
+  installs them ad hoc so acceptance tests execute; `pyproject.toml`
+  dependencies stay untouched.
+- **Scope creep** (new backend, signing, version bump, token store,
+  workspace release): explicitly out of scope per PRD "Decisions and
+  limits".
+
+## Explicitly out of scope
+
+- New build backends, signing/attestation beyond gh-action-pypi-publish
+  defaults, automatic version bumping, bulk/workspace releases, any token
+  storage, authoring/metadata generation.
+- Vendoring `build`/`twine` into `pipenv/vendor`.
+- New runtime dependencies (`build`/`twine` are user-provisioned; CI installs
+  them ad hoc).
+- Changes to dependency resolution, locking, or installation.
+- Uploading anything to real PyPI/TestPyPI from CI or tests.
