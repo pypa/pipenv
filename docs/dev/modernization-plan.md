@@ -1275,7 +1275,7 @@ the design — the four are independent of each other once the
   done. `pipenv/project.py` now 491 lines (down from 1848 at the
   start of Initiative D, a 73% reduction). 38 Pipfile-bucket methods
   moved to `pipenv/utils/pipfile.py:Pipfile` (the new subsystem); the
-  legacy plette-wrapper dataclass renamed to `PlettePipfile` to free
+  legacy Pipfile-wrapper dataclass renamed to `LegacyPipfile` to free
   the unqualified name. 42 new unit tests pin the extracted behaviour
   (cache invalidation, write→re-read, package add/remove, build-system
   parsing, hash computation, mtime-driven re-parse, etc.). 858 unit
@@ -1294,11 +1294,11 @@ the design — the four are independent of each other once the
     `Pipfile`) are independent modules accessed via `@cached_property`
     on `Project`. Helper-bucket cleanup is a low-priority follow-up.
 - **files edited/created**:
-  - `pipenv/utils/pipfile.py` (legacy `Pipfile` → `PlettePipfile`; new
+  - `pipenv/utils/pipfile.py` (legacy `Pipfile` → `LegacyPipfile`; new
     `Pipfile` subsystem class + extracted methods)
   - `pipenv/project.py` (492 lines; only coordinators + helpers remain)
   - `pipenv/utils/locking.py` (single-caller rename for the
-    plette-wrapper)
+    legacy wrapper)
   - 25 production caller files + 14 test caller files migrated
   - `tests/unit/test_pipfile_subsystem.py` (42 new tests)
 

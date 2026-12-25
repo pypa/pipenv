@@ -23,7 +23,8 @@ from unittest import mock
 import pytest
 
 from pipenv.project import Project
-from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, Pipfile, PlettePipfile
+from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, LegacyPipfile, Pipfile
+from pipenv.utils.pipfile_models import DataValidationError
 
 PIPFILE_BARE = """\
 [[source]]
@@ -108,12 +109,12 @@ def test_project_pipfile_returns_pipfile_subsystem(project_bare):
 
 
 @pytest.mark.utils
-def test_plette_pipfile_delegates_missing_attributes(tmp_path):
-    """Legacy wrapper attributes fall through to its plette loader."""
+def test_legacy_pipfile_delegates_missing_attributes(tmp_path):
+    """Legacy wrapper attributes fall through to its Pipfile loader."""
     loader = mock.Mock()
     delegated_value = object()
     loader.delegated_attribute = delegated_value
-    pipfile = PlettePipfile(
+    pipfile = LegacyPipfile(
         path=tmp_path / "Pipfile",
         projectfile=mock.Mock(),
         pipfile=loader,
@@ -584,6 +585,48 @@ def test_calculate_hash_returns_hex_digest(project_bare):
 @pytest.mark.utils
 def test_calculate_hash_returns_empty_string_without_pipfile(project_no_pipfile):
     assert project_no_pipfile.pipfile.calculate_hash() == ""
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    "section",
+    [
+        '[scripts]\ntest = "pytest"',
+        '[scripts]\ntest = ["pytest", "-q"]',
+        '[scripts]\ntest = {call = "pytest:main"}',
+        "[pipfile]\nsort_pipfile = true",
+    ],
+)
+def test_repaired_lock_hash_ignores_non_dependency_sections(
+    project_bare, tmp_path, section
+):
+    pipfile = tmp_path / "Pipfile"
+    original = project_bare.pipfile.calculate_hash()
+    contents = PIPFILE_BARE + '\n[docs]\nsphinx = "*"\n'
+    pipfile.write_text(contents)
+    expected = project_bare.pipfile.calculate_hash()
+    assert expected != original
+
+    pipfile.write_text(contents + section + "\n")
+    (tmp_path / "Pipfile.lock").write_text('{"default": {}, "develop": {}}')
+    assert project_bare.lockfile.hash() == expected
+    assert project_bare.pipfile.calculate_hash() == expected
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ('""', "Script cannot be empty"),
+        ("[]", "Script cannot be empty"),
+        ("{}", "Script cannot be empty"),
+        ("42", "Invalid type for script"),
+    ],
+)
+def test_calculate_hash_rejects_invalid_scripts(project_bare, tmp_path, value, message):
+    (tmp_path / "Pipfile").write_text(PIPFILE_BARE + f"\n[scripts]\ntest = {value}\n")
+    with pytest.raises(DataValidationError, match=message):
+        project_bare.pipfile.calculate_hash()
 
 
 @pytest.mark.utils

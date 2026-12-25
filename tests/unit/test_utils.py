@@ -725,7 +725,7 @@ twine = "*"
                 ],
             ),
             # A hostless file:// source has no host for --trusted-host to
-            # name, regardless of verify_ssl's value - plette's Source
+            # name, regardless of verify_ssl's value - the Source model's
             # schema has no way to express "not applicable" for a
             # non-HTTP scheme (verify_ssl is a plain bool), so this must
             # be handled on the consuming side rather than relying on

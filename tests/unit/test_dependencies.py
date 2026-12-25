@@ -69,13 +69,13 @@ def test_file_path_from_pipfile_with_extras_uses_pep_508_form_for_urls():
     bug already fixed for dependency_as_pip_install_line() in
     de2fbe696 (the locked/normal install path).
     """
-    file_url = "file:///abs/path/to/plette-0.2.2-py2.py3-none-any.whl"
+    file_url = "file:///abs/path/to/examplepkg-1.0-py3-none-any.whl"
 
     req_str = file_path_from_pipfile(
-        file_url, {"extras": ["validation"]}, name="plette"
+        file_url, {"extras": ["validation"]}, name="examplepkg"
     )
 
-    assert req_str == f"plette[validation] @ {file_url}"
+    assert req_str == f"examplepkg[validation] @ {file_url}"
 
 
 def test_file_path_from_pipfile_with_extras_appends_bracket_for_bare_paths():

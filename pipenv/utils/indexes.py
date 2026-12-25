@@ -21,8 +21,8 @@ def get_insecure_source_host(url, verify_ssl):
     ``--trusted-host`` is a hostname allowlist; it's meaningless for a
     hostless URL (file:// has no host to trust or distrust) and pip's own
     source-is-verified bookkeeping (verify_ssl) has no way to express "not
-    applicable" - it's a plain bool (see
-    plette.models.sources.Source.__SCHEMA__). Skipping on a missing host
+    applicable" - it's a plain bool (see the ``Source`` model in
+    ``pipenv/utils/pipfile_models``). Skipping on a missing host
     avoids emitting the nonsensical literal "--trusted-host None" regardless
     of what verify_ssl says.
 
