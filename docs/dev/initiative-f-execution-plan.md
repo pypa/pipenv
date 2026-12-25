@@ -26,7 +26,7 @@ This plan assumes the §8 Q1–Q10 recommendations in the design doc are accepte
 
 - **Q1**: Schema home = `pipenv/resolver/schema.py` (package layout). Reserves `pipenv/resolver/backends/` for future pluggability (§6a).
 - **Q2**: Schema-version mismatch = structured `InternalError` written to response file AND non-zero exit.
-- **Q3**: `LockedRequirement.to_lockfile_dict()` returns plain dict (no Plette in schema module).
+- **Q3**: `LockedRequirement.to_lockfile_dict()` returns plain dict (no Pipfile-model imports in schema module).
 - **Q4**: Ship a one-line `news/T_F.3.behavior.rst` fragment ("Resolver subprocess now produces structured error messages on dependency conflicts").
 - **Q5**: `no_binary` is a first-class field on `LockedRequirement`.
 - **Q6**: T_F.3 does NOT fold the in-process branch (deferred to T_F.4).
@@ -207,7 +207,7 @@ Wave D (depends on Wave C):                                               │
   - `tests/unit/test_utils.py` — 17 test cases at lines ~1323-1538 pin `format_requirement_for_lockfile` behaviour. **Port every case** to either (a) call `LockedRequirement.from_install_requirement` directly and assert on the resulting dataclass, or (b) move into the C1 parameterised fixture set against the A1 golden JSON snapshots. **Coverage depth must not regress**; this is a hard requirement, not a nice-to-have.
   - `tests/unit/test_core.py:533` — comment/docstring reference to `format_requirement_for_lockfile`; clean up.
 - **description**:
-  `prepare_lockfile` takes the `Sequence[LockedRequirement]` produced by the subprocess (via B2's parse step) and emits the TOML-ready dict the lockfile writer expects. The conversion is `LockedRequirement.to_lockfile_dict()` (plain dict per Q3 — no Plette imports in the schema module).
+  `prepare_lockfile` takes the `Sequence[LockedRequirement]` produced by the subprocess (via B2's parse step) and emits the TOML-ready dict the lockfile writer expects. The conversion is `LockedRequirement.to_lockfile_dict()` (plain dict per Q3 — no model imports in the schema module).
 
   After this lands, neither `Entry.get_cleaned_dict` nor `format_requirement_for_lockfile` exists in the tree. Both are replaced by `LockedRequirement.from_install_requirement` (constructor, A1) + `LockedRequirement.to_lockfile_dict` (sink, here).
 

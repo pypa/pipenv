@@ -52,7 +52,7 @@ import json
 from json.decoder import JSONDecodeError
 from pathlib import Path
 
-from pipenv.utils import err
+from pipenv.utils import err, pipfile_models
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.locking import atomic_open_for_write
@@ -64,7 +64,6 @@ from pipenv.utils.pylock import (
     resolver_files_key,
 )
 from pipenv.utils.shell import expand_url_credentials
-from pipenv.vendor import plette
 
 
 def _preferred_newlines(f, default: str = "\n") -> str:
@@ -280,10 +279,10 @@ class Lockfile:
                 pass
         if not lockfile_loaded:
             with open(project.pipfile.location, encoding="utf-8-sig") as pf:
-                plette_lock = plette.Lockfile.with_meta_from(
-                    plette.Pipfile.load(pf), categories=categories
+                model_lock = pipfile_models.Lockfile.with_meta_from(
+                    pipfile_models.Pipfile.load(pf), categories=categories
                 )
-                lockfile = plette_lock._data
+                lockfile = model_lock._data
 
         if categories is None:
             categories = project.pipfile.get_package_categories(for_lockfile=True)
@@ -317,8 +316,8 @@ class Lockfile:
         if repair and not j.get("_meta"):
             if pipfile_path.exists():
                 with pipfile_path.open(encoding="utf-8-sig") as pf:
-                    default_lockfile = plette.Lockfile.with_meta_from(
-                        plette.Pipfile.load(pf), categories=[]
+                    default_lockfile = pipfile_models.Lockfile.with_meta_from(
+                        pipfile_models.Pipfile.load(pf), categories=[]
                     )
                     j["_meta"] = default_lockfile._data["_meta"]
                     lockfile_modified = True
@@ -460,8 +459,8 @@ class Lockfile:
         Was ``Project.get_lockfile_meta`` before T_D.5.
         """
         # Imported lazily to avoid a top-level vendor import.
+        from pipenv.utils.pipfile_models import PIPFILE_SPEC_CURRENT
         from pipenv.utils.sources import Sources
-        from pipenv.vendor.plette.lockfiles import PIPFILE_SPEC_CURRENT
 
         project = self._project
         if "source" in project.pipfile.parsed:

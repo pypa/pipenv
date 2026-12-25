@@ -5,9 +5,9 @@ import pytest
 
 from pipenv.project import Project
 from pipenv.utils.fileutils import normalize_path
+from pipenv.utils.pipfile_models import Pipfile
 from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import temp_environ
-from pipenv.vendor.plette import Pipfile
 
 
 @pytest.mark.project

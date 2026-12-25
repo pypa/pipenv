@@ -1802,7 +1802,7 @@ def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
     This catches common mistakes such as writing ``commit = "hash"`` instead
     of ``ref = "hash"`` for VCS dependencies.
     """
-    from pipenv.vendor.plette.models.packages import KNOWN_PACKAGE_KEYS
+    from pipenv.utils.pipfile_models import KNOWN_PACKAGE_KEYS
 
     unknown = set(pipfile_dict.keys()) - KNOWN_PACKAGE_KEYS
     if unknown:

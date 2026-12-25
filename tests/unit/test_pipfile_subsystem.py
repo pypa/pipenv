@@ -23,7 +23,7 @@ from unittest import mock
 import pytest
 
 from pipenv.project import Project
-from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, Pipfile, PlettePipfile
+from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, LegacyPipfile, Pipfile
 
 PIPFILE_BARE = """\
 [[source]]
@@ -108,12 +108,12 @@ def test_project_pipfile_returns_pipfile_subsystem(project_bare):
 
 
 @pytest.mark.utils
-def test_plette_pipfile_delegates_missing_attributes(tmp_path):
-    """Legacy wrapper attributes fall through to its plette loader."""
+def test_legacy_pipfile_delegates_missing_attributes(tmp_path):
+    """Legacy wrapper attributes fall through to its Pipfile loader."""
     loader = mock.Mock()
     delegated_value = object()
     loader.delegated_attribute = delegated_value
-    pipfile = PlettePipfile(
+    pipfile = LegacyPipfile(
         path=tmp_path / "Pipfile",
         projectfile=mock.Mock(),
         pipfile=loader,

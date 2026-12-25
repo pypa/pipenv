@@ -15,8 +15,8 @@ import pytest
 from pipenv.help import get_pipenv_diagnostics
 from pipenv.project import Project
 from pipenv.routines import check, scan
+from pipenv.utils import pipfile_models
 from pipenv.utils.locking import Lockfile
-from pipenv.vendor import plette
 
 PIPFILE = """\
 # 社内ライブラリはローカルのパスから入れる
@@ -59,7 +59,7 @@ def project(request, tmp_path, monkeypatch):
 
 @pytest.mark.utils
 def test_calculate_hash_decodes_pipfile_as_utf8(project):
-    expected = plette.Pipfile.load(io.StringIO(PIPFILE)).get_hash().value
+    expected = pipfile_models.Pipfile.load(io.StringIO(PIPFILE)).get_hash().value
     assert project.pipfile.calculate_hash() == expected
 
 

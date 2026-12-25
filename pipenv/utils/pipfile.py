@@ -6,9 +6,9 @@ Fifth (and final) of the Initiative D extractions, after ``Sources``
 ``pipenv.project.Project`` move into the :class:`Pipfile` class in this
 module, accessed via a ``@cached_property`` ``Project.pipfile``.
 
-Naming-collision note: this file already hosted a legacy plette-wrapper
+Naming-collision note: this file already hosted a legacy wrapper
 dataclass called ``Pipfile`` (used by :mod:`pipenv.utils.locking`).
-T_D.6 renamed that legacy class to :class:`PlettePipfile` so the
+T_D.6 renamed that legacy class to :class:`LegacyPipfile` so the
 unqualified name ``Pipfile`` is now reserved for the Initiative-D
 subsystem.
 
@@ -92,7 +92,7 @@ from urllib.parse import unquote, urlparse
 from pipenv import environments
 from pipenv.exceptions import RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
-from pipenv.utils import console, err
+from pipenv.utils import console, err, pipfile_models
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
     determine_package_name,
@@ -116,8 +116,7 @@ from pipenv.utils.toml import (
     convert_toml_outline_tables,
     tomlkit_value_to_python,
 )
-from pipenv.vendor import plette, tomlkit
-from pipenv.vendor.plette import pipfiles
+from pipenv.vendor import tomlkit
 from pipenv.vendor.tomlkit.items import Comment, SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
@@ -325,10 +324,10 @@ class ProjectFile:
         return ""
 
 
-class PipfileLoader(pipfiles.Pipfile):
+class PipfileLoader(pipfile_models.Pipfile):
     @classmethod
     def validate(cls, data: tomlkit.toml_document.TOMLDocument) -> None:
-        for key, klass in pipfiles.PIPFILE_SECTIONS.items():
+        for key, klass in pipfile_models.PIPFILE_SECTIONS.items():
             if key not in data or key == "sources":
                 continue
             with contextlib.suppress(Exception):
@@ -347,7 +346,7 @@ class PipfileLoader(pipfiles.Pipfile):
             sections are present
         :rtype: :class:`~tomlkit.toml_document.TOMLDocument`
         """
-        package_keys = (k for k in pipfiles.PIPFILE_SECTIONS if k.endswith("packages"))
+        package_keys = (k for k in pipfile_models.PIPFILE_SECTIONS if k.endswith("packages"))
         for key in package_keys:
             if key not in data:
                 data.update({key: tomlkit.table()})
@@ -382,7 +381,7 @@ class PipfileLoader(pipfiles.Pipfile):
             else:
                 # Start with the default sources and append the original
                 # nodes, including comments and whitespace, in file order.
-                doc = tomlkit.loads(pipfiles.DEFAULT_SOURCE_TOML)
+                doc = tomlkit.loads(pipfile_models.DEFAULT_SOURCE_TOML)
                 original = tomlkit.loads(content)
                 if original.body and not isinstance(original.body[0][1], Whitespace):
                     doc.add(tomlkit.nl())
@@ -410,13 +409,12 @@ class PipfileLoader(pipfiles.Pipfile):
 
 
 @dataclass
-class PlettePipfile:
-    """Legacy plette-wrapper Pipfile dataclass.
+class LegacyPipfile:
+    """Legacy wrapper around the Pipfile model.
 
-    Renamed from ``Pipfile`` to ``PlettePipfile`` in T_D.6 to free the
-    unqualified ``Pipfile`` name for the Initiative-D subsystem class
-    below. The sole consumer is
-    :meth:`pipenv.utils.locking.Lockfile.lockfile_from_pipfile`.
+    Named ``LegacyPipfile`` so the unqualified ``Pipfile`` name is
+    reserved for the Initiative-D subsystem class below. The sole
+    consumer is :meth:`pipenv.utils.locking.Lockfile.lockfile_from_pipfile`.
     """
 
     path: Path
@@ -439,7 +437,7 @@ class PlettePipfile:
 
     @staticmethod
     def _get_projectfile(v: ProjectFile, values: dict) -> ProjectFile:
-        return v or PlettePipfile.load_projectfile(os.curdir, create=False)
+        return v or LegacyPipfile.load_projectfile(os.curdir, create=False)
 
     @staticmethod
     def _get_pipfile(v: PipfileLoader, values: dict) -> PipfileLoader:
@@ -548,7 +546,7 @@ class PlettePipfile:
         return cls.read_projectfile(pipfile_path)
 
     @classmethod
-    def load(cls, path: str | Path, create: bool = False) -> PlettePipfile:
+    def load(cls, path: str | Path, create: bool = False) -> LegacyPipfile:
         """..."""
 
         projectfile = cls.load_projectfile(path, create=create)
@@ -1408,7 +1406,7 @@ class Pipfile:
         don't change the resolved environment don't trigger
         unnecessary re-locks.
 
-        The algorithm mirrors plette's ``Pipfile.get_hash()`` exactly,
+        The algorithm mirrors ``pipfile_models.Pipfile.get_hash()`` exactly,
         except every package-name key in ``[packages]``,
         ``[dev-packages]`` and any custom categories is replaced by its
         PEP 503 canonical form before serialisation. Returns an empty
@@ -1439,7 +1437,7 @@ class Pipfile:
             return {canonicalize_name(k): v for k, v in section.items()}
 
         with open(self.location, encoding="utf-8-sig") as pf:
-            p = plette.Pipfile.load(pf)
+            p = pipfile_models.Pipfile.load(pf)
 
         raw = p._data
         data = {

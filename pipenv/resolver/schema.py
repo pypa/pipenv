@@ -597,7 +597,7 @@ class LockedRequirement:
     def to_lockfile_dict(self) -> dict:
         """Return the TOML-ready dict that ``prepare_lockfile`` consumes.
 
-        Per design Q3, the schema module does NOT import Plette; the
+        Per design Q3, the schema module does NOT import the Pipfile models; the
         downstream lockfile writer consumes plain dicts.  T_F.3 Wave B3
         will replace ``format_requirement_for_lockfile``'s output dict
         with this method's output.
