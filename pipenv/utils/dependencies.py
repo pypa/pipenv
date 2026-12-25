@@ -8,7 +8,7 @@ import tomllib
 import zipfile
 from contextlib import contextmanager
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import (
     TYPE_CHECKING,
@@ -526,7 +526,8 @@ def _file_url_to_relative_path(file_url, base_dir):
     machines.  See https://github.com/pypa/pipenv/issues/6119.
 
     Returns *file_url* unchanged when it is not a ``file://`` URL (e.g. an
-    already-relative path, an HTTP URL, or a VCS URL).
+    already-relative path, an HTTP URL, or a VCS URL), or when it has a
+    ``#subdirectory=``, which pip only accepts on a URL.
     """
     if not isinstance(file_url, str) or not file_url.startswith("file://"):
         return file_url
@@ -534,6 +535,8 @@ def _file_url_to_relative_path(file_url, base_dir):
 
     try:
         parsed = urlparse(file_url)
+        if "subdirectory=" in parsed.fragment:
+            return file_url
         local_path = url2pathname(parsed.path)
         rel = os.path.relpath(local_path, base_dir)
         # Normalise to forward slashes for cross-platform lockfile portability.
@@ -1049,29 +1052,55 @@ def parse_toml_file(content):
     return None
 
 
-def find_package_name_from_tarball(tarball_filepath):
+def _project_metadata_files(names, subdirectory=None):
+    """Return the archive members that can name the project to install.
+
+    Only files in the project root and metadata in an ``.egg-info`` or
+    ``.dist-info`` directory there, or in ``src``, count. Nested projects
+    (examples, tests) have names of their own. As for pip, the root is the
+    top-level folder when the archive holds just one, plus *subdirectory*.
+    """
+    paths = [(name, PurePosixPath(name).parts) for name in names]
+    top_levels = {parts[0] for _, parts in paths if parts}
+    root = tuple(top_levels) if len(top_levels) == 1 else ()
+    root += PurePosixPath(subdirectory or "").parts
+    result = []
+    for name, parts in paths:
+        if len(parts) <= len(root) or parts[: len(root)] != root:
+            continue
+        *parents, filename = parts[len(root) :]
+        if (not parents and filename in RELEVANT_PROJECT_FILES) or (
+            parents
+            and parents[:-1] in ([], ["src"])
+            and parents[-1].endswith((".egg-info", ".dist-info"))
+            and filename in ("METADATA", "PKG-INFO")
+        ):
+            result.append((len(parents), name))
+    # The root's own files first; metadata committed below it can be outdated.
+    return [name for _, name in sorted(result, key=lambda item: item[0])]
+
+
+def find_package_name_from_tarball(tarball_filepath, subdirectory=None):
     if tarball_filepath.startswith("file://") and os.name != "nt":
         tarball_filepath = tarball_filepath[7:]
     with tarfile.open(tarball_filepath, "r") as tar_ref:
-        for filename in tar_ref.getnames():
-            if filename.endswith(RELEVANT_PROJECT_FILES):
-                with tar_ref.extractfile(filename) as file:
-                    possible_name = find_package_name_from_filename(filename, file)
-                    if possible_name:
-                        return possible_name
+        for filename in _project_metadata_files(tar_ref.getnames(), subdirectory):
+            with tar_ref.extractfile(filename) as file:
+                possible_name = find_package_name_from_filename(filename, file)
+                if possible_name:
+                    return possible_name
     return None
 
 
-def find_package_name_from_zipfile(zip_filepath):
+def find_package_name_from_zipfile(zip_filepath, subdirectory=None):
     if zip_filepath.startswith("file://") and os.name != "nt":
         zip_filepath = zip_filepath[7:]
     with zipfile.ZipFile(zip_filepath, "r") as zip_ref:
-        for filename in zip_ref.namelist():
-            if filename.endswith(RELEVANT_PROJECT_FILES):
-                with zip_ref.open(filename) as file:
-                    possible_name = find_package_name_from_filename(file.name, file)
-                    if possible_name:
-                        return possible_name
+        for filename in _project_metadata_files(zip_ref.namelist(), subdirectory):
+            with zip_ref.open(filename) as file:
+                possible_name = find_package_name_from_filename(file.name, file)
+                if possible_name:
+                    return possible_name
     return None
 
 
@@ -1195,7 +1224,9 @@ def ensure_path_is_relative(file_path):
 def determine_path_specifier(package: InstallRequirement):
     if package.link:
         if package.link.scheme in ["http", "https"]:
-            return package.link.url_without_fragment
+            url = package.link.url_without_fragment
+            subdirectory = package.link.subdirectory_fragment
+            return f"{url}#subdirectory={subdirectory}" if subdirectory else url
         if package.link.scheme == "file":
             return ensure_path_is_relative(package.link.file_path)
     return None
@@ -1281,11 +1312,15 @@ def determine_package_name(package: InstallRequirement):
                     verbosity=1,
                 )
                 if local_file.path.endswith(".whl") or local_file.path.endswith(".zip"):
-                    req_name = find_package_name_from_zipfile(local_file.path)
+                    req_name = find_package_name_from_zipfile(
+                        local_file.path, package.link.subdirectory_fragment
+                    )
                 elif local_file.path.endswith(".tar.gz") or local_file.path.endswith(
                     ".tar.bz2"
                 ):
-                    req_name = find_package_name_from_tarball(local_file.path)
+                    req_name = find_package_name_from_tarball(
+                        local_file.path, package.link.subdirectory_fragment
+                    )
                 else:
                     req_name = find_package_name_from_directory(local_file.path)
         except PermissionError:
@@ -1307,11 +1342,15 @@ def determine_package_name(package: InstallRequirement):
         if package.link.file_path.endswith(".whl") or package.link.file_path.endswith(
             ".zip"
         ):
-            req_name = find_package_name_from_zipfile(package.link.file_path)
+            req_name = find_package_name_from_zipfile(
+                package.link.file_path, package.link.subdirectory_fragment
+            )
         elif package.link.file_path.endswith(
             ".tar.gz"
         ) or package.link.file_path.endswith(".tar.bz2"):
-            req_name = find_package_name_from_tarball(package.link.file_path)
+            req_name = find_package_name_from_tarball(
+                package.link.file_path, package.link.subdirectory_fragment
+            )
         else:
             req_name = find_package_name_from_directory(package.link.file_path)
     if req_name:
