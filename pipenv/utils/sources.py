@@ -112,7 +112,7 @@ class Sources:
         try:
             for chunk in iter_file_chunks(link, session):
                 h.update(chunk)
-        except (OSError, ValueError) as exc:
+        except (OSError, PipError, ValueError) as exc:
             # Requests errors inherit OSError. Their messages may contain credentials.
             response = getattr(exc, "response", None)
             cause = (
