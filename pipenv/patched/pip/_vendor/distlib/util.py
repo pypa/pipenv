@@ -1532,7 +1532,7 @@ def _iglob(path_glob):
 
 
 if ssl:
-    from .compat import (HTTPSHandler as BaseHTTPSHandler, match_hostname, CertificateError)
+    from .compat import (HTTPSHandler as BaseHTTPSHandler, CertificateError)
 
     #
     # HTTPSConnection which verifies certificates/matches domains
@@ -1550,27 +1550,13 @@ if ssl:
                 self.sock = sock
                 self._tunnel()
 
-            context = ssl.SSLContext(ssl.PROTOCOL_SSLv23)
-            if hasattr(ssl, 'OP_NO_SSLv2'):
-                context.options |= ssl.OP_NO_SSLv2
+            context = ssl.create_default_context(cafile=self.ca_certs)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            if self.ca_certs:
+                context.check_hostname = self.check_domain
             if getattr(self, 'cert_file', None):
                 context.load_cert_chain(self.cert_file, self.key_file)
-            kwargs = {}
-            if self.ca_certs:
-                context.verify_mode = ssl.CERT_REQUIRED
-                context.load_verify_locations(cafile=self.ca_certs)
-                if getattr(ssl, 'HAS_SNI', False):
-                    kwargs['server_hostname'] = self.host
-
-            self.sock = context.wrap_socket(sock, **kwargs)
-            if self.ca_certs and self.check_domain:
-                try:
-                    match_hostname(self.sock.getpeercert(), self.host)
-                    logger.debug('Host verified: %s', self.host)
-                except CertificateError:  # pragma: no cover
-                    self.sock.shutdown(socket.SHUT_RDWR)
-                    self.sock.close()
-                    raise
+            self.sock = context.wrap_socket(sock, server_hostname=self.host)
 
     class HTTPSHandler(BaseHTTPSHandler):
 
