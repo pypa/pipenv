@@ -238,4 +238,20 @@ def get_pip_args(
 
 
 def get_trusted_hosts():
-    return os.environ.get("PIP_TRUSTED_HOSTS", "").split(" ")
+    # pip's own environment variable is PIP_TRUSTED_HOST (singular), which
+    # is also what docs/configuration.md tells users to set;
+    # PIP_TRUSTED_HOSTS is pipenv's historical spelling. Honor both, or a
+    # host trusted for pip is still treated as untrusted in pipenv's own
+    # verify_ssl decisions (e.g. the source written to the Pipfile by
+    # ``pipenv install --index ...``).
+    hosts = []
+    for var in ("PIP_TRUSTED_HOST", "PIP_TRUSTED_HOSTS"):
+        for host in os.environ.get(var, "").split():
+            # Hostnames are case-insensitive and the comparison sites parse
+            # the index URL with urllib3, which lowercases its host. Leave
+            # ${ENV_VAR} placeholders untouched: their case is significant.
+            if "$" not in host:
+                host = host.lower()
+            if host not in hosts:
+                hosts.append(host)
+    return hosts
