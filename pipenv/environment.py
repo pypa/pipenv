@@ -16,8 +16,6 @@ from sysconfig import get_paths, get_python_version, get_scheme_names
 from urllib.parse import urlparse
 
 import pipenv
-from pipenv.patched.pip._internal.index.package_finder import PackageFinder
-from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 
 # ``InstallCommand`` lazily imported inside ``get_finder`` (the only
 # call site).  Eager import drags ~79 ms of pip-internal command
@@ -44,6 +42,8 @@ if typing.TYPE_CHECKING:
     from types import ModuleType
     from typing import Any, Generator, Iterator
 
+    from pipenv.patched.pip._internal.index.package_finder import PackageFinder
+    from pipenv.patched.pip._internal.req.req_install import InstallRequirement
     from pipenv.project import Project, TPipfile, TSource
     from pipenv.vendor import tomlkit
 

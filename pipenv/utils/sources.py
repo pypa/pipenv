@@ -39,7 +39,6 @@ from pipenv.patched.pip._vendor.packaging.utils import (
     parse_wheel_filename,
 )
 from pipenv.patched.pip._vendor.packaging.version import VERSION_PATTERN, Version
-from pipenv.patched.pip._vendor.requests.exceptions import RequestException
 from pipenv.utils import err
 from pipenv.utils.dependencies import clean_pkg_version, pep423_name
 from pipenv.utils.fileutils import open_file
@@ -121,6 +120,8 @@ class Sources:
         return hash_cache.get_hash(link)
 
     def get_hashes_from_pypi(self, ireq, source):
+        from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+
         project = self._project
         pkg_url = f"https://pypi.org/pypi/{ireq.name}/json"
         session = self.get_requests_session_for_source(source)
