@@ -11,6 +11,32 @@ from pipenv.utils.dependencies import import_requirements
 
 
 @pytest.mark.cli
+@pytest.mark.parametrize(
+    ("command", "existing_pipfile"),
+    [
+        ("install --skip-lock", False),
+        ("install -r requirements.txt --skip-lock", True),
+        ("init -y", False),
+    ],
+)
+def test_malformed_index_fails_requirements_import(
+    pipenv_instance_file_pypi, command, existing_pipfile
+):
+    with pipenv_instance_file_pypi(pipfile=existing_pipfile) as p:
+        if existing_pipfile:
+            p.pipfile_path.write_text("[packages]\n")
+        (Path(p.path) / "requirements.txt").write_text("six==1.16.0\n--extra-index-url\n")
+
+        result = p.pipenv(command)
+
+        assert result.returncode == 2
+        assert "requirements.txt:2" in result.stderr
+        assert "--extra-index-url" in result.stderr
+        assert 'File "' not in result.stderr
+        assert "Traceback" not in result.stdout + result.stderr
+
+
+@pytest.mark.cli
 @pytest.mark.deploy
 @pytest.mark.system
 @mock.patch(

@@ -90,6 +90,7 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
+from pipenv.exceptions import RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console, err
 from pipenv.utils.constants import VCS_LIST
@@ -237,6 +238,8 @@ def ensure_pipfile(
                         categories=pipfile_categories,
                         replace_default_source=True,
                     )
+                except RequirementsIndexError:
+                    raise
                 except Exception:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
                 else:

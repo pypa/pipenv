@@ -254,6 +254,32 @@ def test_parse_indexes_individual_lines(line):
         indexes.parse_indexes(line, strict=True)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "--extra-index-url",
+        "-i",
+        "--trusted-host --extra-index-url https://example.com/simple/",
+    ],
+)
+@pytest.mark.utils
+def test_parse_indexes_missing_value_raises_value_error(line):
+    # A malformed index line is a parse error for the caller to report,
+    # not a reason for argparse to print usage and exit the process.
+    with pytest.raises(ValueError):
+        indexes.parse_indexes(line, strict=True)
+
+
+@pytest.mark.parametrize("line", ["-h", "--help", "requests --help"])
+@pytest.mark.utils
+def test_parse_indexes_help_flag_is_remainder(line):
+    # parse_indexes scans requirement lines, it is not a CLI: -h/--help
+    # must not print help and exit(0) mid-import.
+    index, extra_index, trusted_host, remainder = indexes.parse_indexes(line)
+    assert (index, extra_index, trusted_host) == (None, None, None)
+    assert remainder == line.split()
+
+
 class TestUtils:
     """Test utility functions in pipenv"""
 
