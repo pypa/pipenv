@@ -1,11 +1,12 @@
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from pipenv.patched.pip._vendor.packaging.version import Version
 from pipenv.utils.pylock import PylockFile
-from pipenv.vendor.packaging.version import Version
 
 
 @pytest.mark.lock
@@ -77,3 +78,35 @@ def test_uv_selects_implicit_default(pipenv_instance_file_pypi):
             check=True,
         )
         assert "six==1.16.0" in result.stdout + result.stderr
+
+
+@pytest.mark.lock
+def test_migrate_recreates_installed_packages(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.write_text(
+            f'[[source]]\nname="local"\nurl="{project.index_url}"\nverify_ssl=true\n'
+            '[packages]\nsix="==1.16.0"\n[dev-packages]\ntomli="==2.0.1"\n'
+        )
+
+        def run(command):
+            result = project.pipenv(command)
+            assert result.returncode == 0, result.stderr
+            return result.stdout
+
+        def installed():
+            return {
+                p["name"]: p["version"]
+                for p in json.loads(run("run python -m pip list --format=json"))
+            }
+
+        run("lock")
+        run("sync --dev")
+        before = installed()
+        assert before["six"] == "1.16.0"
+        assert before["tomli"] == "2.0.1"
+        run("migrate")
+        run("run python -m pip uninstall -y six tomli")
+        assert {"six", "tomli"}.isdisjoint(installed())
+        run("sync --dev")
+        assert installed() == before
+        assert not project.lockfile_path.exists()
