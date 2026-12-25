@@ -274,3 +274,46 @@ def test_lockfile_pylock_location_prefers_configured_name(project_bare, tmp_path
     configured.touch()
 
     assert project_bare.lockfile.pylock_location == str(configured)
+
+
+@pytest.mark.parametrize("lock_format", ["both", "pylock"])
+def test_conflicting_dev_pin_preserves_existing_locks(tmp_path, monkeypatch, lock_format):
+    from pipenv.utils.pylock import PylockGenerationError
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "Pipfile").write_text(
+        PIPFILE_BARE + f'\n[pipenv]\nlock_format = "{lock_format}"\n'
+    )
+    project = Project(chdir=False)
+    content = {
+        "default": {"shared.lib": {"version": "==2.0"}},
+        "develop": {"shared-lib": {"version": "==2.0"}},
+    }
+    project.lockfile.write(content)
+    paths = [tmp_path / "pylock.toml", tmp_path / "Pipfile.lock"]
+    original = {path: path.read_bytes() for path in paths if path.exists()}
+
+    content["develop"]["shared-lib"]["version"] = "==1.0"
+    with pytest.raises(PylockGenerationError, match="shared-lib.*pipenv lock"):
+        project.lockfile.write(content)
+    assert {path: path.read_bytes() for path in paths if path.exists()} == original
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_distinct_dev_pins_for_separate_selections(tmp_path, monkeypatch, independent):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "Pipfile").write_text(
+        PIPFILE_BARE + '\n[pipenv]\nlock_format = "both"\n'
+        f"use_default_constraints = {str(not independent).lower()}\n"
+    )
+    content = {
+        "default": {"shared": {"version": "==2.0"}},
+        "develop": {"shared": {"version": "==1.0"}},
+    }
+    if not independent:
+        content["default"]["shared"]["markers"] = "sys_platform == 'win32'"
+        content["develop"]["shared"]["markers"] = "sys_platform != 'win32'"
+    Project(chdir=False).lockfile.write(content)
+    assert json.loads((tmp_path / "Pipfile.lock").read_text()) == content
