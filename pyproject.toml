@@ -30,9 +30,11 @@ dynamic = [
 ]
 dependencies = [
   "certifi",
+  "cyclonedx-python-lib>=11,<12",
   "filelock>=4.2.1",
   "virtualenv>=21.14.9",
 ]
+optional-dependencies.attest = [ "sigstore>=3,<4" ]
 optional-dependencies.completion = [
   "argcomplete>=3.1",
 ]
@@ -48,11 +50,13 @@ optional-dependencies.safety = [
   "safety>=3.0.0",
 ]
 optional-dependencies.tests = [
+  "cyclonedx-python-lib[json-validation]>=11,<12",
   "mock",
   "pytest>=5",
   "pytest-rerunfailures",
   "pytest-timeout",
   "pytest-xdist",
+  "sigstore>=3,<4",
 ]
 urls.Documentation = "https://pipenv.pypa.io/en/latest/"
 urls.Homepage = "https://github.com/pypa/pipenv"

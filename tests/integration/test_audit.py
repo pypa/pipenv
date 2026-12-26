@@ -210,3 +210,185 @@ def test_locked_fix_updates_only_pylock(audit_project):
         == json.loads(result.stdout)["dependencies"][0]["version"]
     )
     assert project.pipenv("verify").returncode == 0
+
+
+# ── Explicit --lockfile support (T6) ────────────────────────────────────────
+# These tests exercise do_audit with an explicit lock file outside a project.
+# pip-audit is faked with a stub module on PYTHONPATH (the real subprocess is
+# still spawned), mirroring the SCANNER pattern above.
+
+_FAKE_PIP_AUDIT = """
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if "--version" in args:
+    print("pip-audit 2.10.1")
+    sys.exit(0)
+argv_file = os.environ.get("FAKE_PIP_AUDIT_ARGV")
+if argv_file:
+    Path(argv_file).write_text("\\n".join(args), encoding="utf-8")
+reqs_file = os.environ.get("FAKE_PIP_AUDIT_REQS")
+requirements = Path(args[args.index("-r") + 1])
+if reqs_file:
+    Path(reqs_file).write_text(requirements.read_text(encoding="utf-8"), encoding="utf-8")
+dependencies = []
+for line in requirements.read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    spec = line.split()[0].split(";")[0]
+    name, version = spec.split("==", 1)
+    dependencies.append({"name": name, "version": version, "vulns": []})
+print(json.dumps({"dependencies": dependencies, "fixes": []}))
+sys.exit(0)
+"""
+
+
+def _pylock(sha512, dependency_groups=""):
+    wheel = (
+        'wheels = [{name = "six-1.11.0-py2.py3-none-any.whl", '
+        'url = "https://example.invalid/six.whl", '
+        f'hashes = {{sha512 = "{sha512}"}}}}]'
+    )
+    return (
+        'lock-version = "1.0"\n'
+        'created-by = "test"\n'
+        f"{dependency_groups}"
+        "[[packages]]\n"
+        'name = "six"\n'
+        'version = "1.11.0"\n'
+        f"{wheel}\n"
+    )
+
+
+def _fake_pip_audit(tmp_path, monkeypatch):
+    fake_dir = tmp_path / "fakebin"
+    fake_dir.mkdir()
+    (fake_dir / "pip_audit.py").write_text(_FAKE_PIP_AUDIT, encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(fake_dir))
+    argv_file = tmp_path / "pip_audit.argv"
+    reqs_file = tmp_path / "pip_audit.requirements"
+    monkeypatch.setenv("FAKE_PIP_AUDIT_ARGV", str(argv_file))
+    monkeypatch.setenv("FAKE_PIP_AUDIT_REQS", str(reqs_file))
+    return argv_file, reqs_file
+
+
+def _sha512_pylock(tmp_path, name="lock.pylock.toml", dependency_groups=""):
+    lock = tmp_path / name
+    lock.write_text(_pylock("ab" * 64, dependency_groups), encoding="utf-8")
+    return lock
+
+
+def _run_audit(monkeypatch, tmp_path, argv, capsys):
+    from pipenv.project import Project
+    from pipenv.routines.audit import do_audit
+
+    monkeypatch.chdir(tmp_path)
+    project = Project(chdir=False)
+    with pytest.raises(SystemExit) as excinfo:
+        do_audit(project, **argv)
+    return excinfo.value.code, capsys.readouterr()
+
+
+def test_lockfile_audit_outside_project_success(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    lock = _sha512_pylock(tmp_path)
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": str(lock), "quiet": True},
+        capsys,
+    )
+    assert code == 0
+    argv = (tmp_path / "pip_audit.argv").read_text(encoding="utf-8").splitlines()
+    # sha512-only lock keeps hash mode (regression for the T2 hash preservation fix)
+    assert "--require-hashes" in argv
+    assert "--disable-pip" in argv
+    requirements = (tmp_path / "pip_audit.requirements").read_text(encoding="utf-8")
+    assert "sha512" in requirements
+    assert "six==1.11.0" in requirements
+
+
+def test_lockfile_audit_missing_file_exits_2(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": str(tmp_path / "missing.toml"), "quiet": True},
+        capsys,
+    )
+    assert code == 2
+    assert "not found" in captured.err.lower()
+
+
+def test_lockfile_audit_directory_exits_2(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    directory = tmp_path / "adir"
+    directory.mkdir()
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": str(directory), "quiet": True},
+        capsys,
+    )
+    assert code == 2
+    assert "directory" in captured.err.lower()
+
+
+def test_lockfile_audit_stdin_rejected(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": "-", "quiet": True},
+        capsys,
+    )
+    assert code == 2
+
+
+def test_lockfile_audit_unknown_group_exits_2(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    lock = _sha512_pylock(tmp_path, dependency_groups='dependency-groups = ["docs"]\n')
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {
+            "use_lockfile": True,
+            "lockfile": str(lock),
+            "categories": "bogus",
+            "quiet": True,
+        },
+        capsys,
+    )
+    assert code == 2
+    assert "Select at least one lock category" in captured.err
+
+
+def test_lockfile_audit_missing_pip_audit_exits_2(tmp_path, monkeypatch, capsys):
+    # No fake pip_audit on PYTHONPATH; make sure the interpreter cannot import one.
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    lock = _sha512_pylock(tmp_path)
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": str(lock), "quiet": True},
+        capsys,
+    )
+    assert code == 2
+    assert "pip-audit" in captured.err
+
+
+def test_lockfile_audit_fix_rejected(tmp_path, monkeypatch, capsys):
+    _fake_pip_audit(tmp_path, monkeypatch)
+    lock = _sha512_pylock(tmp_path)
+    code, captured = _run_audit(
+        monkeypatch,
+        tmp_path,
+        {"use_lockfile": True, "lockfile": str(lock), "fix": True, "quiet": True},
+        capsys,
+    )
+    assert code == 2
+    assert "--fix" in captured.err
