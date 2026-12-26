@@ -217,6 +217,22 @@ def _create_builtin_venv_cmd(project, python, site_packages=False):
     return cmd
 
 
+def _is_same_python(path, other):
+    """Whether two paths lead to the same Python, for example a virtualenv's.
+
+    ``sys.version`` also names the implementation and the build, so a PyPy or a
+    free-threaded Python isn't mistaken for a CPython of the same version.
+    """
+    try:
+        first, second = (
+            subprocess_run([python, "-c", "import sys; print(sys.version)"]).stdout
+            for python in (path, other)
+        )
+    except OSError:
+        return False
+    return bool(first) and first == second
+
+
 def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv, if one doesn't exist."""
 
@@ -256,6 +272,14 @@ def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None
                 python = python.path.as_posix()
             else:  # It's a Path object
                 python = python.as_posix()
+
+        # A name like "python3" or "pypy3.11" never equals the version of the
+        # virtualenv, although it can stand for the Python that is already used.
+        # venv_locator.python() would be pipenv's own Python if the virtualenv's
+        # is missing, and a broken virtualenv has to be replaced.
+        venv_python = str(project.venv_locator.scripts_location / "python")
+        if python and site_packages is None and _is_same_python(python, venv_python):
+            return
 
         err.print(
             "[bold yellow]Virtualenv already exists but Python version differs. "
