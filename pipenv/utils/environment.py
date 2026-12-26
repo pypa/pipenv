@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from pipenv import environments
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import err
 from pipenv.vendor import dotenv
 
@@ -21,7 +22,7 @@ def load_dot_env(project, as_dict=False, quiet=False):
         if not dotenv_file.is_file() and project.s.PIPENV_DOTENV_LOCATION:
             err.print(
                 f"[bold][red]WARNING[/red]: "
-                f"file PIPENV_DOTENV_LOCATION={project.s.PIPENV_DOTENV_LOCATION} "
+                f"file PIPENV_DOTENV_LOCATION={rich_escape(str(project.s.PIPENV_DOTENV_LOCATION))} "
                 "does not exist! "
                 "[red]Not loading environment variables.[/red][/bold]"
             )

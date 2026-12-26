@@ -371,6 +371,8 @@ class Resolver:
             err.print(
                 f"Could not find a matching version of {req}; {req.markers} for your environment, "
                 "its dependencies will be skipped.",
+                markup=False,
+                emoji=False,
             )
             return True
         return False
@@ -1377,11 +1379,13 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
             if line.rstrip():
                 stderr_lines.append(line)
                 if is_verbose:
-                    st.console.print(rich_escape(line.rstrip()))
+                    st.console.print(line.rstrip(), markup=False, emoji=False)
                 elif _is_download_status_line(line):
                     # Always show download progress so users know pipenv is not
                     # frozen when pip is fetching a large package (issue #5718).
-                    err.print(f"  [dim]{rich_escape(line.rstrip())}[/dim]")
+                    err.print(
+                        f"  {line.rstrip()}", style="dim", markup=False, emoji=False
+                    )
 
     # Start reader threads
     stdout_thread = threading.Thread(target=read_stdout, daemon=True)
@@ -1461,7 +1465,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
     # ``ResolutionFailure("Failed to lock Pipfile.lock!")`` with the
     # real error message stranded inside the response file.
     if is_verbose:
-        err.print(out.strip())
+        err.print(out.strip(), markup=False, emoji=False)
     return subprocess.CompletedProcess(c.args, returncode, out, errors)
 
 
@@ -1763,7 +1767,9 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             # double-output.
             if not project.s.is_verbose() and c.stderr and c.stderr.strip():
                 err.print(
-                    f"Warning: {rich_escape(c.stderr.strip())}",
+                    f"Warning: {c.stderr.strip()}",
+                    markup=False,
+                    emoji=False,
                     overflow="ignore",
                     crop=False,
                 )
@@ -1782,8 +1788,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             )
 
         st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
-        err.print(f"Output: {rich_escape(c.stdout.strip())}")
-        err.print(f"Error: {rich_escape(c.stderr.strip())}")
+        err.print(f"Output: {c.stdout.strip()}", markup=False, emoji=False)
+        err.print(f"Error: {c.stderr.strip()}", markup=False, emoji=False)
         # Provide helpful hints for common build errors
         # See: https://github.com/pypa/pipenv/issues/6058
         combined_output = (c.stdout + c.stderr).lower()
@@ -1851,7 +1857,7 @@ def _dispatch_resolver_response(response, st):
         st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         pip_message = result.pip_message or "Failed to lock Pipfile.lock!"
         if pip_message:
-            err.print(pip_message)
+            err.print(pip_message, markup=False, emoji=False)
         exc = ResolutionFailure(pip_message or "Failed to lock Pipfile.lock!")
         # Attach structured detail so callers / future UI can iterate
         # ``conflicts`` without re-parsing pip's English.
@@ -1860,9 +1866,9 @@ def _dispatch_resolver_response(response, st):
     if isinstance(result, InternalError):
         st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         if result.message:
-            err.print(rich_escape(result.message))
+            err.print(result.message, markup=False, emoji=False)
         if result.traceback:
-            err.print(result.traceback)
+            err.print(result.traceback, markup=False, emoji=False)
         raise RuntimeError(result.message or "Resolver subprocess internal error.")
     raise RuntimeError(f"Unknown ResolverResponse variant: {type(result).__name__}")
 
@@ -1955,15 +1961,15 @@ def _resolve_in_process(request, st, project=None):
     st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
     if kind == "resolution_error":
         message = response.result.pip_message or "Failed to lock Pipfile.lock!"
-        err.print(message)
+        err.print(message, markup=False, emoji=False)
         exc = ResolutionFailure(message)
         exc.conflicts = response.result.conflicts
         raise exc
     # internal_error or unknown — surface the captured traceback.
     if response.result.message:
-        err.print(rich_escape(response.result.message))
+        err.print(response.result.message, markup=False, emoji=False)
     if response.result.traceback:
-        err.print(response.result.traceback)
+        err.print(response.result.traceback, markup=False, emoji=False)
     raise RuntimeError(
         response.result.message or "Resolver internal error in PARENT_PYTHON branch."
     )

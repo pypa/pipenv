@@ -1293,7 +1293,9 @@ def determine_vcs_revision_hash(
         return repo_backend.get_revision(checkout_directory)
     except Exception as e:
         err.print(
-            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}."
+            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}.",
+            markup=False,
+            emoji=False,
         )
         return revision
 

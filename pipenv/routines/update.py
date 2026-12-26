@@ -11,6 +11,7 @@ from pipenv.exceptions import JSONParseError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import restore_files_on_failure
 from pipenv.routines.lock import do_lock, overwrite_with_default
@@ -544,7 +545,8 @@ def _resolve_and_update_lockfile(
         else list(requested_packages[pipfile_category].keys())
     )
     err.print(
-        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in \\[{category}] dependencies."
+        f"[bold][green]Upgrading[/bold][/green] {rich_escape(', '.join(package_names))} "
+        f"in \\[{category}] dependencies."
     )
 
     # Resolve package to generate constraints of new package data

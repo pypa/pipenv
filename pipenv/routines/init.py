@@ -78,7 +78,7 @@ def _ask_packages(question, interactive):
         if not rejected:
             return entries
         err.print(
-            f"[yellow]Not a plain requirement: {', '.join(rejected)}.[/yellow] "
+            f"[yellow]Not a plain requirement: {rich_escape(', '.join(rejected))}.[/yellow] "
             "Add those afterwards with [bold]pipenv install[/bold]."
         )
 
