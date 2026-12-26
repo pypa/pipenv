@@ -85,10 +85,13 @@ def test_create_pipfile_uppercase_extra_index_is_secure():
 
     fake_cmd = MagicMock()
     fake_cmd.cmd_opts.get_option.return_value.default = ["HTTPS://example.org/simple"]
-    with patch(
-        "pipenv.patched.pip._internal.commands.install.InstallCommand",
-        return_value=fake_cmd,
-    ), patch("pipenv.project.python_version", return_value="3.12"):
+    with (
+        patch(
+            "pipenv.patched.pip._internal.commands.install.InstallCommand",
+            return_value=fake_cmd,
+        ),
+        patch("pipenv.project.python_version", return_value="3.12"),
+    ):
         Project.create_pipfile(project, python="/usr/bin/python3.12")
 
     source = written["source"][1]
