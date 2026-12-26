@@ -504,13 +504,19 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
             parsed = urlparse(uri)
             if ":" in parsed.netloc:
                 netloc, _, path_start = parsed.netloc.rpartition(":")
-                path = f"/{path_start}{parsed.path}"
-                uri = urlunparse(parsed._replace(netloc=netloc, path=path))
+                # An absolute shorthand path (``git@host:/srv/repo.git``)
+                # leaves path_start empty and the path already absolute;
+                # prefixing another "/" would double it.
+                path = f"/{path_start}{parsed.path}" if path_start else parsed.path
+                uri = urlunparse(parsed._replace(netloc=netloc, path=path or "/"))
     return uri
 
 
-# ``user@host:path``, the shorthand git accepts for ssh.  It has no scheme.
-_GIT_SSH_SHORTHAND = re.compile(r"(?:git\+)?[^@/\s]+@[^@:/\s]+:")
+# ``[user@]host:path``, the shorthand git accepts for ssh.  It has no scheme.
+# The user is optional in git's scp-like syntax (and in pip's own SCP_REGEX),
+# so ``host:path`` counts too; a one-letter host without a user is left alone
+# so a Windows drive path such as ``C:/srv/repo.git`` is not read as ssh.
+_GIT_SSH_SHORTHAND = re.compile(r"(?:git\+)?(?:[^@/\s]+@[^@:/\s]+|[^@:/\s]{2,}):")
 
 
 def _expand_git_ssh_shorthand(vcs_url: str) -> str:
@@ -518,7 +524,8 @@ def _expand_git_ssh_shorthand(vcs_url: str) -> str:
 
     pip reads neither ``name @ git+git@host:path`` nor the editable form, and
     ``urlparse`` takes the whole shorthand for a path, so its "@" looks like the
-    start of a ref.  Any other URL, and a ``git+`` prefix, is kept.
+    start of a ref.  The user-less ``host:org/repo.git`` form is expanded the
+    same way.  Any other URL, and a ``git+`` prefix, is kept.
     """
     if "://" in vcs_url or not _GIT_SSH_SHORTHAND.match(vcs_url):
         return vcs_url

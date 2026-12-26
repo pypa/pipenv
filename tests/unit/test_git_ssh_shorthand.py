@@ -100,3 +100,55 @@ def test_urls_with_a_scheme_are_unchanged(convert, url):
 def test_editable_prefixed_file_url_keeps_scheme_and_egg():
     entry = {"git": "git+file:///repo@old#egg=pkg", "editable": True, "ref": "v1"}
     assert install_line("pkg", entry) == "-e git+file:///repo@v1#egg=pkg"
+
+
+# The user is optional in git's scp-like syntax: ``host:path`` is ssh too.
+USERLESS = "example.test:org/repo.git"
+USERLESS_EXPANDED = "git+ssh://example.test/org/repo.git"
+
+
+@pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize("prefix", ["", "git+"])
+@pytest.mark.parametrize(
+    ("extra", "suffix"),
+    [
+        ({}, ""),
+        ({"ref": "v1"}, "@v1"),
+        ({"ref": "v1", "subdirectory": "src"}, "@v1#subdirectory=src"),
+    ],
+)
+def test_userless_shorthand_is_expanded(convert, prefix, extra, suffix):
+    line = convert("pkg", {"git": prefix + USERLESS, **extra})
+    assert line == f"pkg @ {USERLESS_EXPANDED}{suffix}"
+
+    link = install_req_from_line(line).link
+    assert link.is_vcs
+    assert link.url == f"{USERLESS_EXPANDED}{suffix}"
+
+
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+def test_editable_userless_shorthand_is_expanded(export):
+    line = export("pkg", {"git": USERLESS, "ref": "v1", "editable": True})
+    assert line == f"-e {USERLESS_EXPANDED}@v1#egg=pkg"
+    assert install_req_from_editable(line.removeprefix("-e ")).link.is_vcs
+
+
+@pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize("shorthand", [SHORTHAND, USERLESS])
+def test_absolute_shorthand_path_keeps_one_slash(convert, shorthand):
+    host = shorthand.split(":", 1)[0]
+    line = convert("pkg", {"git": f"{host}:/srv/repo.git", "ref": "v1"})
+    assert line == f"pkg @ git+ssh://{host}/srv/repo.git@v1"
+
+
+@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
+def test_environment_variables_in_userless_shorthand_are_kept(export):
+    entry = {"git": "${HOST}:${REPO}.git", "ref": "v1"}
+    assert export("pkg", entry) == "pkg @ git+ssh://${HOST}/${REPO}.git@v1"
+
+
+@pytest.mark.parametrize("convert", ALL)
+def test_windows_drive_path_is_not_read_as_shorthand(convert):
+    # A one-letter host without a user is a drive letter, not an ssh host.
+    line = convert("pkg", {"git": "C:/srv/repo.git", "ref": "v1"})
+    assert "ssh://" not in line
