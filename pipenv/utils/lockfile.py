@@ -49,10 +49,12 @@ See ``docs/dev/initiative-d-inventory.md`` for the T_D.1 inventory.
 from __future__ import annotations
 
 import json
+import shutil
 from json.decoder import JSONDecodeError
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from pipenv.utils import err
+from pipenv.utils import err, pipfile_models
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.locking import atomic_open_for_write
@@ -64,7 +66,6 @@ from pipenv.utils.pylock import (
     resolver_files_key,
 )
 from pipenv.utils.shell import expand_url_credentials
-from pipenv.vendor import plette
 
 
 def _preferred_newlines(f, default: str = "\n") -> str:
@@ -90,6 +91,8 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
+        # Only retain output bytes while an upgrade can roll back.
+        self.published: dict[Path, bytes] | None = None
 
     # ---- location / existence ---------------------------------------------
 
@@ -280,10 +283,10 @@ class Lockfile:
                 pass
         if not lockfile_loaded:
             with open(project.pipfile.location, encoding="utf-8-sig") as pf:
-                plette_lock = plette.Lockfile.with_meta_from(
-                    plette.Pipfile.load(pf), categories=categories
+                model_lock = pipfile_models.Lockfile.with_meta_from(
+                    pipfile_models.Pipfile.load(pf), categories=categories
                 )
-                lockfile = plette_lock._data
+                lockfile = model_lock._data
 
         if categories is None:
             categories = project.pipfile.get_package_categories(for_lockfile=True)
@@ -317,8 +320,8 @@ class Lockfile:
         if repair and not j.get("_meta"):
             if pipfile_path.exists():
                 with pipfile_path.open(encoding="utf-8-sig") as pf:
-                    default_lockfile = plette.Lockfile.with_meta_from(
-                        plette.Pipfile.load(pf), categories=[]
+                    default_lockfile = pipfile_models.Lockfile.with_meta_from(
+                        pipfile_models.Pipfile.load(pf), categories=[]
                     )
                     j["_meta"] = default_lockfile._data["_meta"]
                     lockfile_modified = True
@@ -395,18 +398,11 @@ class Lockfile:
         # later write() in the same process cannot reuse them (GH-6909).
         resolver_files, self._resolver_files = self._resolver_files, {}
         s = project._lockfile_encoder.encode(content)
-        if lock_format != "pylock":
-            open_kwargs = {"newline": project._lockfile_newlines, "encoding": "utf-8"}
-            with atomic_open_for_write(self.location, **open_kwargs) as f:
-                f.write(s)
-                # Write newline at end of document. GH-319.
-                if not s.endswith("\n"):
-                    f.write("\n")
-
-        # TODO(pylock): pylock side-write. Future redesign will move this
-        # to the pylock subsystem and key it off explicit caller intent
-        # rather than the [pipenv] lock_format setting.
         if lock_format == "pipfile":
+            target = Path(self.location)
+            written = self._write_json(target, s)
+            if self.published is not None:
+                self.published[target] = written
             return
         try:
             pylock = PylockFile.from_lockfile(
@@ -416,7 +412,29 @@ class Lockfile:
                 # The JSON just encoded, so the data matches Pipfile.lock.
                 lockfile_data=json.loads(s),
             )
-            pylock.write()
+            # A partial upgrade can leave a stale transitive pin in develop.
+            # Check the combined install before replacing either lock. Avoid
+            # overwriting a dev requirement without resolving its dependents.
+            if content.get("develop") and project.settings.get(
+                "use_default_constraints", True
+            ):
+                seen = set()
+                for package in pylock.get_packages_for_environment(
+                    dependency_groups=pylock.groups_for_categories(["default", "develop"])
+                ):
+                    name = package["name"]
+                    if name in seen:
+                        raise PylockGenerationError(
+                            f"Conflicting entries for {name!r} in the default and "
+                            "development groups. Run pipenv lock to resolve them together."
+                        )
+                    seen.add(name)
+            if lock_format == "both":
+                self._write_pair(s, pylock)
+            else:
+                written = pylock.write()
+                if self.published is not None:
+                    self.published[pylock.path] = written
             err.print(
                 f"Generated pylock.toml at {self.pylock_output_path}",
                 style="bold green",
@@ -433,6 +451,47 @@ class Lockfile:
             if isinstance(e, PylockError):
                 raise
             raise PylockGenerationError(str(e)) from e
+
+    def _write_json(self, path, encoded):
+        if not encoded.endswith("\n"):
+            encoded += "\n"
+        newline = self._project._lockfile_newlines
+        content = encoded.replace("\n", newline).encode("utf-8")
+        with atomic_open_for_write(path, binary=True) as f:
+            f.write(content)
+        return content
+
+    def _write_pair(self, encoded, pylock):
+        """Stage both formats before publishing and undo a failed second rename."""
+        target = Path(self.location)
+        output = pylock.path
+        with TemporaryDirectory(dir=target.parent) as directory:
+            stage = Path(directory)
+            staged_json = stage / target.name
+            json_bytes = self._write_json(staged_json, encoded)
+            staged_pylock = PylockFile(path=stage / output.name, data=pylock.data)
+            pylock_bytes = staged_pylock.write()
+            PylockFile.from_path(staged_pylock.path).raise_for_malformed_fields()
+
+            backup = stage / "original"
+            existed = target.exists() or target.is_symlink()
+            if existed:
+                shutil.copy2(target, backup, follow_symlinks=False)
+            staged_json.replace(target)
+            try:
+                staged_pylock.path.replace(output)
+            except BaseException:
+                if not target.exists() or target.read_bytes() != json_bytes:
+                    raise
+                if existed:
+                    backup.replace(target)
+                else:
+                    target.unlink(missing_ok=True)
+                raise
+
+            if self.published is not None:
+                self.published[target] = json_bytes
+                self.published[output] = pylock_bytes
 
     # ---- derived accessors -----------------------------------------------
 
@@ -460,8 +519,8 @@ class Lockfile:
         Was ``Project.get_lockfile_meta`` before T_D.5.
         """
         # Imported lazily to avoid a top-level vendor import.
+        from pipenv.utils.pipfile_models import PIPFILE_SPEC_CURRENT
         from pipenv.utils.sources import Sources
-        from pipenv.vendor.plette.lockfiles import PIPFILE_SPEC_CURRENT
 
         project = self._project
         if "source" in project.pipfile.parsed:

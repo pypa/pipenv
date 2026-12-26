@@ -91,6 +91,12 @@ and install the pre-commit hooks locally:
    $ pre-commit run --all-files --verbose
 ```
 
+Run `make lint` to check Python source and tests with Ruff.
+Use `make format` to apply formatting and `ruff check --fix .` to apply safe lint fixes.
+Ruff targets 90 columns and flags lines over 120 columns to allow for long
+strings and URLs. Vendored code, test fixtures and artifacts are excluded.
+Keep the Ruff version in the dev extra and the pre-commit hook in sync.
+
 The pre-commit hooks include [mypy](https://mypy.readthedocs.io/), which type-checks
 pipenv's own code (`pipenv/vendor/` and `pipenv/patched/` are excluded). Its
 settings live under `[tool.mypy]` in `pyproject.toml`, so you can also run it
@@ -122,13 +128,28 @@ under what rules.
 
 - **Owned** — everything under `pipenv/` *except* `pipenv/patched/` and
   `pipenv/vendor/`. This is project-owned code. Refactor freely. Project
-  conventions, linting (`ruff check pipenv/`), and test coverage apply.
+  conventions, linting (`make lint`), and test coverage apply.
   There is no upstream to sync against and no expectation of doing so.
 - **Vendored** — `pipenv/patched/` (patched copy of pip) and
   `pipenv/vendor/` (third-party packages). These trees are managed by
   the project's vendoring tooling. Do not hand-edit them; let the
   tooling re-sync from upstream. Updates land via `vendor:`-prefixed
   commits driven by that tooling, not by direct edits.
+
+Pipenv shares pip's copies of `packaging` and `pyproject-hooks`. The pins in
+`tasks/vendoring/pip-vendor.txt` override pip's bundled versions on each
+`inv vendoring.update`. Run `inv vendoring.revendor-pip --latest packaging`
+to update that pin and regenerate just the shared copy, its licenses and
+pip's vendor manifest and CycloneDX inventory.
+Run `inv vendoring.revendor-pip` to replay the pins.
+Review and commit the pin and the generated changes together. Overrides
+require a pure Python wheel with one matching import root and license files
+in the wheel metadata. Check any upstream patches before adding a new pin.
+The urllib3 security update preserves pip's changes with
+`tasks/vendoring/patches/patched/overrides/urllib3.patch`, applied after
+rewriting imports in the staged package.
+For distlib, only Python modules included by pip are retained.
+Check for new required modules when refreshing this pin.
 
 **There is no third state.** Inlining upstream code into `pipenv/utils/`
 (or anywhere else outside `pipenv/vendor/`) without owning it is

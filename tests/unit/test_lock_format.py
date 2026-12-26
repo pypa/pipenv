@@ -70,7 +70,7 @@ def test_lock_format_setting(tmp_path, monkeypatch, section, lock_format, use_py
 def test_an_unknown_lock_format_is_an_error(tmp_path, monkeypatch):
     project = _project(tmp_path, monkeypatch, '[pipenv]\nlock_format = "poetry"\n')
     with pytest.raises(PipenvUsageError, match="lock_format"):
-        project.settings.lock_format
+        _ = project.settings.lock_format
 
 
 def test_pylock_only_writes_no_pipfile_lock(tmp_path, monkeypatch):
@@ -158,7 +158,7 @@ def test_a_failed_pylock_write_fails_when_pylock_is_requested(
     with pytest.raises(PylockGenerationError, match="cannot convert") as exc:
         project.lockfile.write(_lock_data(project))
     assert isinstance(exc.value.__cause__, ValueError)
-    assert Path(project.lockfile.location).exists() == (lock_format == "both")
+    assert not Path(project.lockfile.location).exists()
     assert not (tmp_path / "pylock.toml").exists()
 
 

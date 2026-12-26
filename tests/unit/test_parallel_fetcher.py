@@ -45,10 +45,12 @@ T9 contract notes folded in:
   it like any other string and the client mock receives it unchanged.
 * ``KeyboardInterrupt`` is not swallowed by ``_fetch_one`` or ``populate``.
 """
+
 from __future__ import annotations
 
 import logging
 import threading
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -56,10 +58,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from pipenv.resolver.candidate import Candidate, Hash
-from pipenv.resolver.fetcher import ParallelFetcher, _MAX_WORKERS_CEILING
+from pipenv.resolver.fetcher import _MAX_WORKERS_CEILING, ParallelFetcher
 from pipenv.resolver.manifest_cache import CachedManifest, ParsedManifestCache
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -104,9 +105,7 @@ def _make_response(
     )
 
 
-def _make_client(
-    return_value: Any = None, side_effect: Any = None
-) -> MagicMock:
+def _make_client(return_value: Any = None, side_effect: Any = None) -> MagicMock:
     """Build a PEP691Client-shaped mock with a ``.fetch`` method."""
     client = MagicMock()
     if side_effect is not None:
@@ -148,8 +147,7 @@ class TestConstructor:
             f = ParallelFetcher(client, cache, max_workers=64)
         assert f._max_workers == _MAX_WORKERS_CEILING == 16
         assert any(
-            "clamping max_workers from 64 to 16" in rec.message
-            for rec in caplog.records
+            "clamping max_workers from 64 to 16" in rec.message for rec in caplog.records
         ), [rec.message for rec in caplog.records]
 
     def test_workers_at_ceiling_no_log(
@@ -161,9 +159,7 @@ class TestConstructor:
             f = ParallelFetcher(client, cache, max_workers=16)
         assert f._max_workers == 16
         # Exactly == ceiling does NOT trigger the clamp log.
-        assert not any(
-            "clamping" in rec.message for rec in caplog.records
-        )
+        assert not any("clamping" in rec.message for rec in caplog.records)
 
     def test_workers_zero_raises(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
@@ -206,8 +202,11 @@ class TestBasicDispatch:
     def test_five_cold_targets_all_dispatch(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         names = ["pkg-a", "pkg-b", "pkg-c", "pkg-d", "pkg-e"]
+
         # Distinct response per package so we can assert all dispatched.
-        def fake_fetch(index_url: str, package_name: str, *, if_none_match: str | None) -> SimplePageResponse:
+        def fake_fetch(
+            index_url: str, package_name: str, *, if_none_match: str | None
+        ) -> SimplePageResponse:
             return _make_response(
                 candidates=(_make_candidate(name=package_name, version="1.0.0"),),
                 etag=f"etag-{package_name}",
@@ -227,7 +226,9 @@ class TestBasicDispatch:
         cache = ParsedManifestCache(tmp_path)
         names = ["pkg-a", "pkg-b", "pkg-c", "pkg-d", "pkg-e"]
 
-        def fake_fetch(index_url: str, package_name: str, *, if_none_match: str | None) -> SimplePageResponse:
+        def fake_fetch(
+            index_url: str, package_name: str, *, if_none_match: str | None
+        ) -> SimplePageResponse:
             return _make_response(
                 candidates=(_make_candidate(name=package_name, version="1.0.0"),),
                 etag=f"etag-{package_name}",
@@ -249,9 +250,7 @@ class TestBasicDispatch:
         for name in names:
             assert isinstance(second[name], CachedManifest)
 
-    def test_partial_warm_cache_dispatches_only_misses(
-        self, tmp_path: Path
-    ) -> None:
+    def test_partial_warm_cache_dispatches_only_misses(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
 
         # Pre-populate the cache for 3 packages.
@@ -267,7 +266,9 @@ class TestBasicDispatch:
 
         cold_names = ["cold-a", "cold-b"]
 
-        def fake_fetch(index_url: str, package_name: str, *, if_none_match: str | None) -> SimplePageResponse:
+        def fake_fetch(
+            index_url: str, package_name: str, *, if_none_match: str | None
+        ) -> SimplePageResponse:
             return _make_response(
                 candidates=(_make_candidate(name=package_name),),
                 etag=f"etag-{package_name}",
@@ -276,16 +277,12 @@ class TestBasicDispatch:
         client = _make_client(side_effect=fake_fetch)
         f = ParallelFetcher(client, cache)
 
-        all_targets = [
-            ("https://idx.test/simple", n) for n in warm_names + cold_names
-        ]
+        all_targets = [("https://idx.test/simple", n) for n in warm_names + cold_names]
         result = f.populate(all_targets)
 
         # Only the 2 cold targets should have dispatched.
         assert client.fetch.call_count == 2
-        called_names = {
-            call.args[1] for call in client.fetch.call_args_list
-        }
+        called_names = {call.args[1] for call in client.fetch.call_args_list}
         assert called_names == set(cold_names)
         # All 5 land in the result.
         assert set(result) == set(warm_names + cold_names)
@@ -305,9 +302,7 @@ class TestStatusBranches:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_candidate(name="numpy")
         client = _make_client(
-            return_value=_make_response(
-                candidates=(cand,), etag="strong-etag-v1"
-            )
+            return_value=_make_response(candidates=(cand,), etag="strong-etag-v1")
         )
         f = ParallelFetcher(client, cache, default_ttl=600)
 
@@ -323,9 +318,7 @@ class TestStatusBranches:
     def test_fresh_with_none_etag(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_candidate(name="numpy")
-        client = _make_client(
-            return_value=_make_response(candidates=(cand,), etag=None)
-        )
+        client = _make_client(return_value=_make_response(candidates=(cand,), etag=None))
         f = ParallelFetcher(client, cache)
 
         result = f.populate([("https://idx.test/simple", "numpy")])
@@ -334,14 +327,10 @@ class TestStatusBranches:
         assert isinstance(cm, CachedManifest)
         assert cm.etag is None
 
-    def test_missing_status_returns_FetchError_no_cache(
-        self, tmp_path: Path
-    ) -> None:
+    def test_missing_status_returns_FetchError_no_cache(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         client = _make_client(
-            return_value=_make_response(
-                status="missing", candidates=(), etag=None
-            )
+            return_value=_make_response(status="missing", candidates=(), etag=None)
         )
         f = ParallelFetcher(client, cache)
 
@@ -353,9 +342,7 @@ class TestStatusBranches:
         # No cache entry created.
         assert cache.get("https://idx.test/simple", "nope") is None
 
-    def test_not_modified_with_prior_cache_refreshes_ttl(
-        self, tmp_path: Path
-    ) -> None:
+    def test_not_modified_with_prior_cache_refreshes_ttl(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         prior_cand = _make_candidate(name="numpy", version="1.0.0")
         cache.put(
@@ -379,9 +366,7 @@ class TestStatusBranches:
         # the 304+prior-cache branch.  We re-prime the cache fresh
         # FIRST so _refresh_not_modified's call to cache.get finds it.
         client = _make_client(
-            return_value=_make_response(
-                status="not-modified", candidates=(), etag=None
-            )
+            return_value=_make_response(status="not-modified", candidates=(), etag=None)
         )
         f = ParallelFetcher(client, cache, default_ttl=900)
 
@@ -397,9 +382,7 @@ class TestStatusBranches:
         # cached etag is preserved (response.etag is None → re-use existing).
         assert out.etag == "cached-etag"
 
-    def test_not_modified_with_response_etag_overrides(
-        self, tmp_path: Path
-    ) -> None:
+    def test_not_modified_with_response_etag_overrides(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         prior_cand = _make_candidate(name="numpy")
         cache.put(
@@ -416,17 +399,13 @@ class TestStatusBranches:
         out = f._dispatch_fetch_result(
             "https://idx.test/simple",
             "numpy",
-            _make_response(
-                status="not-modified", candidates=(), etag="server-etag-v2"
-            ),
+            _make_response(status="not-modified", candidates=(), etag="server-etag-v2"),
         )
         assert isinstance(out, CachedManifest)
         assert out.etag == "server-etag-v2"
         assert out.candidates == (prior_cand,)
 
-    def test_not_modified_without_prior_cache_is_transient(
-        self, tmp_path: Path
-    ) -> None:
+    def test_not_modified_without_prior_cache_is_transient(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         client = _make_client()
         f = ParallelFetcher(client, cache)
@@ -452,9 +431,7 @@ class TestStatusBranches:
         resp = _make_response(status="fresh")
         object.__setattr__(resp, "status", "weird-future-status")
 
-        out = f._dispatch_fetch_result(
-            "https://idx.test/simple", "pkg", resp
-        )
+        out = f._dispatch_fetch_result("https://idx.test/simple", "pkg", resp)
         assert isinstance(out, FetchError)
         assert out.kind == "transient"
         assert "unknown status" in out.message
@@ -462,9 +439,7 @@ class TestStatusBranches:
     def test_fetch_error_returned_directly(self, tmp_path: Path) -> None:
         """A ``FetchError`` from the client passes through unchanged."""
         cache = ParsedManifestCache(tmp_path)
-        err = FetchError(
-            kind="auth", url="https://idx.test/simple", message="401"
-        )
+        err = FetchError(kind="auth", url="https://idx.test/simple", message="401")
         client = _make_client(return_value=err)
         f = ParallelFetcher(client, cache)
 
@@ -483,9 +458,7 @@ class TestStatusBranches:
 class TestMixedOutcomes:
     """End-to-end populate() with mixed per-target outcomes."""
 
-    def test_three_fresh_one_missing_one_transient(
-        self, tmp_path: Path
-    ) -> None:
+    def test_three_fresh_one_missing_one_transient(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
 
         def fake_fetch(index_url: str, package_name: str, *, if_none_match: str | None):
@@ -495,9 +468,7 @@ class TestMixedOutcomes:
                     etag=f"etag-{package_name}",
                 )
             if package_name == "ghost":
-                return _make_response(
-                    status="missing", candidates=(), etag=None
-                )
+                return _make_response(status="missing", candidates=(), etag=None)
             # "boom"
             return FetchError(
                 kind="transient",
@@ -550,9 +521,7 @@ class TestMixedOutcomes:
         assert isinstance(bad.original, RuntimeError)
         assert "kaboom" in str(bad.original)
 
-    def test_keyboard_interrupt_in_worker_propagates(
-        self, tmp_path: Path
-    ) -> None:
+    def test_keyboard_interrupt_in_worker_propagates(self, tmp_path: Path) -> None:
         """Process-control exceptions must not become transient failures."""
         cache = ParsedManifestCache(tmp_path)
 
@@ -565,9 +534,7 @@ class TestMixedOutcomes:
         with pytest.raises(KeyboardInterrupt, match="user cancelled"):
             f.populate([("https://idx.test/simple", "x")])
 
-    def test_duplicate_package_name_across_indexes_one_wins(
-        self, tmp_path: Path
-    ) -> None:
+    def test_duplicate_package_name_across_indexes_one_wins(self, tmp_path: Path) -> None:
         """Same ``package_name`` from two indices → one entry in the result.
 
         Last-completer wins; we assert the dict has exactly one entry
@@ -578,9 +545,7 @@ class TestMixedOutcomes:
         def fake_fetch(index_url: str, package_name: str, *, if_none_match: str | None):
             return _make_response(
                 candidates=(
-                    _make_candidate(
-                        name=package_name, version=f"1.0.0+{index_url[-1]}"
-                    ),
+                    _make_candidate(name=package_name, version=f"1.0.0+{index_url[-1]}"),
                 ),
                 etag=f"etag-{index_url}",
             )
@@ -615,9 +580,9 @@ class TestCacheIntegration:
         cache_mock.get.return_value = None
         cand = _make_candidate()
         # After put, simulate the cache returning a CachedManifest.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cached = CachedManifest(
             candidates=(cand,),
             etag="e",
@@ -629,9 +594,7 @@ class TestCacheIntegration:
         client = _make_client(return_value=_make_response(candidates=(cand,)))
         f = ParallelFetcher(client, cache_mock)
 
-        f.populate(
-            [("https://idx.test/simple", n) for n in ["a", "b", "c"]]
-        )
+        f.populate([("https://idx.test/simple", n) for n in ["a", "b", "c"]])
 
         # 3 step-1 lookups + 3 post-put re-reads = 6.
         assert cache_mock.get.call_count == 6
@@ -656,9 +619,7 @@ class TestCacheIntegration:
         assert put_args.kwargs["etag"] == "etag-v1"
         assert put_args.kwargs["ttl_seconds"] == 42
 
-    def test_cache_put_raises_oserror_returns_transient(
-        self, tmp_path: Path
-    ) -> None:
+    def test_cache_put_raises_oserror_returns_transient(self, tmp_path: Path) -> None:
         cache_mock = MagicMock()
         cache_mock.get.return_value = None
         cache_mock.put.side_effect = OSError("disk full")
@@ -677,9 +638,9 @@ class TestCacheIntegration:
         self, tmp_path: Path
     ) -> None:
         """``_refresh_not_modified`` soft-fails to the existing payload."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         existing = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="cached-etag",
@@ -705,9 +666,9 @@ class TestCacheIntegration:
     ) -> None:
         """If the re-`get` after the TTL refresh returns ``None`` (e.g.
         race / TTL=0), fall back to the in-memory ``existing``."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         existing = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="cached-etag",
@@ -729,9 +690,7 @@ class TestCacheIntegration:
         )
         assert out is existing
 
-    def test_ttl_zero_synthesises_in_process_manifest(
-        self, tmp_path: Path
-    ) -> None:
+    def test_ttl_zero_synthesises_in_process_manifest(self, tmp_path: Path) -> None:
         """``ttl_seconds=0`` → re-`get` returns None (already expired);
         ``_store_fresh`` builds an in-process ``CachedManifest``."""
         # Use a real cache so the put-then-immediately-expired behaviour
@@ -741,9 +700,7 @@ class TestCacheIntegration:
         cache = ParsedManifestCache(tmp_path)
         cand = _make_candidate()
         client = _make_client(
-            return_value=_make_response(
-                candidates=(cand,), etag="e-zero"
-            )
+            return_value=_make_response(candidates=(cand,), etag="e-zero")
         )
         f = ParallelFetcher(client, cache, default_ttl=0)
 
@@ -794,9 +751,7 @@ class TestStaleEtagShortCircuit:
 
         fresh_cand = _make_candidate(name="numpy", version="1.0.0")
         client = _make_client(
-            return_value=_make_response(
-                candidates=(fresh_cand,), etag='W/"new"'
-            )
+            return_value=_make_response(candidates=(fresh_cand,), etag='W/"new"')
         )
         f = ParallelFetcher(client, cache)
 
@@ -819,9 +774,7 @@ class TestStaleEtagShortCircuit:
         call = client.fetch.call_args
         assert call.kwargs["if_none_match"] is None
 
-    def test_corrupted_cache_falls_back_to_full_fetch(
-        self, tmp_path: Path
-    ) -> None:
+    def test_corrupted_cache_falls_back_to_full_fetch(self, tmp_path: Path) -> None:
         """Cache file is unreadable/corrupt → ``peek_etag`` returns
         ``None`` → fetcher dispatches a full GET (``if_none_match=None``).
         """
@@ -906,9 +859,9 @@ class TestStaleEtagShortCircuit:
         """
         cache_mock = MagicMock()
         # Warm hit on the first call.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cached = CachedManifest(
             candidates=(_make_candidate(name="numpy"),),
             etag="e",
@@ -934,9 +887,7 @@ class TestStaleEtagShortCircuit:
 class TestConcurrency:
     """Parallelism is proven via threading.Event order, not wall-clock."""
 
-    def test_dispatch_order_max_workers_concurrent(
-        self, tmp_path: Path
-    ) -> None:
+    def test_dispatch_order_max_workers_concurrent(self, tmp_path: Path) -> None:
         """32 targets, ``max_workers=16``.
 
         Mock client blocks each call until ``release_event`` is set,
@@ -956,7 +907,9 @@ class TestConcurrency:
         ramp_up = threading.Event()
         release = threading.Event()
 
-        def blocking_fetch(index_url: str, package_name: str, *, if_none_match: str | None):
+        def blocking_fetch(
+            index_url: str, package_name: str, *, if_none_match: str | None
+        ):
             nonlocal arrive_count
             with arrive_lock:
                 arrive_count += 1
@@ -972,10 +925,7 @@ class TestConcurrency:
         client = _make_client(side_effect=blocking_fetch)
         f = ParallelFetcher(client, cache, max_workers=max_workers)
 
-        targets = [
-            ("https://idx.test/simple", f"pkg-{i:03d}")
-            for i in range(n_targets)
-        ]
+        targets = [("https://idx.test/simple", f"pkg-{i:03d}") for i in range(n_targets)]
 
         result_holder: dict[str, dict] = {}
 
@@ -1000,8 +950,7 @@ class TestConcurrency:
                 f"got {concurrent_dispatched}"
             )
             assert concurrent_dispatched <= max_workers, (
-                f"executor exceeded max_workers={max_workers}: "
-                f"{concurrent_dispatched}"
+                f"executor exceeded max_workers={max_workers}: {concurrent_dispatched}"
             )
         finally:
             release.set()
@@ -1013,9 +962,7 @@ class TestConcurrency:
         for r in result.values():
             assert isinstance(r, CachedManifest)
 
-    def test_dispatch_caps_workers_at_to_fetch_count(
-        self, tmp_path: Path
-    ) -> None:
+    def test_dispatch_caps_workers_at_to_fetch_count(self, tmp_path: Path) -> None:
         """``max_workers=min(self._max_workers, len(to_fetch))`` — don't
         over-allocate threads for a shallow queue."""
         cache = ParsedManifestCache(tmp_path)
@@ -1025,7 +972,9 @@ class TestConcurrency:
         arrive_count = 0
         release = threading.Event()
 
-        def blocking_fetch(index_url: str, package_name: str, *, if_none_match: str | None):
+        def blocking_fetch(
+            index_url: str, package_name: str, *, if_none_match: str | None
+        ):
             nonlocal arrive_count
             with arrive_lock:
                 arrive_count += 1
@@ -1078,16 +1027,12 @@ class TestConcurrency:
 class TestEdgeCases:
     """Tail-of-the-distribution scenarios."""
 
-    def test_empty_string_index_url_passes_through(
-        self, tmp_path: Path
-    ) -> None:
+    def test_empty_string_index_url_passes_through(self, tmp_path: Path) -> None:
         """T9 does not validate ``index_url``; an empty string is
         passed through to the client and the cache layer."""
         cache = ParsedManifestCache(tmp_path)
         cand = _make_candidate()
-        client = _make_client(
-            return_value=_make_response(candidates=(cand,))
-        )
+        client = _make_client(return_value=_make_response(candidates=(cand,)))
         f = ParallelFetcher(client, cache)
 
         result = f.populate([("", "pkg")])
@@ -1102,9 +1047,7 @@ class TestEdgeCases:
         (warm hits replace each other in the result dict)."""
         cache = ParsedManifestCache(tmp_path)
         cand = _make_candidate()
-        client = _make_client(
-            return_value=_make_response(candidates=(cand,))
-        )
+        client = _make_client(return_value=_make_response(candidates=(cand,)))
         f = ParallelFetcher(client, cache)
 
         result = f.populate(
@@ -1126,6 +1069,7 @@ class TestEdgeCases:
     ) -> None:
         """A non-string in the target tuple → blows up inside the worker
         → mapped to ``FetchError(kind="transient")`` per the T9 contract."""
+
         def fake_fetch(index_url, package_name, *, if_none_match):
             # `cache.get` will have already barfed with TypeError /
             # AttributeError on canonicalize_name(None) — but if we got
@@ -1146,40 +1090,28 @@ class TestEdgeCases:
         assert err.kind == "transient"
         assert isinstance(err.original, TypeError)
 
-    def test_fetch_one_returns_fetch_error_unchanged(
-        self, tmp_path: Path
-    ) -> None:
+    def test_fetch_one_returns_fetch_error_unchanged(self, tmp_path: Path) -> None:
         """``_fetch_one`` returns a ``FetchError`` from the client
         verbatim (no wrapping)."""
         cache = ParsedManifestCache(tmp_path)
-        original = FetchError(
-            kind="auth", url="https://idx.test", message="401"
-        )
+        original = FetchError(kind="auth", url="https://idx.test", message="401")
         client = _make_client(return_value=original)
         f = ParallelFetcher(client, cache)
 
-        out = f._fetch_one(
-            "https://idx.test/simple", "pkg", None
-        )
+        out = f._fetch_one("https://idx.test/simple", "pkg", None)
         assert out is original
 
-    def test_fetch_one_passes_if_none_match_through(
-        self, tmp_path: Path
-    ) -> None:
+    def test_fetch_one_passes_if_none_match_through(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         client = _make_client(return_value=_make_response())
         f = ParallelFetcher(client, cache)
 
-        f._fetch_one(
-            "https://idx.test/simple", "pkg", if_none_match="strong-etag"
-        )
+        f._fetch_one("https://idx.test/simple", "pkg", if_none_match="strong-etag")
 
         call = client.fetch.call_args
         assert call.kwargs["if_none_match"] == "strong-etag"
 
-    def test_populate_all_warm_no_executor_spawned(
-        self, tmp_path: Path
-    ) -> None:
+    def test_populate_all_warm_no_executor_spawned(self, tmp_path: Path) -> None:
         """Step-1 short-circuit: if every target is a warm cache hit,
         ``populate`` returns BEFORE constructing the executor."""
         cache = ParsedManifestCache(tmp_path)
@@ -1194,9 +1126,7 @@ class TestEdgeCases:
         client = _make_client()
         f = ParallelFetcher(client, cache)
 
-        result = f.populate(
-            [("https://idx.test/simple", n) for n in ["a", "b"]]
-        )
+        result = f.populate([("https://idx.test/simple", n) for n in ["a", "b"]])
 
         assert client.fetch.call_count == 0
         assert len(result) == 2
@@ -1237,9 +1167,7 @@ class TestFutureExceptionPath:
             )
             return future
 
-        monkeypatch.setattr(
-            cf.ThreadPoolExecutor, "submit", patched_submit
-        )
+        monkeypatch.setattr(cf.ThreadPoolExecutor, "submit", patched_submit)
 
         result = f.populate([("https://idx.test/simple", "pkg")])
 

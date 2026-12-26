@@ -793,13 +793,13 @@ Matt's answers gate T_F.3 execution.
    exits non-zero so callers / CI / wrappers see failure). Confirm or
    override.
 3. **`LockedRequirement.to_lockfile_dict` — does it produce a TOML-
-   ready dict or a Plette `Lockfile` entry?** Today
+   ready dict or a model `Lockfile` entry?** Today
    `prepare_lockfile` accepts plain dicts (`locking.py:195-204`).
    `LockedRequirement.to_lockfile_dict()` could either preserve that
-   dict shape (lower friction, no Plette knowledge in schema) or
-   produce a Plette entry directly (less downstream conversion).
+   dict shape (lower friction, no model knowledge in schema) or
+   produce a model entry directly (less downstream conversion).
    **Recommendation:** plain dict. The schema module should not
-   import Plette. Confirm or override.
+   import the Pipfile/lockfile models. Confirm or override.
 4. **News fragment for T_F.3 — required, or skip?** The protocol is
    internal; the only user-visible diff is the cleaner error message
    on resolution conflicts (structured `ResolutionError` vs.

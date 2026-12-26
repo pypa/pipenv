@@ -11,7 +11,6 @@ from pipenv.utils.environment import load_dot_env
 from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS
 from pipenv.utils.shell import temp_environ
 from pipenv.utils.virtualenv import warn_in_virtualenv
-from pipenv.vendor import shellingham
 
 
 @pytest.mark.core
@@ -27,9 +26,11 @@ def test_suppress_nested_venv_warning(capsys, project):
 
 @pytest.mark.core
 def test_load_dot_env_from_environment_variable_location(monkeypatch, capsys, project):
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "test.env")
         key, val = "SOME_KEY", "some_value"
         with open(dotenv_path, "w") as f:
@@ -42,9 +43,11 @@ def test_load_dot_env_from_environment_variable_location(monkeypatch, capsys, pr
 
 @pytest.mark.core
 def test_doesnt_load_dot_env_if_disabled(monkeypatch, capsys, project):
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "test.env")
         key, val = "SOME_KEY", "some_value"
         with open(dotenv_path, "w") as f:
@@ -61,9 +64,11 @@ def test_doesnt_load_dot_env_if_disabled(monkeypatch, capsys, project):
 
 @pytest.mark.core
 def test_load_dot_env_warns_if_file_doesnt_exist(monkeypatch, capsys, project):
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "does-not-exist.env")
         project.s.PIPENV_DOTENV_LOCATION = str(dotenv_path)
         load_dot_env(project)
@@ -76,9 +81,11 @@ def test_load_dot_env_warns_if_file_doesnt_exist(monkeypatch, capsys, project):
 @pytest.mark.core
 def test_load_dot_env_quiet_with_verbosity(monkeypatch, capsys, project):
     """Test that PIPENV_VERBOSITY=-1 suppresses the .env loading message."""
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "test.env")
         key, val = "SOME_KEY", "some_value"
         with open(dotenv_path, "w") as f:
@@ -98,9 +105,11 @@ def test_load_dot_env_quiet_with_verbosity(monkeypatch, capsys, project):
 @pytest.mark.core
 def test_load_dot_env_shows_message_without_quiet(monkeypatch, capsys, project):
     """Test that the .env loading message is shown when not in quiet mode."""
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "test.env")
         key, val = "ANOTHER_KEY", "another_value"
         with open(dotenv_path, "w") as f:
@@ -129,9 +138,11 @@ def test_load_dot_env_suppresses_message_when_pipenv_active(monkeypatch, capsys,
 
     Fixes #6328
     """
-    with temp_environ(), monkeypatch.context(), TemporaryDirectory(
-        prefix="pipenv-", suffix=""
-    ) as tempdir:
+    with (
+        temp_environ(),
+        monkeypatch.context(),
+        TemporaryDirectory(prefix="pipenv-", suffix="") as tempdir,
+    ):
         dotenv_path = os.path.join(tempdir, "test.env")
         key, val = "NESTED_KEY", "nested_value"
         with open(dotenv_path, "w") as f:
@@ -159,7 +170,9 @@ def test_do_run_posix_expands_project_dir_from_child_env():
         os.environ["PIPENV_PROJECT_DIR"] = "/outer/project"
         with patch("pipenv.routines.shell.system_which", return_value="/usr/bin/python"):
             with patch("os.execve") as execve:
-                do_run_posix(project=MagicMock(), script=script, command="python", env=env)
+                do_run_posix(
+                    project=MagicMock(), script=script, command="python", env=env
+                )
 
     execve.assert_called_once_with(
         "/usr/bin/python",
@@ -295,9 +308,7 @@ class TestParsePipConfIndexes:
         assert extras == []
 
     def test_index_url_http_verify_ssl_false(self):
-        indexes, extras = self._call(
-            {"global.index-url": "http://internal.repo/simple"}
-        )
+        indexes, extras = self._call({"global.index-url": "http://internal.repo/simple"})
         assert len(indexes) == 1
         assert indexes[0]["verify_ssl"] is False
 
@@ -411,9 +422,7 @@ class TestParsePipConfIndexes:
         assert extras == []
 
     def test_irrelevant_keys_are_ignored(self):
-        indexes, extras = self._call(
-            {"global.timeout": "60", "global.retries": "5"}
-        )
+        indexes, extras = self._call({"global.timeout": "60", "global.retries": "5"})
         assert indexes == []
         assert extras == []
 
@@ -422,7 +431,7 @@ class TestParsePipConfIndexes:
 def test_get_activate_script_windows_full_path():
     """Test that _get_activate_script handles Windows full paths with .exe extension.
 
-    On Windows, shellingham returns the full path to the shell executable, e.g.
+    Windows shell settings can contain a full executable path, e.g.
     'C:\\Program Files\\PowerShell\\7\\pwsh.exe'. The function must correctly
     identify the shell from the path stem, not the endswith check.
     See: https://github.com/pypa/pipenv/issues/6532
@@ -430,9 +439,7 @@ def test_get_activate_script_windows_full_path():
     venv = "/path/to/venv"
 
     # PowerShell 7 (pwsh) - Windows full path
-    script = _get_activate_script(
-        r"C:\Program Files\PowerShell\7\pwsh.exe", venv
-    )
+    script = _get_activate_script(r"C:\Program Files\PowerShell\7\pwsh.exe", venv)
     assert ".ps1" in script
 
     # Windows PowerShell (powershell) - Windows full path
@@ -474,7 +481,9 @@ def test_get_activate_script_powershell_non_ascii_path_is_ascii():
         )
     else:
         venv = "/home/jos\u00e9 $x/.virtualenvs/proj-abc"
-        expected = '. "/home/jos$([char]0x00e9) `$x/.virtualenvs/proj-abc/bin/activate.ps1"'
+        expected = (
+            '. "/home/jos$([char]0x00e9) `$x/.virtualenvs/proj-abc/bin/activate.ps1"'
+        )
     script = _get_activate_script("pwsh", venv).strip()
     assert script == expected
     assert script.isascii()
@@ -501,7 +510,9 @@ def test_get_activate_script_escapes_quotes_for_posix_shells():
     unterminated string in bash, zsh or fish."""
     venv = "/home/IanO'Neill/x\"y;z/.virtualenvs/proj-abc"
     bin_dir = "Scripts" if os.name == "nt" else "bin"
-    expected = f"source /home/IanO\\'Neill/x\\\"y\\;z/.virtualenvs/proj-abc/{bin_dir}/activate"
+    expected = (
+        f"source /home/IanO\\'Neill/x\\\"y\\;z/.virtualenvs/proj-abc/{bin_dir}/activate"
+    )
     assert _get_activate_script("bash", venv).strip() == expected
     assert _get_activate_script("fish", venv).strip() == expected + ".fish"
 
@@ -553,13 +564,17 @@ def test_fork_compat_sentinel_handshake():
     mock_child.sendline.side_effect = _sendline
     mock_child.expect.side_effect = _expect
 
-    with patch("pipenv.vendor.pexpect.spawn", return_value=mock_child), \
-         patch("pipenv.shells._get_activate_script", return_value="source /venv/bin/activate"), \
-         patch("pipenv.shells._get_deactivate_wrapper_script", return_value=""), \
-         patch("pipenv.shells.get_terminal_size") as mock_size, \
-         patch("pipenv.shells.temp_environ"), \
-         patch("pipenv.shells.signal.signal"), \
-         patch("sys.exit"):
+    with (
+        patch("pipenv.vendor.pexpect.spawn", return_value=mock_child),
+        patch(
+            "pipenv.shells._get_activate_script", return_value="source /venv/bin/activate"
+        ),
+        patch("pipenv.shells._get_deactivate_wrapper_script", return_value=""),
+        patch("pipenv.shells.get_terminal_size") as mock_size,
+        patch("pipenv.shells.temp_environ"),
+        patch("pipenv.shells.signal.signal"),
+        patch("sys.exit"),
+    ):
         mock_size.return_value = MagicMock(lines=24, columns=80)
 
         shell.fork_compat("/path/to/venv", "/project", [])
@@ -573,11 +588,13 @@ def test_fork_compat_sentinel_handshake():
 
     # GH-3615: startup sentinel expect must precede the activate sendline.
     startup_expect_idx = next(
-        i for i, item in enumerate(call_order)
+        i
+        for i, item in enumerate(call_order)
         if item[0] == "expect" and "__PIPENV_STARTUP_READY__" in str(item[1])
     )
     activate_idx = next(
-        i for i, item in enumerate(call_order)
+        i
+        for i, item in enumerate(call_order)
         if item == ("sendline", "source /venv/bin/activate")
     )
     assert startup_expect_idx < activate_idx, (
@@ -587,19 +604,19 @@ def test_fork_compat_sentinel_handshake():
 
     # Ready sentinel must be sent AFTER activate.
     ready_send_idx = next(
-        i for i, item in enumerate(call_order)
+        i
+        for i, item in enumerate(call_order)
         if item[0] == "sendline" and "__PIPENV_SHELL_READY__" in item[1]
     )
-    assert activate_idx < ready_send_idx, (
-        "Ready sentinel must be sent after activate"
-    )
+    assert activate_idx < ready_send_idx, "Ready sentinel must be sent after activate"
 
     # GH-6633 / GH-6636: the ready sentinel must be expected TWICE so the
     # command-echo copy and the actual-output copy are both consumed from
     # the pexpect buffer — otherwise ``__PIPENV_SHELL_READY__`` leaks to
     # the user's terminal when interact() flushes the buffer.
     ready_expects = [
-        item for item in call_order
+        item
+        for item in call_order
         if item[0] == "expect" and "__PIPENV_SHELL_READY__" in str(item[1])
     ]
     assert len(ready_expects) >= 2, (
@@ -649,18 +666,27 @@ def test_install_uses_metadata_name_for_headers():
     # InstallRequirement, so they must be patched at the class level.
     # metadata returns a dict-like object mimicking the wheel's METADATA file.
     metadata_mock = {"Name": "CPyCppyy"}
-    with patch.object(
-        InstallRequirement, "is_wheel", new_callable=PropertyMock, return_value=True
-    ), patch.object(
-        InstallRequirement, "is_direct", new_callable=PropertyMock, return_value=False
-    ), patch.object(
-        InstallRequirement, "metadata", new_callable=PropertyMock, return_value=metadata_mock
-    ), patch(
-        "pipenv.patched.pip._internal.req.req_install.get_scheme",
-        side_effect=fake_get_scheme,
-    ), patch(
-        "pipenv.patched.pip._internal.operations.install.wheel.install_wheel",
-        side_effect=fake_install_wheel,
+    with (
+        patch.object(
+            InstallRequirement, "is_wheel", new_callable=PropertyMock, return_value=True
+        ),
+        patch.object(
+            InstallRequirement, "is_direct", new_callable=PropertyMock, return_value=False
+        ),
+        patch.object(
+            InstallRequirement,
+            "metadata",
+            new_callable=PropertyMock,
+            return_value=metadata_mock,
+        ),
+        patch(
+            "pipenv.patched.pip._internal.req.req_install.get_scheme",
+            side_effect=fake_get_scheme,
+        ),
+        patch(
+            "pipenv.patched.pip._internal.operations.install.wheel.install_wheel",
+            side_effect=fake_install_wheel,
+        ),
     ):
         ireq.install()
 
@@ -679,9 +705,7 @@ def test_get_deactivate_wrapper_script_windows_full_path():
     See: https://github.com/pypa/pipenv/issues/6532
     """
     # PowerShell 7 (pwsh) - Windows full path
-    script = _get_deactivate_wrapper_script(
-        r"C:\Program Files\PowerShell\7\pwsh.exe"
-    )
+    script = _get_deactivate_wrapper_script(r"C:\Program Files\PowerShell\7\pwsh.exe")
     assert "PIPENV_ACTIVE" in script
     assert "Remove-Item" in script
 
@@ -706,16 +730,19 @@ def test_build_system_excluded_from_non_category_sections():
 @pytest.mark.core
 def test_pipfile_build_requires_empty_when_no_section(project):
     """pipfile.build_requires returns [] when Pipfile has no [build-system]."""
-    with patch.object(
-        type(project.pipfile),
-        "exists",
-        new_callable=PropertyMock,
-        return_value=True,
-    ), patch.object(
-        type(project.pipfile),
-        "parsed",
-        new_callable=PropertyMock,
-        return_value={},
+    with (
+        patch.object(
+            type(project.pipfile),
+            "exists",
+            new_callable=PropertyMock,
+            return_value=True,
+        ),
+        patch.object(
+            type(project.pipfile),
+            "parsed",
+            new_callable=PropertyMock,
+            return_value={},
+        ),
     ):
         assert project.pipfile.build_requires == []
 
@@ -740,16 +767,19 @@ def test_pipfile_build_requires_reads_requires_list(project):
             "requires": ["stwrapper>=1.0", "setuptools>=40.8.0", "wheel"],
         }
     }
-    with patch.object(
-        type(project.pipfile),
-        "exists",
-        new_callable=PropertyMock,
-        return_value=True,
-    ), patch.object(
-        type(project.pipfile),
-        "parsed",
-        new_callable=PropertyMock,
-        return_value=fake_pipfile,
+    with (
+        patch.object(
+            type(project.pipfile),
+            "exists",
+            new_callable=PropertyMock,
+            return_value=True,
+        ),
+        patch.object(
+            type(project.pipfile),
+            "parsed",
+            new_callable=PropertyMock,
+            return_value=fake_pipfile,
+        ),
     ):
         result = project.pipfile.build_requires
         assert result == ["stwrapper>=1.0", "setuptools>=40.8.0", "wheel"]
@@ -760,21 +790,26 @@ def test_build_system_not_in_package_categories(project):
     """get_package_categories must never include 'build-system' (or its lockfile
     counterpart) in the returned list."""
     fake_pipfile = {
-        "source": [{"url": "https://pypi.org/simple", "verify_ssl": True, "name": "pypi"}],
+        "source": [
+            {"url": "https://pypi.org/simple", "verify_ssl": True, "name": "pypi"}
+        ],
         "packages": {"requests": "*"},
         "dev-packages": {"pytest": "*"},
         "build-system": {"requires": ["setuptools"]},
     }
-    with patch.object(
-        type(project.pipfile),
-        "exists",
-        new_callable=PropertyMock,
-        return_value=True,
-    ), patch.object(
-        type(project.pipfile),
-        "parsed",
-        new_callable=PropertyMock,
-        return_value=fake_pipfile,
+    with (
+        patch.object(
+            type(project.pipfile),
+            "exists",
+            new_callable=PropertyMock,
+            return_value=True,
+        ),
+        patch.object(
+            type(project.pipfile),
+            "parsed",
+            new_callable=PropertyMock,
+            return_value=fake_pipfile,
+        ),
     ):
         categories = project.pipfile.get_package_categories()
         assert "build-system" not in categories
@@ -787,14 +822,15 @@ def test_install_build_system_packages_no_op_when_empty(project):
     """install_build_system_packages does nothing when pipfile.build_requires is []."""
     from pipenv.routines.install import install_build_system_packages
 
-    with patch.object(
-        type(project.pipfile),
-        "build_requires",
-        new_callable=PropertyMock,
-        return_value=[],
-    ), patch(
-        "pipenv.routines.install.pip_install_deps"
-    ) as mock_pip_install:
+    with (
+        patch.object(
+            type(project.pipfile),
+            "build_requires",
+            new_callable=PropertyMock,
+            return_value=[],
+        ),
+        patch("pipenv.routines.install.pip_install_deps") as mock_pip_install,
+    ):
         install_build_system_packages(project)
         mock_pip_install.assert_not_called()
 
@@ -811,30 +847,36 @@ def test_install_build_system_packages_calls_pip_install(project):
     fake_proc.returncode = 0
     fake_proc.communicate.return_value = (b"", b"")
 
-    with patch.object(
-        type(project.pipfile),
-        "build_requires",
-        new_callable=PropertyMock,
-        return_value=build_requires,
-    ), patch.object(
-        type(project),
-        "settings",
-        new_callable=PropertyMock,
-        return_value={},
-    ), patch(
-        "pipenv.routines.install.get_source_list",
-        return_value=[{"url": "https://pypi.org/simple", "verify_ssl": True, "name": "pypi"}],
-    ), patch(
-        "pipenv.routines.install.pip_install_deps",
-        return_value=[fake_proc],
-    ) as mock_pip_install:
+    with (
+        patch.object(
+            type(project.pipfile),
+            "build_requires",
+            new_callable=PropertyMock,
+            return_value=build_requires,
+        ),
+        patch.object(
+            type(project),
+            "settings",
+            new_callable=PropertyMock,
+            return_value={},
+        ),
+        patch(
+            "pipenv.routines.install.get_source_list",
+            return_value=[
+                {"url": "https://pypi.org/simple", "verify_ssl": True, "name": "pypi"}
+            ],
+        ),
+        patch(
+            "pipenv.routines.install.pip_install_deps",
+            return_value=[fake_proc],
+        ) as mock_pip_install,
+    ):
         install_build_system_packages(project)
 
     mock_pip_install.assert_called_once()
     call_kwargs = mock_pip_install.call_args
     assert call_kwargs[1]["deps"] == build_requires
     assert call_kwargs[1]["ignore_hashes"] is True
-
 
 
 # --- Tests for --extras CLI option ---
@@ -934,8 +976,7 @@ def test_extras_with_dev_categories():
 
 @pytest.mark.core
 def test_detect_info_prefers_shell_env_on_windows():
-    """On Windows, detect_info should prefer $SHELL over shellingham to avoid
-    shellingham returning 'cmd' when pyenv shims are in the process tree.
+    """On Windows, prefer $SHELL to avoid selecting a pyenv cmd shim.
 
     See: https://github.com/pypa/pipenv/issues/5478
     """
@@ -948,8 +989,7 @@ def test_detect_info_prefers_shell_env_on_windows():
     mock_project.s.PIPENV_SHELL = "/usr/bin/bash"
 
     # Patch both os.name and Path to avoid WindowsPath instantiation on Linux.
-    with patch("pipenv.shells.os.name", "nt"), \
-         patch("pipenv.shells.Path", PurePosixPath):
+    with patch("pipenv.shells.os.name", "nt"), patch("pipenv.shells.Path", PurePosixPath):
         name, path = detect_info(mock_project)
         assert name == "bash"
         assert path == "/usr/bin/bash"
@@ -967,51 +1007,46 @@ def test_detect_info_explicit_takes_priority_over_shell_env():
     mock_project.s.PIPENV_SHELL = "/usr/bin/bash"
 
     # Patch both os.name and Path to avoid WindowsPath instantiation on Linux.
-    with patch("pipenv.shells.os.name", "nt"), \
-         patch("pipenv.shells.Path", PurePosixPath):
+    with patch("pipenv.shells.os.name", "nt"), patch("pipenv.shells.Path", PurePosixPath):
         name, path = detect_info(mock_project)
         assert name == "cmd"
         assert path == "/usr/bin/cmd"
 
 
 @pytest.mark.core
-def test_detect_info_falls_through_to_shellingham_on_posix():
-    """On POSIX, shellingham should be used even if $SHELL is set."""
-    from pathlib import PurePosixPath
-
+def test_detect_info_prefers_running_shell_on_posix():
     from pipenv.shells import detect_info
 
-    mock_project = MagicMock()
-    mock_project.s.PIPENV_SHELL_EXPLICIT = None
-    mock_project.s.PIPENV_SHELL = "/bin/bash"
+    project = MagicMock()
+    project.s.PIPENV_SHELL_EXPLICIT = None
+    project.s.PIPENV_SHELL = "/bin/bash"
 
-    with patch("pipenv.shells.os.name", "posix"), \
-         patch("pipenv.shells.Path", PurePosixPath), \
-         patch("pipenv.shells.shellingham.detect_shell", return_value=("zsh", "/bin/zsh")):
-        name, path = detect_info(mock_project)
-        assert name == "zsh"
-        assert path == "/bin/zsh"
+    with (
+        patch("pipenv.shells.os.name", "posix"),
+        patch("pipenv.shells.os.getppid", return_value=42),
+        patch(
+            "pipenv.shells._parent_command", side_effect=[(20, ["uv"]), (1, ["/bin/zsh"])]
+        ) as lookup,
+    ):
+        assert detect_info(project) == ("zsh", "/bin/zsh")
+        lookup.assert_called_with(20)
 
 
 @pytest.mark.core
-def test_detect_info_falls_back_to_shell_env_when_shellingham_fails():
-    """When shellingham fails, detect_info should fall back to PIPENV_SHELL."""
-    from pathlib import PurePosixPath
+def test_detect_info_falls_back_to_shell_env():
+    from pipenv.shells import ShellDetectionFailure, detect_info
 
-    from pipenv.shells import detect_info
-
-    mock_project = MagicMock()
-    mock_project.s.PIPENV_SHELL_EXPLICIT = None
-    mock_project.s.PIPENV_SHELL = "/bin/bash"
-
-    with patch("pipenv.shells.os.name", "posix"), \
-         patch("pipenv.shells.Path", PurePosixPath), \
-         patch("pipenv.shells.shellingham.detect_shell",
-               side_effect=shellingham.ShellDetectionFailure()):
-        name, path = detect_info(mock_project)
-        assert name == "bash"
-        assert path == "/bin/bash"
-
+    project = MagicMock()
+    project.s.PIPENV_SHELL_EXPLICIT = None
+    project.s.PIPENV_SHELL = "/bin/bash"
+    with (
+        patch("pipenv.shells._parent_command", side_effect=OSError),
+        patch("pipenv.shells._windows_shell", return_value=None),
+    ):
+        assert detect_info(project) == ("bash", "/bin/bash")
+        project.s.PIPENV_SHELL = None
+        with pytest.raises(ShellDetectionFailure):
+            detect_info(project)
 
 
 # --- Regression tests for argparse migration (GH-6628, GH-6626) ---
@@ -1128,9 +1163,7 @@ def test_run_passes_verbose_to_remaining():
     from pipenv.cli.options import build_parser
 
     parser = build_parser()
-    args, remaining = parser.parse_known_args(
-        ["run", "./manage.py", "test", "--verbose"]
-    )
+    args, remaining = parser.parse_known_args(["run", "./manage.py", "test", "--verbose"])
     passthrough = list(getattr(args, "run_args", []) or []) + list(remaining)
     assert "--verbose" in passthrough
 
@@ -1143,9 +1176,7 @@ def test_run_passes_short_v_to_remaining():
     from pipenv.cli.options import build_parser
 
     parser = build_parser()
-    args, remaining = parser.parse_known_args(
-        ["run", "./manage.py", "test", "-v"]
-    )
+    args, remaining = parser.parse_known_args(["run", "./manage.py", "test", "-v"])
     passthrough = list(getattr(args, "run_args", []) or []) + list(remaining)
     assert "-v" in passthrough
 
@@ -1156,9 +1187,7 @@ def test_run_passes_quiet_to_remaining():
     from pipenv.cli.options import build_parser
 
     parser = build_parser()
-    args, remaining = parser.parse_known_args(
-        ["run", "pytest", "-q", "--tb=short"]
-    )
+    args, remaining = parser.parse_known_args(["run", "pytest", "-q", "--tb=short"])
     passthrough = list(getattr(args, "run_args", []) or []) + list(remaining)
     assert "-q" in passthrough
     assert "--tb=short" in passthrough
@@ -1192,9 +1221,7 @@ def test_run_passes_dash_h_through_to_command():
     from pipenv.cli.options import build_parser
 
     parser = build_parser()
-    args, remaining = parser.parse_known_args(
-        ["run", "psql", "-h", "localhost"]
-    )
+    args, remaining = parser.parse_known_args(["run", "psql", "-h", "localhost"])
     assert args.run_command == "psql"
     assert args.help is False
     passthrough = list(getattr(args, "run_args", []) or []) + list(remaining)
@@ -1241,15 +1268,21 @@ def test_fork_compat_sendline_commands_have_leading_space():
 
     mock_child.sendline.side_effect = _sendline
 
-    with patch("pipenv.vendor.pexpect.spawn", return_value=mock_child), \
-         patch("pipenv.shells._get_activate_script",
-               return_value=" source /venv/bin/activate"), \
-         patch("pipenv.shells._get_deactivate_wrapper_script",
-               return_value='eval "deactivate() { builtin deactivate; }"'), \
-         patch("pipenv.shells.get_terminal_size") as mock_size, \
-         patch("pipenv.shells.temp_environ"), \
-         patch("pipenv.shells.signal.signal"), \
-         patch("sys.exit"):
+    with (
+        patch("pipenv.vendor.pexpect.spawn", return_value=mock_child),
+        patch(
+            "pipenv.shells._get_activate_script",
+            return_value=" source /venv/bin/activate",
+        ),
+        patch(
+            "pipenv.shells._get_deactivate_wrapper_script",
+            return_value='eval "deactivate() { builtin deactivate; }"',
+        ),
+        patch("pipenv.shells.get_terminal_size") as mock_size,
+        patch("pipenv.shells.temp_environ"),
+        patch("pipenv.shells.signal.signal"),
+        patch("sys.exit"),
+    ):
         mock_size.return_value = MagicMock(lines=24, columns=80)
 
         shell.fork_compat("/path/to/venv", "/project", [])

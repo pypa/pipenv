@@ -1,1 +1,0 @@
-Quote Pipfile script arguments containing shell operators (``&``, ``|``, ``<``, ``>``) for the Windows shell path, so cmd.exe passes them to the program instead of treating them as command separators or redirections.

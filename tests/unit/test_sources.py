@@ -10,14 +10,25 @@ behaviours.
 
 from __future__ import annotations
 
+import hashlib
 from unittest import mock
 from urllib.parse import quote
 
 import pytest
 
+from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._internal.exceptions.network import (
+    ConnectionFailedError,
+    ConnectionTimeoutError,
+)
+from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
-from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+from pipenv.patched.pip._vendor.requests.exceptions import (
+    ChunkedEncodingError,
+    RequestException,
+    Timeout,
+)
 from pipenv.project import Project
 from pipenv.utils.sources import SourceNotFound, Sources
 
@@ -187,7 +198,9 @@ def test_sources_get_index_by_name_returns_match(project_multi):
 def test_sources_src_name_from_url_synthesises_unique(project_single):
     """``Sources.src_name_from_url`` produces a non-empty name string for
     a new URL not already present in the Pipfile."""
-    name = project_single.sources.src_name_from_url("https://my-custom-index.example.com/simple")
+    name = project_single.sources.src_name_from_url(
+        "https://my-custom-index.example.com/simple"
+    )
     assert name
     assert isinstance(name, str)
 
@@ -224,13 +237,34 @@ def test_sources_populate_source_fills_defaults():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        # URL schemes are case-insensitive: an uppercase HTTPS source is
+        # still TLS-verified and must not gain a --trusted-host flag.
+        ("HTTPS://example.org/simple", True),
+        ("Https://example.org/simple", True),
+        # Only the scheme counts: "https://" appearing in the path of a
+        # plain-http source does not make it secure.
+        ("http://example.org/https://mirror.example/simple", False),
+        ("HTTP://example.org/simple", False),
+    ],
+)
+def test_sources_populate_source_verify_ssl_uses_scheme(url, expected):
+    out = Sources.populate_source({"url": url})
+    assert out["verify_ssl"] is expected
+
+
+@pytest.mark.utils
 def test_sources_populate_source_coerces_verify_ssl_string():
     """String ``verify_ssl`` values are coerced to bool."""
-    out = Sources.populate_source({
-        "url": "https://example.org/simple",
-        "name": "x",
-        "verify_ssl": "false",
-    })
+    out = Sources.populate_source(
+        {
+            "url": "https://example.org/simple",
+            "name": "x",
+            "verify_ssl": "false",
+        }
+    )
     assert out["verify_ssl"] is False
 
 
@@ -277,7 +311,9 @@ def _hashes_from_index(project, pages, requirement):
     ireq = mock.Mock(specifier=SpecifierSet(requirement))
     ireq.name = "pkg"
     with mock.patch.object(
-        project.sources, "get_requests_session_for_source", return_value=mock.Mock(get=get)
+        project.sources,
+        "get_requests_session_for_source",
+        return_value=mock.Mock(get=get),
     ):
         hashes = project.sources.get_hashes_from_remote_index_urls(
             ireq, {"name": "private", "url": "https://idx.example.com/simple"}
@@ -381,4 +417,45 @@ def test_version_page_downloads_only_matching_files(project_single):
     assert (
         download.call_args.args[1].url
         == "https://idx.example.com/simple/pkg/1/pkg-1.tar.gz"
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (mock.Mock(status_code=404), "404"),
+        (Timeout("https://user:secret@host"), "Timeout"),
+        (
+            ConnectionFailedError("https://user:secret@host", "host", OSError("secret")),
+            "ConnectionFailedError",
+        ),
+        (
+            ConnectionTimeoutError(
+                "https://user:secret@host", "host", kind="read", timeout=1
+            ),
+            "ConnectionTimeoutError",
+        ),
+        (ChunkedEncodingError("secret"), "ChunkedEncodingError"),
+    ],
+)
+def test_file_hash_download_failure_is_safe_and_retryable(failure, cause, capsys):
+    session = mock.Mock()
+    success = mock.Mock(status_code=200)
+    success.iter_content.return_value = iter([b"o", b"k"])
+    session.get.side_effect = [failure, success]
+    link = Link("https://user:secret@host/pkg-1.zip?token=secret")
+    with pytest.raises(ResolutionFailure) as exc:
+        Project.get_file_hash(session, link)
+    assert cause in str(exc.value)
+    assert "pkg-1.zip" in str(exc.value)
+    assert "secret" not in str(exc.value) + capsys.readouterr().err
+    expected = hashlib.sha256(b"ok").hexdigest()
+    assert Project.get_file_hash(session, link) == f"sha256:{expected}"
+
+
+def test_file_hash_local_file(tmp_path):
+    artifact = tmp_path / "a file.zip"
+    artifact.write_bytes(b"content")
+    assert Project.get_file_hash(None, Link(artifact.as_uri())) == (
+        "sha256:" + hashlib.sha256(b"content").hexdigest()
     )

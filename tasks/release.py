@@ -70,6 +70,9 @@ def release(
     pre=False,
     resume=False,
 ):
+    # Invoke's terminal reader can overflow its ioctl buffer on Python 3.14.
+    # The version prompt uses input() directly and git tag supplies its own stream.
+    ctx.config.run.in_stream = False
     drop_dist_dirs(ctx)
     if resume:
         version = find_version(ctx)
@@ -144,7 +147,7 @@ def build_dists(ctx):
 
 @invoke.task(build_dists)
 def upload_dists(ctx, repo="pypi"):
-    dist_pattern = f'{PACKAGE_NAME.replace("-", "[-_]")}-*'
+    dist_pattern = f"{PACKAGE_NAME.replace('-', '[-_]')}-*"
     artifacts = list(ROOT.joinpath("dist").glob(dist_pattern))
     filename_display = "\n".join(f"  {a}" for a in artifacts)
     print(f"[release] Will upload:\n{filename_display}")
@@ -247,6 +250,8 @@ def tag_version(ctx, push=False):
 def bump_version(
     ctx, dry_run=False, pre=False, dev=False, minor=False, major=False, patch=False
 ):
+    # Also disable terminal forwarding when bump-version runs on its own.
+    ctx.config.run.in_stream = False
     version = find_version(ctx)
     current_version = semver.VersionInfo.parse(version)
 

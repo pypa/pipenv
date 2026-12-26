@@ -198,9 +198,7 @@ def test_prefetch_index_manifests_defaults_false(project_bare, monkeypatch):
     override.
     """
     monkeypatch.delenv("PIPENV_PREFETCH_INDEX_MANIFESTS", raising=False)
-    assert (
-        project_bare.settings.get("prefetch_index_manifests", False) is False
-    )
+    assert project_bare.settings.get("prefetch_index_manifests", False) is False
 
 
 @pytest.mark.utils
@@ -208,9 +206,7 @@ def test_prefetch_index_manifests_reads_pipfile(project_with_prefetch, monkeypat
     """Acceptance #2: setting ``[pipenv] prefetch_index_manifests = true``
     in a Pipfile makes ``project.settings.get`` return ``True``."""
     monkeypatch.delenv("PIPENV_PREFETCH_INDEX_MANIFESTS", raising=False)
-    assert (
-        project_with_prefetch.settings.get("prefetch_index_manifests") is True
-    )
+    assert project_with_prefetch.settings.get("prefetch_index_manifests") is True
 
 
 @pytest.mark.utils
@@ -219,9 +215,7 @@ def test_prefetch_index_manifests_env_var_override(project_bare, monkeypatch):
     default and makes the read return ``True`` even when the Pipfile
     omits the key."""
     monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "1")
-    assert (
-        project_bare.settings.get("prefetch_index_manifests", False) is True
-    )
+    assert project_bare.settings.get("prefetch_index_manifests", False) is True
 
 
 @pytest.mark.utils
@@ -230,15 +224,11 @@ def test_prefetch_index_manifests_env_var_falsy(project_with_prefetch, monkeypat
     feature even when the Pipfile enables it (env wins over Pipfile,
     matching the standard pipenv env-var-override convention)."""
     monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "0")
-    assert (
-        project_with_prefetch.settings.get("prefetch_index_manifests") is False
-    )
+    assert project_with_prefetch.settings.get("prefetch_index_manifests") is False
 
 
 @pytest.mark.utils
 def test_prefetch_index_manifests_invalid_env_value(project_bare, monkeypatch):
     """Invalid boolean text is preserved for callers to reject safely."""
     monkeypatch.setenv("PIPENV_PREFETCH_INDEX_MANIFESTS", "maybe")
-    assert (
-        project_bare.settings.get("prefetch_index_manifests", False) == "maybe"
-    )
+    assert project_bare.settings.get("prefetch_index_manifests", False) == "maybe"

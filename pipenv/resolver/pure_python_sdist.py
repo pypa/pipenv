@@ -170,9 +170,7 @@ def extract_metadata_from_sdist(
 
             backend, backend_path = _resolve_build_backend(source_root)
 
-            with tempfile.TemporaryDirectory(
-                prefix="pipenv-sdist-meta-"
-            ) as meta_dir:
+            with tempfile.TemporaryDirectory(prefix="pipenv-sdist-meta-") as meta_dir:
                 metadata = _run_prepare_metadata(
                     source_root,
                     backend,
@@ -216,19 +214,13 @@ def _download_sdist(candidate: Any, session: Any, dest_dir: Path) -> Path:
     url = candidate.url
     response = _http_request(session, "GET", url)
     if response is None:
-        raise SdistBuildError(
-            f"sdist download failed: GET {url} returned no response"
-        )
+        raise SdistBuildError(f"sdist download failed: GET {url} returned no response")
     status = _response_status(response)
     if status not in (200, 206):
-        raise SdistBuildError(
-            f"sdist download failed: GET {url} returned HTTP {status}"
-        )
+        raise SdistBuildError(f"sdist download failed: GET {url} returned HTTP {status}")
     body = _response_body(response)
     if body is None:
-        raise SdistBuildError(
-            f"sdist download failed: GET {url} returned empty body"
-        )
+        raise SdistBuildError(f"sdist download failed: GET {url} returned empty body")
 
     # Hash verification: if the candidate advertises SHA-256 hashes
     # (PEP 691 / PyPI simple API), verify the downloaded body before
@@ -237,9 +229,7 @@ def _download_sdist(candidate: Any, session: Any, dest_dir: Path) -> Path:
     # ``candidate.hashes`` is a ``frozenset[Hash]`` of ``(algo, value)``
     # pairs (see :class:`pipenv.resolver.candidate.Candidate`).
     sha256_hashes = sorted(
-        h.value
-        for h in getattr(candidate, "hashes", None) or ()
-        if h.algo == "sha256"
+        h.value for h in getattr(candidate, "hashes", None) or () if h.algo == "sha256"
     )
     if sha256_hashes:
         computed = hashlib.sha256(bytes(body)).hexdigest()
@@ -305,8 +295,9 @@ def _extract_sdist(archive_path: Path, dest_dir: Path) -> Path:
     """
     name = archive_path.name.lower()
     try:
-        if name.endswith((".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
-                          ".tar.xz", ".txz", ".tar")):
+        if name.endswith(
+            (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar")
+        ):
             _extract_tar(archive_path, dest_dir)
         elif name.endswith(".zip"):
             _extract_zip(archive_path, dest_dir)
@@ -323,9 +314,7 @@ def _extract_sdist(archive_path: Path, dest_dir: Path) -> Path:
     except SdistBuildError:
         raise
     except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as exc:
-        raise SdistBuildError(
-            f"sdist archive corrupt: {exc}"
-        ) from exc
+        raise SdistBuildError(f"sdist archive corrupt: {exc}") from exc
 
     return _locate_source_root(dest_dir, archive_path.name)
 
@@ -471,9 +460,7 @@ def _resolve_build_backend(source_root: Path) -> tuple[str, list[str] | None]:
 # ---------------------------------------------------------------------------
 
 
-def _build_metadata_in_isolated_env(
-    source_root: Path, metadata_dir: Path
-) -> Path:
+def _build_metadata_in_isolated_env(source_root: Path, metadata_dir: Path) -> Path:
     """Build the project's ``.dist-info`` in a throwaway PEP 517 venv.
 
     Returns the on-disk path to the produced ``.dist-info`` directory
@@ -548,9 +535,7 @@ def _run_prepare_metadata(
     # worker that outlives this function (e.g. on timeout) will be
     # reaped automatically when the process exits.
     try:
-        future = pool.submit(
-            _build_metadata_in_isolated_env, source_root, metadata_dir
-        )
+        future = pool.submit(_build_metadata_in_isolated_env, source_root, metadata_dir)
         try:
             dist_info_path = future.result(timeout=_BUILD_TIMEOUT_SECONDS)
         except concurrent.futures.TimeoutError as exc:
@@ -565,9 +550,7 @@ def _run_prepare_metadata(
             # into a single typed error so callers don't have to learn
             # the :mod:`build` exception hierarchy.  The original
             # exception stays attached via ``__cause__``.
-            raise SdistBuildError(
-                f"build backend failed: {backend!r}: {exc}"
-            ) from exc
+            raise SdistBuildError(f"build backend failed: {backend!r}: {exc}") from exc
     finally:
         # Always shut down without waiting: if the future completed
         # normally there is nothing pending to wait for; if it timed out
@@ -579,15 +562,13 @@ def _run_prepare_metadata(
         raw = metadata_path.read_bytes()
     except OSError as exc:
         raise SdistBuildError(
-            f"build backend failed: METADATA file not produced at "
-            f"{metadata_path}: {exc}"
+            f"build backend failed: METADATA file not produced at {metadata_path}: {exc}"
         ) from exc
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise SdistBuildError(
-            f"build backend failed: METADATA at {metadata_path} is not "
-            f"UTF-8: {exc}"
+            f"build backend failed: METADATA at {metadata_path} is not UTF-8: {exc}"
         ) from exc
 
     return _parse_metadata_text(text)

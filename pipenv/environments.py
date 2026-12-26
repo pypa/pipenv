@@ -68,9 +68,7 @@ def _int_from_env(arg, default, check_for_negation=True):
 
     Mirrors the ``PIPENV_RESOLVER_TIMEOUT_S`` handling below.
     """
-    value = get_from_env(
-        arg, check_for_negation=check_for_negation, default=default
-    )
+    value = get_from_env(arg, check_for_negation=check_for_negation, default=default)
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -235,9 +233,7 @@ class Setting:
         and enables the user to use any user-built environments with Pipenv.
         """
 
-        self.PIPENV_INSTALL_TIMEOUT = _int_from_env(
-            "INSTALL_TIMEOUT", default=60 * 15
-        )
+        self.PIPENV_INSTALL_TIMEOUT = _int_from_env("INSTALL_TIMEOUT", default=60 * 15)
         """Max number of seconds to wait for package installation.
 
         Defaults to 900 (15 minutes), a very long arbitrary time.

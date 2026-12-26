@@ -90,7 +90,7 @@ class ConnectionPool:
         # to avoid removing square braces around IPv6 addresses.
         # This value is sent to `HTTPConnection.set_tunnel()` if called
         # because square braces are required for HTTP CONNECT tunneling.
-        self._tunnel_host = normalize_host(host, scheme=self.scheme).lower()
+        self._tunnel_host = normalize_host(host, scheme=self.scheme)
 
     def __str__(self) -> str:
         return f"{type(self).__name__}(host={self.host!r}, port={self.port!r})"
@@ -578,22 +578,7 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
         Check if the given ``url`` is a member of the same host as this
         connection pool.
         """
-        if url.startswith("/"):
-            return True
-
-        # TODO: Add optional support for socket.gethostbyname checking.
-        scheme, _, host, port, *_ = parse_url(url)
-        scheme = scheme or "http"
-        if host is not None:
-            host = _normalize_host(host, scheme=scheme)
-
-        # Use explicit default port for comparison when none is given
-        if self.port is not None and port is None:
-            port = port_by_scheme.get(scheme)
-        elif self.port is None and port == port_by_scheme.get(scheme):
-            port = None
-
-        return (scheme, host, port) == (self.scheme, self.host, self.port)
+        return _is_same_host(url, self.scheme, self.host, self.port)
 
     def urlopen(  # type: ignore[override]
         self,
@@ -708,6 +693,10 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             redirect. Typically this won't need to be set because urllib3 will
             auto-populate the value when needed.
         """
+        # Preserve the input for retries so that IPv6 zone identifiers aren't
+        # decoded again when urlopen() normalizes the URL on the next attempt.
+        original_url = url
+
         # Ensure that the URL we're connecting to is properly encoded
         if url.startswith("/"):
             # URLs starting with / are inherently schemeless.
@@ -748,13 +737,6 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             self.proxy, self.proxy_config, destination_scheme
         )
 
-        # Merge the proxy headers. Only done when not using HTTP CONNECT. We
-        # have to copy the headers dict so we can safely change it without those
-        # changes being reflected in anyone else's copy.
-        if not http_tunnel_required:
-            headers = headers.copy()  # type: ignore[attr-defined]
-            headers.update(self.proxy_headers)  # type: ignore[union-attr]
-
         # Must keep the exception bound to a separate variable or else Python 3
         # complains about UnboundLocalError.
         err = None
@@ -789,6 +771,14 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             # mess.
             response_conn = conn if not release_conn else None
 
+            # An HTTP redirect can reuse an HTTPS tunnel, so the URL alone
+            # doesn't tell us whether to add proxy headers. Keep them in a
+            # separate copy so redirects and retries don't inherit them.
+            outgoing_headers = headers
+            if self.proxy is not None and conn.proxy_is_forwarding:
+                outgoing_headers = outgoing_headers.copy()  # type: ignore[attr-defined]
+                outgoing_headers.update(self.proxy_headers)
+
             # Make the request on the HTTPConnection object
             response = self._make_request(
                 conn,
@@ -796,7 +786,7 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
                 url,
                 timeout=timeout_obj,
                 body=body,
-                headers=headers,
+                headers=outgoing_headers,
                 chunked=chunked,
                 retries=retries,
                 response_conn=response_conn,
@@ -885,7 +875,7 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             )
             return self.urlopen(
                 method,
-                url,
+                original_url,
                 body,
                 headers,
                 retries,
@@ -922,7 +912,7 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             if retries.remove_headers_on_redirect and not self.is_same_host(
                 redirect_location
             ):
-                new_headers = headers.copy()  # type: ignore[union-attr]
+                new_headers = headers.copy()  # type: ignore[attr-defined]
                 for header in headers:
                     if header.lower() in retries.remove_headers_on_redirect:
                         new_headers.pop(header, None)
@@ -973,7 +963,7 @@ class HTTPConnectionPool(ConnectionPool, RequestMethods):
             log.debug("Retry: %s", url)
             return self.urlopen(
                 method,
-                url,
+                original_url,
                 body,
                 headers,
                 retries=retries,
@@ -1191,6 +1181,32 @@ def _normalize_host(host: str | None, scheme: str | None) -> str | None:
     if host and host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     return host
+
+
+def _is_same_host(
+    url: str, scheme: str | None, host: str | None, port: int | None
+) -> bool:
+    """
+    Check if the given ``url`` is a member of the same host as the given
+    ``scheme``, ``host`` and ``port``. ``host`` is expected to be
+    normalized with :func:`_normalize_host` already.
+    """
+    if url.startswith("/"):
+        return True
+
+    # TODO: Add optional support for socket.gethostbyname checking.
+    url_scheme, _, url_host, url_port, *_ = parse_url(url)
+    url_scheme = url_scheme or "http"
+    if url_host is not None:
+        url_host = _normalize_host(url_host, scheme=url_scheme)
+
+    # Use explicit default port for comparison when none is given
+    if port is not None and url_port is None:
+        url_port = port_by_scheme.get(url_scheme)
+    elif port is None and url_port == port_by_scheme.get(url_scheme):
+        url_port = None
+
+    return (url_scheme, url_host, url_port) == (scheme, host, port)
 
 
 def _url_from_pool(

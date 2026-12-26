@@ -1,4 +1,5 @@
 """Unit tests for resolver backend selection, registration, and dispatch."""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -20,15 +21,13 @@ from pipenv.resolver.schema import (
 
 
 def _build_request(**overrides) -> ResolverRequest:
-    kwargs = dict(
-        schema_version=SCHEMA_VERSION,
-        category="default",
-        packages=PackageSpecs(specs={"requests": "requests==2.31.0"}),
-        options=ResolverOptions(),
-        sources=(
-            Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),
-        ),
-    )
+    kwargs = {
+        "schema_version": SCHEMA_VERSION,
+        "category": "default",
+        "packages": PackageSpecs(specs={"requests": "requests==2.31.0"}),
+        "options": ResolverOptions(),
+        "sources": (Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
+    }
     kwargs.update(overrides)
     return ResolverRequest(**kwargs)
 
@@ -94,9 +93,8 @@ class TestPipBackendAdapterShape:
         assert isinstance(response_via_backend.result, ResolverSuccess)
         # The locked entries must round-trip identically.
         assert list(response_via_backend.result.locked) == locked
-        assert (
-            list(response_via_dispatcher.result.locked)
-            == list(response_via_backend.result.locked)
+        assert list(response_via_dispatcher.result.locked) == list(
+            response_via_backend.result.locked
         )
 
     def test_missing_backend_returns_internal_error(self):
@@ -121,10 +119,9 @@ class TestPipBackendAdapterShape:
 
         # Pre-bind the backend selector to "phantom" and register a fake
         # backend that reports unavailable, then run the dispatcher.
-        with mock.patch.object(
-            core, "_selected_backend_name", return_value="phantom"
-        ), mock.patch.dict(
-            backends_base.REGISTRY, {"phantom": _UnavailableBackend()}
+        with (
+            mock.patch.object(core, "_selected_backend_name", return_value="phantom"),
+            mock.patch.dict(backends_base.REGISTRY, {"phantom": _UnavailableBackend()}),
         ):
             response = core.resolve_for_pipenv(request)
 
@@ -146,9 +143,10 @@ class TestPrecedence:
 
         # The Pipfile-derived hint says "pip" (would be the fall-through);
         # the explicit request says "uv".  CLI wins.
-        with mock.patch.object(
-            core, "_resolver_name_from_pipfile", return_value="pip"
-        ), mock.patch.object(core, "_resolver_name_from_env", return_value=None):
+        with (
+            mock.patch.object(core, "_resolver_name_from_pipfile", return_value="pip"),
+            mock.patch.object(core, "_resolver_name_from_env", return_value=None),
+        ):
             chosen = core._selected_backend_name(request)
         assert chosen == "uv"
 
@@ -159,10 +157,9 @@ class TestPrecedence:
         from pipenv.resolver import core
 
         request = _build_request(options=ResolverOptions())  # no CLI override
-        with mock.patch.object(
-            core, "_resolver_name_from_pipfile", return_value="pip"
-        ), mock.patch.object(
-            core, "_resolver_name_from_env", return_value="uv"
+        with (
+            mock.patch.object(core, "_resolver_name_from_pipfile", return_value="pip"),
+            mock.patch.object(core, "_resolver_name_from_env", return_value="uv"),
         ):
             chosen = core._selected_backend_name(request)
         assert chosen == "uv"
@@ -172,13 +169,11 @@ class TestPrecedence:
         from pipenv.resolver.backends import PurePythonBackend
 
         request = _build_request(options=ResolverOptions())
-        with mock.patch.object(
-            core, "_resolver_name_from_pipfile", return_value=None
-        ), mock.patch.object(
-            core, "_resolver_name_from_env", return_value=None
-        ), mock.patch.object(
-            PurePythonBackend, "resolve", autospec=True
-        ) as resolve:
+        with (
+            mock.patch.object(core, "_resolver_name_from_pipfile", return_value=None),
+            mock.patch.object(core, "_resolver_name_from_env", return_value=None),
+            mock.patch.object(PurePythonBackend, "resolve", autospec=True) as resolve,
+        ):
             response = core.resolve_for_pipenv(request)
 
         resolve.assert_called_once_with(mock.ANY, request)
@@ -245,10 +240,12 @@ class TestCliResolverRouting:
         state = self._state()
         context = mock.sentinel.context
 
-        with mock.patch.object(command, "apply_default_categories"), mock.patch.object(
-            RoutineContext, "from_cli", return_value=context
-        ) as from_cli, mock.patch(
-            "pipenv.routines.uninstall.do_uninstall", return_value=0
+        with (
+            mock.patch.object(command, "apply_default_categories"),
+            mock.patch.object(
+                RoutineContext, "from_cli", return_value=context
+            ) as from_cli,
+            mock.patch("pipenv.routines.uninstall.do_uninstall", return_value=0),
         ):
             command.cmd_uninstall(args, state)
 
@@ -262,12 +259,18 @@ class TestCliResolverRouting:
         state = self._state()
         context = mock.sentinel.context
 
-        with mock.patch.object(command, "apply_default_categories"), mock.patch.object(
-            RoutineContext, "from_cli", return_value=context
-        ) as from_cli, mock.patch("pipenv.routines.update.do_update"):
+        with (
+            mock.patch.object(command, "apply_default_categories"),
+            mock.patch.object(
+                RoutineContext, "from_cli", return_value=context
+            ) as from_cli,
+            mock.patch("pipenv.routines.update.do_update"),
+        ):
             command.cmd_update(args, state)
 
         assert from_cli.call_args.kwargs["resolver"] == "custom"
+
+
 # ---------------------------------------------------------------------------
 # T_PLUMBING (Initiative G phase 3): CLI flag + Pipfile-setting dispatcher
 # ---------------------------------------------------------------------------
@@ -345,7 +348,7 @@ class TestBackendCLIFlag:
     """
 
     def _parse_lock_args(self, argv):
-        from pipenv.cli.options import apply_env_vars, build_parser, build_state
+        from pipenv.cli.options import apply_env_vars, build_parser
 
         parser = build_parser()
         ns = parser.parse_args(["lock", *argv])
@@ -411,9 +414,7 @@ class TestBackendCLIFlag:
         from pipenv.cli.options import apply_env_vars, build_parser, build_state
 
         parser = build_parser()
-        ns = parser.parse_args(
-            ["lock", "--resolver", "pip", "--backend", "pure-python"]
-        )
+        ns = parser.parse_args(["lock", "--resolver", "pip", "--backend", "pure-python"])
         apply_env_vars(ns)
         state = build_state(ns)
         assert state.resolver == "pure-python"
@@ -449,6 +450,7 @@ class TestVenvResolveDepsBackendPropagation:
         ``project.settings.get("resolver_timeout")``.  A bare object
         with those attributes is enough for our use.
         """
+
         class _FakeSettings:
             def get(self, _key, default=None):
                 return default
@@ -467,7 +469,9 @@ class TestVenvResolveDepsBackendPropagation:
 
         request = _build_resolver_request(
             deps={"requests": "requests==2.31.0"},
-            sources=[{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
+            sources=[
+                {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+            ],
             category="default",
             pre=False,
             clear=False,
@@ -487,7 +491,9 @@ class TestVenvResolveDepsBackendPropagation:
         monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
         request = _build_resolver_request(
             deps={"requests": "requests==2.31.0"},
-            sources=[{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
+            sources=[
+                {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+            ],
             category="default",
             pre=False,
             clear=False,
@@ -530,9 +536,7 @@ class TestResolverSubprocessDispatch:
 
         request = _build_request(options=ResolverOptions(backend="sentinel"))
 
-        with mock.patch.dict(
-            backends_base.REGISTRY, {"sentinel": _SentinelBackend()}
-        ):
+        with mock.patch.dict(backends_base.REGISTRY, {"sentinel": _SentinelBackend()}):
             response = core.resolve_for_pipenv(request)
 
         assert captured["called"] is True

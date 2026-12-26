@@ -135,7 +135,8 @@ def _prefetch_index_manifests_if_enabled(
     if (
         setting is None
         and len(sources) == 1
-        and sources[0].get("url") in ("https://pypi.org/simple", "https://pypi.org/simple/")
+        and sources[0].get("url")
+        in ("https://pypi.org/simple", "https://pypi.org/simple/")
         and sources[0].get("verify_ssl", True)
     ):
         return
@@ -152,8 +153,11 @@ def _prefetch_index_manifests_if_enabled(
             packages = {}
         if not packages:
             continue
-        for package_name in packages.keys():
+        for package_name, entry in packages.items():
+            pin = entry.get("index") if isinstance(entry, dict) else None
             for source in sources:
+                if pin and source.get("name") != pin:
+                    continue
                 index_url = source.get("url", "")
                 if not index_url:
                     continue
@@ -264,8 +268,7 @@ def _prefetch_index_manifests_if_enabled(
         unique_names = len({name for (_, name, _) in targets})
         try:
             err.print(
-                f"[dim]Prefetched {unique_names} package indexes "
-                f"in {elapsed:.2f}s.[/dim]"
+                f"[dim]Prefetched {unique_names} package indexes in {elapsed:.2f}s.[/dim]"
             )
         except Exception:
             # Even logging failures must not break the lock.
@@ -293,9 +296,7 @@ def do_lock(project, ctx: RoutineContext):
     pre = policy.pre
     quiet = exec_opts.quiet
     write = exec_opts.write
-    extra_pip_args = (
-        list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
-    )
+    extra_pip_args = list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
     categories = list(sel.categories) if sel.categories else None
 
     resolver_backend = _selected_backend_for_request(project, exec_opts.resolver)
@@ -441,10 +442,10 @@ def do_lock(project, ctx: RoutineContext):
             # The resolver already printed pip's message; a traceback for
             # an unresolvable requirement is just noise.
             if project.s.is_verbose():
-                err.print(traceback.format_exc())
+                err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
         except Exception:
-            err.print(traceback.format_exc())
+            err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
 
         # After resolving default, capture the resolved pins for constraining

@@ -6,11 +6,10 @@ from pathlib import Path
 
 from pipenv import pep508checker
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
-from pipenv.utils import Confirm, console, err
+from pipenv.utils import Confirm, console, err, pipfile_models
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
 from pipenv.utils.shell import project_python
-from pipenv.vendor import plette
 
 
 def build_safety_options(
@@ -83,8 +82,8 @@ def run_pep508_check(project, system, python):
 
 def check_pep508_requirements(project, results, quiet):
     with open(project.pipfile.location, encoding="utf-8-sig") as pipfile:
-        p = plette.Pipfile.load(pipfile)
-    p = plette.Lockfile.with_meta_from(p)
+        p = pipfile_models.Pipfile.load(pipfile)
+    p = pipfile_models.Lockfile.with_meta_from(p)
     failed = False
 
     for marker, specifier in p._data["_meta"]["requires"].items():
@@ -92,7 +91,8 @@ def check_pep508_requirements(project, results, quiet):
             if results[marker] != specifier:
                 failed = True
                 err.print(
-                    f"Specifier [green]{rich_escape(str(marker))}[/green] does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
+                    f"Specifier [green]{rich_escape(str(marker))}[/green]"
+                    f" does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
                     f"([yellow]{rich_escape(str(results[marker]))}[/yellow])."
                 )
 
@@ -273,7 +273,7 @@ def parse_safety_output(output, quiet):
         err.print("Failed to parse Safety output.")
 
 
-def do_check(  # noqa: PLR0913
+def do_check(  # noqa: PLR0913, PLR0917
     project,
     python=False,
     system=False,
@@ -358,9 +358,7 @@ def do_check(  # noqa: PLR0913
                 "[bold]Checking installed packages for vulnerabilities...[/bold]"
             )
         else:
-            console.print(
-                "[bold]Checking locked packages for vulnerabilities...[/bold]"
-            )
+            console.print("[bold]Checking locked packages for vulnerabilities...[/bold]")
 
     if ignore:
         ignore = [ignore] if not isinstance(ignore, (tuple, list)) else ignore

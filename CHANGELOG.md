@@ -1,3 +1,288 @@
+2026.17.4 (2026-12-26)
+======================
+pipenv 2026.17.4 (2026-12-26)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Commands that do not use the network, such as ``pipenv run`` and ``pipenv --venv``, start about a fifth faster.
+  They no longer load ``urllib3``, ``distlib`` and Python's ``ssl``, ``http.client`` and ``xmlrpc`` modules (#7034).
+- Show the original exception as the direct cause of wrapped errors in tracebacks.
+  Hide internal missing-key errors when Pipfile attributes are absent.  `#exception-chaining <https://github.com/pypa/pipenv/issues/exception-chaining>`_
+
+Bug Fixes
+---------
+
+- Classify source ``verify_ssl`` by the parsed URL scheme instead of a
+  case-sensitive substring check, so ``HTTPS://`` sources no longer gain a
+  ``--trusted-host`` flag (disabling TLS verification) and plain-``http://``
+  sources whose path contains ``https://`` are no longer marked secure.
+  Mirror and PyPI URL detection are likewise scheme/host case-insensitive.
+  URLs with path parameters remain separate from the PyPI mirror (#7032).
+- Expand environment variables in ``WORKON_HOME`` and ``XDG_DATA_HOME`` again, as before 2025.0.0.
+  With ``$HOME/venvs``, every command that looks for the virtualenv crashed with ``AttributeError``,
+  and on Windows ``%USERPROFILE%\venvs`` was not expanded (#7033).
+- Restore the Pipfile and lockfiles when ``pipenv upgrade <package>`` or ``pipenv update <package>`` fails
+  before the lock is written, for example when no version matches.
+  The new version was already in the Pipfile but not in ``Pipfile.lock``,
+  so the next ``pipenv install --deploy`` failed.
+  A Pipfile that the failed command created is removed.
+  If ``pylock.toml`` cannot be generated or written, the new version stays in the Pipfile,
+  because the error can say to run ``pipenv lock``.
+  With ``--lock-only`` and no ``--index`` nothing is restored, because the Pipfile gets no new entry.
+  If something else saves the Pipfile meanwhile, the files stay as they are and a warning says so.
+  If pipenv detects an edit before writing the Pipfile, it stops to preserve the edit.
+  Rollback leaves lockfiles alone if pipenv did not publish them or their contents changed afterwards (#7027).
+- Write the virtualenv's ``.project`` file as UTF-8 instead of in the locale encoding.
+  On Windows, VS Code could not tell which project a virtualenv belongs to when the project's path has a character such as ``ü``.
+  When the code page lacks the character, such as ``Ł`` in cp1252, the ``pipenv install`` that creates the virtualenv crashed with ``UnicodeEncodeError`` (#7030).
+- Fix Pipfile entries that use the git SSH shorthand, such as ``{git = "git@github.com:org/repo.git", ref = "main"}``.
+  ``pipenv lock`` failed with ``InvalidSchema``, and ``pipenv requirements`` and ``pipenv install --skip-lock`` dropped the repository from the URL (``git+git@main``).
+  The shorthand is now passed on as ``git+ssh://git@github.com/org/repo.git``, the form pip accepts.
+  An explicit ``ref`` replaces an inline revision before any URL fragment (#7028).  `#git-ssh-shorthand <https://github.com/pypa/pipenv/issues/git-ssh-shorthand>`_
+- Print Python paths, requirement lines, pip output and resolver errors as they are.
+  Text in square brackets was read as Rich markup:
+  ``pipenv install --verbose`` showed ``requests[socks]`` as ``requests``,
+  and ``pipenv --python`` with an interpreter in a directory like ``/opt/[/x]/bin``
+  failed with ``MarkupError``.
+  A failed ``pipenv upgrade`` no longer prints ``[bold][red]ERROR[/red][/bold]``.
+  A failed virtualenv creation no longer prints ``[red]`` and ``[/red]`` around the error.
+  Compiler errors such as ``foo.c:100:5`` in pip or pyenv output no longer show an emoji.  `#rich-markup-python-and-pip-output <https://github.com/pypa/pipenv/issues/rich-markup-python-and-pip-output>`_
+
+Vendored Libraries
+------------------
+
+- Require TLS 1.2 or newer and verify server certificates by default in bundled distlib (CodeQL #4).
+  Keep trusted host and source values out of bundled pip's trusted-host log messages
+  and omit the supplied value from missing-host errors (CodeQL #18).  `#pip-network-security <https://github.com/pypa/pipenv/issues/pip-network-security>`_
+- Enforce TLS 1.2 or newer when bundled pip and urllib3 create HTTPS contexts,
+  while preserving stricter minimums set by the system or caller (CodeQL #21).  `#pip-tls-floor <https://github.com/pypa/pipenv/issues/pip-tls-floor>`_
+
+Relates to dev process changes
+------------------------------
+
+- Use Ruff for linting and formatting Python source and tests in pre-commit and CI.
+  Run ``make lint`` to check both and ``make format`` to apply formatting.
+
+2026.17.3 (2026-12-25)
+======================
+pipenv 2026.17.3 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Prevent partial upgrades from replacing lock files with a ``pylock.toml``
+  that selects conflicting entries for ``pipenv install --dev``.
+  When default constraints are enabled, Pipenv reports the conflicting package
+  and suggests running ``pipenv lock``.
+
+2026.17.2 (2026-12-25)
+======================
+pipenv 2026.17.2 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Avoid repeated cache warnings on the first upgrade after GH-7020.
+  Pipenv refreshes responses cached with different HTTP request headers
+  and still warns when it cannot decode cache metadata.
+
+2026.17.1 (2026-12-25)
+======================
+pipenv 2026.17.1 (2026-12-25)
+=============================
+
+
+Bug Fixes
+---------
+
+- Reuse cached Simple API responses when generating ``pylock.toml`` after resolution.
+  This avoids repeated downloads and cache deserialization warnings
+  for indexes that vary their responses by the HTTP ``Accept`` header.
+
+2026.17.0 (2026-12-25)
+======================
+pipenv 2026.17.0 (2026-12-25)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Speed up standalone ``--help`` and ``--version`` by skipping project and resolver initialization.  `#cli-startup <https://github.com/pypa/pipenv/issues/cli-startup>`_
+- Start interactive Bash directly on POSIX systems with ``/dev/fd`` so Bash controls the terminal during activation.  `#native-bash <https://github.com/pypa/pipenv/issues/native-bash>`_
+
+Bug Fixes
+---------
+
+- Honor ``PIP_TRUSTED_HOST`` and the legacy ``PIP_TRUSTED_HOSTS`` for pip installs
+  and resolution without saving environment trust in the Pipfile (#7009).
+- Preserve both lockfiles if generating or publishing the second format fails
+  with ``lock_format = "both"`` or ``use_pylock = true`` (GH-6910).
+- Requirements import now removes surrounding quotes from index URLs
+  and trusted hosts and preserves spaces inside quoted values,
+  such as ``--index-url "file:///tmp/my wheels/simple/"`` (#7000).
+- When searching multiple indexes, Pipenv passes each URL to pip once,
+  even if a PyPI mirror points to another configured index.
+  Trusted hosts now apply to the final index URL and respect explicit ports (#7002).
+- ``pipenv uninstall --all-dev`` no longer stops with a ``NonExistentKey`` traceback
+  when the Pipfile has no ``[dev-packages]`` section.
+  It uses the primary lockfile, keeps unresolved Pipfile changes out of date,
+  and reports unreadable pylock files without a traceback (#7018).
+- Fix locking VCS dependencies with platform markers after GH-7019.
+  Keep marker whitespace out of the revision passed to Git
+  and preserve the requested ref if checkout fails for a skipped dependency.  `#7019 <https://github.com/pypa/pipenv/issues/7019>`_
+- Show disconnected dependency cycles in ``pipenv graph`` and ``pipenv graph --reverse``
+  when rendering text or JSON trees.  `#graph-cycles <https://github.com/pypa/pipenv/issues/graph-cycles>`_
+- Preserve separate version constraints and nested extras for the same dependency
+  when rendering the installed graph and checking for update conflicts.  `#graph-extras <https://github.com/pypa/pipenv/issues/graph-extras>`_
+- Report direct dependency constraints from all immediate parents during
+  ``pipenv update --outdated`` without expanding every path through the installed graph.  `#graph-parents <https://github.com/pypa/pipenv/issues/graph-parents>`_
+- Fail locking when a release artifact cannot be hashed and no matching fallback succeeds.
+  Report the artifact and cause without exposing the download URL,
+  and preserve existing lockfiles.  `#hash-download <https://github.com/pypa/pipenv/issues/hash-download>`_
+- Respect ``--pre`` and the Pipfile's ``allow_prereleases`` setting when reporting
+  available versions in ``pipenv update --outdated`` and ``pipenv update --dry-run``.  `#outdated-pre <https://github.com/pypa/pipenv/issues/outdated-pre>`_
+- Explain that ``pipenv pylock --from-pyproject`` generates an unresolved preview
+  and prevent it from replacing an existing lock file (#6911).  `#pylock-skeleton <https://github.com/pypa/pipenv/issues/pylock-skeleton>`_
+- Fix resolver differences found by the parity suite in #7017.
+  The pure-Python resolver respects package index pins when selecting releases and hashes,
+  downloads artifacts that lack a digest, and aborts locking if it cannot hash them.
+  The pip resolver records hashes for direct local wheels.
+  Local Git dependencies now install non-editably unless explicitly marked editable.  `#resolver-parity <https://github.com/pypa/pipenv/issues/resolver-parity>`_
+- Match equivalent package names during updates and upgrades so that dots,
+  underscores and repeated separators no longer hide installed conflicts
+  or cause Pipenv to skip dependent packages.  `#update-names <https://github.com/pypa/pipenv/issues/update-names>`_
+- Fix a ``NameError`` when Pipenv uses virtualenv to prepare source distribution metadata.
+  Remove Pipenv's direct runtime requirement on ``packaging``,
+  which was added for a setuptools compatibility issue in #6205.  `#vendor-build-packaging <https://github.com/pypa/pipenv/issues/vendor-build-packaging>`_
+
+Vendored Libraries
+------------------
+
+- Pipenv now maintains the Pipfile and Pipfile.lock model classes in
+  ``pipenv.utils.pipfile_models``. The classes are trimmed to what
+  Pipenv actually uses, and the upstream model package is no
+  longer vendored.
+  The in-tree models preserve script validation and exclude
+  ``[scripts]`` and ``[pipfile]`` from the hash when repairing
+  missing lockfile metadata (#7001).  `#7001 <https://github.com/pypa/pipenv/issues/7001>`_
+- Update pip's bundled urllib3 to 2.8.1 to address CVE-2026-141414.
+  Refresh distlib to 0.4.5, idna to 3.22, platformdirs to 4.16.0 and tomli to 2.5.0.  `#refresh-pip-deps <https://github.com/pypa/pipenv/issues/refresh-pip-deps>`_
+- Remove the bundled shellingham dependency.
+  Pipenv now detects the shell for ``pipenv shell`` and ``pipenv activate`` directly.  `#remove-shellingham <https://github.com/pypa/pipenv/issues/remove-shellingham>`_
+- Share the bundled pip copy of ``pyproject-hooks`` with the source distribution builder.  `#share-hooks <https://github.com/pypa/pipenv/issues/share-hooks>`_
+- Pipenv and its bundled pip now share one copy of ``packaging`` 26.4
+  for requirement parsing, version comparisons and wheel compatibility (#7003).  `#shared-packaging <https://github.com/pypa/pipenv/issues/shared-packaging>`_
+
+Improved Documentation
+----------------------
+
+- Document five proposals for the 2027 roadmap in GH-6896 covering publishing,
+  package authoring, workspaces, supply chain security and developer diagnostics.
+- Document the proposed offline resolver comparison and release checks
+  for the default backend change in GH-6894.
+- Document the proposed fixes and performance targets for artifact hashing,
+  dependency graphs, update checks and CLI startup.  `#cleanup-performance-correctness <https://github.com/pypa/pipenv/issues/cleanup-performance-correctness>`_
+
+Relates to dev process changes
+------------------------------
+
+- Compare pip and pure-python locks against offline fixtures
+  and publish sanitized parity reports for the default resolver change in GH-6894.
+- Recognize extensionless license files during vendoring so the platformdirs
+  update in #7010 no longer triggers a redundant source build.
+
+2026.16.0 (2026-12-25)
+======================
+pipenv 2026.16.0 (2026-12-25)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Skip the redundant parent prefetch for the pure-Python resolver on standard PyPI.
+  Verbose locks omit the parent prefetch summary unless explicitly enabled.  `#backend-prefetch <https://github.com/pypa/pipenv/issues/backend-prefetch>`_
+
+Bug Fixes
+---------
+
+- Malformed index options in requirements files now stop ``pipenv install`` and ``pipenv init``
+  with a usage error identifying the file and line number (#6992).
+  ``parse_indexes`` raises ``ValueError`` for missing values
+  and returns ``-h`` and ``--help`` as unparsed tokens.
+- Preserve empty arguments, trailing backslashes, and embedded double quotes when quoting Pipfile scripts for the Windows shell path.
+  A backslash immediately before a final newline now stays single (PR #6986).
+- Preserve multiline arguments in Pipfile ``call`` scripts so that ``pipenv run`` does not call the return value.
+- Quote Pipfile script arguments containing shell operators (``&``, ``|``, ``<``, ``>``) for the Windows shell path, so cmd.exe passes them to the program instead of treating them as command separators or redirections.
+- Reject a requirements line that repeats an index argument (``--extra-index-url``,
+  ``--trusted-host``, or ``-i``) instead of silently keeping only the last value
+  during requirements import.
+- Requirements import now rejects empty index arguments such as
+  ``--index-url=`` instead of silently dropping them and importing
+  against the default index.
+- Restore the Pipfile and lockfiles when ``pipenv uninstall <package>`` fails before the new lock is written,
+  for example when the remaining packages cannot be resolved.
+  The package was already gone from the Pipfile but still in ``Pipfile.lock``,
+  so the next ``pipenv install --deploy`` failed.
+  Several packages named in one command are now removed before the rest is resolved,
+  so packages that no longer resolve can be uninstalled together.
+- Restore the Pipfile and lockfiles when ``pipenv uninstall <package>`` stops because its output is a closed pipe,
+  for example ``pipenv uninstall requests 2>&1 | head -1``.
+  The package was gone from the Pipfile but still in ``Pipfile.lock``.
+- Take the package name of a source archive from the project in its root,
+  or from the one in ``#subdirectory=``,
+  which the Pipfile and the lock file now keep.
+  ``pipenv install`` could use the name of a nested project instead,
+  such as ``examples/celery/pyproject.toml`` in the GitHub archive of Flask,
+  and then failed to lock.
+  Keep environment markers separate from file URLs even when
+  there is no space after the semicolon (PR #6985).
+- When an update conflicts with an installed dependency,
+  Pipenv now warns and lets the resolver try compatible upgrades
+  before reporting a failure.  `#6784 <https://github.com/pypa/pipenv/issues/6784>`_
+- Keep the version specifier, extras, markers, index and VCS source of a ``Pipfile`` entry
+  when ``pipenv upgrade <package>`` or ``pipenv update <package>`` names only the package.
+  The entry used to be replaced with ``"*"``.  `#6980 <https://github.com/pypa/pipenv/issues/6980>`_
+- ``pipenv lock`` no longer crashes when a resolved package advertises a
+  pre-release ``Requires-Python`` bound such as ``>=3.12rc1``; the bound is
+  converted to a ``python_full_version`` marker keeping its suffix.  `#marker-prerelease-requires-python <https://github.com/pypa/pipenv/issues/marker-prerelease-requires-python>`_
+- Direct ``pylock.toml`` conversion now rejects ambiguous package source
+  shapes -- multiple direct sources, a direct source combined with
+  wheels/sdist, an empty version, and a package with no source, distribution, or version -- instead of
+  silently dropping a source or converting to an unpinned entry.  `#pylock-ambiguous-sources <https://github.com/pypa/pipenv/issues/pylock-ambiguous-sources>`_
+
+Vendored Libraries
+------------------
+
+- Pipenv now maintains the Python dependency graph code used by
+  ``graph``, ``update`` and ``outdated`` in ``pipenv.utils``.
+  These commands continue to work without installing pipdeptree in the project.  `#6784 <https://github.com/pypa/pipenv/issues/6784>`_
+
+Improved Documentation
+----------------------
+
+- Remove unsupported ``PIPENV_INSTALL_DEPENDENCIES`` and ``PIPENV_VIRTUALENV`` settings from the documentation.
+- Document how to install default packages from a Pipenv-generated ``pylock.toml``
+  with uv 0.12.20 or later (#6907).  `#6907 <https://github.com/pypa/pipenv/issues/6907>`_
+- Remove unsupported options from the CLI reference for ``install``, ``lock`` and ``upgrade``.  `#cli-remove-nonexistent-flags <https://github.com/pypa/pipenv/issues/cli-remove-nonexistent-flags>`_
+- Place ``--verbose`` before ``run`` in the script troubleshooting example.  `#scripts-verbose-flag-position <https://github.com/pypa/pipenv/issues/scripts-verbose-flag-position>`_
+
+Relates to dev process changes
+------------------------------
+
+- Check in the benchmark requirements so a fresh CI checkout can run setup
+  without downloading them from GitHub, as seen in PR #6986.
+- Prevent Invoke from crashing on Python 3.14 when releasing from a terminal.
+- Use pytest work stealing to distribute long-running integration tests across CI workers.
+
 2026.15.0 (2026-12-24)
 ======================
 pipenv 2026.15.0 (2026-12-24)

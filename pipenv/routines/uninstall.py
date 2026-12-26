@@ -20,7 +20,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
-from pipenv.utils.pylock import PylockError
+from pipenv.utils.pylock import PylockError, PylockFile
 from pipenv.utils.resolver import venv_resolve_deps
 from pipenv.utils.shell import cmd_list_to_shell, project_python
 
@@ -43,14 +43,14 @@ def _uninstall_from_environment(project: Project, package, system=False):
             package,
             "-y",
         ]
-        c = run_command(
-            cmd, is_verbose=project.s.is_verbose(), catch_exceptions=False
-        )
+        c = run_command(cmd, is_verbose=project.s.is_verbose(), catch_exceptions=False)
         console.print(rich_escape(c.stdout), style="cyan")
         if c.returncode != 0:
             if c.stderr:
                 console.print(rich_escape(c.stderr), style="yellow")
-            console.print(f"Error occurred while uninstalling package {rich_escape(str(package))}.")
+            console.print(
+                f"Error occurred while uninstalling package {rich_escape(str(package))}."
+            )
             return False
     return True
 
@@ -75,9 +75,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     exec_opts = ctx.execution_options
 
     packages = list(sel.packages) if sel.packages else []
-    editable_packages = (
-        list(sel.editable_packages) if sel.editable_packages else []
-    )
+    editable_packages = list(sel.editable_packages) if sel.editable_packages else []
     system = target.system
     pypi_mirror = target.pypi_mirror
     pre = policy.pre
@@ -91,16 +89,70 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     if not any([packages, editable_packages, all_dev, all]):
         raise exceptions.PipenvUsageError("No package provided!")
 
+    lockfile_content = None
+    stale_hash = None
+    if all_dev:
+        if not project.pipfile.exists:
+            raise exceptions.PipfileNotFound
+        # Use the same primary lock for the check and both writes. Reading
+        # lockfile.content here could import an unrelated pylock.toml.
+        try:
+            if project.lockfile.pylock_is_primary is True:
+                # load_primary synthesizes _meta from today's Pipfile. Use
+                # the recorded hash and packages from the same file instead.
+                path = project.lockfile.pylock_location
+                if path is None:
+                    raise FileNotFoundError("No pylock.toml found")
+                pylock = PylockFile.from_path(path)
+                lockfile_content = project.lockfile.load_pylock(
+                    validate=True, pylock_file=pylock
+                )
+                recorded = pylock.pipfile_hash
+            else:
+                lockfile_content = project.lockfile.load_primary(repair=False)
+                recorded = lockfile_content.get("_meta", {}).get("hash", {}).get("sha256")
+        except (OSError, PylockError) as exc:
+            raise exceptions.PipenvException(
+                f"Cannot read the lockfile for uninstall: {exc}"
+            ) from exc
+
+        dev_packages = project.pipfile.get_section("dev-packages")
+        if not dev_packages and not lockfile_content.get("develop"):
+            console.print("No \\[dev-packages] to uninstall.")
+            all_dev = False
+            if not any([packages, editable_packages, all]):
+                return
+
+        # Removing dev packages cannot verify unrelated edits to the Pipfile.
+        # A combined named uninstall also resolves only the selected categories.
+        if recorded != project.pipfile.calculate_hash():
+            stale_hash = recorded or ""
+            err.print(
+                "Lockfile is out of date. Run pipenv lock to refresh it.", style="yellow"
+            )
+
+    def write_lock(content):
+        meta = project.lockfile.meta()
+        if stale_hash is not None:
+            meta["hash"] = {"sha256": stale_hash}
+        content["_meta"] = meta
+        try:
+            project.lockfile.write(content)
+        except PylockError:
+            sys.exit(1)
+
     if not categories:
         categories = ["default"]
 
     # Reading a missing Pipfile.lock creates it, so take the snapshots first.
     pipfile_snapshot = project.pipfile.snapshot()
     lock_snapshots = snapshot_locks(project)
+    can_restore = True
     failure = False
 
     try:
-        lockfile_content = project.lockfile.content
+        if lockfile_content is None:
+            lockfile_content = project.lockfile.content
 
         if all_dev:
             console.print(
@@ -108,23 +160,23 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 style="bold",
             )
             # Uninstall all dev-packages from environment
-            for package in project.pipfile.get_section("dev-packages"):
+            for package in dev_packages:
                 if not _uninstall_from_environment(project, package, system=system):
                     failure = True
             # Remove the package from the Pipfile
-            if project.pipfile.reset_category(category="dev-packages"):
+            if dev_packages and project.pipfile.reset_category(category="dev-packages"):
                 console.print("Removed \\[dev-packages] from Pipfile.")
             # Finalize changes to lockfile
-            lockfile_content["develop"] = {}
-            lockfile_content.update({"_meta": project.lockfile.meta()})
-            try:
-                project.lockfile.write(lockfile_content)
-            except PylockError:
-                sys.exit(1)
+            if lockfile_content:
+                lockfile_content["develop"] = {}
+                write_lock(lockfile_content)
             # The dev packages are now gone from the environment and from both files,
-            # so a later failure must not bring them back.
+            # so a later failure must not bring them back. Until both snapshots are
+            # taken again there is nothing to restore.
+            can_restore = False
             pipfile_snapshot = project.pipfile.snapshot()
             lock_snapshots = snapshot_locks(project)
+            can_restore = True
 
         if all:
             console.print(
@@ -204,18 +256,17 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             except KeyError:
                 pass  # No lockfile data for this category
 
-        # Finalize changes to lockfile
-        lockfile_content.update({"_meta": project.lockfile.meta()})
-        try:
-            project.lockfile.write(lockfile_content)
-        except PylockError:
-            sys.exit(1)
+        # The dev-only path already committed the lock above.
+        if package_args:
+            write_lock(lockfile_content)
     except BaseException:
-        # A failed diagnostic read or write must not prevent rollback.
-        with suppress(OSError):
-            if project.pipfile.snapshot() != pipfile_snapshot:
-                err.print("Restoring the Pipfile and lockfiles...", style="yellow")
-        restore_project_files(project, pipfile_snapshot, lock_snapshots)
+        if can_restore:
+            # A failed diagnostic read or write must not prevent rollback. Rich raises
+            # SystemExit when stderr is a closed pipe.
+            with suppress(BaseException):
+                if project.pipfile.snapshot() != pipfile_snapshot:
+                    err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+            restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
     # Perform uninstallation of packages and dependencies

@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "5406426904fafa3ea0d49ae5d1dbb3bf88714d523eddf6da09b74f9df1e7e9c7"
+            "sha256": "d83f6c22ccee4609fab3e20dec78d8dd76804a917c80718e0cd603029021c914"
         },
         "pipfile-spec": 6,
         "requires": {},
@@ -649,21 +649,20 @@
         },
         "docutils": {
             "hashes": [
-                "sha256:08633ce67a7bf227823a363043f0b0e7b6d731e473276349f3a44f5cba39b0e4",
-                "sha256:8a83ac8810e41228b6f20e96a183abd2460a1757f78e2603e3d4b31fe7d29622"
+                "sha256:4db53b1fde9abecbb74d91230d32ab626d94f6badfc575d6db9194a49df29968",
+                "sha256:d0013f540772d1420576855455d050a2180186c91c15779301ac2ccb3eeb68de"
             ],
-            "index": "pypi",
             "markers": "python_version >= '3.9'",
-            "version": "==0.23.1"
+            "version": "==0.22.4"
         },
         "filelock": {
             "hashes": [
-                "sha256:301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e",
-                "sha256:c6d8663535e1650ee430507b4ffbac7b464dd64b7647ea0112a9f406499d163d"
+                "sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1",
+                "sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.11'",
-            "version": "==4.2.4"
+            "version": "==4.3.0"
         },
         "gunicorn": {
             "hashes": [
@@ -1086,12 +1085,12 @@
         },
         "pre-commit": {
             "hashes": [
-                "sha256:31ef31af7e474a8d8995027fefdfcf509b5c913ff31f2015b4ec4beb26a6f658",
-                "sha256:e2f91727039fc39a92f58a588a25b87f936de6567eed4f0e673e0507edc75bad"
+                "sha256:718d2208cef53fdc38206e40524a6d4d9576d103eb16f0fec11c875e7716e9d9",
+                "sha256:e2cf246f7299edcabcf15f9b0571fdce06058527f0a06535068a86d38089f29b"
             ],
             "index": "pypi",
-            "markers": "python_version >= '3.7'",
-            "version": "==2.21.0"
+            "markers": "python_version >= '3.10'",
+            "version": "==4.6.0"
         },
         "pycparser": {
             "hashes": [

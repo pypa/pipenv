@@ -113,8 +113,7 @@ def test_install_git_tag(pipenv_instance_file_pypi):
         assert "six" in p.lockfile["default"]
         assert "git" in p.lockfile["default"]["six"]
         assert (
-            p.lockfile["default"]["six"]["git"]
-            == "https://github.com/benjaminp/six.git"
+            p.lockfile["default"]["six"]["git"] == "https://github.com/benjaminp/six.git"
         )
         assert "ref" in p.lockfile["default"]["six"]
 
@@ -196,9 +195,7 @@ name = "pypi"
 @pytest.mark.urls
 @pytest.mark.index
 @pytest.mark.install
-def test_install_specifying_index_url(
-    pipenv_instance_file_pypi, local_pypi_index_root
-):
+def test_install_specifying_index_url(pipenv_instance_file_pypi, local_pypi_index_root):
     with pipenv_instance_file_pypi() as p:
         with open(p.pipfile_path, "w") as f:
             contents = f"""
@@ -330,7 +327,14 @@ Jinja2 = {{ref = "2.11.0", git = "{jinja2_uri}"}}
 @pytest.mark.vcs
 @pytest.mark.urls
 @pytest.mark.install
-def test_vcs_can_use_markers(pipenv_instance_file_pypi):
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("active", [True, False])
+def test_vcs_can_use_markers(pipenv_instance_file_pypi, monkeypatch, backend, active):
+    import sys
+
+    monkeypatch.setenv("PIPENV_RESOLVER", backend)
+    operator = "==" if active else "!="
+    marker = f"sys_platform {operator} '{sys.platform}'"
     # needs_internet dropped: six comes entirely from a local git fixture
     # clone (tests/test_artifacts/git/six), no regular index package used.
     with pipenv_instance_file_pypi() as p:
@@ -340,7 +344,7 @@ def test_vcs_can_use_markers(pipenv_instance_file_pypi):
             {
                 "git": f"{path.as_uri()}",
                 "ref": "1.11.0",
-                "markers": "sys_platform == 'linux'",
+                "markers": marker,
             },
         )
         assert "six" in p.pipfile["packages"]
@@ -348,3 +352,8 @@ def test_vcs_can_use_markers(pipenv_instance_file_pypi):
         assert c.returncode == 0
         assert "six" in p.lockfile["default"]
         assert "git" in p.lockfile["default"]["six"]
+        # The pure-Python backend avoids cloning inactive references.
+        expected_ref = "15e31431af97e5e64b80af0a3f598d382bcdd49a"
+        if backend == "pure-python" and not active:
+            expected_ref = "1.11.0"
+        assert p.lockfile["default"]["six"]["ref"] == expected_ref

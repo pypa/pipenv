@@ -98,9 +98,7 @@ def test_in_place_mutation_then_write_yields_persisted_state(project, tmp_path):
 
 
 @pytest.mark.utils
-def test_write_toml_to_other_path_does_not_invalidate_pipfile_cache(
-    project, tmp_path
-):
+def test_write_toml_to_other_path_does_not_invalidate_pipfile_cache(project, tmp_path):
     """Writing a TOML blob to an unrelated path (e.g. an intermediate buffer)
     must not drop the Pipfile cache."""
     doc = project.pipfile.parsed

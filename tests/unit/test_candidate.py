@@ -8,12 +8,13 @@ enforcement, :meth:`Candidate.from_filename` wheel/sdist branching, and
 deliberately kept smoke-level so T11 can grow the suite without
 clashing.
 """
+
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Construction + frozen enforcement
@@ -195,7 +196,7 @@ class TestHashNamedTuple:
 #
 # Test style matches T1: class-grouped, plain pytest asserts, no
 # ``pip._internal`` imports.  All ``packaging`` imports come from
-# :mod:`pipenv.vendor.packaging` (vendored, not patched pip).
+# :mod:`pipenv.patched.pip._vendor.packaging`.
 
 
 # ---------------------------------------------------------------------------
@@ -207,17 +208,14 @@ class TestAllFieldsConstruction:
     def test_all_fields_non_default_round_trip(self):
         """Every field set to a non-default value survives attribute
         access (no silent coercion, no field swap)."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        from pipenv.vendor.packaging.tags import Tag
-
+        from pipenv.patched.pip._vendor.packaging.tags import Tag
         from pipenv.resolver.candidate import Candidate, Hash
 
         hashes = frozenset({Hash("sha256", "abc"), Hash("sha512", "def")})
-        wheel_tags = frozenset(
-            {Tag("cp311", "cp311", "manylinux_2_17_x86_64")}
-        )
-        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        wheel_tags = frozenset({Tag("cp311", "cp311", "manylinux_2_17_x86_64")})
+        upload = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
         c = Candidate(
             name="numpy",
@@ -257,19 +255,19 @@ def _candidate_kwargs():
     """Helper: kwargs for two byte-identical candidates."""
     from pipenv.resolver.candidate import Hash
 
-    return dict(
-        name="numpy",
-        version="1.26.0",
-        url="https://example.org/numpy.whl",
-        filename="numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
-        hashes=frozenset({Hash("sha256", "abc")}),
-        requires_python=">=3.9",
-        yanked=False,
-        yanked_reason=None,
-        upload_time=None,
-        is_wheel=True,
-        wheel_tags=None,
-    )
+    return {
+        "name": "numpy",
+        "version": "1.26.0",
+        "url": "https://example.org/numpy.whl",
+        "filename": "numpy-1.26.0-cp311-cp311-manylinux_2_17_x86_64.whl",
+        "hashes": frozenset({Hash("sha256", "abc")}),
+        "requires_python": ">=3.9",
+        "yanked": False,
+        "yanked_reason": None,
+        "upload_time": None,
+        "is_wheel": True,
+        "wheel_tags": None,
+    }
 
 
 class TestEqualitySemantics:
@@ -376,12 +374,12 @@ def _build_wheel_candidate(filename: str):
 class TestFromFilenameWheelTagVariants:
     """One assert per platform-tag form pipenv users encounter.  For
     each form we re-derive the expected ``frozenset[Tag]`` via
-    :func:`pipenv.vendor.packaging.tags.parse_tag` (the same call site
+    :func:`pipenv.patched.pip._vendor.packaging.tags.parse_tag` (the same call site
     ``Candidate.from_filename`` uses) so the test pins the contract
     symmetrically without re-implementing tag expansion."""
 
     def test_legacy_manylinux2014(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-manylinux2014_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -393,7 +391,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "manylinux2014_x86_64"
 
     def test_pep600_manylinux_2_17(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-manylinux_2_17_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -403,7 +401,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "manylinux_2_17_x86_64"
 
     def test_musllinux(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-musllinux_1_2_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -413,7 +411,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "musllinux_1_2_x86_64"
 
     def test_macosx_arm64(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-macosx_11_0_arm64.whl"
         c = _build_wheel_candidate(filename)
@@ -423,7 +421,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "macosx_11_0_arm64"
 
     def test_win_amd64(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-win_amd64.whl"
         c = _build_wheel_candidate(filename)
@@ -433,7 +431,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "win_amd64"
 
     def test_pure_python_py3_none_any(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-py3-none-any.whl"
         c = _build_wheel_candidate(filename)
@@ -445,7 +443,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.platform == "any"
 
     def test_stable_abi_abi3(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-abi3-manylinux_2_17_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -455,7 +453,7 @@ class TestFromFilenameWheelTagVariants:
         assert first.abi == "abi3"
 
     def test_non_manylinux_linux(self):
-        from pipenv.vendor.packaging.tags import parse_tag
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         filename = "example-1.0.0-cp311-cp311-linux_x86_64.whl"
         c = _build_wheel_candidate(filename)
@@ -673,9 +671,7 @@ class TestRequiresPythonPreservation:
             "name": "click",
             "files": [
                 {
-                    "filename": (
-                        "click-8.3.3-py3-none-any.whl"
-                    ),
+                    "filename": ("click-8.3.3-py3-none-any.whl"),
                     "url": (
                         "https://files.pythonhosted.org/packages/ab/cd/"
                         "click-8.3.3-py3-none-any.whl"
@@ -687,9 +683,7 @@ class TestRequiresPythonPreservation:
             ],
         }
         body = json.dumps(page).encode("utf-8")
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/click/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/click/")
 
         assert len(candidates) == 1
         candidate = candidates[0]
@@ -725,9 +719,7 @@ class TestRequiresPythonPreservation:
             ],
         }
         body = json.dumps(page).encode("utf-8")
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/six/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/six/")
 
         assert len(candidates) == 1
         assert candidates[0].requires_python is None

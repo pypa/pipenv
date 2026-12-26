@@ -1,2 +1,0 @@
-Document how to install default packages from a Pipenv-generated ``pylock.toml``
-with uv 0.12.20 or later (#6907).

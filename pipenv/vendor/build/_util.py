@@ -5,7 +5,7 @@ __lazy_modules__ = {'packaging', 'packaging.requirements', f'{__spec__.parent}._
 
 import sys
 
-import pipenv.vendor.packaging.requirements as packaging_requirements
+import pipenv.patched.pip._vendor.packaging.requirements as packaging_requirements
 
 from ._compat import importlib
 

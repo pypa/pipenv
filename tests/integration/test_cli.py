@@ -134,7 +134,9 @@ def test_pipenv_graph(graph_project):
 
     graph_tree = graph_project.pipenv("graph --json-tree")
     assert graph_tree.returncode == 0, graph_tree.stderr
-    root = next(node for node in json.loads(graph_tree.stdout) if node["key"] == "graphroot")
+    root = next(
+        node for node in json.loads(graph_tree.stdout) if node["key"] == "graphroot"
+    )
     branches = {node["key"]: node["dependencies"] for node in root["dependencies"]}
     assert set(branches) == {"graphaux", "graphmiddle"}
     assert [node["key"] for node in branches["graphmiddle"]] == ["graphleaf"]
@@ -314,21 +316,59 @@ def test_pipenv_clear(pipenv_instance_file_pypi):
 
 
 @pytest.mark.outdated
-def test_pipenv_outdated_prerelease(pipenv_instance_file_pypi):
-    with pipenv_instance_file_pypi() as p:
-        with open(p.pipfile_path, "w") as f:
-            contents = f"""
-[[source]]
-url = "{p.index_url}"
-verify_ssl = true
-name = "pypi"
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_pipenv_outdated_prerelease(pipenv_instance_pypi, tmp_path, monkeypatch, backend):
+    from tests.integration.package_fixtures import add_to_index
 
-[packages]
-sqlalchemy = "<=1.2.3"
-            """.strip()
-            f.write(contents)
-        c = p.pipenv("update --pre --outdated")
-        assert c.returncode == 0
+    monkeypatch.setenv("PIPENV_RESOLVER", backend)
+    index = tmp_path / "simple"
+    for name in ("pinned", "unpinned"):
+        add_to_index(index, name, "1.0")
+        add_to_index(index, name, "2.0rc1")
+
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("pinned", "==1.0")
+        p._pipfile.install("unpinned", "*")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+
+        def snapshot():
+            installed = p.pipenv("run pip freeze")
+            assert installed.returncode == 0, installed.stderr
+            return (
+                p.pipfile_path.read_bytes(),
+                p.lockfile_path.read_bytes(),
+                installed.stdout,
+            )
+
+        before = snapshot()
+        assert "pinned==1.0" in before[2].splitlines()
+        assert "unpinned==1.0" in before[2].splitlines()
+        for mode in ("--outdated", "--dry-run"):
+            result = p.pipenv(f"update {mode}")
+            assert result.returncode == 0, result.stderr
+            assert "2.0rc1" not in result.stdout + result.stderr
+            assert snapshot() == before
+
+        def check_prerelease(command, before):
+            result = p.pipenv(command)
+            assert result.returncode == 1, result.stderr
+            assert (
+                "Package 'unpinned' out-of-date: '1.0' installed, '2.0rc1' available"
+                in result.stdout
+            )
+            assert "Skipped Update of Package pinned" in result.stderr
+            assert "2.0rc1 available." in " ".join(result.stderr.split())
+            assert snapshot() == before
+
+        for mode in ("--outdated", "--dry-run"):
+            check_prerelease(f"update {mode} --pre", before)
+
+        with p.pipfile_path.open("a") as pipfile:
+            pipfile.write("\n[pipenv]\nallow_prereleases = true\n")
+        before = snapshot()
+        for mode in ("--outdated", "--dry-run"):
+            check_prerelease(f"update {mode}", before)
 
 
 @pytest.mark.cli
@@ -370,7 +410,6 @@ def test_pipenv_verify_locked_outdated_failing(pipenv_instance_file_pypi):
         c = p.pipenv("verify")
         assert c.returncode == 1
         assert "Pipfile.lock is out-of-date." in c.stderr
-
 
 
 @pytest.mark.cli

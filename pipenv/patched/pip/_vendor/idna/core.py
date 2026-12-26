@@ -16,6 +16,7 @@ _max_domain_length = 253  # RFC 1035 octets, excluding any trailing dot
 _STATUS_VALID, _STATUS_MAPPED, _STATUS_DEVIATION, _STATUS_IGNORED = b"VMDI"
 _unicode_dots_re = re.compile("[\u002e\u3002\uff0e\uff61]")
 _std3_disallowed_re = re.compile("[\x00-\x2c\x2f\x3a-\x40A-Z\x5b-\x60\x7b-\x7f]")
+_ldh_label_re = re.compile(r"(?!..--)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z")
 _bidi_rtl_first = frozenset({"R", "AL"})
 _bidi_rtl_categories = frozenset({"R", "AL", "AN"})
 _bidi_rtl_allowed = frozenset({"R", "AL", "AN", "EN", "ES", "CS", "ET", "ON", "BN", "NSM"})
@@ -75,9 +76,8 @@ class IDNAError(UnicodeError):
     need to parse the message:
 
     * ``code`` -- a short, stable identifier for the rule that failed, such
-      as ``"disallowed_codepoint"`` or ``"bidi_rule_2"``; the full list is
-      documented in the README. Message wording, by contrast, may change
-      between releases.
+      as ``"disallowed_codepoint"`` or ``"bidi_rule_2"``. Message wording,
+      by contrast, may change between releases.
     * ``text`` -- the label (or, for UTS #46 processing, the domain) that
       was being validated;
     * ``codepoint`` -- the offending codepoint, as an ``int``;
@@ -466,6 +466,8 @@ def check_label(label: str | bytes | bytearray) -> None:
             raise IDNAError("Invalid UTF-8 in label", code="invalid_utf8") from err
     if len(label) == 0:
         raise IDNAError("Empty Label", code="empty_label")
+    if _ldh_label_re.match(label):
+        return
 
     # Check against the domain length rather than the label length to
     # support some UTS #46 use cases, while still bounding the work done
@@ -589,13 +591,21 @@ def ulabel(label: str | bytes | bytearray) -> str:
             raise IDNAError("Malformed A-label, no Punycode eligible content found", code="invalid_alabel")
         if label_bytes.endswith(b"-"):
             raise IDNAError("A-label must not end with a hyphen", code="invalid_alabel")
+        if label_bytes.rfind(b"-") == 0:
+            # A leading delimiter is never canonical, and Python 3.16 refuses
+            # to decode it (cpython#161090), so check the remainder directly.
+            try:
+                label_bytes[1:].decode("punycode")
+            except (UnicodeError, OverflowError) as err:
+                raise IDNAError("Invalid A-label", code="invalid_alabel") from err
+            raise IDNAError("A-label is not the canonical Punycode encoding of its U-label", code="non_canonical_alabel")
     else:
         check_label(label_bytes)
         return label_bytes.decode("ascii")
 
     try:
         label = label_bytes.decode("punycode")
-    except UnicodeError as err:
+    except (UnicodeError, OverflowError) as err:
         raise IDNAError("Invalid A-label", code="invalid_alabel") from err
     # RFC 5891 §5.3: the label is rejected unless re-encoding the decoded
     # form reproduces the (lowercased) input. This catches "fake A-labels"
@@ -729,6 +739,25 @@ def uts46_remap(domain: str, std3_rules: bool = True, transitional: bool = False
     return unicodedata.normalize("NFC", "".join(output))
 
 
+def _bidi_ulabel(label: str) -> str:
+    """Return an already validated label in U-label form."""
+    if label[:4].lower() == "xn--":
+        return label[4:].lower().encode("ascii").decode("punycode")
+    return label
+
+
+def _is_rtl_label(label: str) -> bool:
+    return not label.isascii() and any(unicodedata.bidirectional(cp) in _bidi_rtl_categories for cp in label)
+
+
+def _check_bidi_domain(labels: list[str]) -> None:
+    """Apply the Bidi Rule to every label of a Bidi domain name (:rfc:`5893` §2)."""
+    ulabels = [_bidi_ulabel(label) for label in labels]
+    if any(map(_is_rtl_label, ulabels)):
+        for label in ulabels:
+            check_bidi(label, check_ltr=True)
+
+
 def encode(
     s: str | bytes | bytearray,
     strict: bool = False,
@@ -762,10 +791,12 @@ def encode(
     if not isinstance(s, str):
         try:
             s = str(s, "ascii")
-        except (UnicodeDecodeError, TypeError) as err:
+        except UnicodeDecodeError as err:
             raise IDNAError(
                 "should pass a unicode string to the function rather than a byte string.", code="invalid_ascii"
             ) from err
+        except TypeError as err:
+            raise IDNAError(f"Expected str or bytes, not {type(s).__name__}", code="invalid_ascii") from err
     if len(s) > _max_input_length:
         raise IDNAError("Domain too long", code="input_too_long")
     if uts46:
@@ -788,6 +819,7 @@ def encode(
             result.append(s)
         else:
             raise IDNAError("Empty label", code="empty_label")
+    _check_bidi_domain(labels)
     if trailing_dot:
         result.append(b"")
     s = b".".join(result)
@@ -830,8 +862,10 @@ def decode(
     if not isinstance(s, str):
         try:
             s = str(s, "ascii")
-        except (UnicodeDecodeError, TypeError) as err:
+        except UnicodeDecodeError as err:
             raise IDNAError("Invalid ASCII in A-label", code="invalid_ascii") from err
+        except TypeError as err:
+            raise IDNAError(f"Expected str or bytes, not {type(s).__name__}", code="invalid_ascii") from err
     if len(s) > _max_input_length:
         raise IDNAError("Domain too long", code="input_too_long")
     if uts46:
@@ -858,6 +892,8 @@ def decode(
             result.append(u)
         else:
             raise IDNAError("Empty label", code="empty_label")
+    if not display:
+        _check_bidi_domain(result)
     if trailing_dot:
         result.append("")
     return ".".join(result)

@@ -41,6 +41,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from pipenv.patched.pip._vendor.packaging.markers import InvalidMarker, Marker
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    Requirement as PackagingRequirement,
+)
+from pipenv.patched.pip._vendor.packaging.tags import parse_tag
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pure_python_metadata import CoreMetadata, _parse_metadata_text
 from pipenv.resolver.pure_python_sdist import (
@@ -49,15 +58,6 @@ from pipenv.resolver.pure_python_sdist import (
     _resolve_build_backend,
     _run_prepare_metadata,
 )
-from pipenv.vendor.packaging.markers import InvalidMarker, Marker
-from pipenv.vendor.packaging.requirements import (
-    InvalidRequirement,
-)
-from pipenv.vendor.packaging.requirements import (
-    Requirement as PackagingRequirement,
-)
-from pipenv.vendor.packaging.tags import parse_tag
-from pipenv.vendor.packaging.utils import canonicalize_name
 
 __all__ = [
     "DirectReference",
@@ -357,7 +357,7 @@ def parse_direct_reference(line: str) -> DirectReference | None:
     for prefix, name_ in _VCS_PREFIXES.items():
         if lowered.startswith(prefix):
             vcs = name_
-            url, ref, frag_sub = _vcs_parts(loc[len(prefix):])
+            url, ref, frag_sub = _vcs_parts(loc[len(prefix) :])
             subdirectory = subdirectory or frag_sub
             return DirectReference(
                 raw=original,
@@ -402,12 +402,15 @@ def parse_direct_reference(line: str) -> DirectReference | None:
 
     return None
 
+
 # ----------------------------------------------------------------------
 # Preparation
 # ----------------------------------------------------------------------
 
 
-def _run_git(args: list[str], *, cwd: str | None = None, env: dict[str, str] | None = None) -> str:
+def _run_git(
+    args: list[str], *, cwd: str | None = None, env: dict[str, str] | None = None
+) -> str:
     try:
         proc = subprocess.run(
             args,
@@ -450,7 +453,9 @@ def _build_tree_metadata(source_root: Path) -> CoreMetadata:
     backend, backend_path = _resolve_build_backend(source_root)
     with tempfile.TemporaryDirectory(prefix="pipenv-direct-meta-") as meta_dir:
         try:
-            return _run_prepare_metadata(source_root, backend, backend_path, Path(meta_dir))
+            return _run_prepare_metadata(
+                source_root, backend, backend_path, Path(meta_dir)
+            )
         except SdistBuildError:
             raise
 
@@ -552,8 +557,7 @@ def _finalize(
         url=url or path or "",
         filename=filename,
         hashes=frozenset(
-            Hash(algo, value)
-            for algo, value in (h.split(":", 1) for h in hashes)
+            Hash(algo, value) for algo, value in (h.split(":", 1) for h in hashes)
         ),
         requires_python=metadata.requires_python,
         yanked=False,
@@ -681,9 +685,7 @@ def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
         )
 
     if session is None:
-        raise DirectRefError(
-            f"cannot download {url!r}: no HTTP session available"
-        )
+        raise DirectRefError(f"cannot download {url!r}: no HTTP session available")
     response = session.request("GET", url)
     status = getattr(response, "status", None)
     if status is None:
@@ -760,7 +762,7 @@ def direct_reference_from_requirement(
     for prefix, name_ in _VCS_PREFIXES.items():
         if url.lower().startswith(prefix):
             vcs = name_
-            url = url[len(prefix):]
+            url = url[len(prefix) :]
             url, ref, subdirectory = _vcs_parts(url)
             break
     else:

@@ -61,7 +61,9 @@ def test_from_lockfile_uses_real_simple_api_files(tmp_path, monkeypatch):
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
                 "default": {
                     "six": {
                         "version": "==1.17.0",
@@ -89,7 +91,8 @@ def test_from_lockfile_uses_real_simple_api_files(tmp_path, monkeypatch):
     pylock.write()
     converted = PylockFile.from_path(pylock.path).convert_to_pipenv_lockfile()
     assert set(converted["default"]["six"]["hashes"]) == {
-        f"sha256:{WHEEL_HASH}", f"sha256:{SDIST_HASH}"
+        f"sha256:{WHEEL_HASH}",
+        f"sha256:{SDIST_HASH}",
     }
 
 
@@ -139,7 +142,9 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
                 "default": {
                     "six": {
                         "version": "==1.17.0",
@@ -155,12 +160,12 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     wheel = pylock.packages[0]["wheels"][0]
     assert wheel["size"] == 61000
     assert wheel["upload-time"] == datetime.datetime(
-        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.timezone.utc
+        2022, 7, 13, 14, 0, 0, 123456, tzinfo=datetime.UTC
     )
     sdist = pylock.packages[0]["sdist"]
     assert sdist["size"] == 45000
     assert sdist["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     pylock.write()
@@ -170,12 +175,13 @@ def test_from_lockfile_records_simple_api_size_and_upload_time(tmp_path, monkeyp
     assert written_wheel["upload-time"].tzinfo is not None
     assert written_wheel["size"] == 61000
     assert loaded.packages[0]["sdist"]["upload-time"] == datetime.datetime(
-        2022, 2, 3, 12, 0, 0, tzinfo=datetime.timezone.utc
+        2022, 2, 3, 12, 0, 0, tzinfo=datetime.UTC
     )
 
     converted = loaded.convert_to_pipenv_lockfile()
     assert set(converted["default"]["six"]["hashes"]) == {
-        f"sha256:{WHEEL_HASH}", f"sha256:{SDIST_HASH}"
+        f"sha256:{WHEEL_HASH}",
+        f"sha256:{SDIST_HASH}",
     }
 
 
@@ -187,8 +193,12 @@ def test_unknown_hash_fails_pylock_generation(tmp_path, monkeypatch):
     lockfile.write_text(
         json.dumps(
             {
-                "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
-                "default": {"six": {"version": "==1.17.0", "hashes": [f"sha256:{SDIST_HASH}"]}},
+                "_meta": {
+                    "sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]
+                },
+                "default": {
+                    "six": {"version": "==1.17.0", "hashes": [f"sha256:{SDIST_HASH}"]}
+                },
                 "develop": {},
             }
         )
@@ -351,7 +361,7 @@ def test_files_for_lockfile_hashes_matches_metadata_by_digest(monkeypatch):
             "url": "https://files.example/first/" + filename,
             "hashes": {"sha256": first_hash},
             "size": 123,
-            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.timezone.utc),
+            "upload-time": datetime.datetime(2022, 1, 1, tzinfo=datetime.UTC),
         }
     ]
 
@@ -381,9 +391,7 @@ def test_index_lookup_uses_retries_timeout_and_names_package(monkeypatch, exc):
         captured.update(kwargs)
         return Session()
 
-    monkeypatch.setattr(
-        "pipenv.utils.internet.get_requests_session", fake_session
-    )
+    monkeypatch.setattr("pipenv.utils.internet.get_requests_session", fake_session)
     monkeypatch.setattr("pipenv.environments.PIPENV_IS_CI", True)
     monkeypatch.setenv("PIPENV_MAX_RETRIES", "3")
     monkeypatch.setenv("PIPENV_REQUESTS_TIMEOUT", "7")
@@ -447,3 +455,97 @@ def test_local_simple_index_reads_project_page(tmp_path):
 def test_missing_sha256_is_reported_before_index_lookup():
     with pytest.raises(PylockGenerationError, match="No SHA256 hashes recorded"):
         _files_for_lockfile_hashes("six", "https://index.example/simple", ["sha512:abcd"])
+
+
+@pytest.fixture
+def cache_warning():
+    # Other CLI tests may reconfigure root logging before these tests run.
+    from unittest.mock import patch
+
+    from pipenv.patched.pip._vendor.cachecontrol import controller
+
+    with patch.object(controller.logger, "warning") as warning:
+        yield warning
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pylock_reuses_resolver_simple_page(tmp_path, monkeypatch, cache_warning, legacy):
+    """An index varying on Accept must serve both clients from one cache entry."""
+    from email.utils import formatdate
+    from io import BytesIO
+
+    from pipenv.patched.pip._vendor.requests.adapters import HTTPAdapter
+    from pipenv.patched.pip._vendor.urllib3 import HTTPResponse
+    from pipenv.resolver import PEP691Client
+    from pipenv.utils.internet import get_requests_session
+
+    index = "https://index.example/simple/"
+    filename = "six-1.17.0.tar.gz"
+    body = json.dumps(
+        {
+            "meta": {"api-version": "1.0"},
+            "name": "six",
+            "files": [
+                {"filename": filename, "url": filename, "hashes": {"sha256": SDIST_HASH}}
+            ],
+        }
+    ).encode()
+    requests = []
+
+    def send(adapter, request, *args, **kwargs):
+        assert "If-None-Match" not in request.headers
+        requests.append(request.url)
+        response = HTTPResponse(
+            body=BytesIO(body),
+            preload_content=False,
+            status=200,
+            headers={
+                "Content-Type": "application/vnd.pypi.simple.v1+json",
+                "Date": formatdate(usegmt=True),
+                "Cache-Control": "max-age=600",
+                "Vary": "Accept, Accept-Encoding",
+                "ETag": '"six-page"',
+            },
+        )
+        adapter.controller.cache_response(request, response, body=body)
+        return HTTPAdapter.build_response(adapter, request, response)
+
+    def session(**kwargs):
+        return get_requests_session(cache_dir=str(tmp_path), **kwargs)
+
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    monkeypatch.setattr("pipenv.utils.internet.get_requests_session", session)
+    if legacy:
+        # Seed the variant written by pylock before 2026.17.1.
+        old_accept = (
+            "application/vnd.pypi.simple.v1+json, "
+            "application/vnd.pypi.simple.v1+html;q=0.2, text/html;q=0.1"
+        )
+        with session() as client:
+            client.get(index + "six/", headers={"Accept": old_accept})
+        requests.clear()
+
+    for _ in range(2):
+        with session() as client:
+            assert PEP691Client(client).fetch(index, "six").status == "fresh"
+        files = _files_for_lockfile_hashes("six", index, [f"sha256:{SDIST_HASH}"])
+        assert files[0]["name"] == filename
+
+    cache_warning.assert_not_called()
+    assert requests == [index + "six/"]
+
+
+def test_unreadable_cache_entry_still_warns(tmp_path, cache_warning):
+    from pipenv.patched.pip._vendor.requests import Request
+    from pipenv.utils.internet import get_requests_session
+
+    url = "https://index.example/simple/six/"
+    with get_requests_session(cache_dir=str(tmp_path)) as session:
+        adapter = session.get_adapter(url)
+        adapter.cache.set(url, b"unreadable metadata")
+        adapter.cache.set_body(url, b"unused")
+        request = session.prepare_request(Request("GET", url))
+        assert not adapter.controller.cached_request(request)
+    cache_warning.assert_called_once_with(
+        "Cache entry deserialization failed, entry ignored"
+    )

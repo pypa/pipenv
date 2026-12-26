@@ -157,3 +157,23 @@ def test_pylock_info_mode_path_and_parse_error(monkeypatch, capsys, tmp_path):
     cmd_pylock(_make_args(), state)
     err_out = capsys.readouterr().err
     assert "bad toml [/bad] [red]x[/red]" in err_out
+
+
+def test_skeleton_explains_limits_and_preserves_existing_lock(tmp_path, capsys):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["idna==3.10"]\n', encoding="utf-8"
+    )
+    state = _make_state(tmp_path)
+    args = _make_args(from_pyproject=True)
+    cmd_pylock(args, state)
+    output = capsys.readouterr().out
+    assert "cannot be installed" in output
+    assert "reads dependencies from Pipfile" in output
+    lock = tmp_path / "pylock.toml"
+    original = b"existing lock"
+    lock.write_bytes(original)
+    with pytest.raises(SystemExit) as exc:
+        cmd_pylock(args, state)
+    assert exc.value.code == 1
+    assert "--output" in capsys.readouterr().err
+    assert lock.read_bytes() == original

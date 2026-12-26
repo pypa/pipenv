@@ -49,6 +49,7 @@ package's ``Requires-Python`` into its ``markers``; uv does not report
 ``Requires-Python``, so those markers are absent.  They are always true
 for the environment the lockfile was resolved for.
 """
+
 from __future__ import annotations
 
 import json
@@ -60,11 +61,13 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from pipenv.resolver.backends._pipfile import pipfile_context as _pipfile_context
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
     Diagnostics,
@@ -199,10 +202,7 @@ class UvBackend:
                 + " ".join(request.extra_pip_args)
             )
 
-        index_pins = {
-            _canonical(name): index
-            for name, index in foreign_pins.items()
-        }
+        index_pins = {_canonical(name): index for name, index in foreign_pins.items()}
         for dep in deps:
             if dep.index:
                 index_pins[_canonical(dep.name)] = dep.index
@@ -210,9 +210,7 @@ class UvBackend:
         # restricts nothing: the package resolves from the primary index.
         # Direct references (VCS, file, path) don't come from an index.
         known = set(url_to_name.values())
-        direct = {
-            _canonical(dep.name) for dep in deps if dep.vcs or dep.file or dep.path
-        }
+        direct = {_canonical(dep.name) for dep in deps if dep.vcs or dep.file or dep.path}
         index_pins = {
             k: v for k, v in index_pins.items() if v in known and k not in direct
         }
@@ -223,7 +221,8 @@ class UvBackend:
         # primary index.
         top_level = {_canonical(dep.name) for dep in deps}
         pin_only = frozenset(
-            k for k, v in index_pins.items()
+            k
+            for k, v in index_pins.items()
             if k not in top_level and v != sources[0].name
         )
         pyproject = workdir / "pyproject.toml"
@@ -332,10 +331,10 @@ def _parse_spec(
     """Translate one wire-shape spec (a pip-install argument line, as
     produced by ``convert_deps_to_pip``) into a :class:`_Dependency`.
     """
+    from pipenv.patched.pip._vendor.packaging.markers import Marker
+    from pipenv.patched.pip._vendor.packaging.requirements import Requirement
     from pipenv.utils.dependencies import translate_markers
     from pipenv.utils.indexes import parse_indexes
-    from pipenv.vendor.packaging.markers import Marker
-    from pipenv.vendor.packaging.requirements import Requirement
 
     entry = pipfile_entry if isinstance(pipfile_entry, dict) else {}
     index_url, _extra, _trusted, remainder = parse_indexes(spec)
@@ -349,9 +348,7 @@ def _parse_spec(
         # Pipfile asks for, and leaves out the markers.
         if isinstance(pipfile_entry, dict):
             editable = bool(entry.get("editable"))
-        text = _legacy_vcs_to_pep508(
-            name, text, translate_markers(entry).get("markers")
-        )
+        text = _legacy_vcs_to_pep508(name, text, translate_markers(entry).get("markers"))
     elif " @ " in text:
         # The install line has ``URL; marker``, but PEP 508 requires
         # whitespace after a URL.
@@ -520,37 +517,6 @@ def _uv_environment(default_index: str) -> dict[str, str]:
     return env
 
 
-def _pipfile_context(category: str) -> tuple[dict, dict]:
-    """Best-effort read of the project's Pipfile, mirroring what the pip
-    backend's ``Resolver.create`` reads inside the resolver subprocess.
-
-    Returns ``(entries, foreign_pins)``: the Pipfile entries of
-    ``category`` (for ``editable`` / ``file`` / ``path`` /
-    ``skip_resolver`` details the wire spec doesn't carry), and, for
-    non-default categories, the ``index`` pins declared in *other*
-    categories so their transitive use resolves from the right index.
-    """
-    try:
-        from pipenv.project import Project
-
-        project = Project(chdir=False)
-        if not project.pipfile.exists:
-            return {}, {}
-        pipfile = project.pipfile
-        entries = dict(pipfile.get_section(category) or {})
-        foreign: dict[str, str] = {}
-        if category and category != "packages":
-            for other in pipfile.get_package_categories():
-                if other == category:
-                    continue
-                for name, entry in (pipfile.get_section(other) or {}).items():
-                    if isinstance(entry, dict) and entry.get("index"):
-                        foreign.setdefault(name, entry["index"])
-        return entries, foreign
-    except Exception:  # noqa: BLE001 — no project on disk → spec-only
-        return {}, {}
-
-
 # ---------------------------------------------------------------------------
 # uv output → LockedRequirement
 # ---------------------------------------------------------------------------
@@ -598,13 +564,11 @@ def _translate(
     index_pins: Mapping[str, str],
     pin_only: frozenset[str] = frozenset(),
 ) -> tuple[LockedRequirement, ...]:
+    from pipenv.patched.pip._vendor.packaging.requirements import Requirement
     from pipenv.utils.dependencies import pep423_name
-    from pipenv.vendor.packaging.requirements import Requirement
 
     top_level = {_canonical(dep.name): dep for dep in deps}
-    by_path = {
-        os.path.normcase(dep.abs_path): dep for dep in deps if dep.abs_path
-    }
+    by_path = {os.path.normcase(dep.abs_path): dep for dep in deps if dep.abs_path}
 
     resolved: dict[str, tuple[_CompiledEntry, _Dependency | None, Any]] = {}
     for entry in entries:
@@ -683,7 +647,9 @@ def _translate(
         locked.append(
             LockedRequirement(
                 name=pep423_name(dep.name),
-                version=None if (dep.vcs or dep.path or dep.file) else (dep.specifier or "*"),
+                version=None
+                if (dep.vcs or dep.path or dep.file)
+                else (dep.specifier or "*"),
                 extras=dep.extras,
                 markers=dep.markers,
                 index=dep.lock_index,
@@ -778,14 +744,16 @@ def _internal_error(
 
 
 def _canonical(name: str) -> str:
-    from pipenv.vendor.packaging.utils import canonicalize_name
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
     return canonicalize_name(name)
 
 
 def _uv_index_name(name: str) -> str:
     """uv index names allow only ASCII alphanumerics, ``-``, ``_``, ``.``."""
-    return "".join(c if c.isascii() and (c.isalnum() or c in "-_.") else "-" for c in name)
+    return "".join(
+        c if c.isascii() and (c.isalnum() or c in "-_.") else "-" for c in name
+    )
 
 
 def _normalize_url(url: str) -> str:

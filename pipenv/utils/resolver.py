@@ -11,7 +11,7 @@ import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 from pipenv import environments
 from pipenv.exceptions import ResolutionFailure
@@ -67,9 +67,10 @@ from .dependencies import (
     prepare_constraint_file,
     translate_markers,
 )
-from .indexes import parse_indexes, prepare_pip_source_args
+from .indexes import apply_trusted_hosts, parse_indexes, prepare_pip_source_args
 from .internet import is_pypi_url, write_credentials_netrc
 from .locking import prepare_lockfile
+from .pip import get_trusted_hosts
 from .shell import make_posix, subprocess_run, temp_environ
 
 
@@ -210,23 +211,6 @@ def get_package_finder(
     )
 
 
-class HashCacheMixin:
-    """Caches hashes of PyPI artifacts so we do not need to re-download them.
-
-    Hashes are only cached when the URL appears to contain a hash in it and the
-    cache key includes the hash value returned from the server). This ought to
-    avoid issues where the location on the server changes.
-    """
-
-    def __init__(self, project, session):
-        self.project = project
-        self.session = session
-
-    def get_hash(self, link):
-        hash_value = self.project.get_file_hash(self.session, link).encode()
-        return hash_value.decode("utf8")
-
-
 def _format_resolution_error(install_error):
     """Extract and format conflict details from an InstallationError exception chain.
 
@@ -352,7 +336,7 @@ class Resolver:
         # ``prepare_pip_args`` below.
         self.extra_pip_args = list(extra_pip_args or [])
         self._retry_attempts = 0
-        self._hash_cache = None
+        self._hash_session = None
         self._constraint_file = None
         self._default_constraint_file = None
         self._parsed_constraints = None
@@ -373,10 +357,11 @@ class Resolver:
         return InstallCommand(name="InstallCommand", summary="pip Install command.")
 
     @property
-    def hash_cache(self):
-        if not self._hash_cache:
-            self._hash_cache = HashCacheMixin(self.project, self.session)
-        return self._hash_cache
+    def hash_session(self):
+        """Reuse the HTTP session across artifacts, never a digest by URL."""
+        if self._hash_session is None:
+            self._hash_session = self.session
+        return self._hash_session
 
     def check_if_package_req_skipped(
         self,
@@ -386,6 +371,8 @@ class Resolver:
             err.print(
                 f"Could not find a matching version of {req}; {req.markers} for your environment, "
                 "its dependencies will be skipped.",
+                markup=False,
+                emoji=False,
             )
             return True
         return False
@@ -393,17 +380,17 @@ class Resolver:
     @classmethod
     def create(
         cls,
-        deps: Dict[str, str],
+        deps: dict[str, str],
         project,
-        index_lookup: Optional[Dict[str, str]] = None,
-        markers_lookup: Optional[Dict[str, str]] = None,
-        sources: Optional[List[str]] = None,
-        req_dir: Optional[Union[str, Path]] = None,
+        index_lookup: dict[str, str] | None = None,
+        markers_lookup: dict[str, str] | None = None,
+        sources: list[str] | None = None,
+        req_dir: str | Path | None = None,
         clear: bool = False,
         pre: bool = False,
-        pipfile_category: Optional[str] = None,
-        resolved_default_deps: Optional[Dict[str, Any]] = None,
-        extra_pip_args: Optional[List[str]] = None,
+        pipfile_category: str | None = None,
+        resolved_default_deps: dict[str, Any] | None = None,
+        extra_pip_args: list[str] | None = None,
     ) -> "Resolver":
         if not req_dir:
             req_dir = create_tracked_tempdir(suffix="-requirements", prefix="pipenv-")
@@ -445,9 +432,9 @@ class Resolver:
                 elif index:
                     index_lookup[canonical_package_name] = index
                 else:
-                    index_lookup[canonical_package_name] = project.sources.get_default_index()[
-                        "name"
-                    ]
+                    index_lookup[canonical_package_name] = (
+                        project.sources.get_default_index()["name"]
+                    )
             if install_req.markers:
                 markers_lookup[package_name] = install_req.markers
             if is_constraint:
@@ -510,7 +497,9 @@ class Resolver:
     def prepare_pip_args(self, use_pep517=None, build_isolation=True):
         pip_args = []
         if self.sources:
-            pip_args = prepare_pip_source_args(self.sources, pip_args)
+            trusted_hosts = get_trusted_hosts()
+            sources = [apply_trusted_hosts(src, trusted_hosts) for src in self.sources]
+            pip_args = prepare_pip_source_args(sources, pip_args)
         if use_pep517 is False:
             pip_args.append("--no-use-pep517")
         if build_isolation is False:
@@ -618,7 +607,8 @@ class Resolver:
         cool_down = _get_cool_down_timedelta(self.project)
         if cool_down is not None:
             import datetime as _dt
-            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.timezone.utc) - cool_down
+
+            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.UTC) - cool_down
         return pip_options
 
     @property  # Remove cached_property to prevent stale sessions and authentication issues
@@ -979,6 +969,8 @@ class Resolver:
         link = ireq.link  # Handle VCS and file links first
         if link and (link.is_vcs or (link.is_file and link.is_existing_dir())):
             return set()
+        if link and link.is_file and link.is_wheel and ireq.is_direct:
+            return {self.project.sources.get_hash_from_link(self.hash_session, link)}
         if not is_pinned_requirement(ireq):
             return set()
 
@@ -991,6 +983,20 @@ class Resolver:
                     sources,
                 )
             )
+
+        def fallback_hash(artifact):
+            # Only the same artifact may replace a failed index download.
+            result = self.hash_finder.find_best_candidate(ireq.name, ireq.specifier)
+            links = [item.link for item in result.applicable_candidates]
+            if link:
+                links.append(link)
+            for alternative in links:
+                if alternative.url_without_fragment == artifact.url_without_fragment:
+                    return self.project.sources.get_hash_from_link(
+                        self.hash_session, alternative
+                    )
+            return None
+
         source = sources[0] if sources else None
         if source:
             if is_pypi_url(source["url"]):
@@ -998,7 +1004,9 @@ class Resolver:
                 if hashes:
                     return hashes
             else:
-                hashes = self.project.sources.get_hashes_from_remote_index_urls(ireq, source)
+                hashes = self.project.sources.get_hashes_from_remote_index_urls(
+                    ireq, source, fallback=fallback_hash
+                )
                 if hashes:
                     return hashes
 
@@ -1009,12 +1017,14 @@ class Resolver:
         if best_candidate_result.applicable_candidates:
             return sorted(
                 {
-                    self.project.sources.get_hash_from_link(self.hash_cache, candidate.link)
+                    self.project.sources.get_hash_from_link(
+                        self.hash_session, candidate.link
+                    )
                     for candidate in best_candidate_result.applicable_candidates
                 }
             )
         if link:
-            return {self.project.sources.get_hash_from_link(self.hash_cache, link)}
+            return {self.project.sources.get_hash_from_link(self.hash_session, link)}
 
         if self.project.s.is_verbose():
             err.print(
@@ -1032,15 +1042,17 @@ class Resolver:
         # Hash collection is mostly network-bound (PyPI JSON or simple-index
         # HTML), so we dispatch the per-ireq calls on a small thread pool.
         # collect_hashes reads resolver state that is stable post-resolve
-        # (sources, hash_finder, hash_cache); eagerly initialize any lazily
+        # (sources, hash_finder, hash_session); eagerly initialize any lazily
         # created shared state here on the main thread to avoid races between
-        # workers creating duplicate finders/caches/sessions.
+        # workers creating duplicate finders/sessions.
         _ = self.hash_finder
         with contextlib.suppress(AttributeError):
-            _ = self.hash_cache
+            _ = self.hash_session
         max_workers = min(len(ireqs), 16)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            for ireq, hashes in zip(ireqs, pool.map(self.collect_hashes, ireqs), strict=True):
+            for ireq, hashes in zip(
+                ireqs, pool.map(self.collect_hashes, ireqs), strict=True
+            ):
                 self.hashes[ireq] = hashes
         return self.hashes
 
@@ -1048,19 +1060,21 @@ class Resolver:
         self,
         req_name: str,
         ireq: InstallRequirement,
-        pipfile_entry: Union[str, Dict[str, Any]],
-    ) -> Tuple[str, Dict[str, Any]]:
+        pipfile_entry: str | dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
         """Clean up skipped requirements with better VCS handling."""
         # Normalize shorthand markers before serializing the lock entry.
-        entry = translate_markers(pipfile_entry) if isinstance(pipfile_entry, dict) else {}
+        entry = (
+            translate_markers(pipfile_entry) if isinstance(pipfile_entry, dict) else {}
+        )
         entry["name"] = req_name
 
         # Handle VCS references
         if ireq.link and ireq.link.is_vcs:
             vcs = ireq.link.scheme.split("+", 1)[0]
 
-            # Try to get reference from multiple sources
-            ref = determine_vcs_revision_hash(ireq, vcs, ireq.link)
+            # A failed checkout must leave a serializable revision in the lock.
+            ref = determine_vcs_revision_hash(ireq, vcs, entry.get("ref"))
 
             if ref:
                 entry["ref"] = ref
@@ -1083,7 +1097,7 @@ class Resolver:
 
         return req_name, entry
 
-    def clean_results(self) -> List[Dict[str, Any]]:
+    def clean_results(self) -> list[dict[str, Any]]:
         """Clean all results including both resolved and skipped packages.
 
         T_F.3 B2: ``format_requirement_for_lockfile`` was deleted in B3,
@@ -1098,7 +1112,7 @@ class Resolver:
         deleted ``format_requirement_for_lockfile`` performed before
         T_F.3.
         """
-        results: Dict[str, Dict[str, Any]] = {}
+        results: dict[str, dict[str, Any]] = {}
 
         # Handle resolved packages
         for ireq in self.resolved_tree:
@@ -1120,7 +1134,9 @@ class Resolver:
                     ireq,
                     sources_lookup=self.index_lookup,
                     markers_lookup=self.markers_lookup,
-                    pipfile_entry=pipfile_entry if isinstance(pipfile_entry, dict) else None,
+                    pipfile_entry=pipfile_entry
+                    if isinstance(pipfile_entry, dict)
+                    else None,
                     hashes=collected_hashes or None,
                 )
                 entry = locked.to_lockfile_dict()
@@ -1154,8 +1170,8 @@ class Resolver:
 
 
 # Global cache for resolution results to avoid repeated expensive subprocess calls
-_resolution_cache: Dict[str, Any] = {}
-_resolution_cache_timestamp: Dict[str, float] = {}
+_resolution_cache: dict[str, Any] = {}
+_resolution_cache_timestamp: dict[str, float] = {}
 
 
 def _generate_resolution_cache_key(
@@ -1343,11 +1359,13 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
             if line.rstrip():
                 stderr_lines.append(line)
                 if is_verbose:
-                    st.console.print(rich_escape(line.rstrip()))
+                    st.console.print(line.rstrip(), markup=False, emoji=False)
                 elif _is_download_status_line(line):
                     # Always show download progress so users know pipenv is not
                     # frozen when pip is fetching a large package (issue #5718).
-                    err.print(f"  [dim]{rich_escape(line.rstrip())}[/dim]")
+                    err.print(
+                        f"  {line.rstrip()}", style="dim", markup=False, emoji=False
+                    )
 
     # Start reader threads
     stdout_thread = threading.Thread(target=read_stdout, daemon=True)
@@ -1372,7 +1390,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
 
     try:
         c.wait(timeout=resolver_timeout_s)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         # Kill the subprocess and drain reader threads so we don't leak threads
         # or pipe buffers.
         try:
@@ -1394,7 +1412,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
             f"check that your index/mirror is reachable."
         )
         err.print(f"[red]{rich_escape(msg)}[/red]")
-        raise ResolutionFailure(msg)
+        raise ResolutionFailure(msg) from exc
 
     # Make sure reader threads have finished draining the now-closed pipes
     # before we read the buffers below. They are daemons so a missed join
@@ -1427,7 +1445,7 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
     # ``ResolutionFailure("Failed to lock Pipfile.lock!")`` with the
     # real error message stranded inside the response file.
     if is_verbose:
-        err.print(out.strip())
+        err.print(out.strip(), markup=False, emoji=False)
     return subprocess.CompletedProcess(c.args, returncode, out, errors)
 
 
@@ -1503,6 +1521,8 @@ def _resolve_deadline_seconds(project) -> float:
 
     # 2) Env-var-backed setting (already validated/defaulted by ``Setting``).
     return float(project.s.PIPENV_RESOLVER_TIMEOUT_S)
+
+
 # --- T_F.6 END --------------------------------------------------------------
 
 
@@ -1730,7 +1750,9 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             # double-output.
             if not project.s.is_verbose() and c.stderr and c.stderr.strip():
                 err.print(
-                    f"Warning: {rich_escape(c.stderr.strip())}",
+                    f"Warning: {c.stderr.strip()}",
+                    markup=False,
+                    emoji=False,
                     overflow="ignore",
                     crop=False,
                 )
@@ -1748,11 +1770,9 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
                 "Resolver subprocess exited cleanly but produced no response file."
             )
 
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
-        err.print(f"Output: {rich_escape(c.stdout.strip())}")
-        err.print(f"Error: {rich_escape(c.stderr.strip())}")
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
+        err.print(f"Output: {c.stdout.strip()}", markup=False, emoji=False)
+        err.print(f"Error: {c.stderr.strip()}", markup=False, emoji=False)
         # Provide helpful hints for common build errors
         # See: https://github.com/pypa/pipenv/issues/6058
         combined_output = (c.stdout + c.stderr).lower()
@@ -1762,7 +1782,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
                 "  • Invalid pyproject.toml syntax or configuration\n"
                 "  • Encoding issues in files referenced by pyproject.toml (e.g., README.md with special characters)\n"
                 "  • Missing or incompatible build dependencies\n"
-                "Try running [yellow]$ pip install . -v[/yellow] in your project directory for more detailed error output."
+                "Try running [yellow]$ pip install . -v[/yellow]"
+                " in your project directory for more detailed error output."
             )
         raise RuntimeError(
             "Resolver subprocess crashed without producing a structured response."
@@ -1816,29 +1837,23 @@ def _dispatch_resolver_response(response, st):
         st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return result.locked
     if isinstance(result, ResolutionError):
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         pip_message = result.pip_message or "Failed to lock Pipfile.lock!"
         if pip_message:
-            err.print(pip_message)
+            err.print(pip_message, markup=False, emoji=False)
         exc = ResolutionFailure(pip_message or "Failed to lock Pipfile.lock!")
         # Attach structured detail so callers / future UI can iterate
         # ``conflicts`` without re-parsing pip's English.
         exc.conflicts = result.conflicts
         raise exc
     if isinstance(result, InternalError):
-        st.console.print(
-            environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!")
-        )
+        st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
         if result.message:
-            err.print(rich_escape(result.message))
+            err.print(result.message, markup=False, emoji=False)
         if result.traceback:
-            err.print(result.traceback)
+            err.print(result.traceback, markup=False, emoji=False)
         raise RuntimeError(result.message or "Resolver subprocess internal error.")
-    raise RuntimeError(
-        f"Unknown ResolverResponse variant: {type(result).__name__}"
-    )
+    raise RuntimeError(f"Unknown ResolverResponse variant: {type(result).__name__}")
 
 
 def _normalize_resolver_results(results):
@@ -1878,6 +1893,7 @@ def _get_cool_down_timedelta(project):
         return None
     import datetime as _dt
     import re as _re
+
     m = _re.match(r"^(\d+)d$", raw)
     if not m:
         return None
@@ -1923,22 +1939,20 @@ def _resolve_in_process(request, st, project=None):
     if kind == "success":
         results = _normalize_resolver_results(response.result.locked)
         if results:
-            st.console.print(
-                environments.PIPENV_SPINNER_OK_TEXT.format("Success!")
-            )
+            st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return results
     st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
     if kind == "resolution_error":
         message = response.result.pip_message or "Failed to lock Pipfile.lock!"
-        err.print(message)
+        err.print(message, markup=False, emoji=False)
         exc = ResolutionFailure(message)
         exc.conflicts = response.result.conflicts
         raise exc
     # internal_error or unknown — surface the captured traceback.
     if response.result.message:
-        err.print(rich_escape(response.result.message))
+        err.print(response.result.message, markup=False, emoji=False)
     if response.result.traceback:
-        err.print(response.result.traceback)
+        err.print(response.result.traceback, markup=False, emoji=False)
     raise RuntimeError(
         response.result.message or "Resolver internal error in PARENT_PYTHON branch."
     )
@@ -1985,7 +1999,9 @@ def venv_resolve_deps(
     """
     lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
 
-    deps = deps or (project.pipfile.parsed.get(pipfile_category, {}) if project.pipfile.exists else {})
+    deps = deps or (
+        project.pipfile.parsed.get(pipfile_category, {}) if project.pipfile.exists else {}
+    )
     if not deps:
         return {}
 
@@ -2157,7 +2173,9 @@ def resolve_deps(
     if not req_dir:
         req_dir = create_tracked_tempdir(prefix="pipenv-", suffix="-requirements")
     python_override = _get_pipfile_python_override(project)
-    with HackedPythonVersion(python_path=project.venv_locator.python(system=allow_global)):
+    with HackedPythonVersion(
+        python_path=project.venv_locator.python(system=allow_global)
+    ):
         with _patched_marker_environment(python_override):
             try:
                 results, _, internal_resolver = actually_resolve_deps(

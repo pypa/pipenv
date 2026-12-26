@@ -68,9 +68,7 @@ def _build_request(specs: dict[str, str] | None = None) -> ResolverRequest:
         category="default",
         packages=PackageSpecs(specs=specs),
         options=ResolverOptions(),
-        sources=(
-            Source(name="pypi", url=_INDEX, verify_ssl=True),
-        ),
+        sources=(Source(name="pypi", url=_INDEX, verify_ssl=True),),
     )
 
 
@@ -178,9 +176,7 @@ class TestSuccessPath:
         # pre-check passes and resolution proceeds.
         cache = _FakeCache(
             {
-                (_INDEX, "requests"): (
-                    _wheel_candidate("requests", "2.31.0"),
-                ),
+                (_INDEX, "requests"): (_wheel_candidate("requests", "2.31.0"),),
             }
         )
         fetcher = _FakeFetcher()
@@ -232,7 +228,6 @@ class TestResolutionImpossible:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
@@ -357,9 +352,7 @@ class TestSdistTransitiveResolvesThroughMetadataFetcher:
         # The sdist transitive is locked at its version per the
         # standard ``==<version>`` translation; pin so a regression
         # that silently drops the sdist entry is caught.
-        sdist_entry = next(
-            lr for lr in response.result.locked if lr.name == "legacy-dep"
-        )
+        sdist_entry = next(lr for lr in response.result.locked if lr.name == "legacy-dep")
         assert sdist_entry.version == "==0.9.0"
 
 
@@ -395,9 +388,7 @@ class TestQFPreCheck:
         # would have fired the Q-F gate; post-T_S4 it must NOT.
         cache = _FakeCache(
             {
-                (_INDEX, "brokenpkg"): (
-                    _sdist_candidate("brokenpkg", "1.0.0"),
-                ),
+                (_INDEX, "brokenpkg"): (_sdist_candidate("brokenpkg", "1.0.0"),),
             }
         )
         fetcher = _FakeFetcher()
@@ -408,9 +399,7 @@ class TestQFPreCheck:
         # acceptance tests).  The mock proves the pre-check did NOT
         # short-circuit and the backend reached the resolution step.
         resolved = _sdist_candidate("brokenpkg", "1.0.0")
-        fake_result = _FakeResult(
-            mapping={("brokenpkg", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("brokenpkg", frozenset()): resolved})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -460,9 +449,7 @@ class TestQFPreCheck:
         )
         request = _build_request({"brokenpkg": "*"})
 
-        with mock.patch(
-            "pipenv.resolver.backends.pure_python._drive_resolver"
-        ) as drive:
+        with mock.patch("pipenv.resolver.backends.pure_python._drive_resolver") as drive:
             response = backend.resolve(request)
 
         # _drive_resolver MUST NOT have been called — the emptiness
@@ -523,16 +510,12 @@ class TestPrefetchExceptionTolerated:
 
         cache = _FakeCache(
             {
-                (_INDEX, "requests"): (
-                    _wheel_candidate("requests", "2.31.0"),
-                ),
+                (_INDEX, "requests"): (_wheel_candidate("requests", "2.31.0"),),
             }
         )
         fetcher = _ExplodingFetcher()
         resolved = _wheel_candidate("requests", "2.31.0")
-        fake_result = _FakeResult(
-            mapping={("requests", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("requests", frozenset()): resolved})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=fetcher,
@@ -586,9 +569,7 @@ class TestQFPreCheckEdges:
         )
         fetcher = _FakeFetcher()
         resolved = _wheel_candidate("mixed", "1.0.0")
-        fake_result = _FakeResult(
-            mapping={("mixed", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("mixed", frozenset()): resolved})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=fetcher,
@@ -619,19 +600,13 @@ class TestQFPreCheckEdges:
 
         cache = _FakeCache(
             {
-                (idx_primary, "sdistonly"): (
-                    _sdist_candidate("sdistonly", "1.0.0"),
-                ),
-                (idx_secondary, "sdistonly"): (
-                    _sdist_candidate("sdistonly", "1.0.0"),
-                ),
+                (idx_primary, "sdistonly"): (_sdist_candidate("sdistonly", "1.0.0"),),
+                (idx_secondary, "sdistonly"): (_sdist_candidate("sdistonly", "1.0.0"),),
             }
         )
         fetcher = _FakeFetcher()
         resolved = _sdist_candidate("sdistonly", "1.0.0")
-        fake_result = _FakeResult(
-            mapping={("sdistonly", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("sdistonly", frozenset()): resolved})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=fetcher,
@@ -668,12 +643,8 @@ class TestQFPreCheckEdges:
 
         cache = _FakeCache(
             {
-                (_INDEX, "healthy_one"): (
-                    _wheel_candidate("healthy_one", "1.0.0"),
-                ),
-                (_INDEX, "healthy_two"): (
-                    _wheel_candidate("healthy_two", "2.0.0"),
-                ),
+                (_INDEX, "healthy_one"): (_wheel_candidate("healthy_one", "1.0.0"),),
+                (_INDEX, "healthy_two"): (_wheel_candidate("healthy_two", "2.0.0"),),
                 # ``ghostpkg`` is missing from the cache entirely.
             }
         )
@@ -691,9 +662,7 @@ class TestQFPreCheckEdges:
             }
         )
 
-        with mock.patch(
-            "pipenv.resolver.backends.pure_python._drive_resolver"
-        ) as drive:
+        with mock.patch("pipenv.resolver.backends.pure_python._drive_resolver") as drive:
             response = backend.resolve(request)
 
         # Pre-check short-circuited — resolvelib never ran.
@@ -759,9 +728,7 @@ class TestGenericExceptionTranslatedToInternalError:
 
         cache = _FakeCache(
             {
-                (_INDEX, "requests"): (
-                    _wheel_candidate("requests", "2.31.0"),
-                ),
+                (_INDEX, "requests"): (_wheel_candidate("requests", "2.31.0"),),
             }
         )
         backend = PurePythonBackend(
@@ -803,12 +770,9 @@ class TestResolutionImpossibleFormattingEdges:
 
     def test_empty_causes_yields_header_only_message(self):
         from pipenv.patched.pip._vendor.resolvelib import ResolutionImpossible
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        cache = _FakeCache(
-            {(_INDEX, "x"): (_wheel_candidate("x", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "x"): (_wheel_candidate("x", "1.0.0"),)})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=_FakeFetcher(),
@@ -833,13 +797,10 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
-        cache = _FakeCache(
-            {(_INDEX, "rootpkg"): (_wheel_candidate("rootpkg", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "rootpkg"): (_wheel_candidate("rootpkg", "1.0.0"),)})
         req_root = Requirement.from_pipfile_entry("rootpkg", ">=99")
         causes = [RequirementInformation(requirement=req_root, parent=None)]
 
@@ -867,13 +828,10 @@ class TestResolutionImpossibleFormattingEdges:
         from pipenv.patched.pip._vendor.resolvelib.structs import (
             RequirementInformation,
         )
-
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
 
-        cache = _FakeCache(
-            {(_INDEX, "leafpkg"): (_wheel_candidate("leafpkg", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "leafpkg"): (_wheel_candidate("leafpkg", "1.0.0"),)})
 
         # ``object()`` has no .name/.version — but its repr is stable
         # enough that we can find it back in the rendered message.
@@ -918,16 +876,16 @@ class TestSpecValueTranslation:
     def test_empty_string_returns_star(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", ""
-        ) == "*"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "   "
-        ) == "*"
+        assert PurePythonBackend._spec_value_to_pipfile_entry("requests", "") == "*"
+        assert PurePythonBackend._spec_value_to_pipfile_entry("requests", "   ") == "*"
         # ``None`` is tolerated and treated as empty (defensive).
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", None  # type: ignore[arg-type]
-        ) == "*"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry(
+                "requests",
+                None,  # type: ignore[arg-type]
+            )
+            == "*"
+        )
 
     def test_specifier_bearing_line_strips_to_marker_char(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
@@ -935,35 +893,39 @@ class TestSpecValueTranslation:
         # ``==``, ``>=``, ``<=``, ``~=``, ``!=`` are the canonical
         # multi-char markers; ``>`` / ``<`` are the single-char
         # fallbacks.  Each should peel back to the marker.
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "requests==2.31.0"
-        ) == "==2.31.0"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "requests>=2.0"
-        ) == ">=2.0"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "django", "django<5"
-        ) == "<5"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "django", "django>4"
-        ) == ">4"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "flask", "flask!=2.0"
-        ) == "!=2.0"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "numpy", "numpy~=1.24"
-        ) == "~=1.24"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("requests", "requests==2.31.0")
+            == "==2.31.0"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("requests", "requests>=2.0")
+            == ">=2.0"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("django", "django<5") == "<5"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("django", "django>4") == ">4"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("flask", "flask!=2.0")
+            == "!=2.0"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("numpy", "numpy~=1.24")
+            == "~=1.24"
+        )
 
     def test_bare_name_returns_star(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "requests"
-        ) == "*"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("requests", "requests") == "*"
+        )
         # Casing is ignored (line 343-344).
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "Requests"
-        ) == "*"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("requests", "Requests") == "*"
+        )
 
     def test_unparseable_falls_back_to_star(self):
         """The final fallback (line 345 / the ``return "*"`` at the
@@ -975,9 +937,10 @@ class TestSpecValueTranslation:
 
         # No marker char, doesn't match the package name → final
         # ``return "*"`` fallback.
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests", "something-weird"
-        ) == "*"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry("requests", "something-weird")
+            == "*"
+        )
 
     def test_pip_flags_after_specifier_are_stripped(self):
         """``convert_deps_to_pip`` emits the full pip-install argv as
@@ -999,18 +962,24 @@ class TestSpecValueTranslation:
         assert PurePythonBackend._spec_value_to_pipfile_entry(
             "urllib3", "urllib3[brotli]>=2 -i https://pypi.org/simple"
         ) == {"version": ">=2", "extras": ["brotli"]}
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests",
-            "requests==2.31.0 --index-url https://internal.example/simple",
-        ) == "==2.31.0"
-        assert PurePythonBackend._spec_value_to_pipfile_entry(
-            "requests",
-            "requests --trusted-host pypi.example",
-        ) == "*"
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry(
+                "requests",
+                "requests==2.31.0 --index-url https://internal.example/simple",
+            )
+            == "==2.31.0"
+        )
+        assert (
+            PurePythonBackend._spec_value_to_pipfile_entry(
+                "requests",
+                "requests --trusted-host pypi.example",
+            )
+            == "*"
+        )
 
     def test_spaced_specifiers_and_markers_before_pip_flags(self):
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         entry = PurePythonBackend._spec_value_to_pipfile_entry(
             "six", "six>=1.15.0, <1.17.0 -i https://example.org/simple"
@@ -1018,7 +987,11 @@ class TestSpecValueTranslation:
         assert SpecifierSet(entry) == SpecifierSet(">=1.15.0,<1.17.0")
         assert PurePythonBackend._spec_value_to_pipfile_entry(
             "pkg", "pkg[foo]==1.0; sys_platform == 'darwin' --trusted-host example.org"
-        ) == {"version": "==1.0", "extras": ["foo"], "markers": 'sys_platform == "darwin"'}
+        ) == {
+            "version": "==1.0",
+            "extras": ["foo"],
+            "markers": 'sys_platform == "darwin"',
+        }
 
     def test_pip_options_do_not_split_quoted_marker_values(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
@@ -1081,7 +1054,6 @@ class TestSpecValueTranslation:
 
         assert isinstance(response.result, ResolutionError)
         assert "direct reference" in response.result.pip_message
-
 
     def test_inactive_top_level_marker_skips_lookup(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
@@ -1187,17 +1159,13 @@ class TestMetadataFetcherClosure:
 
         cache = _FakeCache(
             {
-                (_INDEX, "requests"): (
-                    _wheel_candidate("requests", "2.31.0"),
-                ),
+                (_INDEX, "requests"): (_wheel_candidate("requests", "2.31.0"),),
             }
         )
         session_sentinel = mock.MagicMock(name="session")
         metadata_cache_sentinel = mock.MagicMock(name="metadata_cache")
         resolved = _wheel_candidate("requests", "2.31.0")
-        fake_result = _FakeResult(
-            mapping={("requests", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("requests", frozenset()): resolved})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1218,13 +1186,16 @@ class TestMetadataFetcherClosure:
         # Patch ``fetch_metadata`` at its import site inside the
         # backend module so the closure dispatches through our spy.
         sentinel_metadata = mock.MagicMock(name="CoreMetadata")
-        with mock.patch(
-            "pipenv.resolver.backends.pure_python._drive_resolver",
-            side_effect=_drive_capturing,
-        ), mock.patch(
-            "pipenv.resolver.backends.pure_python.fetch_metadata",
-            return_value=sentinel_metadata,
-        ) as fetch_spy:
+        with (
+            mock.patch(
+                "pipenv.resolver.backends.pure_python._drive_resolver",
+                side_effect=_drive_capturing,
+            ),
+            mock.patch(
+                "pipenv.resolver.backends.pure_python.fetch_metadata",
+                return_value=sentinel_metadata,
+            ) as fetch_spy,
+        ):
             response = backend.resolve(request)
             # Exercise the closure with a synthetic candidate.
             probe = _wheel_candidate("probe", "0.1.0")
@@ -1252,9 +1223,7 @@ class TestTranslateMappingEdges:
     def test_non_tuple_identifier_falls_back_to_candidate_name(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        cache = _FakeCache(
-            {(_INDEX, "weird"): (_wheel_candidate("weird", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "weird"): (_wheel_candidate("weird", "1.0.0"),)})
         # Identifier is a BARE STRING, not a (name, frozenset(extras))
         # tuple.  resolvelib never produces this shape, but the
         # defensive unpacking branch at line 457-459 handles it
@@ -1286,9 +1255,7 @@ class TestTranslateMappingEdges:
     def test_candidate_without_version_is_skipped(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        cache = _FakeCache(
-            {(_INDEX, "broken"): (_wheel_candidate("broken", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "broken"): (_wheel_candidate("broken", "1.0.0"),)})
 
         # A candidate-shaped object whose ``version`` is None — would
         # crash the LockedRequirement constructor (which rejects
@@ -1353,13 +1320,10 @@ class TestTranslateMappingEdges:
         # the all-distfile-collection semantics (single artifact, two
         # hashes — e.g. an index advertising md5 and sha256 for one
         # wheel).
-        cache = _FakeCache(
-            {(_INDEX, "django"): (candidate_with_extras,)}
-        )
+        cache = _FakeCache({(_INDEX, "django"): (candidate_with_extras,)})
         fake_result = _FakeResult(
             mapping={
-                ("django", frozenset({"argon2", "bcrypt"})):
-                    candidate_with_extras,
+                ("django", frozenset({"argon2", "bcrypt"})): candidate_with_extras,
             }
         )
 
@@ -1492,9 +1456,7 @@ class TestTranslateMappingAllDistfileHashes:
         sdist = self._sdist_with_hash("foo", "1.0", sdist_hash)
         cache = _FakeCache({(_INDEX, "foo"): (wheel, sdist)})
 
-        fake_result = _FakeResult(
-            mapping={("foo", frozenset()): wheel}
-        )
+        fake_result = _FakeResult(mapping={("foo", frozenset()): wheel})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1532,13 +1494,9 @@ class TestTranslateMappingAllDistfileHashes:
         v1_wheel = self._wheel_with_hash("foo", "1.0", v1_wheel_hash)
         v1_sdist = self._sdist_with_hash("foo", "1.0", v1_sdist_hash)
         v2_wheel = self._wheel_with_hash("foo", "2.0", v2_wheel_hash)
-        cache = _FakeCache(
-            {(_INDEX, "foo"): (v1_wheel, v1_sdist, v2_wheel)}
-        )
+        cache = _FakeCache({(_INDEX, "foo"): (v1_wheel, v1_sdist, v2_wheel)})
 
-        fake_result = _FakeResult(
-            mapping={("foo", frozenset()): v1_wheel}
-        )
+        fake_result = _FakeResult(mapping={("foo", frozenset()): v1_wheel})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1583,9 +1541,7 @@ class TestTranslateMappingAllDistfileHashes:
             }
         )
 
-        fake_result = _FakeResult(
-            mapping={("foo", frozenset()): wheel_a}
-        )
+        fake_result = _FakeResult(mapping={("foo", frozenset()): wheel_a})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1637,9 +1593,7 @@ class TestTranslateMappingAllDistfileHashes:
         # Cache is empty — every ``get`` returns None.
         cache = _FakeCache({})
 
-        fake_result = _FakeResult(
-            mapping={("foo", frozenset()): wheel}
-        )
+        fake_result = _FakeResult(mapping={("foo", frozenset()): wheel})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1691,9 +1645,7 @@ class TestTranslateMappingAllDistfileHashes:
         )
         cache = _FakeCache({})
 
-        fake_result = _FakeResult(
-            mapping={("foo", frozenset()): hashless}
-        )
+        fake_result = _FakeResult(mapping={("foo", frozenset()): hashless})
 
         backend = PurePythonBackend(
             cache=cache,
@@ -1771,8 +1723,7 @@ class TestTranslateMappingMarkers:
         )
 
         return tuple(
-            RequirementInformation(requirement=r, parent=None)
-            for r in requirements
+            RequirementInformation(requirement=r, parent=None) for r in requirements
         )
 
     def _resolve_for(self, *, candidate, criteria_info, top_name="pkg"):
@@ -1837,9 +1788,9 @@ class TestTranslateMappingMarkers:
         """Candidate has no ``requires_python``; one ``Requirement``
         with a non-None ``introducing_marker`` selected it → its marker
         string is the sole contribution."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro = Marker("python_version < '3.10'")
         req = Requirement(
@@ -1867,9 +1818,9 @@ class TestTranslateMappingMarkers:
 
     def test_requires_python_and_introducing_marker_combined(self):
         """Both sources contribute → joined with ``and``."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro = Marker("python_version < '3.12'")
         req = Requirement(
@@ -1895,17 +1846,15 @@ class TestTranslateMappingMarkers:
         # uses double quotes.  Two quoting conventions live side-by-side
         # in the same output — both are PEP 508 valid and we deliberately
         # preserve each source's canonical form rather than normalising.
-        assert entry.markers == (
-            "python_version >= '3.8' and python_version < \"3.12\""
-        )
+        assert entry.markers == ("python_version >= '3.8' and python_version < \"3.12\"")
 
     def test_multiple_introducing_markers_or_joined(self):
         """Two requirements with distinct ``introducing_marker``s selected
         the same candidate → markers OR-joined with parentheses (a
         candidate satisfies the *union* of its requirements)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         intro_a = Marker("python_version < '3.10'")
         intro_b = Marker("python_version >= '3.12'")
@@ -1947,9 +1896,9 @@ class TestTranslateMappingMarkers:
         same package under a marker → the package is needed everywhere, so
         only the Requires-Python clause survives (regression: the
         transitive's marker used to narrow a top-level dependency)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         top = Requirement(
             name="cryptography",
@@ -1967,9 +1916,7 @@ class TestTranslateMappingMarkers:
             parent="some-parent",
             introducing_marker=Marker("python_version < '3.14'"),
         )
-        cand = self._candidate_with_requires_python(
-            "cryptography", "51.0.1", ">=3.9"
-        )
+        cand = self._candidate_with_requires_python("cryptography", "51.0.1", ">=3.9")
         for rows in ((top, transitive), (transitive, top)):
             entry = self._resolve_for(
                 candidate=cand,
@@ -1981,9 +1928,9 @@ class TestTranslateMappingMarkers:
     def test_unmarked_transitive_absorbs_conditional_markers(self):
         """Same as above when the unconditional edge is another
         transitive's unmarked ``Requires-Dist`` line."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         conditional = Requirement(
             name="typing-extensions",
@@ -2016,9 +1963,9 @@ class TestTranslateMappingMarkers:
         """The OR-joined introducing markers must be wrapped as a whole
         before AND-joining with Requires-Python; ``(a) or (b)`` only looks
         wrapped (regression: emitted ``rp and (a) or (b)``)."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         reqs = [
             Requirement(
@@ -2061,9 +2008,7 @@ class TestTranslateMappingMarkers:
         """An unparseable ``requires_python`` is treated as no
         contribution (defensive — mirrors T4's behaviour around bad
         ``Requires-Python`` advertisements on index manifests)."""
-        cand = self._candidate_with_requires_python(
-            "weirdpkg", "1.0", ">>not-a-spec<<"
-        )
+        cand = self._candidate_with_requires_python("weirdpkg", "1.0", ">>not-a-spec<<")
         entry = self._resolve_for(
             candidate=cand,
             criteria_info=(),
@@ -2103,13 +2048,9 @@ class TestTranslateMappingIndexName:
         + candidate from that URL ⇒ ``index == "pypi"`` (pip-parity)."""
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
-        cache = _FakeCache(
-            {(_INDEX, "click"): (_wheel_candidate("click", "8.3.3"),)}
-        )
+        cache = _FakeCache({(_INDEX, "click"): (_wheel_candidate("click", "8.3.3"),)})
         resolved = _wheel_candidate("click", "8.3.3")
-        fake_result = _FakeResult(
-            mapping={("click", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("click", frozenset()): resolved})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=_FakeFetcher(),
@@ -2145,15 +2086,11 @@ class TestTranslateMappingIndexName:
         cache = _FakeCache(
             {
                 (unmatched_url, "pkg"): (_wheel_candidate("pkg", "1.0.0"),),
-                (custom_source.url, "pkg"): (
-                    _wheel_candidate("pkg", "1.0.0"),
-                ),
+                (custom_source.url, "pkg"): (_wheel_candidate("pkg", "1.0.0"),),
             }
         )
         resolved = _wheel_candidate("pkg", "1.0.0")
-        fake_result = _FakeResult(
-            mapping={("pkg", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("pkg", frozenset()): resolved})
         backend = PurePythonBackend(
             cache=cache,
             fetcher=_FakeFetcher(),
@@ -2185,13 +2122,9 @@ class TestTranslateMappingIndexName:
             ResolverRequest,
         )
 
-        cache = _FakeCache(
-            {(_INDEX, "lonely"): (_wheel_candidate("lonely", "1.0.0"),)}
-        )
+        cache = _FakeCache({(_INDEX, "lonely"): (_wheel_candidate("lonely", "1.0.0"),)})
         resolved = _wheel_candidate("lonely", "1.0.0")
-        fake_result = _FakeResult(
-            mapping={("lonely", frozenset()): resolved}
-        )
+        fake_result = _FakeResult(mapping={("lonely", frozenset()): resolved})
         # Build a request with an EMPTY sources tuple — the backend
         # falls through to its configured default ``index_urls``.
         request = ResolverRequest(
@@ -2292,8 +2225,7 @@ class TestTranslateMappingT_M5Edges:
         )
 
         return tuple(
-            RequirementInformation(requirement=r, parent=None)
-            for r in requirements
+            RequirementInformation(requirement=r, parent=None) for r in requirements
         )
 
     def test_full_combo_marker_requires_python_and_multi_distfile_hashes(self):
@@ -2308,10 +2240,10 @@ class TestTranslateMappingT_M5Edges:
         source-name lookup).  This is the "everything at once" smoke gate
         — a regression in any one path surfaces here.
         """
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         wheel_hash = "a" * 64
         sdist_hash = "b" * 64
@@ -2455,10 +2387,10 @@ class TestTranslateMappingT_M5Edges:
         (which would create a cross-pollination bug if one candidate's
         introducing marker leaked into another's).
         """
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
         from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.resolver.pure_python_requirement import Requirement
-        from pipenv.vendor.packaging.markers import Marker
-        from pipenv.vendor.packaging.specifiers import SpecifierSet
 
         # Both candidates pin Requires-Python ``>=3.10`` — the marker
         # contribution from that source is identical.  The introducing
@@ -2516,7 +2448,7 @@ class TestTranslateMappingT_M5Edges:
             response = backend.resolve(request)
 
         assert isinstance(response.result, ResolverSuccess)
-        locked_by_name = {l.name: l for l in response.result.locked}
+        locked_by_name = {item.name: item for item in response.result.locked}
         # Each candidate's marker mentions its own platform — no
         # cross-pollination.
         marker_a = locked_by_name["a-pkg"].markers
@@ -2540,11 +2472,13 @@ class TestTranslateMappingT_M5Edges:
 class TestBackendRegistration:
     def test_get_backend_returns_pure_python(self):
         from pipenv.resolver.backends import get_backend
+
         backend = get_backend("pure-python")
         assert backend.name == "pure-python"
 
     def test_pure_python_backend_is_available(self):
         from pipenv.resolver.backends import get_backend
+
         backend = get_backend("pure-python")
         assert backend.is_available() is True
 
@@ -2647,8 +2581,8 @@ class TestBootstrapFromRequest:
         """
         import sys
 
-        from pipenv.resolver.backends.pure_python import PurePythonBackend
         from pipenv.patched.pip._vendor.urllib3 import PoolManager
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
 
         # Force the canonical-factory import to fail by shadowing the
         # parent module with a broken stub that raises at attribute time.
@@ -2664,9 +2598,7 @@ class TestBootstrapFromRequest:
 
         assert isinstance(backend._session, PoolManager)
 
-    def test_cache_dir_honours_pipenv_cache_dir_env_var(
-        self, monkeypatch, tmp_path
-    ):
+    def test_cache_dir_honours_pipenv_cache_dir_env_var(self, monkeypatch, tmp_path):
         """``_cache_dir_from_request`` reads ``PIPENV_CACHE_DIR`` from
         the environment when set (T_S6 — bootstrap cache root edge).
         """

@@ -35,7 +35,13 @@ def test_parse_package_list(text, expected):
 
 @pytest.mark.parametrize(
     "token",
-    ["./localpkg", "-e .", "'pkg @ https://example.com/pkg.whl'", "git+https://x/y", "'oops"],
+    [
+        "./localpkg",
+        "-e .",
+        "'pkg @ https://example.com/pkg.whl'",
+        "git+https://x/y",
+        "'oops",
+    ],
 )
 def test_parse_package_list_rejects_non_plain_requirements(token):
     entries, rejected = parse_package_list(token)
@@ -105,9 +111,7 @@ def test_interactive_dialog(project, tmp_path, monkeypatch):
         ]
     )
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr(
-        "pipenv.routines.init.Prompt.ask", lambda *a, **k: next(answers)
-    )
+    monkeypatch.setattr("pipenv.routines.init.Prompt.ask", lambda *a, **k: next(answers))
     monkeypatch.setattr("pipenv.routines.init.Confirm.ask", lambda *a, **k: True)
     proj = project()
     with mock.patch("pipenv.routines.install.do_install") as do_install:
@@ -125,17 +129,32 @@ def test_interactive_dialog(project, tmp_path, monkeypatch):
 @pytest.mark.parametrize("failure", [SystemExit(1), RuntimeError("boom")])
 def test_failed_install_removes_new_pipfile(project, tmp_path, failure):
     proj = project()
-    with mock.patch(
-        "pipenv.routines.install.do_install", side_effect=failure
-    ), pytest.raises(type(failure)):
+    with (
+        mock.patch("pipenv.routines.install.do_install", side_effect=failure),
+        pytest.raises(type(failure)),
+    ):
         do_project_init(proj, _ctx(), yes=True, install=True)
     assert not (tmp_path / "Pipfile").exists()
 
 
 def test_successful_install_keeps_pipfile(project, tmp_path):
     proj = project()
-    with mock.patch(
-        "pipenv.routines.install.do_install", side_effect=SystemExit(0)
-    ), pytest.raises(SystemExit):
+    with (
+        mock.patch("pipenv.routines.install.do_install", side_effect=SystemExit(0)),
+        pytest.raises(SystemExit),
+    ):
         do_project_init(proj, _ctx(), yes=True, install=True)
     assert (tmp_path / "Pipfile").is_file()
+
+
+def test_interactive_uppercase_index_url_is_secure(project, monkeypatch):
+    answers = iter(["3.11", "HTTPS://mirror.example/simple", "", ""])
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("pipenv.routines.init.Prompt.ask", lambda *a, **k: next(answers))
+    monkeypatch.setattr("pipenv.routines.init.Confirm.ask", lambda *a, **k: False)
+    proj = project()
+    do_project_init(proj, _ctx(), install=False)
+
+    source = proj.pipfile.parsed["source"][0]
+    assert source["url"] == "HTTPS://mirror.example/simple"
+    assert source["verify_ssl"] is True

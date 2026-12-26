@@ -2,15 +2,17 @@ import copy
 import itertools
 import os
 import stat
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from json import JSONDecodeError
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Union
+from typing import Any, cast
 
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.resolver.schema import LockedRequirement
+from pipenv.utils import pipfile_models
 from pipenv.utils.dependencies import (
     clean_resolved_dep,
     expansive_install_req_from_line,
@@ -26,7 +28,6 @@ from pipenv.utils.exceptions import (
     PipfileNotFound,
 )
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, ProjectFile
-from pipenv.vendor.plette import lockfiles
 
 
 def merge_markers(entry, markers):
@@ -75,7 +76,7 @@ def get_locked_dep(project, dep, pipfile_section, current_entry=None):
 
 def prepare_lockfile(
     project,
-    results: Sequence[Union[LockedRequirement, Dict[str, Any]]],
+    results: Sequence[LockedRequirement | dict[str, Any]],
     pipfile,
     lockfile_section,
     old_lock_data=None,
@@ -220,13 +221,13 @@ def atomic_open_for_write(
 
 @dataclass
 class Lockfile:
-    lockfile: lockfiles.Lockfile
+    lockfile: pipfile_models.Lockfile
     path: Path = field(
         default_factory=lambda: Path(os.curdir).joinpath("Pipfile.lock").absolute()
     )
-    _requirements: Optional[List[Any]] = field(default_factory=list)
-    _dev_requirements: Optional[List[Any]] = field(default_factory=list)
-    projectfile: Optional[ProjectFile] = None
+    _requirements: list[Any] | None = field(default_factory=list)
+    _dev_requirements: list[Any] | None = field(default_factory=list)
+    projectfile: ProjectFile | None = None
     newlines: str = DEFAULT_NEWLINES
 
     def __post_init__(self):
@@ -298,12 +299,12 @@ class Lockfile:
 
     @classmethod
     def read_projectfile(cls, path):
-        pf = ProjectFile.read(path, lockfiles.Lockfile, invalid_ok=True)
+        pf = ProjectFile.read(path, pipfile_models.Lockfile, invalid_ok=True)
         return pf
 
     @classmethod
     def lockfile_from_pipfile(cls, pipfile_path):
-        from pipenv.utils.pipfile import PlettePipfile
+        from pipenv.utils.pipfile import LegacyPipfile
 
         # Convert to Path object
         path = Path(pipfile_path)
@@ -314,14 +315,14 @@ class Lockfile:
                 path = path.resolve()
 
             # Load the Pipfile from the parent directory
-            pipfile = PlettePipfile.load(path.parent)
-            return lockfiles.Lockfile.with_meta_from(pipfile.pipfile)
+            pipfile = LegacyPipfile.load(path.parent)
+            return pipfile_models.Lockfile.with_meta_from(pipfile.pipfile)
 
         raise PipfileNotFound(pipfile_path)
 
     @classmethod
     def load_projectfile(
-        cls, path: Optional[str] = None, create: bool = True, data: Optional[Dict] = None
+        cls, path: str | None = None, create: bool = True, data: dict | None = None
     ) -> "ProjectFile":
         abs_path = Path(path or os.curdir).absolute()
         project_path = abs_path if abs_path.is_dir() else abs_path.parent
@@ -338,18 +339,18 @@ class Lockfile:
                 pipfile = project_path.joinpath("Pipfile")
                 lf = cls.lockfile_from_pipfile(pipfile)
             else:
-                lf = lockfiles.Lockfile(data)
+                lf = pipfile_models.Lockfile(data)
             projectfile.model = lf
         else:
             if data:
                 raise ValueError("Cannot pass data when loading existing lockfile")
             with open(lockfile_path.as_posix(), encoding="utf-8-sig") as f:
-                projectfile.model = lockfiles.Lockfile.load(f)
+                projectfile.model = pipfile_models.Lockfile.load(f)
         return projectfile
 
     @classmethod
     def from_data(
-        cls, path: Optional[str], data: Optional[Dict], meta_from_project: bool = True
+        cls, path: str | None, data: dict | None, meta_from_project: bool = True
     ) -> "Lockfile":
         if path is None:
             raise MissingParameter("path")
@@ -377,7 +378,7 @@ class Lockfile:
             lockfile = cls.lockfile_from_pipfile(pipfile_path)
             lockfile.update(data)
         else:
-            lockfile = lockfiles.Lockfile(data)
+            lockfile = pipfile_models.Lockfile(data)
 
         projectfile = ProjectFile(
             line_ending=DEFAULT_NEWLINES,
@@ -393,7 +394,7 @@ class Lockfile:
         )
 
     @classmethod
-    def load(cls, path: Optional[str], create: bool = True) -> "Lockfile":
+    def load(cls, path: str | None, create: bool = True) -> "Lockfile":
         try:
             projectfile = cls.load_projectfile(path, create=create)
         except JSONDecodeError:
@@ -422,28 +423,28 @@ class Lockfile:
 
         return cls(
             projectfile=projectfile,
-            lockfile=projectfile.model,
+            lockfile=cast("pipfile_models.Lockfile", projectfile.model),
             newlines=projectfile.line_ending,
             path=lockfile_path,
         )
 
     @classmethod
-    def create(cls, path: Optional[str], create: bool = True) -> "Lockfile":
+    def create(cls, path: str | None, create: bool = True) -> "Lockfile":
         return cls.load(path, create=create)
 
-    def get_section(self, name: str) -> Optional[Dict]:
+    def get_section(self, name: str) -> dict | None:
         return self.lockfile.get(name)
 
     @property
-    def develop(self) -> Dict:
+    def develop(self) -> dict:
         return self.lockfile.develop
 
     @property
-    def default(self) -> Dict:
+    def default(self) -> dict:
         return self.lockfile.default
 
     @staticmethod
-    def _pip_marker(marker_str: str) -> Optional[str]:
+    def _pip_marker(marker_str: str) -> str | None:
         """Strip pylock.toml-specific ``dependency_groups`` conditions from a
         marker string so that the result is valid PEP 508 for pip.
 
@@ -511,12 +512,12 @@ class Lockfile:
         return result
 
     def get_requirements(
-        self, dev: bool = True, only: bool = False, categories: Optional[List[str]] = None
+        self, dev: bool = True, only: bool = False, categories: list[str] | None = None
     ) -> Iterator[InstallRequirement]:
         from pipenv.utils.dependencies import requirement_from_lockfile
 
         if categories:
-            deps: Dict[str, Any] = {}
+            deps: dict[str, Any] = {}
             for category in categories:
                 if category == "packages":
                     category = "default"

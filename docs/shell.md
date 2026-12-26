@@ -35,6 +35,11 @@ Pipenv supports two shell activation modes:
 1. **Compatibility Mode** (default): Uses a simpler approach that works in most shell environments
 2. **Fancy Mode**: Uses more advanced shell features for a better experience in properly configured shells
 
+In compatibility mode, Bash on POSIX systems with `/dev/fd` reads your
+`~/.bashrc` and then activates the environment directly in the terminal.
+Other shells and Bash sessions with extra arguments use the existing
+compatibility launcher.
+
 To use fancy mode:
 
 ```bash

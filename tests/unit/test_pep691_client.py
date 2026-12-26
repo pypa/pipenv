@@ -33,6 +33,7 @@ T8 contract pinning (where the brief leaves wiggle room):
   but the active session is the source of truth for TLS material; a
   Phase-3 ``Session`` rewrite will thread them per-request.
 """
+
 from __future__ import annotations
 
 import base64
@@ -140,9 +141,7 @@ class TestStatusDispatch200JSON:
             status=200,
             data=body,
             headers={
-                "Content-Type": (
-                    "application/vnd.pypi.simple.v1+json; charset=utf-8"
-                ),
+                "Content-Type": ("application/vnd.pypi.simple.v1+json; charset=utf-8"),
             },
         )
         session = _make_session(response)
@@ -337,9 +336,7 @@ class TestStatusDispatchNon200:
         session = _make_session(response)
         client = PEP691Client(session)
 
-        result = client.fetch(
-            "https://pypi.org/simple/", "six", if_none_match='"abc"'
-        )
+        result = client.fetch("https://pypi.org/simple/", "six", if_none_match='"abc"')
 
         assert isinstance(result, SimplePageResponse)
         assert result.status == "not-modified"
@@ -516,9 +513,7 @@ class TestAuthDispatch:
             return ("login", "password")
 
         # Patch the symbol where the module under test imported it.
-        monkeypatch.setattr(
-            "pipenv.resolver.pep691.lookup_netrc_auth", fake_lookup
-        )
+        monkeypatch.setattr("pipenv.resolver.pep691.lookup_netrc_auth", fake_lookup)
 
         client = PEP691Client(session)
         client.fetch("https://host.example/simple", "six")
@@ -572,11 +567,8 @@ class TestAuthDispatch:
         def fake_lookup(host, path):
             captured["host"] = host
             captured["path"] = path
-            return None
 
-        monkeypatch.setattr(
-            "pipenv.resolver.pep691.lookup_netrc_auth", fake_lookup
-        )
+        monkeypatch.setattr("pipenv.resolver.pep691.lookup_netrc_auth", fake_lookup)
 
         client = PEP691Client(session, netrc_path="/tmp/my-netrc")
         client.fetch("https://host.example/simple", "six")
@@ -686,9 +678,7 @@ class TestOutgoingHeaders:
         session = _make_session(response)
         client = PEP691Client(session)
 
-        client.fetch(
-            "https://pypi.org/simple/", "six", if_none_match='"abc"'
-        )
+        client.fetch("https://pypi.org/simple/", "six", if_none_match='"abc"')
 
         headers = _outgoing_headers(session)
         assert headers["If-None-Match"] == '"abc"'
@@ -706,13 +696,13 @@ class TestOutgoingHeaders:
         # The exact wrapper type is urllib3.Timeout; we only assert the
         # connect/read values to keep the test resilient to internal
         # urllib3 wrapping changes.
-        assert timeout.connect_timeout == 10.0
+        assert timeout.connect_timeout == 10
         # Read timeout exposes the value via ``read_timeout`` property
         # (constant) or ``_read`` attribute depending on version.
         read = getattr(timeout, "read_timeout", None)
         if read is None or callable(read):
             read = getattr(timeout, "_read", None)
-        assert read == 30.0
+        assert read == 30
 
 
 # ---------------------------------------------------------------------------
@@ -726,7 +716,9 @@ class TestCanonicalNameAndURLComposition:
         package = index / "six"
         package.mkdir(parents=True)
         wheel = "six-1.12.0-py2.py3-none-any.whl"
-        (package / "index.html").write_text(f'<a href="{wheel}">{wheel}</a>', encoding="utf-8")
+        (package / "index.html").write_text(
+            f'<a href="{wheel}">{wheel}</a>', encoding="utf-8"
+        )
 
         with get_requests_session() as session:
             client = PEP691Client(session)
@@ -735,7 +727,9 @@ class TestCanonicalNameAndURLComposition:
 
         assert isinstance(found, SimplePageResponse)
         assert found.status == "fresh"
-        assert [candidate.url for candidate in found.candidates] == [(package / wheel).as_uri()]
+        assert [candidate.url for candidate in found.candidates] == [
+            (package / wheel).as_uri()
+        ]
         assert isinstance(missing, SimplePageResponse)
         assert missing.status == "missing"
 
@@ -784,9 +778,7 @@ class TestCanonicalNameAndURLComposition:
         session = _make_session(response)
         client = PEP691Client(session)
 
-        client.fetch(
-            "https://nexus.example.com/repository/pypi/simple/", "six"
-        )
+        client.fetch("https://nexus.example.com/repository/pypi/simple/", "six")
         url = _outgoing_url(session)
 
         assert url == "https://nexus.example.com/repository/pypi/simple/six/"
@@ -1012,9 +1004,7 @@ class TestAuthHelperEdgeCases:
         # ``lookup_netrc_auth`` MUST NOT be reached — if it is, this test
         # would have to also stub it; assert via call counter below.
         sentinel = MagicMock(return_value=("login", "password"))
-        monkeypatch.setattr(
-            "pipenv.resolver.pep691.lookup_netrc_auth", sentinel
-        )
+        monkeypatch.setattr("pipenv.resolver.pep691.lookup_netrc_auth", sentinel)
 
         response = _make_response(status=404)
         session = _make_session(response)
@@ -1077,9 +1067,7 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=404)
         session = _make_session(response)
-        client = PEP691Client(
-            session, cert=("/path/to/cert.pem", "/path/to/key.pem")
-        )
+        client = PEP691Client(session, cert=("/path/to/cert.pem", "/path/to/key.pem"))
 
         client.fetch("https://pypi.org/simple/", "six")
 
@@ -1118,9 +1106,7 @@ class TestPerRequestTLSMaterial:
             headers={"Content-Type": "application/vnd.pypi.simple.v1+json"},
         )
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
         result = client.fetch("https://pypi.org/simple/", "six")
 
@@ -1137,13 +1123,9 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=304)
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
-        result = client.fetch(
-            "https://pypi.org/simple/", "six", if_none_match='"abc"'
-        )
+        result = client.fetch("https://pypi.org/simple/", "six", if_none_match='"abc"')
 
         assert isinstance(result, SimplePageResponse)
         assert result.status == "not-modified"
@@ -1158,9 +1140,7 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=404)
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
         result = client.fetch("https://pypi.org/simple/", "nope")
 
@@ -1181,9 +1161,7 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=401)
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
         result = client.fetch("https://pypi.org/simple/", "six")
 
@@ -1201,13 +1179,9 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=404)
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
-        client.fetch(
-            "https://pypi.org/simple/", "six", if_none_match='"etag-x"'
-        )
+        client.fetch("https://pypi.org/simple/", "six", if_none_match='"etag-x"')
 
         kwargs = _last_call_kwargs(session)
         # TLS knobs land independently of the conditional GET header.
@@ -1223,9 +1197,7 @@ class TestPerRequestTLSMaterial:
 
         response = _make_response(status=404)
         session = _make_session(response)
-        client = PEP691Client(
-            session, verify=False, cert=("/c.pem", "/k.pem")
-        )
+        client = PEP691Client(session, verify=False, cert=("/c.pem", "/k.pem"))
 
         client.fetch("https://pypi.org/simple/", "six")
 

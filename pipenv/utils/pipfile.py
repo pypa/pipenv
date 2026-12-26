@@ -6,9 +6,9 @@ Fifth (and final) of the Initiative D extractions, after ``Sources``
 ``pipenv.project.Project`` move into the :class:`Pipfile` class in this
 module, accessed via a ``@cached_property`` ``Project.pipfile``.
 
-Naming-collision note: this file already hosted a legacy plette-wrapper
+Naming-collision note: this file already hosted a legacy wrapper
 dataclass called ``Pipfile`` (used by :mod:`pipenv.utils.locking`).
-T_D.6 renamed that legacy class to :class:`PlettePipfile` so the
+T_D.6 renamed that legacy class to :class:`LegacyPipfile` so the
 unqualified name ``Pipfile`` is now reserved for the Initiative-D
 subsystem.
 
@@ -90,9 +90,10 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
-from pipenv.exceptions import RequirementsIndexError
+from pipenv.exceptions import PipenvException, RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
-from pipenv.utils import console, err
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
+from pipenv.utils import console, err, pipfile_models
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
     determine_package_name,
@@ -109,15 +110,14 @@ from pipenv.utils.dependencies import (
     pep423_name,
     split_target_and_marker,
 )
-from pipenv.utils.internet import get_url_name, proper_case
+from pipenv.utils.internet import get_url_name, proper_case, url_scheme
 from pipenv.utils.markers import RequirementError
 from pipenv.utils.toml import (
     cleanup_toml,
     convert_toml_outline_tables,
     tomlkit_value_to_python,
 )
-from pipenv.vendor import plette, tomlkit
-from pipenv.vendor.plette import pipfiles
+from pipenv.vendor import tomlkit
 from pipenv.vendor.tomlkit.items import Comment, SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
@@ -223,8 +223,9 @@ def ensure_pipfile(
             requirements_dir_path = requirements_path.parent
 
             console.print(
-                f"[bold]requirements.txt[/bold] found in [bold yellow]{requirements_dir_path}"
-                "[/bold yellow] instead of [bold]Pipfile[/bold]! Converting..."
+                f"[bold]requirements.txt[/bold] found in "
+                f"[bold yellow]{rich_escape(str(requirements_dir_path))}[/bold yellow] "
+                "instead of [bold]Pipfile[/bold]! Converting..."
             )
             # Create a Pipfile...
             project.create_pipfile(python=python)
@@ -325,10 +326,10 @@ class ProjectFile:
         return ""
 
 
-class PipfileLoader(pipfiles.Pipfile):
+class PipfileLoader(pipfile_models.Pipfile):
     @classmethod
     def validate(cls, data: tomlkit.toml_document.TOMLDocument) -> None:
-        for key, klass in pipfiles.PIPFILE_SECTIONS.items():
+        for key, klass in pipfile_models.PIPFILE_SECTIONS.items():
             if key not in data or key == "sources":
                 continue
             with contextlib.suppress(Exception):
@@ -347,7 +348,9 @@ class PipfileLoader(pipfiles.Pipfile):
             sections are present
         :rtype: :class:`~tomlkit.toml_document.TOMLDocument`
         """
-        package_keys = (k for k in pipfiles.PIPFILE_SECTIONS if k.endswith("packages"))
+        package_keys = (
+            k for k in pipfile_models.PIPFILE_SECTIONS if k.endswith("packages")
+        )
         for key in package_keys:
             if key not in data:
                 data.update({key: tomlkit.table()})
@@ -360,7 +363,7 @@ class PipfileLoader(pipfiles.Pipfile):
         if "name" not in source:
             source["name"] = get_url_name(source["url"])
         if "verify_ssl" not in source:
-            source["verify_ssl"] = "https://" in source["url"]
+            source["verify_ssl"] = url_scheme(source["url"]) == "https"
         if not isinstance(source["verify_ssl"], bool):
             source["verify_ssl"] = str(source["verify_ssl"]).lower() == "true"
         return source
@@ -382,7 +385,7 @@ class PipfileLoader(pipfiles.Pipfile):
             else:
                 # Start with the default sources and append the original
                 # nodes, including comments and whitespace, in file order.
-                doc = tomlkit.loads(pipfiles.DEFAULT_SOURCE_TOML)
+                doc = tomlkit.loads(pipfile_models.DEFAULT_SOURCE_TOML)
                 original = tomlkit.loads(content)
                 if original.body and not isinstance(original.body[0][1], Whitespace):
                     doc.add(tomlkit.nl())
@@ -410,13 +413,12 @@ class PipfileLoader(pipfiles.Pipfile):
 
 
 @dataclass
-class PlettePipfile:
-    """Legacy plette-wrapper Pipfile dataclass.
+class LegacyPipfile:
+    """Legacy wrapper around the Pipfile model.
 
-    Renamed from ``Pipfile`` to ``PlettePipfile`` in T_D.6 to free the
-    unqualified ``Pipfile`` name for the Initiative-D subsystem class
-    below. The sole consumer is
-    :meth:`pipenv.utils.locking.Lockfile.lockfile_from_pipfile`.
+    Named ``LegacyPipfile`` so the unqualified ``Pipfile`` name is
+    reserved for the Initiative-D subsystem class below. The sole
+    consumer is :meth:`pipenv.utils.locking.Lockfile.lockfile_from_pipfile`.
     """
 
     path: Path
@@ -439,7 +441,7 @@ class PlettePipfile:
 
     @staticmethod
     def _get_projectfile(v: ProjectFile, values: dict) -> ProjectFile:
-        return v or PlettePipfile.load_projectfile(os.curdir, create=False)
+        return v or LegacyPipfile.load_projectfile(os.curdir, create=False)
 
     @staticmethod
     def _get_pipfile(v: PipfileLoader, values: dict) -> PipfileLoader:
@@ -530,9 +532,7 @@ class PlettePipfile:
         return pf
 
     @classmethod
-    def load_projectfile(
-        cls, path: str | Path, create: bool = False
-    ) -> ProjectFile:
+    def load_projectfile(cls, path: str | Path, create: bool = False) -> ProjectFile:
         """..."""
 
         if not path:
@@ -548,7 +548,7 @@ class PlettePipfile:
         return cls.read_projectfile(pipfile_path)
 
     @classmethod
-    def load(cls, path: str | Path, create: bool = False) -> PlettePipfile:
+    def load(cls, path: str | Path, create: bool = False) -> LegacyPipfile:
         """..."""
 
         projectfile = cls.load_projectfile(path, create=create)
@@ -586,6 +586,11 @@ class Pipfile:
         self._newlines = DEFAULT_NEWLINES
         self._parsed_cache = None
         self._parsed_mtime_ns = None
+        # What the snapshot or a later write of pipenv left in the file.
+        self._known_content = None
+        self.guard_writes = False
+        # Set when a failed command left an edit of somebody else in place.
+        self.keeps_edit = False
 
     # ---- location / existence / name -------------------------------------
 
@@ -716,6 +721,7 @@ class Pipfile:
             # We lose comments here, but it's for the best.
             # Fallback to toml parser, for large files.
             import tomllib as _toml
+
             return _toml.loads(contents)
 
     @property
@@ -781,11 +787,7 @@ class Pipfile:
 
     def get_editable_packages(self, category):
         """Editable entries from the named category."""
-        return {
-            k: v
-            for k, v in self.parsed.get(category, {}).items()
-            if is_editable(v)
-        }
+        return {k: v for k, v in self.parsed.get(category, {}).items() if is_editable(v)}
 
     # ---- build-system metadata -------------------------------------------
 
@@ -874,14 +876,40 @@ class Pipfile:
         is_pipfile = Path(path).resolve() == Path(self.location).resolve()
         newlines = self._newlines if is_pipfile else DEFAULT_NEWLINES
         formatted_data = cleanup_toml(formatted_data)
-        with open(path, "w", encoding="utf-8", newline=newlines) as f:
-            f.write(formatted_data)
+        guarded = is_pipfile and self.guard_writes
+        if guarded:
+            expected = formatted_data.replace("\n", newlines).encode("utf-8")
+            if self.edited_since_snapshot():
+                raise PipenvException(
+                    "The Pipfile was edited before pipenv could write it."
+                )
+        try:
+            with open(path, "w", encoding="utf-8", newline=newlines) as f:
+                f.write(formatted_data)
+        except BaseException:
+            # A failed write can leave just a prefix on disk.
+            if guarded:
+                with contextlib.suppress(OSError):
+                    partial = self._read_bytes()
+                    if partial is not None and expected.startswith(partial):
+                        self._known_content = partial
+            raise
+        if guarded:
+            self._known_content = expected
         if is_pipfile:
             self._parsed_cache = None
             self._parsed_mtime_ns = None
 
     def snapshot(self) -> bytes | None:
         """Return the Pipfile's raw bytes (``None`` if it doesn't exist)."""
+        self._known_content = self._read_bytes()
+        return self._known_content
+
+    def edited_since_snapshot(self) -> bool:
+        """``True`` if something other than pipenv changed the file since."""
+        return self._read_bytes() != self._known_content
+
+    def _read_bytes(self) -> bytes | None:
         try:
             return Path(self.location).read_bytes()
         except FileNotFoundError:
@@ -889,12 +917,16 @@ class Pipfile:
 
     def restore(self, content: bytes | None) -> None:
         """Put back exactly what :meth:`snapshot` returned."""
+        self._parsed_cache = None
+        self._parsed_mtime_ns = None
+        # Do not truncate a file that needs no change: the disk can be full.
+        with contextlib.suppress(OSError):
+            if self._read_bytes() == content:
+                return
         if content is None:
             Path(self.location).unlink(missing_ok=True)
         else:
             Path(self.location).write_bytes(content)
-        self._parsed_cache = None
-        self._parsed_mtime_ns = None
 
     # ---- key lookup / casing --------------------------------------------
 
@@ -995,7 +1027,7 @@ class Pipfile:
     def reset_category(self, category) -> bool:
         """Wipe a category in the Pipfile (preserving its empty section)."""
         p = self.parsed
-        if category:
+        if category in p:
             del p[category]
             p[category] = {}
             self.write_toml(p)
@@ -1008,7 +1040,9 @@ class Pipfile:
         packages = {canonicalize_name(pkg) for pkg in packages}
         for category in self.get_package_categories():
             pipfile_section = parsed.get(category, {})
-            pipfile_packages = {canonicalize_name(pkg_name) for pkg_name in pipfile_section}
+            pipfile_packages = {
+                canonicalize_name(pkg_name) for pkg_name in pipfile_section
+            }
             to_remove = packages & pipfile_packages
             for pkg in to_remove:
                 pkg_name = self.get_package_name(pkg, category=category)
@@ -1060,7 +1094,9 @@ class Pipfile:
                 raw_ref, _ = split_target_and_marker(raw_ref)
             raw_ref = raw_ref.strip('"').strip("'")
             # In "name[extra] @ file:///..." only the part after "@" is the reference.
-            named_file_url = re.match(r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref)
+            named_file_url = re.match(
+                r"[\w.-]+\s*(?:\[[^\]]*\])?\s*@\s*(file:.*)", raw_ref
+            )
             if named_file_url:
                 raw_ref = named_file_url.group(1)
             # Use "file" for remote HTTP/HTTPS URLs and explicit file:// URLs;
@@ -1408,7 +1444,7 @@ class Pipfile:
         don't change the resolved environment don't trigger
         unnecessary re-locks.
 
-        The algorithm mirrors plette's ``Pipfile.get_hash()`` exactly,
+        The algorithm mirrors ``pipfile_models.Pipfile.get_hash()`` exactly,
         except every package-name key in ``[packages]``,
         ``[dev-packages]`` and any custom categories is replaced by its
         PEP 503 canonical form before serialisation. Returns an empty
@@ -1422,24 +1458,12 @@ class Pipfile:
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
-        _PIPFILE_SECTIONS = frozenset(
-            (
-                "source",
-                "packages",
-                "dev-packages",
-                "requires",
-                "scripts",
-                "pipfile",
-                "pipenv",
-            )
-        )
-
         def _normalize_section(section):
             """Return a new dict with all keys canonicalized (PEP 503)."""
             return {canonicalize_name(k): v for k, v in section.items()}
 
         with open(self.location, encoding="utf-8-sig") as pf:
-            p = plette.Pipfile.load(pf)
+            p = pipfile_models.Pipfile.load(pf)
 
         raw = p._data
         data = {
@@ -1451,11 +1475,7 @@ class Pipfile:
             "develop": _normalize_section(raw.get("dev-packages", {})),
         }
         for category, values in raw.items():
-            if category in _PIPFILE_SECTIONS or category in (
-                "default",
-                "develop",
-                "pipenv",
-            ):
+            if category in pipfile_models.HASH_EXCLUDED_SECTIONS:
                 continue
             data[category] = _normalize_section(values)
 

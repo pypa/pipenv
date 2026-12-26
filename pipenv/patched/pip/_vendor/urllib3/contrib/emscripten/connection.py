@@ -154,6 +154,11 @@ class EmscriptenHTTPConnection:
         return True
 
     @property
+    def proxy_is_forwarding(self) -> bool:
+        # The browser handles proxies, so we don't configure forwarding here.
+        return False
+
+    @property
     def has_connected_to_proxy(self) -> bool:
         """Whether the connection has successfully connected to its proxy.
         This returns False if no proxy is in use. Used to determine whether

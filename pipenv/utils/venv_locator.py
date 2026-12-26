@@ -319,9 +319,7 @@ class VenvLocator:
         their purpose is package-name casing, not venv plumbing.
         """
         if self._proper_names_db_path is None:
-            self._proper_names_db_path = Path(
-                self.location, "pipenv-proper-names.txt"
-            )
+            self._proper_names_db_path = Path(self.location, "pipenv-proper-names.txt")
         # Ensure the parent directory exists before touching the file
         self._proper_names_db_path.parent.mkdir(parents=True, exist_ok=True)
         self._proper_names_db_path.touch()  # Ensure the file exists.
@@ -344,9 +342,7 @@ class VenvLocator:
             from pipenv.vendor.pythonfinder import Finder
 
             self._finders = [
-                Finder(
-                    path=str(self.scripts_location), global_search=gs, system=False
-                )
+                Finder(path=str(self.scripts_location), global_search=gs, system=False)
                 for gs in (False, True)
             ]
         return self._finders
@@ -367,9 +363,7 @@ class VenvLocator:
         Was ``Project.which`` prior to T_D.4.
         """
         find = operator.methodcaller("which", search)
-        result = next(
-            iter(filter(None, (find(finder) for finder in self.finders))), None
-        )
+        result = next(iter(filter(None, (find(finder) for finder in self.finders))), None)
         if not result:
             result = self._which(search)
         return result

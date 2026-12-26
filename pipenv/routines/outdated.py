@@ -58,12 +58,13 @@ def do_outdated(project, pypi_mirror=None, pre=False, clear=False):
     packages = {}
     package_info = namedtuple("PackageInfo", ["name", "installed", "available"])
 
+    pre = pre or project.settings.get("allow_prereleases", False)
     installed_packages = project.environment.get_installed_packages()
     outdated_packages = {
         canonicalize_name(pkg.name): package_info(
             pkg.name, parse_version(pkg.version), pkg.latest_version
         )
-        for pkg in project.environment.get_outdated_packages()
+        for pkg in project.environment.get_outdated_packages(pre=pre)
     }
     reverse_deps = {
         canonicalize_name(name): deps
@@ -104,9 +105,7 @@ def do_outdated(project, pypi_mirror=None, pre=False, clear=False):
                 skipped.append(outdated_packages[canonicalize_name(package)])
     for package, old_version, new_version in skipped:
         for category in project.pipfile.get_package_categories():
-            name_in_pipfile = project.pipfile.get_package_name(
-                package, category=category
-            )
+            name_in_pipfile = project.pipfile.get_package_name(package, category=category)
             pipfile_section = project.pipfile.get_section(category)
             if name_in_pipfile and name_in_pipfile in pipfile_section:
                 required = ""

@@ -26,9 +26,16 @@ def _requirements(tmp_path, pipfile, lock, *options):
     (tmp_path / "Pipfile").write_text(pipfile)
     (tmp_path / "Pipfile.lock").write_text(json.dumps(lock))
     env = os.environ.copy()
-    env.update(PYTHONPATH=str(source), PIPENV_PIPFILE=str(tmp_path / "Pipfile"), PIPENV_IGNORE_VIRTUALENVS="1", PIPENV_DONT_LOAD_ENV="1")
+    env.update(
+        PYTHONPATH=str(source),
+        PIPENV_PIPFILE=str(tmp_path / "Pipfile"),
+        PIPENV_IGNORE_VIRTUALENVS="1",
+        PIPENV_DONT_LOAD_ENV="1",
+    )
     args = [sys.executable, "-m", "pipenv", "requirements", *options]
-    result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False
+    )
     assert result.returncode == 0, result.stderr
     return result.stdout.splitlines()
 
@@ -45,7 +52,9 @@ def _requirements(tmp_path, pipfile, lock, *options):
         ("default\ndevelop", "requests==2.32.3\npytest==8.3.4"),
     ],
 )
-def test_requirements_categories_lockfile_section_names(tmp_path, mode, category, expected):
+def test_requirements_categories_lockfile_section_names(
+    tmp_path, mode, category, expected
+):
     lines = _requirements(tmp_path, PIPFILE, LOCK, "--categories", category, mode)
     assert lines == ["-i https://pypi.org/simple", *expected.splitlines()]
 

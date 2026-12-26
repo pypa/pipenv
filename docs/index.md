@@ -121,4 +121,16 @@ maxdepth: 2
 dev/contributing
 ```
 
+```{toctree}
+---
+caption: Proposed features for contributor review
+maxdepth: 1
+---
+dev/publishing-prd
+dev/authoring-prd
+dev/workspaces-monorepos-prd
+dev/supply-chain-security-and-reproducibility-prd
+dev/developer-experience-and-diagnostics-prd
+```
+
 ✨🍰✨

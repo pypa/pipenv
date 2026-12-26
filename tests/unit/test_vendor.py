@@ -1,12 +1,9 @@
-# We need to import the patched packages directly from sys.path, so the
-# identity checks can pass.
-import pipenv  # noqa
-
 import datetime
 import sys
 
 import pytest
 import pytz
+
 from pipenv.vendor import tomlkit
 
 
@@ -111,3 +108,22 @@ def test_locations_falls_back_to_sysconfig_when_distutils_unavailable():
             sysconfig.__dict__.pop("_PIP_USE_SYSCONFIG", None)
         else:
             sysconfig._PIP_USE_SYSCONFIG = saved_pip_use_sysconfig
+
+
+def test_build_virtualenv_fallback(monkeypatch, tmp_path):
+    """Exercise the vendored version check when the outer pip is unusable."""
+    from unittest.mock import Mock
+
+    import virtualenv
+
+    from pipenv.vendor.build.env import _PipBackend
+
+    monkeypatch.setattr(_PipBackend, "_has_valid_outer_pip", False)
+    monkeypatch.setattr(_PipBackend, "_has_virtualenv", True)
+    cli_run = Mock()
+    monkeypatch.setattr(virtualenv, "cli_run", cli_run)
+
+    _PipBackend().create(str(tmp_path))
+
+    cli_run.assert_called_once()
+    assert "--no-wheel" not in cli_run.call_args.args[0]

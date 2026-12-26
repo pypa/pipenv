@@ -55,13 +55,9 @@ resolved, removed, or reworded to drop the `TODO`/`FIXME`/`HACK` word.
 The hook is scoped to `^(pipenv|tasks)/` with `types: [python]`:
 
 - `pipenv/vendor/` and `pipenv/patched/` are excluded by the top-level
-  pre-commit `exclude: '^(pipenv/patched/|pipenv/vendor/|tests/)'`, which
-  applies to all hooks — vendored code is not ours to re-tag.
-- `tests/` is **deliberately not covered** by the gate, for the same
-  reason: the top-level `exclude` applies to every hook. This is the same
-  trade-off as the existing `no-pip-internal-in-resolver` hook, whose
-  `files: ^pipenv/resolver/` scoping likewise leaves `tests/` exempt.
-  Tests may carry untagged markers; they are not held to this rule.
+  pre-commit exclusion for vendored code.
+- The hook's file pattern deliberately leaves `tests/` outside the marker
+  gate. Ruff still checks test code.
 
 The marker must appear on the flagged line itself: the hook reports the
 line containing the word, and the tag must immediately follow it as

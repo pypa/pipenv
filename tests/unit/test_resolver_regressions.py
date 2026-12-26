@@ -120,12 +120,8 @@ def test_pip_provider_prefers_promoted_conflict_identifier():
         )
 
     information = {"protobuf": (), "sentry-protos": ()}
-    protobuf_preference = provider.get_preference(
-        "protobuf", {}, {}, information, []
-    )
-    sentry_preference = provider.get_preference(
-        "sentry-protos", {}, {}, information, []
-    )
+    protobuf_preference = provider.get_preference("protobuf", {}, {}, information, [])
+    sentry_preference = provider.get_preference("sentry-protos", {}, {}, information, [])
 
     assert protobuf_preference < sentry_preference
 
@@ -134,7 +130,7 @@ def _make_hash_resolver():
     resolver = Resolver.__new__(Resolver)
     resolver.sources = [{"name": "pypi", "url": "https://pypi.org/simple"}]
     resolver.index_lookup = {}
-    resolver._hash_cache = mock.sentinel.hash_cache
+    resolver._hash_session = mock.sentinel.hash_session
     resolver.project = mock.MagicMock()
     resolver.project.s.is_verbose.return_value = True
     return resolver
@@ -509,7 +505,7 @@ def _cool_down_link_evaluator():
         formats=frozenset({"binary", "source"}),
         target_python=TargetPython(),
         allow_yanked=True,
-        uploaded_prior_to=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+        uploaded_prior_to=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC),
     )
 
 
@@ -533,12 +529,13 @@ def test_cool_down_still_rejects_recent_index_links():
     link = Link(
         "https://example.org/demo-2.0-py3-none-any.whl",
         comes_from="https://example.org/simple/demo/",
-        upload_time=datetime.datetime(2026, 2, 1, tzinfo=datetime.timezone.utc),
+        upload_time=datetime.datetime(2026, 2, 1, tzinfo=datetime.UTC),
     )
 
     result, _ = evaluator.evaluate_link(link)
 
     assert result == LinkType.upload_too_late
+
 
 def _make_project(cool_down_period):
     """Return a mock project whose [pipenv] section contains cool-down-period."""
@@ -551,13 +548,17 @@ def _make_project(cool_down_period):
 
 
 @pytest.mark.utils
-@pytest.mark.parametrize("value,expected_days", [
-    ("30d",  30),
-    ("1d",   1),
-    ("365d", 365),
-])
+@pytest.mark.parametrize(
+    "value,expected_days",
+    [
+        ("30d", 30),
+        ("1d", 1),
+        ("365d", 365),
+    ],
+)
 def test_get_cool_down_timedelta_valid(value, expected_days):
     import datetime
+
     project = _make_project(value)
     result = _get_cool_down_timedelta(project)
     assert result == datetime.timedelta(days=expected_days)
@@ -595,13 +596,19 @@ def test_pip_options_sets_uploaded_prior_to_from_cool_down_period(monkeypatch):
         "pipenv.utils.resolver.check_release_control_exclusive", lambda opts: None
     )
 
-    before = datetime.datetime.now(datetime.timezone.utc)
+    before = datetime.datetime.now(datetime.UTC)
     pip_options = resolver.pip_options
-    after = datetime.datetime.now(datetime.timezone.utc)
+    after = datetime.datetime.now(datetime.UTC)
 
-    assert hasattr(pip_options, "uploaded_prior_to"), "uploaded_prior_to not set on pip_options"
+    assert hasattr(pip_options, "uploaded_prior_to"), (
+        "uploaded_prior_to not set on pip_options"
+    )
     cutoff = pip_options.uploaded_prior_to
-    assert before - datetime.timedelta(days=30, seconds=1) < cutoff < after - datetime.timedelta(days=30) + datetime.timedelta(seconds=1)
+    assert (
+        before - datetime.timedelta(days=30, seconds=1)
+        < cutoff
+        < after - datetime.timedelta(days=30) + datetime.timedelta(seconds=1)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -700,3 +707,54 @@ def test_resolver_timeout_setting_defaults_when_env_invalid(monkeypatch):
     monkeypatch.setenv("PIPENV_RESOLVER_TIMEOUT_S", "60")
     s = Setting()
     assert s.PIPENV_RESOLVER_TIMEOUT_S == 60
+
+
+@pytest.mark.parametrize("include_failed", [True, False])
+def test_missing_release_hash_requires_matching_fallback(monkeypatch, include_failed):
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
+    from pipenv.project import Project
+
+    resolver = _make_hash_resolver()
+    resolver._hash_session = None
+    resolver.project = Project(chdir=False)
+    resolver.sources = [{"name": "local", "url": "https://example.org/simple"}]
+    session = mock.Mock()
+    page = '<a href="pkg-1.zip#sha256=aaa">ok</a><a href="pkg-1.tar.gz">download</a>'
+    session.get.side_effect = [mock.Mock(text=page), mock.Mock(status_code=404)]
+    monkeypatch.setattr(Resolver, "session", property(lambda self: session))
+    resolver.project.sessions["local"] = session
+    files = ["pkg-1.zip#sha256=aaa"]
+    if include_failed:
+        files.append("pkg-1.tar.gz#sha256=bbb")
+    resolver._hash_finder = mock.Mock()
+    resolver._hash_finder.find_best_candidate.return_value.applicable_candidates = [
+        SimpleNamespace(link=Link("https://example.org/simple/pkg/" + file))
+        for file in files
+    ]
+    req = install_req_from_line("pkg==1")
+    if include_failed:
+        assert resolver.collect_hashes(req) == ["sha256:aaa", "sha256:bbb"]
+    else:
+        with pytest.raises(ResolutionFailure, match="pkg-1.tar.gz"):
+            resolver.collect_hashes(req)
+    assert session.get.call_count == 2
+
+
+def test_direct_artifact_failure_reports_filename_not_url():
+    from pipenv.exceptions import ResolutionFailure
+    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
+    from pipenv.project import Project
+
+    resolver = _make_hash_resolver()
+    resolver.project = Project(chdir=False)
+    resolver.sources = []
+    resolver._hash_finder = mock.Mock()
+    resolver._hash_finder.find_best_candidate.return_value.applicable_candidates = []
+    resolver._hash_session = mock.Mock()
+    resolver._hash_session.get.return_value.status_code = 404
+    req = install_req_from_line("pkg==1")
+    req.link = Link("https://user:secret@example.org/pkg-1.zip?token=secret")
+    with pytest.raises(ResolutionFailure, match="pkg-1.zip.*404") as exc:
+        resolver.collect_hashes(req)
+    assert "secret" not in str(exc.value)

@@ -2,22 +2,21 @@ from pathlib import Path
 
 import pytest
 
+from tests.integration.package_fixtures import write_wheel
+
 
 @pytest.mark.urls
 @pytest.mark.extras
 @pytest.mark.install
 def test_install_uri_with_extras(pipenv_instance_file_pypi):
     with pipenv_instance_file_pypi() as p:
-        whl = Path(
-            Path(__file__).resolve().parent.parent
-            / "pypi"
-            / "plette"
-            / "plette-0.2.2-py2.py3-none-any.whl"
+        whl = write_wheel(
+            Path(p.path) / "dist",
+            "examplepkg",
+            "1.0.0",
+            requires=["cerberus; extra == 'validation'"],
+            extras=["validation"],
         )
-        try:
-            whl = whl.resolve()
-        except OSError:
-            whl = whl.absolute()
         file_uri = whl.as_uri()
         with open(p.pipfile_path, "w") as f:
             contents = f"""
@@ -27,12 +26,12 @@ verify_ssl = true
 name = "testindex"
 
 [packages]
-plette = {{file = "{file_uri}", extras = ["validation"]}}
+examplepkg = {{file = "{file_uri}", extras = ["validation"]}}
 """
             f.write(contents)
         c = p.pipenv("install")
         assert c.returncode == 0
-        assert "plette" in p.lockfile["default"]
+        assert "examplepkg" in p.lockfile["default"]
         assert "cerberus" in p.lockfile["default"]
 
 
@@ -50,16 +49,13 @@ def test_install_uri_with_extras_skip_lock(pipenv_instance_file_pypi):
     detection.
     """
     with pipenv_instance_file_pypi() as p:
-        whl = Path(
-            Path(__file__).resolve().parent.parent
-            / "pypi"
-            / "plette"
-            / "plette-0.2.2-py2.py3-none-any.whl"
+        whl = write_wheel(
+            Path(p.path) / "dist",
+            "examplepkg",
+            "1.0.0",
+            requires=["cerberus; extra == 'validation'"],
+            extras=["validation"],
         )
-        try:
-            whl = whl.resolve()
-        except OSError:
-            whl = whl.absolute()
         file_uri = whl.as_uri()
         with open(p.pipfile_path, "w") as f:
             contents = f"""
@@ -69,14 +65,14 @@ verify_ssl = true
 name = "testindex"
 
 [packages]
-plette = {{file = "{file_uri}", extras = ["validation"]}}
+examplepkg = {{file = "{file_uri}", extras = ["validation"]}}
 """
             f.write(contents)
         c = p.pipenv("install --skip-lock")
         assert c.returncode == 0
         c = p.pipenv("run pip freeze")
         assert c.returncode == 0
-        assert "plette" in c.stdout.lower()
+        assert "examplepkg" in c.stdout.lower()
         assert "cerberus" in c.stdout.lower()
 
 
@@ -165,4 +161,3 @@ name = "pypi"
         c = p.pipenv("install urllib3==1.*")
         assert c.returncode == 0
         assert "urllib3" in p.lockfile["default"]
-

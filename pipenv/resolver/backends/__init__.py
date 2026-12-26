@@ -2,6 +2,7 @@
 
 To add a backend, register it in :data:`REGISTRY` below.
 """
+
 from __future__ import annotations
 
 from pipenv.resolver.backends.base import REGISTRY, Backend
@@ -49,9 +50,7 @@ def get_backend(name: str) -> Backend:
     """
     if name not in REGISTRY:
         available = ", ".join(sorted(REGISTRY)) or "(none registered)"
-        raise KeyError(
-            f"unknown resolver backend {name!r}; available: {available}"
-        )
+        raise KeyError(f"unknown resolver backend {name!r}; available: {available}")
     entry = REGISTRY[name]
     # The registry may hold either backend *classes* (the in-tree shape
     # used for ``PipBackend``) or pre-instantiated *singletons* (useful

@@ -5,15 +5,13 @@ import io
 import os
 import sys
 import warnings
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from urllib import parse as urllib_parse
-from urllib import request as urllib_request
 from urllib.parse import quote
-
-from pipenv.utils import err
 
 if TYPE_CHECKING:
     # Only needed for the ``Optional["PipSession"]`` annotation on
@@ -31,8 +29,8 @@ def is_file_url(url: Any) -> bool:
     if not isinstance(url, str):
         try:
             url = url.url
-        except AttributeError:
-            raise ValueError(f"Cannot parse url from unknown type: {url!r}")
+        except AttributeError as exc:
+            raise ValueError(f"Cannot parse url from unknown type: {url!r}") from exc
     return urllib_parse.urlparse(url.lower()).scheme == "file"
 
 
@@ -49,7 +47,10 @@ def url_to_path(url: str) -> Path:
     elif netloc:
         netloc = "\\\\" + netloc
 
-    path_str = urllib_request.url2pathname(netloc + path)
+    # Lazy: ``urllib.request`` loads ``http.client`` and ``ssl``.
+    from urllib.request import url2pathname
+
+    path_str = url2pathname(netloc + path)
     return Path(path_str)
 
 
@@ -148,7 +149,7 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
     :param pipenv.patched.pip._internal.index.Link link: A link object from resolving dependencies with
         pip, or else a URL.
     :param Optional[PipSession] session: A :class:`~PipSession` instance
-    :param bool stream: Whether to stream the content if remote, default True
+    :param bool stream: Whether to stream the content if remote, default False
     :raises ValueError: If link points to a local directory.
     :return: a context manager to the opened file-like object
     """
@@ -160,8 +161,8 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
     if not isinstance(link, str):
         try:
             link = link.url_without_fragment
-        except AttributeError:
-            raise ValueError(f"Cannot parse url from unknown type: {link!r}")
+        except AttributeError as exc:
+            raise ValueError(f"Cannot parse url from unknown type: {link!r}") from exc
 
     if not is_valid_url(link):
         path_obj = Path(link)
@@ -177,23 +178,37 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
             with local_path.open("rb") as local_file:
                 yield local_file
     else:
-        # Remote URL — ``PipSession`` + ``USER_CACHE_DIR`` are only
-        # needed on the remote path, so defer the heavyweight pip-
-        # internal imports until we actually need them.
+        with _open_remote(link, session, stream) as response:
+            yield io.BytesIO(response.content)
+
+
+@contextmanager
+def _open_remote(url, session, stream):
+    # Defer pip-internal imports until a caller needs a remote file.
+    from pipenv.patched.pip._vendor.requests.exceptions import HTTPError
+
+    if session is None:
         from pipenv.patched.pip._internal.locations import USER_CACHE_DIR
         from pipenv.patched.pip._internal.network.download import PipSession
 
-        headers = {"Accept-Encoding": "identity"}
-        if not session:
-            session = PipSession(cache=USER_CACHE_DIR)
-        resp = session.get(link, headers=headers, stream=stream)
-        if resp.status_code != 200:
-            err.print(f"HTTP error {resp.status_code} while getting {link}")
-            yield None
-        else:
-            # Creating a buffer-like object
-            buffer = io.BytesIO(resp.content)
-            yield buffer
+        session = PipSession(cache=USER_CACHE_DIR)
+    with closing(
+        session.get(url, headers={"Accept-Encoding": "identity"}, stream=stream)
+    ) as response:
+        if response.status_code != 200:
+            raise HTTPError(f"HTTP {response.status_code}", response=response)
+        yield response
+
+
+def iter_file_chunks(link, session, chunk_size=64 * 1024):
+    """Read an artifact sequentially without buffering the entire response."""
+    if link.is_file:
+        with open_file(link) as fp:
+            yield from iter(lambda: fp.read(chunk_size), b"")
+    else:
+        with _open_remote(link.url_without_fragment, session, stream=True) as response:
+            # Match response.content even if a server ignores Accept-Encoding.
+            yield from response.iter_content(chunk_size=chunk_size)
 
 
 @contextmanager

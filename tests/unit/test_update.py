@@ -1,4 +1,5 @@
 """Unit tests for pipenv.routines.update helpers."""
+
 import json
 from unittest.mock import MagicMock, patch
 
@@ -146,7 +147,6 @@ def test_clean_unused_deps_noop_when_full_resolution_is_empty():
     # Nothing should have been removed
     assert "django" in lockfile["default"]
     assert "sqlparse" in lockfile["default"]
-
 
 
 # ---------------------------------------------------------------------------
@@ -520,10 +520,11 @@ def test_do_update_no_args_goes_through_do_lock():
     ``urllib3 = "*"`` would not bump the locked 2.6.3).
     """
     project = _do_update_project_mock()
-    with patch("pipenv.routines.update.do_lock") as mock_lock, patch(
-        "pipenv.routines.update.upgrade"
-    ) as mock_upgrade, patch("pipenv.routines.update.do_sync") as mock_sync, patch(
-        "pipenv.routines.update.ensure_project"
+    with (
+        patch("pipenv.routines.update.do_lock") as mock_lock,
+        patch("pipenv.routines.update.upgrade") as mock_upgrade,
+        patch("pipenv.routines.update.do_sync") as mock_sync,
+        patch("pipenv.routines.update.ensure_project"),
     ):
         do_update(project, RoutineContext.from_cli())
 
@@ -536,10 +537,11 @@ def test_do_update_no_args_goes_through_do_lock():
 def test_do_update_with_packages_uses_upgrade_path():
     """`pipenv update <pkg>` keeps the targeted ``upgrade()`` flow."""
     project = _do_update_project_mock()
-    with patch("pipenv.routines.update.do_lock") as mock_lock, patch(
-        "pipenv.routines.update.upgrade"
-    ) as mock_upgrade, patch("pipenv.routines.update.do_sync") as mock_sync, patch(
-        "pipenv.routines.update.ensure_project"
+    with (
+        patch("pipenv.routines.update.do_lock") as mock_lock,
+        patch("pipenv.routines.update.upgrade") as mock_upgrade,
+        patch("pipenv.routines.update.do_sync") as mock_sync,
+        patch("pipenv.routines.update.ensure_project"),
     ):
         do_update(project, RoutineContext.from_cli(packages=["requests"]))
 
@@ -552,10 +554,11 @@ def test_do_update_with_packages_uses_upgrade_path():
 def test_do_update_no_args_with_dev_locks_default_and_develop():
     """`pipenv update --dev` (no args) must lock both default and develop."""
     project = _do_update_project_mock()
-    with patch("pipenv.routines.update.do_lock") as mock_lock, patch(
-        "pipenv.routines.update.upgrade"
-    ), patch("pipenv.routines.update.do_sync"), patch(
-        "pipenv.routines.update.ensure_project"
+    with (
+        patch("pipenv.routines.update.do_lock") as mock_lock,
+        patch("pipenv.routines.update.upgrade"),
+        patch("pipenv.routines.update.do_sync"),
+        patch("pipenv.routines.update.ensure_project"),
     ):
         do_update(project, RoutineContext.from_cli(dev=True))
 
@@ -566,10 +569,11 @@ def test_do_update_no_args_with_dev_locks_default_and_develop():
 def test_do_update_no_args_default_locks_default_only():
     """`pipenv update` (no args, no --dev) locks the default category only."""
     project = _do_update_project_mock()
-    with patch("pipenv.routines.update.do_lock") as mock_lock, patch(
-        "pipenv.routines.update.upgrade"
-    ), patch("pipenv.routines.update.do_sync"), patch(
-        "pipenv.routines.update.ensure_project"
+    with (
+        patch("pipenv.routines.update.do_lock") as mock_lock,
+        patch("pipenv.routines.update.upgrade"),
+        patch("pipenv.routines.update.do_sync"),
+        patch("pipenv.routines.update.ensure_project"),
     ):
         do_update(project, RoutineContext.from_cli())
 
@@ -580,11 +584,13 @@ def test_do_update_no_args_default_locks_default_only():
 def test_do_update_outdated_skips_both_lock_and_upgrade():
     """`pipenv update --outdated` routes to do_outdated, not lock/upgrade."""
     project = _do_update_project_mock()
-    with patch("pipenv.routines.update.do_lock") as mock_lock, patch(
-        "pipenv.routines.update.upgrade"
-    ) as mock_upgrade, patch("pipenv.routines.update.do_outdated") as mock_outdated, patch(
-        "pipenv.routines.update.do_sync"
-    ), patch("pipenv.routines.update.ensure_project"):
+    with (
+        patch("pipenv.routines.update.do_lock") as mock_lock,
+        patch("pipenv.routines.update.upgrade") as mock_upgrade,
+        patch("pipenv.routines.update.do_outdated") as mock_outdated,
+        patch("pipenv.routines.update.do_sync"),
+        patch("pipenv.routines.update.ensure_project"),
+    ):
         do_update(project, RoutineContext.from_cli(dry_run=True))
 
     mock_lock.assert_not_called()
@@ -620,23 +626,63 @@ def test_detect_conflicts_normalizes_the_package_name():
     assert _detect_conflicts(["My_Package==2.0"], reverse_deps, {}) is True
 
 
+@pytest.mark.parametrize("name", ["Foo.Bar", "foo_bar", "foo--bar", "FOO-._Bar"])
+def test_conflicts_use_canonical_graph_names(name, capsys):
+    reverse_deps = {"foo-bar": {("parent", "<3")}}
+    assert _detect_conflicts([f"{name}==2"], reverse_deps, {}) is False
+    assert not capsys.readouterr().err
+    assert _detect_conflicts([f"{name}==4"], reverse_deps, {}) is True
+    assert "parent" in capsys.readouterr().err
+
+
 def test_detect_conflicts_leaves_ranges_to_the_resolver():
     """A range is not a pinned version: `pkg~=2.1` must not be checked as version 2.1."""
     reverse_deps = {"pkg": {("dependent", ">=2.3")}}
 
-    assert _detect_conflicts(["pkg~=2.1", "pkg>=2", "pkg<=2.0", "pkg!=1.0"], reverse_deps, {}) is False
+    assert (
+        _detect_conflicts(
+            ["pkg~=2.1", "pkg>=2", "pkg<=2.0", "pkg!=1.0"], reverse_deps, {}
+        )
+        is False
+    )
 
 
 def test_find_additional_categories_matches_a_package_with_a_specifier():
     lockfile = {"default": {"requests": {}}, "develop": {"requests": {}}}
 
-    assert _find_additional_categories(["requests>=2"], lockfile, ["default"]) == ["develop"]
-    assert _find_additional_categories(["requests[socks]~=2.1"], lockfile, ["default"]) == ["develop"]
+    assert _find_additional_categories(["requests>=2"], lockfile, ["default"]) == [
+        "develop"
+    ]
+    assert _find_additional_categories(
+        ["requests[socks]~=2.1"], lockfile, ["default"]
+    ) == ["develop"]
 
 
 def test_requirement_name_falls_back_for_non_requirement_arguments():
-    assert _requirement_name("git+https://example.com/repo.git#egg=pkg") == "git+https://example.com/repo.git#egg=pkg"
+    assert (
+        _requirement_name("git+https://example.com/repo.git#egg=pkg")
+        == "git+https://example.com/repo.git#egg=pkg"
+    )
     assert _requirement_name("Flask_Login==1.0") == "flask-login"
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "git+https://example.org/My_Repo.git#egg=Foo.Bar",
+        "-e git+https://example.org/My_Repo.git#egg=Foo.Bar",
+        "https://example.org/My_Dist.whl?token=abc==",
+    ],
+)
+def test_update_leaves_direct_arguments_unchanged(arg):
+    assert _requirement_name(arg) == arg
+    assert not _detect_conflicts([arg], {"foo-bar": {("parent", "<3")}}, {})
+
+
+def test_update_matches_equivalent_names_in_other_categories():
+    lockfile = {"default": {}, "develop": {"foo.bar": {}}}
+    assert _requirement_name("Foo.Bar[extra]>=2") == "foo-bar"
+    assert _find_additional_categories(["Foo--Bar"], lockfile, ["default"]) == ["develop"]
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +700,7 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
         "packages": {
             "Django": "==4.2.1",
             "typing_extensions": "*",
+            "Foo.Bar": "*",
             "requests": "==2.31.0",
         }
     }
@@ -661,6 +708,7 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
         "default": {
             "django": {"version": "==4.2.1"},
             "typing-extensions": {"version": "==4.8.0"},
+            "foo-bar": {"version": "==2"},
             "requests": {"version": "==2.31.0"},
         }
     }
@@ -693,3 +741,38 @@ def test_get_reverse_dependencies_normalizes_package_names():
 
     assert reverse_deps["django"] == {("django-cors-headers", ">=4.2")}
     assert _detect_conflicts(["Django==4.1"], reverse_deps, {}) is True
+
+
+def test_update_dotted_name_includes_installed_dependents():
+    project = _make_project_with_pipfile(packages_section={"parent": "*"})
+    project.pipfile.generate_entry.return_value = ("Foo.Bar", "foo.bar", "==4")
+    requested = {"packages": {}}
+    _process_package_args(
+        project,
+        RoutineContext.from_cli(lock_only=True),
+        package_args=["Foo.Bar==4"],
+        pipfile_category="packages",
+        index_name=None,
+        reverse_deps={"foo-bar": {("parent", "<3")}},
+        explicitly_requested={"foo-bar": ["default"]},
+        category="default",
+        has_package_args=True,
+        requested_packages=requested,
+    )
+    assert requested["packages"]["parent"] == "*"
+
+
+def test_update_keeps_dotted_dep_of_unchanged_parent():
+    original = {
+        "default": {"foo.bar": {"version": "==2"}, "parent.pkg": {"version": "==1"}}
+    }
+    lockfile = {"default": original["default"].copy()}
+    _clean_unused_dependencies(
+        _make_project(),
+        lockfile,
+        "default",
+        {"parent.pkg": {"version": "==2"}},
+        original,
+        {"foo-bar": {("parent-pkg", "<3")}},
+    )
+    assert lockfile == original

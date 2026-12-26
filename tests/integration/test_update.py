@@ -91,10 +91,7 @@ def test_get_modified_pipfile_entries_new_package(pipenv_instance_file_pypi):
         # Add new package to Pipfile
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            '[packages]',
-            '[packages]\nurllib3 = "==2.0.0"'
-        )
+        content = content.replace("[packages]", '[packages]\nurllib3 = "==2.0.0"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -109,10 +106,7 @@ def test_get_modified_pipfile_entries_changed_version(pipenv_instance_file_pypi)
         # Update version in Pipfile
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            'requests = "==2.31.0"',
-            'requests = "==2.32.0"'
-        )
+        content = content.replace('requests = "==2.31.0"', 'requests = "==2.32.0"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -129,10 +123,7 @@ def test_get_modified_pipfile_entries_vcs_changes(
         # Change ref
         pipfile = p.pipfile_path
         content = pipfile.read_text()
-        content = content.replace(
-            'ref = "main"',
-            'ref = "master"'
-        )
+        content = content.replace('ref = "main"', 'ref = "master"')
         pipfile.write_text(content)
         project = Project()
         modified = get_modified_pipfile_entries(project, ["packages"])
@@ -153,43 +144,39 @@ def test_update_without_lockfile(pipenv_instance_file_pypi):
     "initial_content,modified_content,expected_updates",
     [
         # Test no changes case
-        (
-            '[packages]\nrequests = "==2.31.0"',
-            '[packages]\nrequests = "==2.31.0"',
-            set()
-        ),
+        ('[packages]\nrequests = "==2.31.0"', '[packages]\nrequests = "==2.31.0"', set()),
         # Test version change
         (
             '[packages]\nrequests = "==2.31.0"',
             '[packages]\nrequests = "==2.32.0"',
-            {"requests"}
+            {"requests"},
         ),
         # Test multiple package changes
         (
             '[packages]\nrequests = "==2.31.0"',
             '[packages]\nrequests = "==2.32.0"\nurllib3 = "==2.0.0"',
-            {"requests", "urllib3"}
+            {"requests", "urllib3"},
         ),
         # Test dev packages
         (
             '[packages]\nrequests = "==2.31.0"\n[dev-packages]',
             '[packages]\nrequests = "==2.31.0"\n[dev-packages]\npytest = "==7.4.0"',
-            {"pytest"}
+            {"pytest"},
         ),
         # Test VCS package - uses a local git fixture (file:// URL),
         # substituted in below via the "{VCS_REPO}" placeholder.
         (
             '[packages]\nrequests = {git = "{VCS_REPO}", ref = "main"}',
             '[packages]\nrequests = {git = "{VCS_REPO}", ref = "v2.31.0"}',
-            {"requests"}
+            {"requests"},
         ),
         # Test extras change
         (
             '[packages]\nrequests = {version = "==2.31.0", extras = ["security"]}',
             '[packages]\nrequests = {version = "==2.31.0", extras = ["security", "socks"]}',
-            {"requests"}
-        )
-    ]
+            {"requests"},
+        ),
+    ],
 )
 def test_update_modified_packages(
     pipenv_instance_file_pypi,
@@ -203,7 +190,9 @@ def test_update_modified_packages(
         initial_content = initial_content.replace("{VCS_REPO}", vcs_repo_uri)
         modified_content = modified_content.replace("{VCS_REPO}", vcs_repo_uri)
         # Write initial Pipfile (prefixed with our offline [[source]])
-        source_block = f'[[source]]\nurl = "{p.index_url}"\nverify_ssl = true\nname = "pypi"\n\n'
+        source_block = (
+            f'[[source]]\nurl = "{p.index_url}"\nverify_ssl = true\nname = "pypi"\n\n'
+        )
         p.pipfile_path.write_text(source_block + initial_content)
         p.pipenv("lock")  # Generate initial lockfile
 
@@ -215,7 +204,10 @@ def test_update_modified_packages(
         modified = get_modified_pipfile_entries(project, ["packages", "dev-packages"])
         all_modified = set()
         for category in modified.values():
-            all_modified.update(entry if isinstance(entry, str) else entry.get("name", "") for entry in category)
+            all_modified.update(
+                entry if isinstance(entry, str) else entry.get("name", "")
+                for entry in category
+            )
 
         assert all_modified == expected_updates
 
@@ -240,3 +232,30 @@ def test_update_locks(pipenv_instance_file_pypi):
         assert c.returncode == 0
         lines = c.stdout.splitlines()
         assert "jdcal==1.4" in [line.strip() for line in lines]
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_dotted_name_warns_and_updates_parent(
+    pipenv_instance_pypi, tmp_path, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    index = tmp_path / "simple"
+    add_to_index(index, "foo-bar", "2")
+    add_to_index(index, "parent", "1", requires=["foo-bar<3"])
+    add_to_index(index, "foo-bar", "4")
+    add_to_index(index, "parent", "2", requires=["foo-bar>=4"])
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("parent", "*")
+        p._pipfile.install("foo-bar", "==2")
+        result = p.pipenv(f"install --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+
+        assert p.lockfile["default"]["parent"]["version"] == "==1"
+        result = p.pipenv(f"upgrade --resolver {backend} Foo.Bar==4")
+        assert result.returncode == 0, result.stderr
+        assert "conflicts with the installed versions of parent" in result.stderr
+        assert p.lockfile["default"]["parent"]["version"] == "==2"
+        assert p.lockfile["default"]["foo-bar"]["version"] == "==4"
+        assert set(p.lockfile["default"]) == {"parent", "foo-bar"}

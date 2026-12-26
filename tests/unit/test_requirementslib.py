@@ -14,7 +14,6 @@ no callers in the pipenv tree.
 from pipenv.utils.dependencies import merge_items
 from pipenv.vendor import tomlkit
 
-
 # ---------------------------------------------------------------------------
 # Pattern 1: pipfile.py:318 -- merge_items([deps_dict, dict(packages_table)])
 # ---------------------------------------------------------------------------
@@ -71,7 +70,7 @@ flask = {version = ">=1.0", extras = ["async"]}
 
 
 def test_merge_items_locking_shape_empty_plus_lock_default():
-    """``self.default._data`` in plette lockfiles is a plain Python dict
+    """``self.default._data`` in lockfile models is a plain Python dict
     (lockfiles are JSON-loaded, no tomlkit involved). The merge of an
     empty dict with the default category should return the default
     category's contents unchanged in shape.

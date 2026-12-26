@@ -19,6 +19,7 @@ from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
+from pipenv.utils.internet import url_scheme
 
 
 def parse_package_list(text):
@@ -51,9 +52,7 @@ def parse_package_list(text):
             entry["extras"] = sorted(req.extras)
         if req.marker:
             entry["markers"] = str(req.marker)
-        entries[canonicalize_name(req.name)] = (
-            version if len(entry) == 1 else entry
-        )
+        entries[canonicalize_name(req.name)] = version if len(entry) == 1 else entry
     return entries, rejected
 
 
@@ -79,7 +78,7 @@ def _ask_packages(question, interactive):
         if not rejected:
             return entries
         err.print(
-            f"[yellow]Not a plain requirement: {', '.join(rejected)}.[/yellow] "
+            f"[yellow]Not a plain requirement: {rich_escape(', '.join(rejected))}.[/yellow] "
             "Add those afterwards with [bold]pipenv install[/bold]."
         )
 
@@ -169,7 +168,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     url = _ask("Package index URL", source["url"], interactive).strip()
     if url and url != source["url"]:
         source["url"] = url
-        source["verify_ssl"] = url.startswith("https")
+        source["verify_ssl"] = url_scheme(url) == "https"
 
     for category, label in (("packages", "Packages"), ("dev-packages", "Dev packages")):
         entries = _ask_packages(
