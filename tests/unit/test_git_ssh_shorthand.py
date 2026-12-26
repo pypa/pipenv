@@ -65,10 +65,17 @@ def test_editable_shorthand_is_expanded(export):
     assert install_req_from_editable(line.removeprefix("-e ")).link.is_vcs
 
 
-@pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
-def test_inline_ref_of_shorthand_is_replaced(export):
-    entry = {"git": f"{SHORTHAND}@old", "ref": "v1"}
-    assert export("pkg", entry) == f"pkg @ {EXPANDED}@v1"
+@pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize("fragment", ["", "#subdirectory=src"])
+def test_inline_ref_of_shorthand_is_replaced(convert, fragment):
+    entry = {"git": f"{SHORTHAND}@old{fragment}", "ref": "v1"}
+    assert convert("pkg", entry) == f"pkg @ {EXPANDED}@v1{fragment}"
+
+
+@pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize("vcs", ["hg", "svn", "bzr"])
+def test_other_backends_do_not_expand_git_shorthand(convert, vcs):
+    assert convert("pkg", {vcs: SHORTHAND}) == f"pkg @ {vcs}+{SHORTHAND}"
 
 
 @pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
@@ -88,3 +95,8 @@ def test_environment_variables_in_shorthand_are_kept(export):
 )
 def test_urls_with_a_scheme_are_unchanged(convert, url):
     assert convert("pkg", {"git": url, "ref": "v1"}) == f"pkg @ git+{url}@v1"
+
+
+def test_editable_prefixed_file_url_keeps_scheme_and_egg():
+    entry = {"git": "git+file:///repo@old#egg=pkg", "editable": True, "ref": "v1"}
+    assert install_line("pkg", entry) == "-e git+file:///repo@v1#egg=pkg"

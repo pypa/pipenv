@@ -880,21 +880,14 @@ def dependency_as_pip_install_line(
             line.extend(index_list)
     elif vcs and vcs in dep:  # VCS Requirements
         extras = ""
-        ref = ""
-        if dep.get("ref"):
-            ref = f"@{dep['ref']}"
         if "extras" in dep:
             extras = f"[{','.join(dep['extras'])}]"
-        vcs_url = _expand_git_ssh_shorthand(dep[vcs])
+        vcs_url = _vcs_url_with_ref(vcs, dep[vcs], dep.get("ref", ""))
         include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
-        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(vcs_url)):
-            # The ref belongs to the URL path, before any fragment the URL
-            # already carries (``#egg=``); appended after it, it ends up in
-            # the egg name and pip rejects the line with InvalidEggFragment.
-            url, fragment_sep, fragment = dep[vcs].partition("#")
-            editable_url = f"{include_vcs}{url}{ref}{fragment_sep}{fragment}"
-            if "#egg=" not in dep[vcs]:
+        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(dep[vcs])):
+            editable_url = f"{include_vcs}{vcs_url}"
+            if "#egg=" not in vcs_url:
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
                 git_req = f"-e {editable_url}#egg={dep_name}"
@@ -908,7 +901,7 @@ def dependency_as_pip_install_line(
         else:
             if "#egg=" in vcs_url:
                 vcs_url = vcs_url.split("#egg=")[0]
-            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}{ref}"
+            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}"
             git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
@@ -1720,19 +1713,23 @@ def normalize_vcs_url(vcs_url):
     return vcs_url, vcs_ref
 
 
-def _vcs_url_with_ref(vcs_url, ref=""):
+def _vcs_url_with_ref(vcs, vcs_url, ref=""):
     """Put ``ref`` at the end of the URL path, before any query or fragment.
 
     A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
     empty. An "@" in the netloc (credentials, ssh user) is not a ref.
     """
-    parsed_url = urlparse(_expand_git_ssh_shorthand(vcs_url))
-    repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
-    if not separator:
-        repository_path, inline_ref = parsed_url.path, ""
-    ref = ref or inline_ref
-    path = f"{repository_path}@{ref}" if ref else repository_path
-    return parsed_url._replace(path=path).geturl()
+    if vcs == "git":
+        vcs_url = _expand_git_ssh_shorthand(vcs_url)
+    if not ref:
+        return vcs_url
+
+    # Parse the transport alone so git+file:/// retains all three slashes.
+    prefix = f"{vcs}+" if vcs_url.startswith(f"{vcs}+") else ""
+    parsed_url = urlparse(vcs_url.removeprefix(prefix))
+    repository_path = parsed_url.path.rsplit("@", 1)[0]
+    path = f"{repository_path}@{ref}"
+    return prefix + parsed_url._replace(path=path).geturl()
 
 
 def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
@@ -1873,7 +1870,7 @@ def install_req_from_pipfile(
             # "name[extras] @ url" form — appending them to the URL would
             # make pip read the revision as "<ref>[extras]", which git
             # cannot check out because brackets are invalid in refnames.
-            req_str = _vcs_url_with_ref(vcs_url, ref)
+            req_str = _vcs_url_with_ref(vcs, vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
             req_str = _vcs_url_with_subdirectory(req_str, subdirectory)
@@ -2344,7 +2341,7 @@ def requirement_from_lockfile(
     for vcs in VCS_LIST:
         if vcs in package_info:
             vcs_url = package_info[vcs]
-            vcs_url = _vcs_url_with_ref(vcs_url, package_info.get("ref", ""))
+            vcs_url = _vcs_url_with_ref(vcs, vcs_url, package_info.get("ref", ""))
             extras = (
                 "[{}]".format(",".join(package_info.get("extras", [])))
                 if "extras" in package_info
@@ -2494,7 +2491,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            vcs_url = _vcs_url_with_ref(vcs_url, ref)
+            vcs_url = _vcs_url_with_ref(vcs_type, vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
