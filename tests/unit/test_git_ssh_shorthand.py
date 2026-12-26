@@ -104,7 +104,7 @@ def test_editable_prefixed_file_url_keeps_scheme_and_egg():
 
 # The user is optional in git's scp-like syntax: ``host:path`` is ssh too.
 USERLESS = "example.test:org/repo.git"
-USERLESS_EXPANDED = "git+ssh://example.test/org/repo.git"
+USERLESS_EXPANDED = "git+ssh://example.test/~/org/repo.git"
 
 
 @pytest.mark.parametrize("convert", ALL)
@@ -141,10 +141,21 @@ def test_absolute_shorthand_path_keeps_one_slash(convert, shorthand):
     assert line == f"pkg @ git+ssh://{host}/srv/repo.git@v1"
 
 
+@pytest.mark.parametrize("convert", ALL)
+def test_userless_relative_and_absolute_paths_stay_distinct(convert):
+    # ``host:org/repo.git`` is home-relative, ``host:/org/repo.git`` is
+    # absolute; git sends ``org/repo.git`` for the first and
+    # ``/org/repo.git`` for the second, so the expanded URLs must differ.
+    relative = convert("pkg", {"git": "example.test:org/repo.git", "ref": "v1"})
+    absolute = convert("pkg", {"git": "example.test:/org/repo.git", "ref": "v1"})
+    assert relative == "pkg @ git+ssh://example.test/~/org/repo.git@v1"
+    assert absolute == "pkg @ git+ssh://example.test/org/repo.git@v1"
+
+
 @pytest.mark.parametrize("export", [requirement_from_pipfile, requirement_from_lockfile])
 def test_environment_variables_in_userless_shorthand_are_kept(export):
     entry = {"git": "${HOST}:${REPO}.git", "ref": "v1"}
-    assert export("pkg", entry) == "pkg @ git+ssh://${HOST}/${REPO}.git@v1"
+    assert export("pkg", entry) == "pkg @ git+ssh://${HOST}/~/${REPO}.git@v1"
 
 
 @pytest.mark.parametrize("convert", ALL)

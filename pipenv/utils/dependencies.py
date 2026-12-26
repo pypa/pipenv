@@ -507,7 +507,18 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
                 # An absolute shorthand path (``git@host:/srv/repo.git``)
                 # leaves path_start empty and the path already absolute;
                 # prefixing another "/" would double it.
-                path = f"/{path_start}{parsed.path}" if path_start else parsed.path
+                if not path_start:
+                    path = parsed.path
+                elif "@" not in netloc and not path_start.startswith("~"):
+                    # User-less ``host:org/repo.git`` is relative to the
+                    # ssh user's home directory, unlike ``host:/org/...``;
+                    # ``/~/`` is how an ssh URL spells that, so the two do
+                    # not collapse into the same absolute path.  The
+                    # ``git@host:org/repo.git`` form keeps ``/org/...``:
+                    # hosted services read that as a repository identifier.
+                    path = f"/~/{path_start}{parsed.path}"
+                else:
+                    path = f"/{path_start}{parsed.path}"
                 uri = urlunparse(parsed._replace(netloc=netloc, path=path or "/"))
     return uri
 
