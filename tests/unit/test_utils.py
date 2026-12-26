@@ -2345,6 +2345,7 @@ class TestCreateBuiltinVenvCmd:
         project.s.PIPENV_VIRTUALENV_CREATOR = ""
         project.s.PIPENV_VIRTUALENV_COPIES = False
         venv_dest = str(tmp_path / "myproject-venv")
+        project.venv_locator.location = venv_dest
         project.venv_locator.get_location.return_value = venv_dest
         return project, venv_dest
 

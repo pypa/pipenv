@@ -175,6 +175,21 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
     do_where(project, virtualenv=True, bare=False)
 
 
+def _virtualenv_dest(project):
+    """Return the path where the virtualenv has to be created.
+
+    That's ``venv_locator.location``, the path that is used afterwards, too.
+    ``get_location()`` can be a different one: it no longer knows about a
+    ``.venv`` that was just removed. It's only right if ``VIRTUAL_ENV`` points
+    to something that isn't a virtualenv, e.g. to /usr/local in a container.
+    """
+    location = project.venv_locator.location
+    if os.path.exists(location) and not _is_empty_dir(location):
+        return project.venv_locator.get_location()
+    # VIRTUAL_ENV can be relative, and virtualenv is started in another directory.
+    return os.path.abspath(location)
+
+
 def _create_virtualenv_cmd(project, python, site_packages=False):
     cmd = [
         Path(sys.executable).absolute().as_posix(),
@@ -185,7 +200,7 @@ def _create_virtualenv_cmd(project, python, site_packages=False):
         cmd.append(f"--creator={project.s.PIPENV_VIRTUALENV_CREATOR}")
     cmd.append(f"--prompt={project.pipfile.name}")
     cmd.append(f"--python={python}")
-    cmd.append(project.venv_locator.get_location())
+    cmd.append(_virtualenv_dest(project))
     if project.s.PIPENV_VIRTUALENV_COPIES:
         cmd.append("--copies")
 
@@ -213,7 +228,7 @@ def _create_builtin_venv_cmd(project, python, site_packages=False):
     ]
     if site_packages:
         cmd.append("--system-site-packages")
-    cmd.append(project.venv_locator.get_location())
+    cmd.append(_virtualenv_dest(project))
     return cmd
 
 
