@@ -38,10 +38,13 @@ to the CLI by the caller):
 import hashlib
 import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipenv.patched.pip._vendor.packaging.tags import sys_tags
+from pipenv.patched.pip._vendor import packaging
+from pipenv.patched.pip._vendor.packaging.tags import Tag, sys_tags
 from pipenv.utils import console, err
 from pipenv.utils.supply_chain import (
     SUPPORTED_DIGEST_ALGORITHMS,
@@ -278,9 +281,40 @@ def _scan_top_level(root_real: str):
     return files, rejected
 
 
+def _target_tags(python):
+    if not python or python == sys.executable:
+        return set(sys_tags())
+
+    # Use the same packaging version on both interpreters, even in a pip-less venv.
+    vendor = Path(packaging.__file__).resolve().parent.parent
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from packaging.tags import sys_tags; "
+        "print(*sys_tags(), sep=chr(10))"
+    )
+    try:
+        result = subprocess.run(
+            [python, "-I", "-S", "-c", script, str(vendor)],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=15,
+        )
+        tags = {Tag(*line.split("-")) for line in result.stdout.splitlines()}
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
+        raise SupplyChainError(
+            f"Could not determine compatible wheels for {python}: {error}"
+        ) from error
+    if not tags:
+        raise SupplyChainError(f"No compatible wheel tags reported by {python}")
+    return tags
+
+
 def verify_artifacts(
     artifacts_dir,
     *,
+    inventory=None,
+    target_python=None,
     lock_path=None,
     project=None,
     categories=None,
@@ -301,7 +335,7 @@ def verify_artifacts(
         raise SupplyChainError(f"Not a directory: {artifacts_dir}")
     root_real = os.path.realpath(str(root))
 
-    inventory = select_inventory(
+    inventory = inventory or select_inventory(
         lock_path=lock_path,
         project=project,
         categories=categories,
@@ -310,7 +344,7 @@ def verify_artifacts(
         skip_editable=skip_editable,
     )
 
-    compatible_tags = set(sys_tags())
+    compatible_tags = _target_tags(target_python)
     files, rejected = _scan_top_level(root_real)
     file_digests: dict[str, dict[str, str]] = {}
     file_status: dict[str, FileResult] = {}

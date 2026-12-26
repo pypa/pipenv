@@ -856,3 +856,25 @@ def test_sbom_unevaluatable_marker_reported_not_dropped(tmp_path):
     assert {"name": "pipenv:evidence-gaps", "value": "1"} in properties
     strict = run_pipenv(["sbom", "--strict", "--lockfile", str(lock)], cwd=tmp_path)
     assert strict.returncode == 2
+
+
+def test_sbom_default_and_all_groups(tmp_path):
+    lock = _group_fixture(tmp_path)
+    args = ["sbom", "--lockfile", str(lock)]
+    result = run_pipenv(args, cwd=tmp_path)
+    assert result.returncode == 0, combined_output(result)
+    assert _sbom_component_names(result) == ["alpha"]
+    result = run_pipenv([*args, "--all-groups"], cwd=tmp_path)
+    assert result.returncode == 0, combined_output(result)
+    assert _sbom_component_names(result) == ["alpha", "beta"]
+
+
+@pytest.mark.parametrize("args", [["sbom"], ["verify", "--artifacts", "."]])
+def test_missing_target_interpreter_is_not_silently_ignored(tmp_path, args):
+    lock = _group_fixture(tmp_path)
+    result = run_pipenv(
+        [*args, "--lockfile", str(lock), "--target-python", str(tmp_path / "missing")],
+        cwd=tmp_path,
+    )
+    assert result.returncode == 2
+    assert "Could not probe" in result.stderr

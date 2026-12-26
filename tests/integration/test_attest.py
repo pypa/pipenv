@@ -40,7 +40,11 @@ REPOSITORY = "https://pypi.org/simple"
 @pytest.mark.needs_internet
 def test_attest_real_pypi_smoke(tmp_path, capsys):
     try:
-        with urllib.request.urlopen(PYPI_SIMPLE_SIGSTORE, timeout=15) as response:
+        request = urllib.request.Request(
+            PYPI_SIMPLE_SIGSTORE,
+            headers={"Accept": "application/vnd.pypi.simple.v1+json"},
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
             index = json.loads(response.read())
     except Exception as exc:
         pytest.skip(f"PyPI simple index unreachable: {exc}")

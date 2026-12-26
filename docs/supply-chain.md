@@ -3,27 +3,39 @@
 Pipenv can inspect the dependencies recorded in your lock file and verify the
 artifacts you actually ship or deploy. This page covers `pipenv sbom`,
 `pipenv verify --artifacts`, `pipenv audit --locked`, and the opt-in policy
-checks. Everything here works offline, straight from the lock file and files
-on disk; no package code is executed and nothing is downloaded by default.
+checks. SBOM generation and artifact checks work offline. Audits query an advisory service.
 
-> **What these commands are not.** They do not verify that a package came
-> from a given source or publisher. An SBOM describes the *planned*
-> environment recorded in the lock — it is not an attestation of origin and
-> says nothing about who built or uploaded an artifact. `verify --artifacts`
-> checks bytes against recorded digests, not provenance. Verified supply
-> chains (PEP 740 attestations) ship as a separate command in a follow-up
-> release; see the [roadmap discussion](https://github.com/pypa/pipenv/discussions/6896).
+An SBOM describes the planned environment. Artifact verification checks bytes
+against lock digests. Use `pipenv attest` to check the publisher separately.
+
+## Verify a publisher
+
+Install `pipenv[attest]` in the environment running Pipenv. This optional
+extra provides Sigstore. Pass the expected GitHub Actions workflow identity
+explicitly. The command queries PyPI by default and does not modify the lock.
+
+```bash
+pipenv attest dist/* --publisher "$WORKFLOW_URI" --require-attestation --json
+```
+
+Reporting mode exits 0 after a completed check, even for absent or unverified
+evidence. `--require-attestation` exits 1 if any file lacks a verified signing
+identity and matching subject digest. `--require-slsa` (alias `--strict`)
+additionally requires verified SLSA provenance for each file. Usage and
+evaluation errors exit 2. The JSON report includes `schema_version` (1),
+`files` with path, status and detail, and `counts`. Diagnostics go to stderr.
 
 ## What is checked
 
 | Command | What it checks | Network |
 |---------|----------------|---------|
+| `pipenv attest` | Publisher and signed artifact subject | Yes |
 | `pipenv verify` (bare) | The `Pipfile.lock` is up to date with the `Pipfile` | No |
 | `pipenv sbom` | Emits a CycloneDX SBOM of the locked dependencies | No |
 | `pipenv verify --artifacts DIR` | Files in a wheelhouse against the recorded digests | No |
 | `pipenv audit --locked` | Locked versions against a vulnerability advisory service | Yes (advisory service) |
 
-All commands accept `--lockfile PATH` (a `pylock.toml` or `Pipfile.lock`).
+The inventory commands accept `--lockfile PATH` (a `pylock.toml` or `Pipfile.lock`).
 With `--lockfile` the project is not required; without it, Pipenv discovers
 the project as usual. Lock and selection errors (unreadable file, malformed
 lock, unknown category, target outside the lock's supported environments)
@@ -37,6 +49,18 @@ digest membership* only: a wheel matches if its bytes match one of the
 recorded digests for that package. It can never report filename
 verification. `pylock.toml` records filenames, so entries from a pylock are
 verified per recorded file. The output says which one you got.
+
+## Target selection
+
+`sbom` and `verify --artifacts` select the default groups recorded in pylock.toml
+or the default section of Pipfile.lock. Pass `--all-groups` for a whole-lock
+inventory or `--categories` for a specific selection. Locked audits continue
+to check all categories by default.
+
+Both commands evaluate markers and wheel compatibility with the existing
+project interpreter, falling back to the interpreter running Pipenv when
+there is no project environment. Use `--target-python PATH` to select a
+trusted interpreter explicitly, including outside a project.
 
 ## Exit codes
 
@@ -75,7 +99,7 @@ Per component:
   affected components.
 
 The SBOM describes the **planned environment**, i.e. what the lock records
-for the current interpreter — not the installed state, and not proof of
+for the target interpreter — not the installed state, and not proof of
 origin.
 
 ```bash
@@ -127,7 +151,7 @@ Behavior:
 - For each selected entry, at least one *compatible* recorded wheel must
   verify (bytes match every usable recorded digest). Compatibility follows
   PEP 425 / pip semantics: a wheel is compatible when at least one of its
-  tag triples appears in the running interpreter's `sys_tags()`.
+  tag triples appears in the target interpreter's `sys_tags()`.
 - A present but foreign-platform wheel is still hash-checked, but counts
   toward neither satisfaction nor failure; an entry whose recorded wheels are
   all foreign-platform reports `not-applicable` and does not fail the check.
@@ -267,17 +291,10 @@ the recorded digests.
 
 ## What is not checked (yet)
 
-- **No network by default.** `sbom` and `verify --artifacts` never touch the
-  network. `audit --locked` queries the advisory service; that is the one
-  command here that needs network access.
-- **No sdist verification.** Wheel-only; an sdist alone never satisfies a
-  requirement.
-- **No origin attestation.** Hashes prove bytes, not publisher or intent.
-  Verified supply chains (PEP 740 attestations) ship as a separate command
-  in a follow-up release; see the
-  [roadmap discussion](https://github.com/pypa/pipenv/discussions/6896).
-- **No cross-target simulation.** The inventory is resolved for the current
-  interpreter only.
+- **Offline checks.** Only SBOM generation and wheel checks run offline.
+- **Wheelhouse contents.** An sdist alone cannot satisfy a wheel requirement.
+- **Target selection.** Use an available Python interpreter. Arbitrary foreign
+  platform simulation is unsupported.
 - **No filename verification for `Pipfile.lock`.** Legacy locks record
   package-level digests only.
 - **No reproducible-build proof.** A passing check does not mean an sdist

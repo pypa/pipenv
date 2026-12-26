@@ -611,3 +611,26 @@ def test_selected_groups_pipfile(tmp_path):
     inventory = select_inventory(lock_path=path, categories="default", environment=PY312)
     assert inventory.selected_groups == ["default"]
     assert inventory.skipped_groups == ["develop"]
+
+
+def test_project_interpreter_selects_markers_unless_overridden(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pipenv.routines import sbom
+
+    project = SimpleNamespace(
+        pipfile=SimpleNamespace(exists=True),
+        venv_locator=SimpleNamespace(exists=True, python=lambda: "project-python"),
+    )
+    path = write_pylock(tmp_path, [dict(INDEX_PKG, marker="python_version == '3.12'")])
+    monkeypatch.setattr(
+        sbom, "probe_environment", {"project-python": PY312, "other": PY399}.__getitem__
+    )
+    inventory, python = sbom.resolve_inventory(project, lockfile=path)
+    assert python == "project-python"
+    assert [entry.name for entry in inventory.entries] == ["six"]
+    inventory, python = sbom.resolve_inventory(
+        project, lockfile=path, target_python="other"
+    )
+    assert python == "other"
+    assert not inventory.entries

@@ -558,6 +558,8 @@ def cmd_sbom(args, state):
 
     do_sbom(
         state.project,
+        target_python=args.target_python,
+        all_groups=args.all_groups,
         lockfile=args.lockfile,
         categories=args.categories,
         extras=args.extras,
@@ -575,6 +577,8 @@ def cmd_attest(args, state):
     do_attest(
         args.paths,
         publisher=args.publisher,
+        require_attestation=args.require_attestation,
+        json_output=args.json_output,
         repository=args.repository,
         strict=args.strict,
     )
@@ -584,23 +588,20 @@ def _cmd_verify_artifacts(args, state, artifacts):
     from pipenv.routines.sbom import (
         enforce_policy,
         load_supply_chain_policy,
-        parse_extras,
         resolve_inventory,
     )
     from pipenv.routines.verify_artifacts import verify_artifacts
     from pipenv.utils import err
-    from pipenv.utils.dependencies import parse_categories
     from pipenv.utils.supply_chain import SupplyChainError
 
     project = state.project
-    categories = (
-        parse_categories(args.categories)
-        if isinstance(args.categories, str)
-        else args.categories
-    )
-    extras = parse_extras(args.extras)
-    inventory, environment = resolve_inventory(
-        project, lockfile=args.lockfile, categories=categories, extras=extras
+    inventory, target_python = resolve_inventory(
+        project,
+        lockfile=args.lockfile,
+        categories=args.categories,
+        extras=args.extras,
+        target_python=args.target_python,
+        all_groups=args.all_groups,
     )
     policy = load_supply_chain_policy(
         project,
@@ -613,11 +614,8 @@ def _cmd_verify_artifacts(args, state, artifacts):
     try:
         report = verify_artifacts(
             artifacts,
-            lock_path=args.lockfile,
-            project=None if args.lockfile else project,
-            categories=categories,
-            extras=extras,
-            environment=environment,
+            inventory=inventory,
+            target_python=target_python,
             strict=args.strict,
         )
     except SupplyChainError as error:
@@ -638,6 +636,8 @@ def cmd_verify(args, state):
         flag
         for flag, value in (
             ("--lockfile", args.lockfile),
+            ("--target-python", args.target_python),
+            ("--all-groups", args.all_groups),
             ("--categories", args.categories),
             ("--extras", args.extras),
             ("--strict", args.strict),

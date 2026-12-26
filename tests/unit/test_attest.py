@@ -122,12 +122,6 @@ class FakeVerifier:
         return "application/vnd.in-toto+json", payload
 
 
-@pytest.fixture(autouse=True)
-def wide_console(monkeypatch):
-    """Rich wraps output at the console width; keep lines unwrapped."""
-    monkeypatch.setenv("COLUMNS", "500")
-
-
 @pytest.fixture
 def transport(monkeypatch):
     fake = FakeTransport()
@@ -202,9 +196,13 @@ def provenance_document(predicate=SLSA_PREDICATE, statement="c3RyYXRl", signatur
     }
 
 
-def run_attest(paths, *, publisher=PUBLISHER, repository=REPOSITORY, strict=False):
+def run_attest(
+    paths, *, publisher=PUBLISHER, repository=REPOSITORY, strict=False, **kwargs
+):
     with pytest.raises(SystemExit) as excinfo:
-        do_attest(paths, publisher=publisher, repository=repository, strict=strict)
+        do_attest(
+            paths, publisher=publisher, repository=repository, strict=strict, **kwargs
+        )
     return excinfo.value.code
 
 
@@ -286,6 +284,7 @@ def test_verified_pypi_publish_predicate_label(tmp_path, capsys, monkeypatch, tr
     out, _ = capsys.readouterr()
     assert code == 0
     assert f"verified {wheel} (pypi-publish)" in out
+    assert run_attest([str(wheel)], require_attestation=True) == 0
 
 
 def test_strict_rejects_pypi_publish_only(tmp_path, capsys, monkeypatch, transport):
@@ -894,3 +893,22 @@ def test_accept_headers_sent_for_index_and_provenance(
     assert code == 0
     assert headers[index_url("foo")]["accept"] == "application/vnd.pypi.simple.v1+json"
     assert headers[provenance_url]["accept"] == "application/json"
+
+
+def test_attest_missing_extra_exits_before_network(
+    tmp_path, capsys, monkeypatch, transport
+):
+    monkeypatch.setattr(attest, "find_spec", lambda name: None)
+    assert run_attest([str(write_wheel(tmp_path))]) == 2
+    assert "pipenv[attest]" in capsys.readouterr().err
+    assert transport.requests == []
+
+
+def test_attest_json_enforces_publisher(tmp_path, capsys, transport):
+    wheel = write_wheel(tmp_path)
+    transport.add(index_url("foo"), http_error(index_url("foo"), 404))
+    assert run_attest([str(wheel)], require_attestation=True, json_output=True) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["schema_version"] == 1
+    assert report["files"][0]["path"] == str(wheel)
+    assert report["counts"]["absent"] == 1

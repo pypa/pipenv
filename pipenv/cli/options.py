@@ -252,7 +252,19 @@ def _add_attest_subparser(subs):
         ),
     )
     p.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit a JSON report on stdout.",
+    )
+    p.add_argument(
+        "--require-attestation",
+        action="store_true",
+        help="Exit 1 unless every artifact has a verified publisher attestation.",
+    )
+    p.add_argument(
         "--strict",
+        "--require-slsa",
         dest="strict",
         action="store_true",
         default=False,
@@ -285,6 +297,17 @@ def _add_lock_selection_options(p):
         ),
     )
     p.add_argument(
+        "--target-python",
+        metavar="PATH",
+        help="Interpreter for marker and wheel compatibility checks.",
+    )
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--all-groups",
+        action="store_true",
+        help="Include all dependency groups instead of the lock defaults.",
+    )
+    selection.add_argument(
         "--categories",
         dest="categories",
         default=None,

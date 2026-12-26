@@ -10,3 +10,5 @@ checks live in ``[tool.pipenv.supply-chain]`` (``pyproject.toml``) or
 precedence over configuration. Supply-chain commands share an exit-code
 table: 0 for success, 1 for check failures, 2 for usage errors or
 incomplete evaluation.
+SBOMs and artifact checks use the default lock groups and project interpreter.
+Use ``--all-groups`` or ``--target-python PATH`` to override the selection (#7035).

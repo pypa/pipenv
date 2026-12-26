@@ -29,9 +29,9 @@ keyless verification needs no credentials; no tokens are read or stored.
 
 Exit codes (see the supply-chain exit-code table):
 
-* ``0`` -- every file is verified (or, without ``--strict``, every file is
+* ``0`` -- every file is verified (or, in reporting mode, every file is
   reported and no hard failure occurred).
-* ``1`` -- under ``--strict``, at least one file is ``absent`` or
+* ``1`` -- with enforcement enabled, at least one file is ``absent`` or
   ``unverified`` (also when no verified SLSA provenance attestation exists
   for a file).
 * ``2`` -- usage error, network/identity error (index or sigstore
@@ -51,9 +51,10 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from importlib.util import find_spec
 from urllib.parse import urlparse
 
-from pipenv.utils import console, err
+from pipenv.utils import err
 from pipenv.utils.wheel_filename import (
     canonical_dist_name,
     parse_sdist_filename,
@@ -377,7 +378,15 @@ def _check_file(
     return _FileResult(path, "unverified", reason)
 
 
-def do_attest(paths, *, publisher, repository=DEFAULT_REPOSITORY, strict=False):
+def do_attest(
+    paths,
+    *,
+    publisher,
+    repository=DEFAULT_REPOSITORY,
+    strict=False,
+    require_attestation=False,
+    json_output=False,
+):
     if not paths:
         err.print("pipenv attest: at least one PATH is required.", markup=False)
         sys.exit(2)
@@ -405,6 +414,14 @@ def do_attest(paths, *, publisher, repository=DEFAULT_REPOSITORY, strict=False):
             )
             sys.exit(2)
 
+    if find_spec("sigstore") is None:
+        err.print(
+            "pipenv attest requires Sigstore. Install 'pipenv[attest]' in the environment running Pipenv.",
+            markup=False,
+            soft_wrap=True,
+        )
+        sys.exit(2)
+
     index_cache = {}
     provenance_cache = {}
     verifier_box = {"verifier": None}
@@ -426,12 +443,17 @@ def do_attest(paths, *, publisher, repository=DEFAULT_REPOSITORY, strict=False):
         err.print(f"pipenv attest: {error}", markup=False)
         sys.exit(2)
 
-    for result in results:
-        console.print(f"{result.status} {result.path} ({result.detail})", markup=False)
-
     counts = {"verified": 0, "absent": 0, "unverified": 0}
     for result in results:
         counts[result.status] += 1
+    if json_output:
+        files = [
+            {"path": str(r.path), "status": r.status, "detail": r.detail} for r in results
+        ]
+        print(json.dumps({"schema_version": 1, "files": files, "counts": counts}))
+    else:
+        for result in results:
+            print(f"{result.status} {result.path} ({result.detail})")
     err.print(
         "pipenv attest: {verified} verified, {absent} absent, {unverified} unverified".format(
             **counts
@@ -440,6 +462,6 @@ def do_attest(paths, *, publisher, repository=DEFAULT_REPOSITORY, strict=False):
     )
 
     failed = [r for r in results if r.status != "verified"]
-    if failed and strict:
+    if failed and (strict or require_attestation):
         sys.exit(1)
     sys.exit(0)
