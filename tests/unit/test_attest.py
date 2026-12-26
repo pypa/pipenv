@@ -25,7 +25,9 @@ from pipenv.routines import attest
 from pipenv.routines.attest import do_attest
 
 REPOSITORY = "https://index.example.test/simple"
-PUBLISHER = "https://github.com/example/repo/.github/workflows/release.yaml@refs/heads/main"
+PUBLISHER = (
+    "https://github.com/example/repo/.github/workflows/release.yaml@refs/heads/main"
+)
 SENTINEL = "s3nt1nel-t0ken-9f8e7d6c5b4a"
 SLSA_PREDICATE = "https://slsa.dev/provenance/v1"
 PUBLISH_PREDICATE = "https://docs.pypi.org/attestations/publish/v1"
@@ -230,8 +232,7 @@ def test_verified_wheel_inline_attestation(tmp_path, capsys, monkeypatch, transp
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
@@ -267,12 +268,18 @@ def test_verified_pypi_publish_predicate_label(tmp_path, capsys, monkeypatch, tr
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation(PUBLISH_PREDICATE)])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl",
+                    attestations=[inline_attestation(PUBLISH_PREDICATE)],
+                )
+            ]
         ),
     )
-    install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl",
-                                                predicate=PUBLISH_PREDICATE))
+    install_verifier(
+        monkeypatch,
+        make_verifier(wheel, "foo-1.0-py3-none-any.whl", predicate=PUBLISH_PREDICATE),
+    )
 
     code = run_attest([str(wheel)])
 
@@ -286,12 +293,18 @@ def test_strict_rejects_pypi_publish_only(tmp_path, capsys, monkeypatch, transpo
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation(PUBLISH_PREDICATE)])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl",
+                    attestations=[inline_attestation(PUBLISH_PREDICATE)],
+                )
+            ]
         ),
     )
-    install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl",
-                                                predicate=PUBLISH_PREDICATE))
+    install_verifier(
+        monkeypatch,
+        make_verifier(wheel, "foo-1.0-py3-none-any.whl", predicate=PUBLISH_PREDICATE),
+    )
 
     code = run_attest([str(wheel)], strict=True)
 
@@ -301,13 +314,19 @@ def test_strict_rejects_pypi_publish_only(tmp_path, capsys, monkeypatch, transpo
     assert "no verified SLSA provenance attestation" in out
 
 
-def test_strict_accepts_verified_slsa_provenance(tmp_path, capsys, monkeypatch, transport):
+def test_strict_accepts_verified_slsa_provenance(
+    tmp_path, capsys, monkeypatch, transport
+):
     wheel = write_wheel(tmp_path)
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation(SLSA_PREDICATE)])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl",
+                    attestations=[inline_attestation(SLSA_PREDICATE)],
+                )
+            ]
         ),
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
@@ -410,8 +429,7 @@ def test_wrong_publisher_identity(tmp_path, capsys, monkeypatch, transport):
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     verifier = make_verifier(
@@ -436,8 +454,7 @@ def test_wrong_publisher_identity_strict(tmp_path, capsys, monkeypatch, transpor
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     install_verifier(
@@ -456,13 +473,14 @@ def test_wrong_publisher_identity_strict(tmp_path, capsys, monkeypatch, transpor
     assert f"unverified {wheel}" in out
 
 
-def test_statement_subject_mismatch_is_unverified(tmp_path, capsys, monkeypatch, transport):
+def test_statement_subject_mismatch_is_unverified(
+    tmp_path, capsys, monkeypatch, transport
+):
     wheel = write_wheel(tmp_path)
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     wrong_sha = "0" * 64
@@ -477,13 +495,20 @@ def test_statement_subject_mismatch_is_unverified(tmp_path, capsys, monkeypatch,
     assert "subject" in out
 
 
-def test_unverifiable_attestation_shape_is_unverified(tmp_path, capsys, monkeypatch, transport):
+def test_unverifiable_attestation_shape_is_unverified(
+    tmp_path, capsys, monkeypatch, transport
+):
     wheel = write_wheel(tmp_path)
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl", attestations=[{"predicateType": SLSA_PREDICATE}])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl",
+                    attestations=[{"predicateType": SLSA_PREDICATE}],
+                )
+            ]
         ),
     )
 
@@ -530,10 +555,16 @@ def test_retryable_http_error_recovers(tmp_path, capsys, monkeypatch, transport)
     url = index_url("foo")
     transport.add(
         url,
-        [http_error(url, 500),
-         index_document(
-             [file_entry("foo-1.0-py3-none-any.whl",
-                         attestations=[inline_attestation()])])],
+        [
+            http_error(url, 500),
+            index_document(
+                [
+                    file_entry(
+                        "foo-1.0-py3-none-any.whl", attestations=[inline_attestation()]
+                    )
+                ]
+            ),
+        ],
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
 
@@ -597,7 +628,9 @@ def test_non_http_repository_exits_2(tmp_path, capsys):
 # ---------------------------------------------------------------------------
 
 
-def test_wheel_filename_maps_to_normalized_project(tmp_path, capsys, monkeypatch, transport):
+def test_wheel_filename_maps_to_normalized_project(
+    tmp_path, capsys, monkeypatch, transport
+):
     wheel = tmp_path / "Foo_Bar-1.0-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     transport.add(index_url("foo-bar"), http_error(index_url("foo-bar"), 404))
@@ -608,7 +641,9 @@ def test_wheel_filename_maps_to_normalized_project(tmp_path, capsys, monkeypatch
     assert transport.requests == [index_url("foo-bar")]
 
 
-def test_sdist_filename_maps_to_normalized_project(tmp_path, capsys, monkeypatch, transport):
+def test_sdist_filename_maps_to_normalized_project(
+    tmp_path, capsys, monkeypatch, transport
+):
     sdist = tmp_path / "Foo_Bar-1.0.tar.gz"
     sdist.write_bytes(b"sdist")
     transport.add(index_url("foo-bar"), http_error(index_url("foo-bar"), 404))
@@ -652,8 +687,7 @@ def test_mixed_results_reported_per_file(tmp_path, capsys, monkeypatch, transpor
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
@@ -673,8 +707,7 @@ def test_mixed_results_strict_exits_1(tmp_path, capsys, monkeypatch, transport):
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()])]
+            [file_entry("foo-1.0-py3-none-any.whl", attestations=[inline_attestation()])]
         ),
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
@@ -706,9 +739,12 @@ def test_shared_index_document_is_fetched_once(tmp_path, capsys, monkeypatch, tr
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation()]),
-             file_entry("foo-1.0.tar.gz", attestations=[inline_attestation()])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl", attestations=[inline_attestation()]
+                ),
+                file_entry("foo-1.0.tar.gz", attestations=[inline_attestation()]),
+            ]
         ),
     )
     monkeypatch.setattr(
@@ -732,8 +768,12 @@ def test_sentinel_in_bundle_never_printed(tmp_path, capsys, monkeypatch, transpo
     transport.add(
         index_url("foo"),
         index_document(
-            [file_entry("foo-1.0-py3-none-any.whl",
-                        attestations=[inline_attestation(bundle=bundle_with_secret)])]
+            [
+                file_entry(
+                    "foo-1.0-py3-none-any.whl",
+                    attestations=[inline_attestation(bundle=bundle_with_secret)],
+                )
+            ]
         ),
     )
     install_verifier(monkeypatch, make_verifier(wheel, "foo-1.0-py3-none-any.whl"))
@@ -746,7 +786,9 @@ def test_sentinel_in_bundle_never_printed(tmp_path, capsys, monkeypatch, transpo
     assert SENTINEL not in err
 
 
-def test_sentinel_in_provenance_url_never_printed(tmp_path, capsys, monkeypatch, transport):
+def test_sentinel_in_provenance_url_never_printed(
+    tmp_path, capsys, monkeypatch, transport
+):
     sdist = write_sdist(tmp_path)
     provenance_url = f"https://provenance.example.test/attest/abc123?token={SENTINEL}"
     transport.add(
@@ -790,7 +832,6 @@ def test_sentinel_in_provenance_url_never_printed_on_fetch_error(
     assert SENTINEL not in err
 
 
-
 # ---------------------------------------------------------------------------
 # Path handling (pathlib-safe; no platform-specific path separators)
 # ---------------------------------------------------------------------------
@@ -826,7 +867,9 @@ def test_path_to_directory_is_rejected(tmp_path, capsys, transport):
 # ---------------------------------------------------------------------------
 
 
-def test_accept_headers_sent_for_index_and_provenance(tmp_path, capsys, monkeypatch, transport):
+def test_accept_headers_sent_for_index_and_provenance(
+    tmp_path, capsys, monkeypatch, transport
+):
     sdist = write_sdist(tmp_path)
     provenance_url = "https://provenance.example.test/attest/abc123"
     transport.add(
@@ -841,9 +884,7 @@ def test_accept_headers_sent_for_index_and_provenance(tmp_path, capsys, monkeypa
     real_transport_call = transport.__call__
 
     def recording(request, timeout=None):
-        headers[request.full_url] = {
-            k.lower(): v for k, v in request.header_items()
-        }
+        headers[request.full_url] = {k.lower(): v for k, v in request.header_items()}
         return real_transport_call(request, timeout=timeout)
 
     monkeypatch.setattr(urllib.request, "urlopen", recording)

@@ -108,7 +108,9 @@ def _fetch_bytes(url, accept, max_attempts=MAX_ATTEMPTS):
             if error.code in (429, 500, 502, 503, 504):
                 last_error = error
                 continue
-            raise AttestError(f"GET {_redact_url(url)} failed: HTTP {error.code}") from error
+            raise AttestError(
+                f"GET {_redact_url(url)} failed: HTTP {error.code}"
+            ) from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             last_error = error
             continue
@@ -121,11 +123,13 @@ def _fetch_json(url, accept=PROVENANCE_ACCEPT, *, allow_404=False):
     except _NotFound:
         if allow_404:
             return None
-        raise AttestError(f"GET {_redact_url(url)} failed: HTTP 404")
+        raise AttestError(f"GET {_redact_url(url)} failed: HTTP 404") from None
     try:
         return json.loads(raw)
     except ValueError as error:
-        raise AttestError(f"GET {_redact_url(url)} returned invalid JSON: {error}")
+        raise AttestError(
+            f"GET {_redact_url(url)} returned invalid JSON: {error}"
+        ) from error
 
 
 class _NotFound(Exception):
@@ -304,7 +308,7 @@ def _get_verifier():
     try:
         return Verifier.production()
     except Exception as error:
-        raise AttestError(f"could not initialize sigstore verifier: {error}")
+        raise AttestError(f"could not initialize sigstore verifier: {error}") from error
 
 
 @dataclass
