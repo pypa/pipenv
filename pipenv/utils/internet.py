@@ -72,9 +72,7 @@ def url_scheme(url):
 
 def is_pypi_url(url):
     return isinstance(url, str) and bool(
-        re.match(
-            r"^https?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url, re.IGNORECASE
-        )
+        re.match(r"^https?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url, re.IGNORECASE)
     )
 
 
