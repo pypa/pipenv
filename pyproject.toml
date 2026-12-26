@@ -38,10 +38,9 @@ optional-dependencies.completion = [
 ]
 optional-dependencies.dev = [
   "beautifulsoup4",
-  "black==26.10.1",
-  "flake8<4,>=3.3",
   "invoke",
   "parver",
+  "ruff==0.17.8",
   "sphinx",
   "towncrier",
 ]
@@ -83,45 +82,21 @@ version = { attr = "pipenv.__version__" }
 
 ## TESTING AND DEVELOPER CONFIGURATION BELOW ##
 
-[tool.black]
-line-length = 90
-include = '\.pyi?$'
-exclude = '''
-/(
-    \.eggs
-  | \.git
-  | \.github
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.pyre_configuration
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-  | pipenv/vendor
-  | pipenv/patched
-  | tests/pypi
-  | tests/test_artifacts
-  | get-pipenv.py
-  | pyproject.toml
-)
-'''
-
 [tool.ruff]
 target-version = "py311"
 
-line-length = 137
-exclude = [
+line-length = 90
+include = [ "*.py", "*.pyi" ]
+extend-exclude = [
   "get-pipenv.py",
   "pipenv/patched/*",
   "pipenv/vendor/*",
-  "tests/fixtures/*",
+  "tests/**/fixtures/*",
   "tests/pypi/*",
   "tests/test_artifacts/*",
 ]
 
+force-exclude = true
 lint.select = [
   "ASYNC",
   "B",
@@ -142,58 +117,17 @@ lint.select = [
   "YTT",
 ]
 lint.ignore = [
-  "B904",    # `raise` without `from` inside `except`
-  "PIE790",  # Unnecessary `pass` statement
   "PLC0415", # `import` should be placed at module level
   "PLW2901", # `for` loop variable overwritten
-  "TID252",  # Relative imports
-  # PEP 585/604 annotation rewrites unlocked by the py311 target; deferred
-  # to a dedicated modernization pass rather than mixed into other changes.
-  "UP006",
-  "UP007",
-  "UP017",
-  "UP035",
-  "UP038",
-  "UP045",
 ]
-lint.per-file-ignores = { "pipenv/cli/command.py" = [
-  "F811",
-], "pipenv/__init__.py" = [
-  "E402",
-  "E501",
-], "pipenv/utils/shell.py" = [
-  "E402",
-], "pipenv/utils/internet.py" = [
-  "E401",
-], "pipenv/utils/dependencies.py" = [
-  "TID252",
-], "pipenv/vendor/requirementslib/models/requirements.py" = [
-  "PLW0603",
-], "pipenv/vendor/requirementslib/models/utils.py" = [
-  "B018",
-], "pipenv/project.py" = [
-  "E501",
-  "F401",
-  "I",
-  "PLC1901",
-  "S101",
-], "pipenv/cli/options.py" = [
-  "B003",
-  "PIE800",
-  "PLW0603",
-], "pipenv/utils/processes.py" = [
-  "E741",
-], "pipenv/vendor/vistir/misc.py" = [
-  "E741",
-], "pipenv/vendor/pythonfinder/models/python.py" = [
-  "B015",
-] }
-lint.mccabe.max-complexity = 44
+lint.mccabe.max-complexity = 38
+# Allow some headroom for URLs and messages the formatter cannot wrap.
+lint.pycodestyle.max-line-length = 120
 lint.pylint.allow-magic-value-types = [ "int", "str" ]
-lint.pylint.max-args = 18
+lint.pylint.max-args = 15
 lint.pylint.max-branches = 34
-lint.pylint.max-returns = 38
-lint.pylint.max-statements = 155
+lint.pylint.max-returns = 14
+lint.pylint.max-statements = 152
 
 [tool.pyproject-fmt]
 # after how many column width split arrays/dicts into multiple lines, 1 will force always

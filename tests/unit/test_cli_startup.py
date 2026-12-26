@@ -29,7 +29,7 @@ def test_information_flags_skip_project_imports(flag, text):
     assert text in result.stdout
 
 
-def test_where_skips_pip_requirement_imports(tmp_path, monkeypatch):
+def test_where_skips_pip_requirement_and_network_imports(tmp_path, monkeypatch):
     pipfile = tmp_path / "Pipfile"
     pipfile.write_text("[packages]\n", encoding="utf-8")
     monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
@@ -40,7 +40,10 @@ def test_where_skips_pip_requirement_imports(tmp_path, monkeypatch):
             (
                 "import sys; from pipenv import cli; cli(); "
                 "assert 'pipenv.patched.pip._internal.req.req_install' not in sys.modules; "
-                "assert 'pipenv.patched.pip._internal.index.package_finder' not in sys.modules"
+                "assert 'pipenv.patched.pip._internal.index.package_finder' not in sys.modules; "
+                "assert 'pipenv.patched.pip._vendor.urllib3' not in sys.modules; "
+                "assert 'http.client' not in sys.modules; "
+                "assert 'ssl' not in sys.modules"
             ),
             "--where",
         ],

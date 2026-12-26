@@ -15,10 +15,11 @@ needed.  Coverage:
   exits → ``InternalError``; missing binary → ``InternalError`` with
   the install hint, both from the backend and from the dispatcher.
 """
+
 from __future__ import annotations
 
 import subprocess
-import sys
+import tomllib
 from pathlib import Path
 from unittest import mock
 
@@ -50,11 +51,6 @@ from pipenv.resolver.schema import (
     Source,
     VCSPin,
 )
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - exercised on 3.10 only
-    tomllib = None
 
 _PYPI = "https://pypi.org/simple"
 _PRIVATE = "https://private.example.com/simple"
@@ -302,8 +298,6 @@ class TestRenderPyproject:
 
     def test_non_primary_sources_are_explicit(self):
         text = self._render({"six": "six", "torch": f"torch -i {_PRIVATE}"})
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         data = tomllib.loads(text)
         # The primary index is passed as UV_DEFAULT_INDEX, not declared here.
         indexes = data["tool"]["uv"]["index"]
@@ -314,8 +308,6 @@ class TestRenderPyproject:
 
     def test_pins_to_primary_are_omitted(self):
         text = self._render({"requests": f"requests -i {_PYPI}"})
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         assert tomllib.loads(text)["tool"]["uv"].get("sources", {}) == {}
 
     def test_editable_path_becomes_path_source(self, tmp_path):
@@ -325,8 +317,6 @@ class TestRenderPyproject:
             {"localpkg": f"-e {pkg}"},
             entries={"localpkg": {"path": str(pkg), "editable": True}},
         )
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         data = tomllib.loads(text)
         assert data["project"]["dependencies"] == ["localpkg"]
         assert data["tool"]["uv"]["sources"]["localpkg"] == {
@@ -338,8 +328,6 @@ class TestRenderPyproject:
         text = self._render(
             {"six": "six", "odd": "odd"}, entries={"odd": {"skip_resolver": True}}
         )
-        if tomllib is None:
-            pytest.skip("tomllib unavailable")
         assert tomllib.loads(text)["project"]["dependencies"] == ["six"]
 
 
@@ -370,7 +358,9 @@ six==1.17.0 \\
 
 class TestParseCompileOutput:
     def test_blocks_hashes_and_via(self):
-        entries = {e.line.split("==")[0]: e for e in _parse_compile_output(_COMPILE_OUTPUT)}
+        entries = {
+            e.line.split("==")[0]: e for e in _parse_compile_output(_COMPILE_OUTPUT)
+        }
         assert entries["pluggy"].hashes == ["sha256:bbb", "sha256:aaa"]
         assert entries["pluggy"].via == ["pytest"]
         assert entries["six"].via == ["localpkg", "pytest"]
@@ -379,10 +369,7 @@ class TestParseCompileOutput:
 
 class TestFoldMarkers:
     def _deps(self, **markers):
-        return {
-            name: mock.Mock(markers=marker)
-            for name, marker in markers.items()
-        }
+        return {name: mock.Mock(markers=marker) for name, marker in markers.items()}
 
     def test_marker_guarded_root_propagates(self):
         parents = {"pytest": {""}, "pluggy": {"pytest"}}
@@ -443,9 +430,11 @@ class TestUnneededPinOnly:
 
 def _run_resolve(request, *, stdout="", stderr="", returncode=0, pipfile=({}, {})):
     completed = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
-    with mock.patch.object(uv_backend.shutil, "which", return_value="/usr/bin/uv"), \
-            mock.patch.object(uv_backend, "_pipfile_context", return_value=pipfile), \
-            mock.patch.object(uv_backend.subprocess, "run", return_value=completed) as run:
+    with (
+        mock.patch.object(uv_backend.shutil, "which", return_value="/usr/bin/uv"),
+        mock.patch.object(uv_backend, "_pipfile_context", return_value=pipfile),
+        mock.patch.object(uv_backend.subprocess, "run", return_value=completed) as run,
+    ):
         response = UvBackend().resolve(request)
     return response, run
 
@@ -502,8 +491,12 @@ class TestResolve:
                 LockedRequirement(name="colorama", version="*"),
             )
         )
-        request = _request({"pytest": "pytest"}, category="dev-packages",
-                           resolved_default_deps=resolved, pre=True)
+        request = _request(
+            {"pytest": "pytest"},
+            category="dev-packages",
+            resolved_default_deps=resolved,
+            pre=True,
+        )
         captured = {}
 
         def fake_run(cmd, **kwargs):
@@ -512,9 +505,11 @@ class TestResolve:
                 captured["constraints"] = fh.read()
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-        with mock.patch.object(uv_backend.shutil, "which", return_value="/usr/bin/uv"), \
-                mock.patch.object(uv_backend, "_pipfile_context", return_value=({}, {})), \
-                mock.patch.object(uv_backend.subprocess, "run", side_effect=fake_run):
+        with (
+            mock.patch.object(uv_backend.shutil, "which", return_value="/usr/bin/uv"),
+            mock.patch.object(uv_backend, "_pipfile_context", return_value=({}, {})),
+            mock.patch.object(uv_backend.subprocess, "run", side_effect=fake_run),
+        ):
             UvBackend().resolve(request)
         assert captured["constraints"] == "six==1.17.0\n"
 
@@ -555,10 +550,14 @@ class TestResolve:
                 ),
             )
 
-        with mock.patch("shutil.which", return_value="/usr/bin/uv"), mock.patch(
-            "pipenv.resolver.backends.uv._pipfile_context",
-            return_value=({}, {"pinned": "private"}),
-        ), mock.patch("subprocess.run", side_effect=fake_run):
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/uv"),
+            mock.patch(
+                "pipenv.resolver.backends.uv._pipfile_context",
+                return_value=({}, {"pinned": "private"}),
+            ),
+            mock.patch("subprocess.run", side_effect=fake_run),
+        ):
             response = UvBackend().resolve(
                 _request({"app": "app"}, category="dev-packages")
             )
@@ -572,12 +571,16 @@ class TestResolve:
             "pinned==1.0\n    # via\n"
             "    #   your-pipfile (pyproject.toml)\n    #   app\n"
         )
-        with mock.patch("shutil.which", return_value="/usr/bin/uv"), mock.patch(
-            "pipenv.resolver.backends.uv._pipfile_context",
-            return_value=({}, {"pinned": "private"}),
-        ), mock.patch(
-            "subprocess.run",
-            return_value=mock.Mock(returncode=0, stderr="", stdout=stdout),
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/uv"),
+            mock.patch(
+                "pipenv.resolver.backends.uv._pipfile_context",
+                return_value=({}, {"pinned": "private"}),
+            ),
+            mock.patch(
+                "subprocess.run",
+                return_value=mock.Mock(returncode=0, stderr="", stdout=stdout),
+            ),
         ):
             response = UvBackend().resolve(
                 _request({"app": "app"}, category="dev-packages")

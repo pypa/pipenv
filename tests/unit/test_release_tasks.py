@@ -54,9 +54,7 @@ def test_generate_changelog_removes_consumed_fragments(monkeypatch):
 
     release_tasks.generate_changelog.body(ctx)
 
-    ctx.run.assert_called_once_with(
-        "towncrier build --version 2026.7.0 --yes"
-    )
+    ctx.run.assert_called_once_with("towncrier build --version 2026.7.0 --yes")
 
 
 @pytest.mark.parametrize("pre", [False, True])
@@ -94,7 +92,11 @@ def test_release_preserves_literal_tag_notes(monkeypatch, tmp_path, pre, dry_run
     subprocess.run(["git", "init", "--quiet"], check=True)
     for key, value in [("user.name", "Release Test"), ("user.email", "test@example.com")]:
         subprocess.run(["git", "config", key, value], check=True)
-    subprocess.run(["git", "commit", "--allow-empty", "-m", "Initial commit"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "--allow-empty", "-m", "Initial commit"],
+        check=True,
+        capture_output=True,
+    )
     result = invoke.Context().run(tag_call.args[0], hide=True, **tag_call.kwargs)
 
     assert not result.stderr

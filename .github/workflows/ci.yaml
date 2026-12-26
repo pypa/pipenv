@@ -53,7 +53,7 @@ jobs:
         with:
           python-version: 3.x
       - run: |
-          python -m pip install pre-commit
+          python -m pip install pre-commit==4.6.0
           pre-commit run --all-files --verbose --show-diff-on-failure
   vendor:
     name: Vendoring

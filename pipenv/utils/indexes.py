@@ -6,10 +6,14 @@ import shlex
 from collections.abc import Mapping
 
 from pipenv.exceptions import PipenvUsageError
-from pipenv.patched.pip._vendor.urllib3.util import parse_url
 from pipenv.utils.constants import MYPY_RUNNING
 
-from .internet import _strip_credentials_from_url, create_mirror_source, is_pypi_url
+from .internet import (
+    _strip_credentials_from_url,
+    _urllib3_util,
+    create_mirror_source,
+    is_pypi_url,
+)
 
 if MYPY_RUNNING:
     from pipenv.project import Project, TSource  # noqa
@@ -39,7 +43,7 @@ def get_insecure_source_host(url, verify_ssl):
 
 
 def _source_host_port(url):
-    url_parts = parse_url(url)
+    url_parts = _urllib3_util().parse_url(url)
     host = url_parts.host
     if not host:
         return None, None
@@ -72,6 +76,7 @@ def prepare_pip_source_args(sources, pip_args=None):
     writes alongside the subprocess invocation (or from any user-configured
     keyring/netrc).  See GHSA-8xgg-v3jj-95m2.
     """
+
     def _add_trusted_host_if_needed(url, verify_ssl):
         host_and_port = get_insecure_source_host(url, verify_ssl)
         if host_and_port:
@@ -125,7 +130,7 @@ def get_project_index(
         return apply_trusted_hosts(source, trusted_hosts)
     try:
         source = project.sources.find_source(index)
-    except SourceNotFound:
+    except SourceNotFound as exc:
         # If the index is not found and it's not a valid URL, raise an error
         if not is_valid_url(index):
             available_sources = ", ".join(
@@ -135,7 +140,7 @@ def get_project_index(
                 f"Index '{index}' was not found in Pipfile sources and is not a valid URL.\n"
                 f"Available sources: {available_sources or 'none'}\n"
                 f"Hint: Use a valid URL or add the index to your Pipfile [[source]] section."
-            )
+            ) from exc
         src_name = project.sources.src_name_from_url(index)
         source = {"url": index, "verify_ssl": True, "name": src_name}
     return apply_trusted_hosts(source, trusted_hosts)

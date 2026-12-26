@@ -21,8 +21,9 @@ get_checkout_subdir = $(addprefix $(get_checkout_dir), $(1))
 pip-checkout-dir = $(get_checkout_dir)/patch-pip
 PY ?= python
 
+.PHONY: format
 format:
-	black pipenv/*.py
+	ruff format .
 
 .PHONY: install
 install:
@@ -113,7 +114,8 @@ pre-bump:
 
 .PHONY: lint
 lint:
-	ruff .
+	ruff check .
+	ruff format --check .
 
 man:
 	$(MAKE) -C docs $@

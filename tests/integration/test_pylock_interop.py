@@ -92,7 +92,7 @@ def test_named_lock_interop(pipenv_instance_file_pypi, tmp_path, backend):
             lock.write_bytes(original.replace(digest, b"0" * 64))
             shutil.rmtree(target)
             result = subprocess.run(args, check=False, capture_output=True, text=True)
-            assert (
-                result.returncode != 0 and "hash" in result.stderr.lower()
-            ), result.stderr
+            assert result.returncode != 0 and "hash" in result.stderr.lower(), (
+                result.stderr
+            )
             lock.write_bytes(original)

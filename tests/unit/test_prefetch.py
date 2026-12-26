@@ -15,6 +15,7 @@ Scope (per the perf-pre-fetch landing):
 The full network path is mocked at the ``urllib3.PoolManager`` and
 ``ParallelFetcher`` seams so the suite stays offline and fast.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -161,6 +162,7 @@ def _candidate(
 
 def _fake_cache(manifest_by_name: dict):
     """Build a fake :class:`ParsedManifestCache` reading from a dict."""
+
     class _C:
         def get(self, _index_url, name):
             m = manifest_by_name.get(name)
@@ -199,19 +201,19 @@ class TestPickWheel:
             hashes=[_hash("abc")],
         )
         cache = _fake_cache({"foo": [cand]})
-        assert _pick_wheel(
-            "foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags
-        ) is None
+        assert (
+            _pick_wheel("foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags)
+            is None
+        )
 
     def test_skips_sdists(self):
         target_tags = frozenset({("cp311", "cp311", "linux_x86_64")})
-        cand = _candidate(
-            version="1.0", is_wheel=False, hashes=[_hash("abc")]
-        )
+        cand = _candidate(version="1.0", is_wheel=False, hashes=[_hash("abc")])
         cache = _fake_cache({"foo": [cand]})
-        assert _pick_wheel(
-            "foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags
-        ) is None
+        assert (
+            _pick_wheel("foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags)
+            is None
+        )
 
     def test_skips_yanked(self):
         target_tags = frozenset({("cp311", "cp311", "linux_x86_64")})
@@ -222,9 +224,10 @@ class TestPickWheel:
             hashes=[_hash("abc")],
         )
         cache = _fake_cache({"foo": [cand]})
-        assert _pick_wheel(
-            "foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags
-        ) is None
+        assert (
+            _pick_wheel("foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags)
+            is None
+        )
 
     def test_skips_wrong_platform(self):
         # Wheel tags say cp310-macosx; target says cp311-linux.
@@ -235,9 +238,10 @@ class TestPickWheel:
             hashes=[_hash("abc")],
         )
         cache = _fake_cache({"foo": [cand]})
-        assert _pick_wheel(
-            "foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags
-        ) is None
+        assert (
+            _pick_wheel("foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags)
+            is None
+        )
 
     def test_skips_when_hash_not_in_lockfile(self):
         # The lockfile pins a DIFFERENT hash from what the candidate
@@ -250,9 +254,10 @@ class TestPickWheel:
             hashes=[_hash("other-hash")],
         )
         cache = _fake_cache({"foo": [cand]})
-        assert _pick_wheel(
-            "foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags
-        ) is None
+        assert (
+            _pick_wheel("foo", "1.0", {"sha256:abc"}, cache, ["https://idx"], target_tags)
+            is None
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -278,9 +283,7 @@ class TestPrefetchWheelsFastPaths:
         result = prefetch_wheels(
             project=MagicMock(),
             deps=[(dep, "foo==1.0")],
-            lockfile_section={
-                "foo": {"version": "==1.0", "hashes": ["sha256:abc"]}
-            },
+            lockfile_section={"foo": {"version": "==1.0", "hashes": ["sha256:abc"]}},
             sources=[],
         )
         assert result is None
@@ -377,9 +380,7 @@ class TestPrefetchWheelsHappyPath:
             "pipenv.utils.shell.project_python", lambda *a, **k: "/usr/bin/python3"
         )
         pool = MagicMock(side_effect=AssertionError("unexpected wheel download"))
-        monkeypatch.setattr(
-            "pipenv.patched.pip._vendor.urllib3.PoolManager", pool
-        )
+        monkeypatch.setattr("pipenv.patched.pip._vendor.urllib3.PoolManager", pool)
         project = MagicMock()
         project.s.PIPENV_CACHE_DIR = str(tmp_path)
         dep = MagicMock()
@@ -436,9 +437,7 @@ class TestPrefetchWheelsHappyPath:
 
         class _FakeSession:
             def request(self, method, url, **_kw):
-                return _fake_response(
-                    status=200, body=body_by_url.get(url, b"")
-                )
+                return _fake_response(status=200, body=body_by_url.get(url, b""))
 
             def clear(self):
                 pass
@@ -463,9 +462,7 @@ class TestPrefetchWheelsHappyPath:
             def populate(self, _targets):
                 return {}
 
-        monkeypatch.setattr(
-            "pipenv.resolver.fetcher.ParallelFetcher", _FakeFetcher
-        )
+        monkeypatch.setattr("pipenv.resolver.fetcher.ParallelFetcher", _FakeFetcher)
         monkeypatch.setattr(
             "pipenv.utils.shell.project_python",
             lambda *a, **k: "/usr/bin/python3",
@@ -488,8 +485,12 @@ class TestPrefetchWheelsHappyPath:
 
         assert result is not None
         result_dir = Path(result)
-        assert (result_dir / "foo-1.0-cp311-cp311-linux_x86_64.whl").read_bytes() == foo_body
-        assert (result_dir / "bar-2.0-cp311-cp311-linux_x86_64.whl").read_bytes() == bar_body
+        assert (
+            result_dir / "foo-1.0-cp311-cp311-linux_x86_64.whl"
+        ).read_bytes() == foo_body
+        assert (
+            result_dir / "bar-2.0-cp311-cp311-linux_x86_64.whl"
+        ).read_bytes() == bar_body
 
     def test_no_matching_wheel_returns_none(self, tmp_path, monkeypatch):
         # Target tag doesn't match any candidate → pre-fetch returns
@@ -526,9 +527,7 @@ class TestPrefetchWheelsHappyPath:
             def populate(self, _targets):
                 return {}
 
-        monkeypatch.setattr(
-            "pipenv.resolver.fetcher.ParallelFetcher", _FakeFetcher
-        )
+        monkeypatch.setattr("pipenv.resolver.fetcher.ParallelFetcher", _FakeFetcher)
         monkeypatch.setattr(
             "pipenv.utils.shell.project_python",
             lambda *a, **k: "/usr/bin/python3",
@@ -539,9 +538,7 @@ class TestPrefetchWheelsHappyPath:
         result = prefetch_wheels(
             project=MagicMock(),
             deps=[(dep, "foo==1.0")],
-            lockfile_section={
-                "foo": {"version": "==1.0", "hashes": ["sha256:abc"]}
-            },
+            lockfile_section={"foo": {"version": "==1.0", "hashes": ["sha256:abc"]}},
             sources=[{"name": "pypi", "url": "https://pypi.org/simple"}],
         )
         assert result is None
@@ -565,9 +562,7 @@ class TestPrefetchWheelsHappyPath:
         result = prefetch_wheels(
             project=MagicMock(),
             deps=[(dep, "foo==1.0")],
-            lockfile_section={
-                "foo": {"version": "==1.0", "hashes": ["sha256:abc"]}
-            },
+            lockfile_section={"foo": {"version": "==1.0", "hashes": ["sha256:abc"]}},
             sources=[{"name": "pypi", "url": "https://pypi.org/simple"}],
         )
         assert result is None

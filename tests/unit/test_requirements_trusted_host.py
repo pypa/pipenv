@@ -10,7 +10,11 @@ import pytest
 
 SOURCES = [
     {"url": "https://pypi.org/simple", "name": "pypi", "verify_ssl": True},
-    {"url": "https://user:${TOKEN}@private.example:8443/simple", "name": "private", "verify_ssl": False},
+    {
+        "url": "https://user:${TOKEN}@private.example:8443/simple",
+        "name": "private",
+        "verify_ssl": False,
+    },
     {"url": "https://other.example/simple", "name": "other", "verify_ssl": False},
     {"url": "https://${PRIVATE_HOST}/simple", "name": "env-host", "verify_ssl": False},
 ]
@@ -28,7 +32,11 @@ def test_requirements_trusted_host(tmp_path, no_lock):
     )
     lock = json.dumps(
         {
-            "_meta": {"sources": SOURCES, "hash": {"sha256": "0" * 64}, "pipfile-spec": 6},
+            "_meta": {
+                "sources": SOURCES,
+                "hash": {"sha256": "0" * 64},
+                "pipfile-spec": 6,
+            },
             "default": {"example": {"version": "==1.2.3"}},
             "develop": {},
         }
@@ -36,11 +44,18 @@ def test_requirements_trusted_host(tmp_path, no_lock):
     (tmp_path / "Pipfile").write_text(pipfile)
     (tmp_path / "Pipfile.lock").write_text(lock)
     env = os.environ.copy()
-    env.update(PYTHONPATH=str(source), PIPENV_PIPFILE=str(tmp_path / "Pipfile"), PIPENV_IGNORE_VIRTUALENVS="1", PIPENV_DONT_LOAD_ENV="1")
+    env.update(
+        PYTHONPATH=str(source),
+        PIPENV_PIPFILE=str(tmp_path / "Pipfile"),
+        PIPENV_IGNORE_VIRTUALENVS="1",
+        PIPENV_DONT_LOAD_ENV="1",
+    )
     args = [sys.executable, "-m", "pipenv", "requirements"]
     if no_lock:
         args.append("--no-lock")
-    result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        args, cwd=tmp_path, env=env, text=True, capture_output=True, check=False
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
         "-i https://pypi.org/simple",
@@ -73,19 +88,33 @@ def test_get_insecure_source_host(url, verify_ssl, expected):
 @pytest.mark.parametrize(
     ("url", "verify_ssl", "expected"),
     [
-        ("https://user:password@private.example:8443/simple", False, "private.example:8443"),
+        (
+            "https://user:password@private.example:8443/simple",
+            False,
+            "private.example:8443",
+        ),
         ("https://user:p%40ss%3Aword@private.example/simple", False, "private.example"),
         ("https://token-only@private.example/simple", False, "private.example"),
         ("https://${USER}:${TOKEN}@private.example/simple", False, "private.example"),
-        ("https://user:password@$PRIVATE_HOST:8443/simple", False, "${PRIVATE_HOST}:8443"),
+        (
+            "https://user:password@$PRIVATE_HOST:8443/simple",
+            False,
+            "${PRIVATE_HOST}:8443",
+        ),
         ("https://user:password@[2001:db8::1]:8443/simple", False, "[2001:db8::1]:8443"),
-        ("https://private.example/simple?token=query-token#fragment-token", False, "private.example"),
+        (
+            "https://private.example/simple?token=query-token#fragment-token",
+            False,
+            "private.example",
+        ),
         ("https://user:password@private.example/simple", True, None),
         ("file:///tmp/simple", False, None),
         ("https://user:password@private.example:invalid/simple", False, None),
     ],
 )
-def test_print_trusted_host_excludes_credentials(url, verify_ssl, expected, capsys, monkeypatch):
+def test_print_trusted_host_excludes_credentials(
+    url, verify_ssl, expected, capsys, monkeypatch
+):
     from pipenv.routines.requirements import _print_trusted_host
 
     monkeypatch.setenv("USER", "expanded-user")

@@ -115,11 +115,16 @@ def test_convert_deps_to_pip_extras_no_version():
             {
                 "FooProject": {
                     "version": "==1.2",
-                    "hashes": ["sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"],
+                    "hashes": [
+                        "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                    ],
                 }
             },
             {
-                "FooProject": "FooProject==1.2  --hash=sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                "FooProject": (
+                    "FooProject==1.2  --hash="
+                    "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                )
             },
         ),
         (
@@ -127,11 +132,16 @@ def test_convert_deps_to_pip_extras_no_version():
                 "FooProject": {
                     "version": "==1.2",
                     "extras": ["stuff"],
-                    "hashes": ["sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"],
+                    "hashes": [
+                        "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                    ],
                 }
             },
             {
-                "FooProject": "FooProject[stuff]==1.2  --hash=sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                "FooProject": (
+                    "FooProject[stuff]==1.2  --hash="
+                    "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+                )
             },
         ),
         (
@@ -404,8 +414,11 @@ class TestUtils:
             ("Python 3.6.2 :: Continuum Analytics, Inc.", "3.6.2"),
             ("Python 3.6.20 :: Continuum Analytics, Inc.", "3.6.20"),
             (
-                "Python 3.5.3 (3f6eaa010fce78cc7973bdc1dfdb95970f08fed2, "
-                "Jan 13 2018, 18:14:01)\n[PyPy 5.10.1 with GCC 4.2.1 Compatible Apple LLVM 9.0.0 (clang-900.0.39.2)]",
+                (
+                    "Python 3.5.3 (3f6eaa010fce78cc7973bdc1dfdb95970f08fed2, "
+                    "Jan 13 2018, 18:14:01)\n"
+                    "[PyPy 5.10.1 with GCC 4.2.1 Compatible Apple LLVM 9.0.0 (clang-900.0.39.2)]"
+                ),
                 "3.5.3",
             ),
         ],
@@ -470,7 +483,9 @@ class TestUtils:
         mock_session = mock.MagicMock()
         mock_session.get.return_value = mock_response
 
-        with mock.patch.object(internet, "get_requests_session", return_value=mock_session):
+        with mock.patch.object(
+            internet, "get_requests_session", return_value=mock_session
+        ):
             internet.download_file(url, str(output))
 
         assert output.exists()
@@ -526,12 +541,12 @@ twine = "*"
         """Blank lines placed by the user within a section survive cleanup. (#5914)"""
         toml_data = (
             "[packages]\n"
-            "requests = \"==2.31.0\"\n"
+            'requests = "==2.31.0"\n'
             "\n"
-            "flask = \"==2.0.0\"\n"
+            'flask = "==2.0.0"\n'
             "\n"
             "[dev-packages]\n"
-            "pytest = \"*\"\n"
+            'pytest = "*"\n'
         )
         result = toml.cleanup_toml(toml_data)
         lines = result.split("\n")
@@ -541,20 +556,13 @@ twine = "*"
     @pytest.mark.utils
     def test_cleanup_toml_collapses_multiple_blank_lines(self):
         """Multiple consecutive blank lines are collapsed to a single one. (#5914)"""
-        toml_data = (
-            "[packages]\n"
-            "requests = \"==2.31.0\"\n"
-            "\n"
-            "\n"
-            "\n"
-            "flask = \"==2.0.0\"\n"
-        )
+        toml_data = '[packages]\nrequests = "==2.31.0"\n\n\n\nflask = "==2.0.0"\n'
         result = toml.cleanup_toml(toml_data)
         lines = result.split("\n")
         # No two consecutive blank lines should remain.
         for i in range(len(lines) - 1):
             assert not (lines[i] == "" and lines[i + 1] == ""), (
-                f"Found consecutive blank lines at indices {i} and {i+1}"
+                f"Found consecutive blank lines at indices {i} and {i + 1}"
             )
 
     @pytest.mark.utils
@@ -562,16 +570,14 @@ twine = "*"
         """A blank line is inserted before a section header if one is missing. (#5914)"""
         toml_data = (
             "[packages]\n"
-            "requests = \"==2.31.0\"\n"
+            'requests = "==2.31.0"\n'
             "[dev-packages]\n"  # no blank line before this
-            "pytest = \"*\"\n"
+            'pytest = "*"\n'
         )
         result = toml.cleanup_toml(toml_data)
         lines = result.split("\n")
         dev_idx = lines.index("[dev-packages]")
-        assert lines[dev_idx - 1] == "", (
-            "Expected a blank line before [dev-packages]"
-        )
+        assert lines[dev_idx - 1] == "", "Expected a blank line before [dev-packages]"
 
     @pytest.mark.utils
     @pytest.mark.parametrize(
@@ -836,16 +842,19 @@ twine = "*"
     @pytest.mark.utils
     # substring search in version handles special-case of MSYS2 MinGW CPython
     # https://github.com/msys2/MINGW-packages/blob/master/mingw-w64-python/0017-sysconfig-treat-MINGW-builds-as-POSIX-builds.patch#L24
-    @pytest.mark.skipif(os.name != "nt" or "GCC" in sys.version, reason="Windows test only")
+    @pytest.mark.skipif(
+        os.name != "nt" or "GCC" in sys.version, reason="Windows test only"
+    )
     def test_virtualenv_scripts_dir_nt(self):
-        """
-        """
-        assert str(virtualenv.virtualenv_scripts_dir('foobar')) == 'foobar\\Scripts'
+        """ """
+        assert str(virtualenv.virtualenv_scripts_dir("foobar")) == "foobar\\Scripts"
 
     @pytest.mark.utils
-    @pytest.mark.skipif(os.name == "nt" and "GCC" not in sys.version, reason="POSIX test only")
+    @pytest.mark.skipif(
+        os.name == "nt" and "GCC" not in sys.version, reason="POSIX test only"
+    )
     def test_virtualenv_scripts_dir_posix(self):
-        assert str(virtualenv.virtualenv_scripts_dir('foobar')) == 'foobar/bin'
+        assert str(virtualenv.virtualenv_scripts_dir("foobar")) == "foobar/bin"
 
     @pytest.mark.utils
     def test_find_package_name_from_directory_ignores_subdirectory_setup(self, tmp_path):
@@ -1018,7 +1027,6 @@ class TestPipConfigurationParsing:
             os.chdir(original_dir)
 
 
-
 class TestEnsureProjectPythonVersionMismatch:
     """Tests for ensure_project detecting Python version mismatch (GitHub issue #6141).
 
@@ -1175,7 +1183,7 @@ class TestPythonVersionMatchesRequired:
             # Additional substring traps
             ("3.9.1", "3.9", True),
             ("3.9.10", "3.9", True),
-            ("3.10.0", "3.1", False),   # "3.1" would match "3.1x.y" as substring
+            ("3.10.0", "3.1", False),  # "3.1" would match "3.1x.y" as substring
             ("3.13.1", "3.1", False),
             ("3.11.0", "3.1", False),
             # Major version mismatch
@@ -1212,11 +1220,12 @@ class TestPythonVersionMatchesRequired:
         assert _python_version_matches_required(actual, required) is expected
 
 
-
 class TestPipfileVenvInProject:
     """Tests for the [pipenv] venv_in_project Pipfile directive."""
 
-    def _make_project_with_pipfile(self, tmp_path, monkeypatch, pipfile_content, env_var=None):
+    def _make_project_with_pipfile(
+        self, tmp_path, monkeypatch, pipfile_content, env_var=None
+    ):
         """Create a Project mock with parsed_pipfile from the given content."""
         from pipenv.environments import Setting
         from pipenv.vendor import tomlkit
@@ -1247,7 +1256,7 @@ class TestPipfileVenvInProject:
     @pytest.mark.utils
     def test_pipfile_venv_in_project_true(self, tmp_path, monkeypatch):
         """When [pipenv] venv_in_project = true in Pipfile, is_venv_in_project returns True."""
-        pipfile = '[pipenv]\nvenv_in_project = true\n\n[packages]\n\n[dev-packages]\n'
+        pipfile = "[pipenv]\nvenv_in_project = true\n\n[packages]\n\n[dev-packages]\n"
         project = self._make_project_with_pipfile(tmp_path, monkeypatch, pipfile)
         assert project.venv_locator._pipfile_venv_in_project() is True
         assert project.venv_locator.is_venv_in_project() is True
@@ -1255,7 +1264,7 @@ class TestPipfileVenvInProject:
     @pytest.mark.utils
     def test_pipfile_venv_in_project_false(self, tmp_path, monkeypatch):
         """When [pipenv] venv_in_project = false in Pipfile, is_venv_in_project returns False."""
-        pipfile = '[pipenv]\nvenv_in_project = false\n\n[packages]\n\n[dev-packages]\n'
+        pipfile = "[pipenv]\nvenv_in_project = false\n\n[packages]\n\n[dev-packages]\n"
         project = self._make_project_with_pipfile(tmp_path, monkeypatch, pipfile)
         assert project.venv_locator._pipfile_venv_in_project() is False
         assert project.venv_locator.is_venv_in_project() is False
@@ -1263,24 +1272,27 @@ class TestPipfileVenvInProject:
     @pytest.mark.utils
     def test_pipfile_venv_in_project_not_set(self, tmp_path, monkeypatch):
         """When [pipenv] section has no venv_in_project, _pipfile_venv_in_project returns None."""
-        pipfile = '[packages]\n\n[dev-packages]\n'
+        pipfile = "[packages]\n\n[dev-packages]\n"
         project = self._make_project_with_pipfile(tmp_path, monkeypatch, pipfile)
         assert project.venv_locator._pipfile_venv_in_project() is None
 
     @pytest.mark.utils
     def test_env_var_true_overrides_pipfile_false(self, tmp_path, monkeypatch):
         """Environment variable PIPENV_VENV_IN_PROJECT=1 overrides Pipfile venv_in_project=false."""
-        pipfile = '[pipenv]\nvenv_in_project = false\n\n[packages]\n\n[dev-packages]\n'
-        project = self._make_project_with_pipfile(tmp_path, monkeypatch, pipfile, env_var=True)
+        pipfile = "[pipenv]\nvenv_in_project = false\n\n[packages]\n\n[dev-packages]\n"
+        project = self._make_project_with_pipfile(
+            tmp_path, monkeypatch, pipfile, env_var=True
+        )
         assert project.venv_locator.is_venv_in_project() is True
 
     @pytest.mark.utils
     def test_env_var_false_overrides_pipfile_true(self, tmp_path, monkeypatch):
         """Environment variable PIPENV_VENV_IN_PROJECT=0 overrides Pipfile venv_in_project=true."""
-        pipfile = '[pipenv]\nvenv_in_project = true\n\n[packages]\n\n[dev-packages]\n'
-        project = self._make_project_with_pipfile(tmp_path, monkeypatch, pipfile, env_var=False)
+        pipfile = "[pipenv]\nvenv_in_project = true\n\n[packages]\n\n[dev-packages]\n"
+        project = self._make_project_with_pipfile(
+            tmp_path, monkeypatch, pipfile, env_var=False
+        )
         assert project.venv_locator.is_venv_in_project() is False
-
 
 
 class TestPipfilePythonOverride:
@@ -1480,7 +1492,9 @@ class TestPipfilePythonOverride:
             captured.update(kwargs)
             return mock.sentinel.finder
 
-        monkeypatch.setattr("pipenv.utils.resolver.get_package_finder", fake_get_package_finder)
+        monkeypatch.setattr(
+            "pipenv.utils.resolver.get_package_finder", fake_get_package_finder
+        )
         # Mock the session property so that _build_session() is never invoked;
         # this unit test only needs to verify that package_finder passes the
         # correct py_version_info, not that a real PipSession is created.
@@ -1519,7 +1533,9 @@ class TestLockedRequirementFromInstallRequirement:
     # Shared mock-builder
     # ------------------------------------------------------------------
 
-    def _make_install_req(self, name, link_url=None, specifier=None, extras=None, markers=None):
+    def _make_install_req(
+        self, name, link_url=None, specifier=None, extras=None, markers=None
+    ):
         """Build a mock InstallRequirement that ``from_install_requirement``
         understands.  Mirrors the helper from the deleted legacy test class
         verbatim so that mock-shape parity is preserved across the port.
@@ -1592,9 +1608,7 @@ class TestLockedRequirementFromInstallRequirement:
         url = "file:///tmp/my_package-1.0.0-py3-none-any.whl"
         req = self._make_install_req("my-package", link_url=url)
 
-        lr = LockedRequirement.from_install_requirement(
-            req, pipfile_entry={"file": url}
-        )
+        lr = LockedRequirement.from_install_requirement(req, pipfile_entry={"file": url})
 
         assert lr.name == "my-package"
         assert lr.file == url
@@ -2070,11 +2084,13 @@ class TestCreatePipfileVersionConsistency:
         # (see the comment near the import for the perf rationale), so we
         # patch the canonical source rather than the now-absent module
         # attribute on ``pipenv.project``.
-        with patch("pipenv.project.python_version", side_effect=fake_pv), \
-             patch(
-                 "pipenv.patched.pip._internal.commands.install.InstallCommand",
-                 return_value=fake_cmd,
-             ):
+        with (
+            patch("pipenv.project.python_version", side_effect=fake_pv),
+            patch(
+                "pipenv.patched.pip._internal.commands.install.InstallCommand",
+                return_value=fake_cmd,
+            ),
+        ):
             Project.create_pipfile(project, python=python)
 
         return written_data
@@ -2116,7 +2132,9 @@ class TestCreatePipfileVersionConsistency:
         def fake_pv(path):
             return explicit_ver if path == explicit_path else None
 
-        written_data = self._call_create_pipfile(project, python=explicit_path, fake_pv=fake_pv)
+        written_data = self._call_create_pipfile(
+            project, python=explicit_path, fake_pv=fake_pv
+        )
 
         requires = written_data.get("requires", {})
         assert requires.get("python_version") == "3.12"
@@ -2177,7 +2195,9 @@ class TestAddPipfileEntryPreservesVersionSpecifiers:
         assert "extras" in pydantic_entry, "extras key was stripped from pydantic entry"
 
     @pytest.mark.utils
-    def test_add_dev_package_preserves_packages_version_specifier(self, tmp_path, monkeypatch):
+    def test_add_dev_package_preserves_packages_version_specifier(
+        self, tmp_path, monkeypatch
+    ):
         """add_pipfile_entry_to_pipfile must not corrupt version specifiers in
         unrelated sections (e.g. adding to [dev-packages] must leave [packages] intact).
         """
@@ -2296,8 +2316,12 @@ class TestCreateBuiltinVenvCmd:
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
         project, _ = self._make_project(tmp_path)
-        cmd_no = _create_builtin_venv_cmd(project, "/usr/bin/python3", site_packages=False)
-        cmd_yes = _create_builtin_venv_cmd(project, "/usr/bin/python3", site_packages=True)
+        cmd_no = _create_builtin_venv_cmd(
+            project, "/usr/bin/python3", site_packages=False
+        )
+        cmd_yes = _create_builtin_venv_cmd(
+            project, "/usr/bin/python3", site_packages=True
+        )
         assert "--system-site-packages" not in cmd_no
         assert "--system-site-packages" in cmd_yes
 
@@ -2357,11 +2381,15 @@ class TestDoCreateVirtualenvFallback:
         monkeypatch.setattr(venv_mod, "python_version", lambda p: "3.10.0")
         monkeypatch.setattr(venv_mod, "do_where", lambda *a, **kw: None)
         # Environment is imported lazily inside do_create_virtualenv; patch at source.
-        monkeypatch.setattr("pipenv.environment.Environment.__init__", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "pipenv.environment.Environment.__init__", lambda *a, **kw: None
+        )
 
         # Should not raise — the fallback succeeded
         venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
-        assert call_count["n"] == 2, "Expected two subprocess calls (virtualenv + venv fallback)"
+        assert call_count["n"] == 2, (
+            "Expected two subprocess calls (virtualenv + venv fallback)"
+        )
 
     @pytest.mark.utils
     def test_raises_if_both_virtualenv_and_venv_fail(self, tmp_path, monkeypatch):
@@ -2410,7 +2438,9 @@ class TestDoCreateVirtualenvFallback:
         with pytest.raises(VirtualenvCreationException):
             venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
 
-        assert call_count["n"] == 1, "Fallback must not be attempted when creator is explicit"
+        assert call_count["n"] == 1, (
+            "Fallback must not be attempted when creator is explicit"
+        )
 
 
 class TestVirtualenvRichMarkupEscaping:
@@ -2490,7 +2520,9 @@ class TestVirtualenvRichMarkupEscaping:
         monkeypatch.setattr(venv_mod, "create_tracked_tempdir", lambda: str(tmp_path))
         monkeypatch.setattr(venv_mod, "python_version", lambda p: "3.10.0")
         monkeypatch.setattr(venv_mod, "do_where", lambda *a, **kw: None)
-        monkeypatch.setattr("pipenv.environment.Environment.__init__", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "pipenv.environment.Environment.__init__", lambda *a, **kw: None
+        )
 
         venv_mod.do_create_virtualenv(project, python="/usr/bin/python3")
 
@@ -2530,11 +2562,18 @@ class TestResolverCreateCrossGroupIndexLookup:
         # configures its accessors via the MagicMock attribute tree.
         sources_list = [
             {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True},
-            {"name": "private", "url": "https://private.example.com/simple", "verify_ssl": True},
+            {
+                "name": "private",
+                "url": "https://private.example.com/simple",
+                "verify_ssl": True,
+            },
         ]
         project.sources.all = sources_list
         project.sources.pipfile_sources.return_value = sources_list
-        project.sources.get_default_index.return_value = {"name": "pypi", "url": "https://pypi.org/simple"}
+        project.sources.get_default_index.return_value = {
+            "name": "pypi",
+            "url": "https://pypi.org/simple",
+        }
         project.s.PIPENV_CACHE_DIR = "/tmp/cache"
         project.s.PIPENV_SPINNER = "dots"
         project.settings.get.return_value = True
@@ -2569,10 +2608,13 @@ class TestResolverCreateCrossGroupIndexLookup:
         fake_resolver.skipped = {}
         fake_resolver.initial_constraints = set()
 
-        with patch(
-            "pipenv.utils.resolver.create_tracked_tempdir",
-            return_value=str(tmp_path),
-        ), patch.object(Resolver, "__init__", return_value=None) as mock_init:
+        with (
+            patch(
+                "pipenv.utils.resolver.create_tracked_tempdir",
+                return_value=str(tmp_path),
+            ),
+            patch.object(Resolver, "__init__", return_value=None) as mock_init,
+        ):
             # We call create() and capture what index_lookup ends up as.
             # __init__ is stubbed so no real Resolver object is built.
             captured = {}
@@ -2585,11 +2627,14 @@ class TestResolverCreateCrossGroupIndexLookup:
             # Provide a minimal dep string for the dev category
             deps = {"dev-tool": "dev-tool -i https://private.example.com/simple"}
 
-            with patch(
-                "pipenv.utils.resolver.expansive_install_req_from_line"
-            ) as mock_eirl, patch(
-                "pipenv.utils.resolver.parse_indexes",
-                return_value=(None, None, None, []),
+            with (
+                patch(
+                    "pipenv.utils.resolver.expansive_install_req_from_line"
+                ) as mock_eirl,
+                patch(
+                    "pipenv.utils.resolver.parse_indexes",
+                    return_value=(None, None, None, []),
+                ),
             ):
                 mock_req = mock.MagicMock()
                 mock_req.markers = None
@@ -2636,10 +2681,13 @@ class TestResolverCreateCrossGroupIndexLookup:
 
         captured = {}
 
-        with patch(
-            "pipenv.utils.resolver.create_tracked_tempdir",
-            return_value=str(tmp_path),
-        ), patch.object(Resolver, "__init__", return_value=None) as mock_init:
+        with (
+            patch(
+                "pipenv.utils.resolver.create_tracked_tempdir",
+                return_value=str(tmp_path),
+            ),
+            patch.object(Resolver, "__init__", return_value=None) as mock_init,
+        ):
 
             def capture_init(self_inner, *args, **kwargs):
                 captured["index_lookup"] = kwargs.get("index_lookup", {})
@@ -2648,11 +2696,14 @@ class TestResolverCreateCrossGroupIndexLookup:
 
             deps = {"shared-lib": "shared-lib -i https://test.pypi.org/simple"}
 
-            with patch(
-                "pipenv.utils.resolver.expansive_install_req_from_line"
-            ) as mock_eirl, patch(
-                "pipenv.utils.resolver.parse_indexes",
-                return_value=(None, None, None, []),
+            with (
+                patch(
+                    "pipenv.utils.resolver.expansive_install_req_from_line"
+                ) as mock_eirl,
+                patch(
+                    "pipenv.utils.resolver.parse_indexes",
+                    return_value=(None, None, None, []),
+                ),
             ):
                 mock_req = mock.MagicMock()
                 mock_req.markers = None
@@ -2674,7 +2725,6 @@ class TestResolverCreateCrossGroupIndexLookup:
         assert index_lookup.get("shared-lib") == "testpypi", (
             "Current category's index must not be overridden by another section's entry."
         )
-
 
 
 # --- Regression tests for env-var expansion in source URLs (GH-6625) ---
@@ -2765,9 +2815,7 @@ def test_expand_url_credentials_encodes_only_expanded_values(
     monkeypatch.setenv("COLON_VALUE", "a:b")
     monkeypatch.delenv("UNSET_VAR_12345", raising=False)
 
-    result = shell.expand_url_credentials(
-        f"https://{userinfo}@pypi.example.com/simple"
-    )
+    result = shell.expand_url_credentials(f"https://{userinfo}@pypi.example.com/simple")
     assert result == f"https://{expected}@pypi.example.com/simple"
 
 
@@ -2877,9 +2925,7 @@ class TestTargetMarkerEnvironment:
         project = mock.MagicMock()
         project.venv_locator.exists = True
         project.venv_locator._which.return_value = "/fake/venv/bin/python"
-        monkeypatch.setattr(
-            install, "_python_version_for_path", lambda _path: running
-        )
+        monkeypatch.setattr(install, "_python_version_for_path", lambda _path: running)
         assert install._target_marker_environment(project) is None
 
     @pytest.mark.utils

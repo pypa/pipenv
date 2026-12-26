@@ -24,6 +24,7 @@ initiative.
 
 Phase-1 scope: data-only.  No I/O, no parsing logic, no HTTP code.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

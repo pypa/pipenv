@@ -12,7 +12,11 @@ def _project():
     project = mock.MagicMock()
     project.lockfile.content = {"default": {}, "develop": {"pytest": {}}}
     project.lockfile.meta.return_value = {}
-    project.pipfile.generate_entry.return_value = ("requests", "requests", {"version": "*"})
+    project.pipfile.generate_entry.return_value = (
+        "requests",
+        "requests",
+        {"version": "*"},
+    )
     project.pipfile.remove_package.return_value = True
     project.pipfile.get_section.return_value = {"pytest": "*"}
     return project
@@ -21,7 +25,9 @@ def _project():
 @pytest.fixture(autouse=True)
 def _patch_resolution(monkeypatch):
     monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.MagicMock())
-    monkeypatch.setattr("pipenv.routines.uninstall.venv_resolve_deps", mock.MagicMock(return_value={}))
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall.venv_resolve_deps", mock.MagicMock(return_value={})
+    )
     monkeypatch.setattr(
         "pipenv.routines.uninstall.expansive_install_req_from_line",
         mock.MagicMock(return_value=(mock.MagicMock(), None)),
@@ -89,7 +95,9 @@ def test_uninstall_from_environment_prints_pip_stderr_on_failure(monkeypatch):
     monkeypatch.setattr("pipenv.routines.uninstall.get_runnable_pip", lambda: "pip")
     monkeypatch.setattr(
         "pipenv.utils.processes.subprocess_run",
-        lambda *a, **k: mock.MagicMock(returncode=1, stdout="", stderr="Permission denied: site-packages"),
+        lambda *a, **k: mock.MagicMock(
+            returncode=1, stdout="", stderr="Permission denied: site-packages"
+        ),
     )
 
     with mock.patch("pipenv.routines.uninstall.console.print") as print_mock:

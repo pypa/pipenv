@@ -16,9 +16,7 @@ def audit_project():
     return proj
 
 
-def test_audit_exits_non_zero_when_pip_audit_is_not_installed(
-    monkeypatch, audit_project
-):
+def test_audit_exits_non_zero_when_pip_audit_is_not_installed(monkeypatch, audit_project):
     monkeypatch.setattr(audit, "is_pip_audit_installed", lambda *a, **kw: False)
     monkeypatch.setattr(audit, "install_pip_audit", lambda *a, **kw: False)
     run = mock.MagicMock()

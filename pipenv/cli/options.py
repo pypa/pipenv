@@ -210,7 +210,10 @@ def _add_python_option(p):
 
 def _add_pypi_mirror_option(p):
     p.add_argument(
-        "--pypi-mirror", dest="pypi_mirror", default=_SHARED_DEFAULT, help="Specify a PyPI mirror."
+        "--pypi-mirror",
+        dest="pypi_mirror",
+        default=_SHARED_DEFAULT,
+        help="Specify a PyPI mirror.",
     )
 
 
@@ -526,11 +529,25 @@ class _PipenvArgumentParser(argparse.ArgumentParser):
 
 def _add_migrate_parser(subs):
     p = subs.add_parser(
-        "migrate", add_help=False, help="Convert Pipfile projects to pyproject.toml and pylock.toml."
+        "migrate",
+        add_help=False,
+        help="Convert Pipfile projects to pyproject.toml and pylock.toml.",
     )
     p.add_argument("-h", "--help", action="store_true")
-    p.add_argument("--dry-run", action="store_true", help="Validate without changing project files.")
-    p.add_argument("--keep-legacy", action="store_true", help="Leave the original files active.")
+    p.add_argument(
+        "--dry-run", action="store_true", help="Validate without changing project files."
+    )
+    p.add_argument(
+        "--keep-legacy", action="store_true", help="Leave the original files active."
+    )
+
+
+def _add_scripts_parser(subs):
+    p = subs.add_parser(
+        "scripts", add_help=False, help="List scripts in current environment config."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    _add_common_options(p)
 
 
 def build_parser():
@@ -753,9 +770,7 @@ def build_parser():
     p.add_argument(
         "run_command", metavar="command", nargs="?", default=None, help="Command to run."
     )
-    p.add_argument(
-        "run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS
-    )
+    p.add_argument("run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     # ── check ─────────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -951,12 +966,7 @@ def build_parser():
     _add_verbose_option(p)
     _add_python_option(p)
 
-    # ── scripts ───────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "scripts", add_help=False, help="List scripts in current environment config."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    _add_common_options(p)
+    _add_scripts_parser(subs)
 
     # ── verify ────────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -1046,7 +1056,9 @@ def build_state(args):
     raw_backend = getattr(args, "backend", None)
     raw_resolver = getattr(args, "resolver", None)
     chosen = raw_backend if raw_backend else raw_resolver
-    state.resolver = chosen.strip() if isinstance(chosen, str) and chosen.strip() else None
+    state.resolver = (
+        chosen.strip() if isinstance(chosen, str) and chosen.strip() else None
+    )
 
     # ── Validation ───────────────────────────────────────────────────────────
     if state.python:
@@ -1055,7 +1067,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     if state.pypi_mirror:
         try:
@@ -1063,7 +1075,7 @@ def build_state(args):
         except ValueError as e:
             from pipenv.exceptions import PipenvUsageError
 
-            raise PipenvUsageError(str(e))
+            raise PipenvUsageError(str(e)) from e
 
     # ── Verbosity ────────────────────────────────────────────────────────────
     if state.verbose and state.quiet:

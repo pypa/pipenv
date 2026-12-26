@@ -147,7 +147,7 @@ def build_dists(ctx):
 
 @invoke.task(build_dists)
 def upload_dists(ctx, repo="pypi"):
-    dist_pattern = f'{PACKAGE_NAME.replace("-", "[-_]")}-*'
+    dist_pattern = f"{PACKAGE_NAME.replace('-', '[-_]')}-*"
     artifacts = list(ROOT.joinpath("dist").glob(dist_pattern))
     filename_display = "\n".join(f"  {a}" for a in artifacts)
     print(f"[release] Will upload:\n{filename_display}")

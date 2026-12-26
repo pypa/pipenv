@@ -1179,13 +1179,13 @@ sdist = {name = "pluggy-1.7.0.tar.gz", upload-time = 2026-10-15T09:50:58.343484Z
 
 [[packages]]
 name = "pre-commit"
-version = "2.21.0"
-marker = "('dev' in dependency_groups) and (python_version >= '3.7')"
+version = "4.6.0"
+marker = "('dev' in dependency_groups) and (python_version >= '3.10')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "pre_commit-2.21.0-py2.py3-none-any.whl", upload-time = 2022-12-25T22:52:59.649251Z, url = "https://files.pythonhosted.org/packages/a6/6b/6cfe3a8b351b54f4b6c6d2ad4286804e3367f628dce379c603d3b96635f4/pre_commit-2.21.0-py2.py3-none-any.whl", size = 201938, hashes = {sha256 = "e2f91727039fc39a92f58a588a25b87f936de6567eed4f0e673e0507edc75bad"}},
+    {name = "pre_commit-4.6.0-py2.py3-none-any.whl", upload-time = 2026-04-21T20:31:40Z, url = "https://files.pythonhosted.org/packages/80/6e/4b28b62ecb6aae56769c34a8ff1d661473ec1e9519e2d5f8b2c150086b26/pre_commit-4.6.0-py2.py3-none-any.whl", size = 226472, hashes = {sha256 = "e2cf246f7299edcabcf15f9b0571fdce06058527f0a06535068a86d38089f29b"}},
 ]
-sdist = {name = "pre_commit-2.21.0.tar.gz", upload-time = 2022-12-25T22:53:01.144129Z, url = "https://files.pythonhosted.org/packages/6b/00/1637ae945c6e10838ef5c41965f1c864e59301811bb203e979f335608e7c/pre_commit-2.21.0.tar.gz", size = 174966, hashes = {sha256 = "31ef31af7e474a8d8995027fefdfcf509b5c913ff31f2015b4ec4beb26a6f658"}}
+sdist = {name = "pre_commit-4.6.0.tar.gz", upload-time = 2026-04-21T20:31:41Z, url = "https://files.pythonhosted.org/packages/8e/22/2de9408ac81acbb8a7d05d4cc064a152ccf33b3d480ebe0cd292153db239/pre_commit-4.6.0.tar.gz", size = 198525, hashes = {sha256 = "718d2208cef53fdc38206e40524a6d4d9576d103eb16f0fec11c875e7716e9d9"}}
 
 
 [[packages]]
@@ -1604,7 +1604,7 @@ sdist = {name = "zipp-4.1.2.tar.gz", upload-time = 2026-10-21T18:57:04.743529Z, 
 [tool.pipenv]
 generated_from = "Pipfile.lock"
 generation_date = "2026-12-25T11:45:41.154891+00:00"
-pipfile_hash = "5406426904fafa3ea0d49ae5d1dbb3bf88714d523eddf6da09b74f9df1e7e9c7"
+pipfile_hash = "d83f6c22ccee4609fab3e20dec78d8dd76804a917c80718e0cd603029021c914"
 
 [tool.pipenv.categories]
 dev = "develop"

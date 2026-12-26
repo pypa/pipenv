@@ -105,9 +105,7 @@ def do_outdated(project, pypi_mirror=None, pre=False, clear=False):
                 skipped.append(outdated_packages[canonicalize_name(package)])
     for package, old_version, new_version in skipped:
         for category in project.pipfile.get_package_categories():
-            name_in_pipfile = project.pipfile.get_package_name(
-                package, category=category
-            )
+            name_in_pipfile = project.pipfile.get_package_name(package, category=category)
             pipfile_section = project.pipfile.get_section(category)
             if name_in_pipfile and name_in_pipfile in pipfile_section:
                 required = ""

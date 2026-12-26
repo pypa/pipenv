@@ -1091,7 +1091,5 @@ def test_convert_rejects_ambiguous_package_sources(tmp_path, package, match):
 
 
 def test_validate_rejects_empty_version(tmp_path):
-    errors = _errors(
-        tmp_path, _pylock(packages=[_indexed_package(version="")])
-    )
+    errors = _errors(tmp_path, _pylock(packages=[_indexed_package(version="")]))
     assert errors == ["packages[0] (demo): version must not be empty"]

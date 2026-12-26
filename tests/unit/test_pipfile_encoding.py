@@ -100,9 +100,7 @@ def test_locking_lockfile_load_reads_pipfile_lock_with_bom(tmp_path):
 def test_check_pep508_requirements_reads_pipfile_as_utf8(project, routine):
     routine.check_pep508_requirements(project, {"python_version": "3.11"}, quiet=True)
     with pytest.raises(SystemExit):
-        routine.check_pep508_requirements(
-            project, {"python_version": "3.10"}, quiet=True
-        )
+        routine.check_pep508_requirements(project, {"python_version": "3.10"}, quiet=True)
 
 
 @pytest.mark.utils

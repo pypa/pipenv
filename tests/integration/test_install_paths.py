@@ -45,18 +45,22 @@ def hello():
         assert c.returncode == 0
 
         # Verify the package was installed correctly
-        c = p.pipenv('run python -c "import simple_package; print(simple_package.hello())"')
+        c = p.pipenv(
+            'run python -c "import simple_package; print(simple_package.hello())"'
+        )
         assert c.returncode == 0
         assert "Hello from simple package!" in c.stdout
 
         # Test with escaped spaces
         p.pipenv("uninstall simple-package")
         escaped_path = package_dir.as_posix().replace(" ", "\\ ")
-        c = p.pipenv(f'install {escaped_path}')
+        c = p.pipenv(f"install {escaped_path}")
         assert c.returncode == 0
 
         # Verify the package was installed correctly
-        c = p.pipenv('run python -c "import simple_package; print(simple_package.hello())"')
+        c = p.pipenv(
+            'run python -c "import simple_package; print(simple_package.hello())"'
+        )
         assert c.returncode == 0
         assert "Hello from simple package!" in c.stdout
 

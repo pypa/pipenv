@@ -11,7 +11,7 @@ sphinx-click = "==4.*"
 sphinxcontrib-spelling = "==7.*"
 click = "==8.0.3"
 stdeb = {version="*", sys_platform = "== 'linux'"}
-pre-commit = "==2.*"
+pre-commit = "==4.6.0"
 atomicwrites = {version = "*", sys_platform = "== 'win32'"}
 pytest-cov = "==4.*"
 typing-extensions = "==4.*"

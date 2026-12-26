@@ -1,3 +1,71 @@
+2026.17.4 (2026-12-26)
+======================
+pipenv 2026.17.4 (2026-12-26)
+=============================
+
+
+Behavior Changes
+----------------
+
+- Commands that do not use the network, such as ``pipenv run`` and ``pipenv --venv``, start about a fifth faster.
+  They no longer load ``urllib3``, ``distlib`` and Python's ``ssl``, ``http.client`` and ``xmlrpc`` modules (#7034).
+- Show the original exception as the direct cause of wrapped errors in tracebacks.
+  Hide internal missing-key errors when Pipfile attributes are absent.  `#exception-chaining <https://github.com/pypa/pipenv/issues/exception-chaining>`_
+
+Bug Fixes
+---------
+
+- Classify source ``verify_ssl`` by the parsed URL scheme instead of a
+  case-sensitive substring check, so ``HTTPS://`` sources no longer gain a
+  ``--trusted-host`` flag (disabling TLS verification) and plain-``http://``
+  sources whose path contains ``https://`` are no longer marked secure.
+  Mirror and PyPI URL detection are likewise scheme/host case-insensitive.
+  URLs with path parameters remain separate from the PyPI mirror (#7032).
+- Expand environment variables in ``WORKON_HOME`` and ``XDG_DATA_HOME`` again, as before 2025.0.0.
+  With ``$HOME/venvs``, every command that looks for the virtualenv crashed with ``AttributeError``,
+  and on Windows ``%USERPROFILE%\venvs`` was not expanded (#7033).
+- Restore the Pipfile and lockfiles when ``pipenv upgrade <package>`` or ``pipenv update <package>`` fails
+  before the lock is written, for example when no version matches.
+  The new version was already in the Pipfile but not in ``Pipfile.lock``,
+  so the next ``pipenv install --deploy`` failed.
+  A Pipfile that the failed command created is removed.
+  If ``pylock.toml`` cannot be generated or written, the new version stays in the Pipfile,
+  because the error can say to run ``pipenv lock``.
+  With ``--lock-only`` and no ``--index`` nothing is restored, because the Pipfile gets no new entry.
+  If something else saves the Pipfile meanwhile, the files stay as they are and a warning says so.
+  If pipenv detects an edit before writing the Pipfile, it stops to preserve the edit.
+  Rollback leaves lockfiles alone if pipenv did not publish them or their contents changed afterwards (#7027).
+- Write the virtualenv's ``.project`` file as UTF-8 instead of in the locale encoding.
+  On Windows, VS Code could not tell which project a virtualenv belongs to when the project's path has a character such as ``ü``.
+  When the code page lacks the character, such as ``Ł`` in cp1252, the ``pipenv install`` that creates the virtualenv crashed with ``UnicodeEncodeError`` (#7030).
+- Fix Pipfile entries that use the git SSH shorthand, such as ``{git = "git@github.com:org/repo.git", ref = "main"}``.
+  ``pipenv lock`` failed with ``InvalidSchema``, and ``pipenv requirements`` and ``pipenv install --skip-lock`` dropped the repository from the URL (``git+git@main``).
+  The shorthand is now passed on as ``git+ssh://git@github.com/org/repo.git``, the form pip accepts.
+  An explicit ``ref`` replaces an inline revision before any URL fragment (#7028).  `#git-ssh-shorthand <https://github.com/pypa/pipenv/issues/git-ssh-shorthand>`_
+- Print Python paths, requirement lines, pip output and resolver errors as they are.
+  Text in square brackets was read as Rich markup:
+  ``pipenv install --verbose`` showed ``requests[socks]`` as ``requests``,
+  and ``pipenv --python`` with an interpreter in a directory like ``/opt/[/x]/bin``
+  failed with ``MarkupError``.
+  A failed ``pipenv upgrade`` no longer prints ``[bold][red]ERROR[/red][/bold]``.
+  A failed virtualenv creation no longer prints ``[red]`` and ``[/red]`` around the error.
+  Compiler errors such as ``foo.c:100:5`` in pip or pyenv output no longer show an emoji.  `#rich-markup-python-and-pip-output <https://github.com/pypa/pipenv/issues/rich-markup-python-and-pip-output>`_
+
+Vendored Libraries
+------------------
+
+- Require TLS 1.2 or newer and verify server certificates by default in bundled distlib (CodeQL #4).
+  Keep trusted host and source values out of bundled pip's trusted-host log messages
+  and omit the supplied value from missing-host errors (CodeQL #18).  `#pip-network-security <https://github.com/pypa/pipenv/issues/pip-network-security>`_
+- Enforce TLS 1.2 or newer when bundled pip and urllib3 create HTTPS contexts,
+  while preserving stricter minimums set by the system or caller (CodeQL #21).  `#pip-tls-floor <https://github.com/pypa/pipenv/issues/pip-tls-floor>`_
+
+Relates to dev process changes
+------------------------------
+
+- Use Ruff for linting and formatting Python source and tests in pre-commit and CI.
+  Run ``make lint`` to check both and ``make format`` to apply formatting.
+
 2026.17.3 (2026-12-25)
 ======================
 pipenv 2026.17.3 (2026-12-25)

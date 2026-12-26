@@ -91,7 +91,8 @@ def check_pep508_requirements(project, results, quiet):
             if results[marker] != specifier:
                 failed = True
                 err.print(
-                    f"Specifier [green]{rich_escape(str(marker))}[/green] does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
+                    f"Specifier [green]{rich_escape(str(marker))}[/green]"
+                    f" does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
                     f"([yellow]{rich_escape(str(results[marker]))}[/yellow])."
                 )
 
@@ -272,7 +273,7 @@ def parse_safety_output(output, quiet):
         err.print("Failed to parse Safety output.")
 
 
-def do_check(  # noqa: PLR0913
+def do_check(  # noqa: PLR0913, PLR0917
     project,
     python=False,
     system=False,
@@ -357,9 +358,7 @@ def do_check(  # noqa: PLR0913
                 "[bold]Checking installed packages for vulnerabilities...[/bold]"
             )
         else:
-            console.print(
-                "[bold]Checking locked packages for vulnerabilities...[/bold]"
-            )
+            console.print("[bold]Checking locked packages for vulnerabilities...[/bold]")
 
     if ignore:
         ignore = [ignore] if not isinstance(ignore, (tuple, list)) else ignore

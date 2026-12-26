@@ -1,7 +1,7 @@
 import itertools
 import sys
 from traceback import format_tb
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.patched.pip._vendor.rich.errors import MarkupError
@@ -51,23 +51,12 @@ class _FileError(_ClickException):
         self.message = hint
 
 
-def unstyle(text: str) -> str:
-    """Remove all styles from the given text."""
-    try:
-        styled_text = Text.from_markup(text)
-        stripped_text = styled_text.strip_styles()
-        return stripped_text.plain
-    except (AttributeError, MarkupError):
-        # Fallback if the expected methods are not available, or the text
-        # is not valid markup (e.g. it carries a closing-tag shape).
-        return str(text)
-
-
 class KnownException(NamedTuple):
-    exception_name: Optional[str] = None
-    match_string: Optional[str] = None
-    show_from_string: Optional[str] = None
+    exception_name: str | None = None
+    match_string: str | None = None
+    show_from_string: str | None = None
     prefix: str = ""
+
 
 KNOWN_EXCEPTIONS = [
     KnownException("PermissionError", prefix="Permission Denied:"),
@@ -111,7 +100,20 @@ def handle_exception(exc_type, exception, traceback, hook=sys.excepthook):
 sys.excepthook = handle_exception
 
 
-class PipenvException(_ClickException):
+class _MarkupMessageMixin:
+    """``message`` is Rich markup for ``show()``.
+
+    Tracebacks and resolver responses use ``str()`` and need the plain text.
+    """
+
+    def __str__(self):
+        try:
+            return Text.from_markup(self.message, emoji=False).plain
+        except MarkupError:
+            return self.message
+
+
+class PipenvException(_MarkupMessageMixin, _ClickException):
     message = "[bold][red]ERROR[/red][/bold]: {}"
 
     def __init__(self, message=None, _markup=False, **kwargs):
@@ -133,7 +135,7 @@ class PipenvException(_ClickException):
     def show(self, file=None):
         if file is None:
             file = sys.stderr
-        console = Console(file=file)
+        console = Console(file=file, emoji=False)
         if self.extra:
             if isinstance(self.extra, str):
                 self.extra = [self.extra]
@@ -152,12 +154,14 @@ class PipenvCmdError(PipenvException):
         PipenvException.__init__(self, message)
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
-        console.print(f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]")
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
+        console.print(
+            f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]"
+        )
         if self.out:
-            console.print(f"OUTPUT: {rich_escape(self.out)}")
+            console.print(f"OUTPUT: {self.out}", markup=False)
         if self.err:
-            console.print(f"STDERR: {rich_escape(self.err)}")
+            console.print(f"STDERR: {self.err}", markup=False)
 
 
 class JSONParseError(PipenvException):
@@ -167,7 +171,7 @@ class JSONParseError(PipenvException):
         PipenvException.__init__(self, contents)
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         console.print(
             f"[bold][red]Failed parsing JSON results:[/red][/bold]: {rich_escape(self.contents)}"
         )
@@ -177,7 +181,7 @@ class JSONParseError(PipenvException):
             )
 
 
-class PipenvUsageError(_UsageError):
+class PipenvUsageError(_MarkupMessageMixin, _UsageError):
     def __init__(self, message=None, ctx=None, **kwargs):
         formatted_message = "{0}: {1}"
         msg_prefix = "[bold red]ERROR:[/bold red]"
@@ -197,10 +201,8 @@ class PipenvUsageError(_UsageError):
             console = Console(
                 stderr=True, file=file, highlight=False, force_terminal=self.ctx.color
             )
-            console.print(
-                self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False
-            )
-        console = Console(stderr=True, file=file, highlight=False)
+            console.print(self.ctx.get_usage() + f"\n{hint}", markup=False, emoji=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         console.print(self.message)
 
 
@@ -210,7 +212,7 @@ class RequirementsIndexError(PipenvUsageError):
     exit_code = 2
 
 
-class PipenvFileError(_FileError):
+class PipenvFileError(_MarkupMessageMixin, _FileError):
     formatted_message = "{} {{}} {{}}".format("[bold red]ERROR:[/bold red]")
 
     def __init__(self, filename, message=None, **kwargs):
@@ -224,7 +226,7 @@ class PipenvFileError(_FileError):
         self.extra = extra
 
     def show(self, file=None):
-        console = Console(stderr=True, file=file, highlight=False)
+        console = Console(stderr=True, file=file, highlight=False, emoji=False)
         if self.extra:
             if isinstance(self.extra, str):
                 self.extra = [self.extra]
@@ -319,12 +321,9 @@ class VirtualenvCreationException(VirtualenvException):
         self.message = message
         extra = kwargs.pop("extra", None)
         if extra is not None and isinstance(extra, str):
-            extra = unstyle(f"{extra}")
             if "KeyboardInterrupt" in extra:
-                extra = "[red]Virtualenv creation interrupted by user[/red]"
-            else:
-                extra = rich_escape(extra)
-            self.extra = extra = [extra]
+                extra = "Virtualenv creation interrupted by user"
+            self.extra = extra = [Text(extra, style="red")]
         VirtualenvException.__init__(self, message, extra=extra)
 
 
@@ -387,8 +386,10 @@ class InstallError(PipenvException):
 class DependencyConflict(PipenvException):
     def __init__(self, message):
         extra = [
-            "[bold red]The operation failed...[/bold red] "
-            "[red]A dependency conflict was detected and could not be resolved.[/red]"
+            (
+                "[bold red]The operation failed...[/bold red] "
+                "[red]A dependency conflict was detected and could not be resolved.[/red]"
+            )
         ]
         PipenvException.__init__(self, message, extra=extra)
 
@@ -398,7 +399,8 @@ class ResolutionFailure(PipenvException):
         extra = (
             "Your dependencies could not be resolved. You likely have a "
             "mismatch in your sub-dependencies.\n"
-            "You can use [yellow]$ pipenv run pip install <requirement_name>[/yellow] to bypass this mechanism, then run "
+            "You can use [yellow]$ pipenv run pip install <requirement_name>[/yellow]"
+            " to bypass this mechanism, then run "
             "[yellow]$ pipenv graph[/yellow] to inspect the versions actually installed in the virtualenv.\n"
             "Hint: try [yellow]$ pipenv lock --pre[/yellow] if it is a pre-release dependency.\n"
             "Hint: try [yellow]$ pipenv lock --verbose[/yellow] to see the full dependency resolution output."

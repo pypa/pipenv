@@ -317,7 +317,9 @@ def test_pip_install_deps_strips_credentials_from_argv(monkeypatch, tmp_path):
 
         return _Proc()
 
-    monkeypatch.setattr(pip_utils, "project_python", lambda project, system=False: "python")
+    monkeypatch.setattr(
+        pip_utils, "project_python", lambda project, system=False: "python"
+    )
     monkeypatch.setattr(pip_utils, "get_runnable_pip", lambda: "pip")
     monkeypatch.setattr(pip_utils, "subprocess_run", fake_subprocess_run)
 
@@ -343,9 +345,7 @@ def test_pip_install_deps_strips_credentials_from_argv(monkeypatch, tmp_path):
     )
 
     assert captured["args_calls"], "subprocess_run should have been called"
-    flat_argv = " ".join(
-        token for call in captured["args_calls"] for token in call
-    )
+    flat_argv = " ".join(token for call in captured["args_calls"] for token in call)
     # The literal credentials must not appear anywhere in argv.
     assert "SuperSecret123" not in flat_argv
     assert re.search(r"://[^\s/@]+:[^\s/@]+@", flat_argv) is None
@@ -382,7 +382,9 @@ def test_pip_install_deps_no_netrc_when_no_credentials(monkeypatch, tmp_path):
 
         return _Proc()
 
-    monkeypatch.setattr(pip_utils, "project_python", lambda project, system=False: "python")
+    monkeypatch.setattr(
+        pip_utils, "project_python", lambda project, system=False: "python"
+    )
     monkeypatch.setattr(pip_utils, "get_runnable_pip", lambda: "pip")
     monkeypatch.setattr(pip_utils, "subprocess_run", fake_subprocess_run)
 

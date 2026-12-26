@@ -125,6 +125,7 @@ def _build_sdist_tarball(
     top = f"{pkg_name}-{version}"
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+
         def add(name: str, payload: bytes) -> None:
             info = tarfile.TarInfo(name=f"{top}/{name}")
             info.size = len(payload)
@@ -407,7 +408,7 @@ class TestBackendFailure:
         pyproject = (
             b"[build-system]\n"
             b"requires = []\n"
-            b"build-backend = \"definitely_not_a_real_backend.module\"\n"
+            b'build-backend = "definitely_not_a_real_backend.module"\n'
         )
         sdist = _build_sdist_tarball(
             pkg_name="badbackend",
@@ -460,7 +461,7 @@ class TestLegacyFallback:
         # pyproject.toml exists but declares no build-backend → PEP
         # 517 §10 says use legacy setuptools.  This is a separate
         # branch in _resolve_build_backend from "no pyproject at all".
-        pyproject = b"[tool.somethingelse]\nkey = \"value\"\n"
+        pyproject = b'[tool.somethingelse]\nkey = "value"\n'
         sdist = _build_sdist_tarball(
             pkg_name="legacypkg",
             version="3.2.1",
@@ -707,9 +708,7 @@ class TestDefensiveBranches:
             extract_metadata_from_sdist(candidate, session)
         assert "empty body" in str(excinfo.value)
 
-    def test_pyproject_with_non_string_backend_falls_back_to_legacy(
-        self, tmp_path: Path
-    ):
+    def test_pyproject_with_non_string_backend_falls_back_to_legacy(self, tmp_path: Path):
         from pipenv.resolver.pure_python_sdist import _resolve_build_backend
 
         # build-backend is an int — _resolve_build_backend should
@@ -721,14 +720,12 @@ class TestDefensiveBranches:
         assert backend == "setuptools.build_meta:__legacy__"
         assert backend_path is None
 
-    def test_pyproject_with_backend_path_list_is_preserved(
-        self, tmp_path: Path
-    ):
+    def test_pyproject_with_backend_path_list_is_preserved(self, tmp_path: Path):
         from pipenv.resolver.pure_python_sdist import _resolve_build_backend
 
         (tmp_path / "pyproject.toml").write_bytes(
-            b'[build-system]\n'
-            b'requires=[]\n'
+            b"[build-system]\n"
+            b"requires=[]\n"
             b'build-backend = "my.backend"\n'
             b'backend-path = ["sub"]\n'
         )
@@ -737,16 +734,14 @@ class TestDefensiveBranches:
         assert backend == "my.backend"
         assert backend_path == ["sub"]
 
-    def test_pyproject_with_invalid_backend_path_type_is_ignored(
-        self, tmp_path: Path
-    ):
+    def test_pyproject_with_invalid_backend_path_type_is_ignored(self, tmp_path: Path):
         from pipenv.resolver.pure_python_sdist import _resolve_build_backend
 
         # backend-path is a string, not a list — we ignore it
         # defensively rather than crashing.
         (tmp_path / "pyproject.toml").write_bytes(
-            b'[build-system]\n'
-            b'requires=[]\n'
+            b"[build-system]\n"
+            b"requires=[]\n"
             b'build-backend = "my.backend"\n'
             b'backend-path = "not_a_list"\n'
         )
@@ -834,7 +829,9 @@ class TestDefensiveBranches:
 
         with pytest.raises(SdistBuildError) as excinfo:
             extract_metadata_from_sdist(candidate, session)
-        assert "not" in str(excinfo.value).lower() and "utf-8" in str(excinfo.value).lower()
+        assert (
+            "not" in str(excinfo.value).lower() and "utf-8" in str(excinfo.value).lower()
+        )
 
     def test_cache_write_oserror_is_non_fatal(self, monkeypatch, tmp_path):
         """A failing cache write must not poison a successful build."""
@@ -861,9 +858,7 @@ class TestDefensiveBranches:
         result = extract_metadata_from_sdist(candidate, session, cache=cache)
         assert result.name == "cachefail"
 
-    def test_archive_write_oserror_surfaces_as_sdist_build_error(
-        self, monkeypatch
-    ):
+    def test_archive_write_oserror_surfaces_as_sdist_build_error(self, monkeypatch):
         """Disk write failure during sdist download → SdistBuildError."""
         from pipenv.resolver.pure_python_sdist import (
             SdistBuildError,
@@ -940,7 +935,10 @@ class TestDefensiveBranches:
         with pytest.raises(SdistBuildError) as excinfo:
             extract_metadata_from_sdist(candidate, session)
         # Path-traversal validation catches the linkname.
-        assert "traversal" in str(excinfo.value).lower() or "absolute" in str(excinfo.value).lower()
+        assert (
+            "traversal" in str(excinfo.value).lower()
+            or "absolute" in str(excinfo.value).lower()
+        )
 
     def test_archive_extracts_to_nothing_rejected(self, tmp_path):
         """An archive that extracts to zero entries → SdistBuildError."""

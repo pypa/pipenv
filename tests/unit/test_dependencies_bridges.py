@@ -134,8 +134,7 @@ def test_requirement_from_lockfile_vcs_keeps_markers():
         "markers": "sys_platform == 'win32'",
     }
     assert requirement_from_lockfile("pipenv", entry) == (
-        "pipenv @ git+https://github.com/pypa/pipenv.git@abc123"
-        " ; sys_platform == 'win32'"
+        "pipenv @ git+https://github.com/pypa/pipenv.git@abc123 ; sys_platform == 'win32'"
     )
     assert requirement_from_lockfile("pipenv", entry, include_markers=False) == (
         "pipenv @ git+https://github.com/pypa/pipenv.git@abc123"
@@ -363,9 +362,7 @@ def test_old_requirementslib_module_no_longer_exports_moved_symbols():
         import_module("pipenv.utils.requirementslib")
     except ModuleNotFoundError:
         return
-    raise AssertionError(
-        "pipenv.utils.requirementslib should be deleted after T_E.4"
-    )
+    raise AssertionError("pipenv.utils.requirementslib should be deleted after T_E.4")
 
 
 def test_is_vcs_detects_mapping_with_git_key():
@@ -432,7 +429,6 @@ def test_get_pip_command_returns_install_command():
     """``get_pip_command`` returns a pip ``InstallCommand`` with a
     parser ready to consume general options."""
     from pipenv.patched.pip._internal.commands.install import InstallCommand
-
     from pipenv.utils.dependencies import get_pip_command
 
     cmd = get_pip_command()

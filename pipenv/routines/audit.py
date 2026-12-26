@@ -11,7 +11,7 @@ import logging
 import subprocess
 import sys
 import tempfile
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from pipenv.utils import console, err
@@ -134,7 +134,7 @@ def _ignore_ids(project, ignore):
     rules = project.settings["audit_ignore"]
     if not isinstance(rules, dict):
         raise ValueError("pipenv.audit_ignore must be a table.")
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     for advisory, rule in rules.items():
         if (
             not isinstance(rule, dict)

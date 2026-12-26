@@ -5,7 +5,6 @@ import re
 import sys
 from abc import ABCMeta, abstractmethod
 from dataclasses import dataclass, field
-from typing import Optional
 
 from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import find_windows_executable
@@ -15,7 +14,7 @@ from pipenv.utils.shell import find_windows_executable
 class Version:
     major: int
     minor: int
-    patch: Optional[int] = field(default=None)
+    patch: int | None = field(default=None)
 
     def __str__(self):
         parts = [self.major, self.minor]
@@ -133,7 +132,6 @@ class Installer(metaclass=ABCMeta):
     @abstractmethod
     def iter_installable_versions(self):
         """Iterate through CPython versions available for Pipenv to install."""
-        pass
 
     def find_version_to_install(self, name):
         """Find a version in the installer from the version supplied.
@@ -152,10 +150,10 @@ class Installer(metaclass=ABCMeta):
                 ),
                 key=operator.attrgetter("cmpkey"),
             )
-        except ValueError:
+        except ValueError as exc:
             raise ValueError(
                 f"no installable version found for {name!r}",
-            )
+            ) from exc
         return best_match
 
     @abstractmethod
@@ -168,7 +166,6 @@ class Installer(metaclass=ABCMeta):
         A ValueError is raised if the given version does not have a match in
         the runner. A InstallerError is raised if the runner command fails.
         """
-        pass
 
 
 class Pyenv(Installer):

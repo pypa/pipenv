@@ -15,13 +15,17 @@ version = '8.5.0'
 
 def _write(tmp_path, lock_version):
     path = tmp_path / "pylock.toml"
-    path.write_text(f"lock-version = '{lock_version}'\ncreated-by = 'test-tool'\n{PACKAGE}")
+    path.write_text(
+        f"lock-version = '{lock_version}'\ncreated-by = 'test-tool'\n{PACKAGE}"
+    )
     return path
 
 
 def test_newer_minor_lock_version_loads_with_a_warning(tmp_path, monkeypatch):
     warnings = []
-    monkeypatch.setattr(pylock_module.err, "print", lambda message, **kwargs: warnings.append(message))
+    monkeypatch.setattr(
+        pylock_module.err, "print", lambda message, **kwargs: warnings.append(message)
+    )
 
     path = _write(tmp_path, "1.1")
     pylock = PylockFile.from_path(path)
@@ -47,7 +51,9 @@ def test_newer_minor_lock_version_loads_with_a_warning(tmp_path, monkeypatch):
         ),
     ],
 )
-def test_newer_minor_warning_prints_bracketed_path_literally(tmp_path, monkeypatch, capsys, dirname):
+def test_newer_minor_warning_prints_bracketed_path_literally(
+    tmp_path, monkeypatch, capsys, dirname
+):
     monkeypatch.setattr(pylock_module, "err", Console(width=240, stderr=True))
 
     directory = tmp_path.joinpath(*dirname.split("/"))
@@ -61,7 +67,9 @@ def test_newer_minor_warning_prints_bracketed_path_literally(tmp_path, monkeypat
 
 def test_supported_lock_version_loads_without_a_warning(tmp_path, monkeypatch):
     warnings = []
-    monkeypatch.setattr(pylock_module.err, "print", lambda message, **kwargs: warnings.append(message))
+    monkeypatch.setattr(
+        pylock_module.err, "print", lambda message, **kwargs: warnings.append(message)
+    )
 
     PylockFile.from_path(_write(tmp_path, "1.0"))
 

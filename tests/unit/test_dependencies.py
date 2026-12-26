@@ -81,9 +81,7 @@ def test_file_path_from_pipfile_with_extras_appends_bracket_for_bare_paths():
     directory/archive installs, and there's no filename-extension
     detection to break since it isn't going through a URL download.
     """
-    req_str = file_path_from_pipfile(
-        "./local/pkg", {"extras": ["dev"]}, name="pkg"
-    )
+    req_str = file_path_from_pipfile("./local/pkg", {"extras": ["dev"]}, name="pkg")
 
     assert req_str == "./local/pkg[dev]"
 
@@ -98,27 +96,34 @@ def test_clean_resolved_dep_with_vcs_url():
     dep = {
         "name": "example-package",
         "git": "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git",
-        "ref": "main"
+        "ref": "main",
     }
 
     result = clean_resolved_dep(project, dep)
 
     assert "example-package" in result
-    assert result["example-package"]["git"] == "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git"
+    assert (
+        result["example-package"]["git"]
+        == "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git"
+    )
     assert result["example-package"]["ref"] == "main"
+
 
 def test_clean_resolved_dep_with_vcs_url_and_extras():
     project = {}  # Mock project object, adjust as needed
     dep = {
         "name": "example-package",
         "git": "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git[extra1,extra2]",
-        "ref": "main"
+        "ref": "main",
     }
 
     result = clean_resolved_dep(project, dep)
 
     assert "example-package" in result
-    assert result["example-package"]["git"] == "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git[extra1,extra2]"
+    assert (
+        result["example-package"]["git"]
+        == "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/username/repo.git[extra1,extra2]"
+    )
     assert result["example-package"]["ref"] == "main"
     assert result["example-package"]["extras"] == ["extra1", "extra2"]
 
@@ -126,6 +131,7 @@ def test_clean_resolved_dep_with_vcs_url_and_extras():
 # ---------------------------------------------------------------------------
 # Tests for GH-6119: transitive local-file sub-dependency path normalisation
 # ---------------------------------------------------------------------------
+
 
 class TestFileUrlToRelativePath:
     """Unit tests for the _file_url_to_relative_path helper."""
@@ -163,7 +169,9 @@ class TestFileUrlToRelativePath:
         url = "file:///home/user/my-project/local-pkg"
         result = _file_url_to_relative_path(url, base)
         assert result == "./local-pkg"
-        line = requirement_from_lockfile("local-pkg", {"file": result}, include_hashes=False)
+        line = requirement_from_lockfile(
+            "local-pkg", {"file": result}, include_hashes=False
+        )
         assert line == "./local-pkg"
 
 
@@ -403,6 +411,7 @@ class TestCandidateEvaluatorPrereleases:
     def _make_candidate(self, name, version):
         """Create a mock InstallationCandidate."""
         from pipenv.patched.pip._internal.models.link import Link
+
         link = Link(f"https://example.com/{name}-{version}.tar.gz")
         # InstallationCandidate expects a string version, not a parsed version
         return InstallationCandidate(name, version, link)
@@ -565,6 +574,7 @@ class TestCandidateEvaluatorPrereleases:
 # ---------------------------------------------------------------------------
 # Tests for no_binary handling (GitHub issue #5362)
 # ---------------------------------------------------------------------------
+
 
 class TestNoBinaryCleanResolvedDep:
     """Ensure clean_resolved_dep preserves the no_binary flag."""
@@ -1036,7 +1046,6 @@ class TestRequirementFromLockfileEditable:
         assert "-e" not in result
 
 
-
 class TestPep423Name:
     """Tests for pep423_name (lowercase + underscore-to-hyphen normalisation).
 
@@ -1307,8 +1316,8 @@ class TestInstallReqFromPipfileVcsRef:
         )
         assert install_req.link.url == "git+https://github.com/psf/requests.git"
         # The produced URL must survive pip's own VCS URL parser.
-        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
-            install_req.link.url
+        url, rev, _ = (
+            VcsSupport().get_backend("git").get_url_rev_and_auth(install_req.link.url)
         )
         assert url == "https://github.com/psf/requests.git"
         assert rev is None
@@ -1320,8 +1329,8 @@ class TestInstallReqFromPipfileVcsRef:
             "requests", {"git": "https://github.com/psf/requests.git", "editable": True}
         )
         assert req_str == "-e requests @ git+https://github.com/psf/requests.git"
-        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
-            install_req.link.url
+        url, rev, _ = (
+            VcsSupport().get_backend("git").get_url_rev_and_auth(install_req.link.url)
         )
         assert rev is None
 
@@ -1332,8 +1341,8 @@ class TestInstallReqFromPipfileVcsRef:
             "requests", {"git": "https://github.com/psf/requests.git", "ref": "v1.0"}
         )
         assert req_str == "requests @ git+https://github.com/psf/requests.git@v1.0"
-        url, rev, _ = VcsSupport().get_backend("git").get_url_rev_and_auth(
-            install_req.link.url
+        url, rev, _ = (
+            VcsSupport().get_backend("git").get_url_rev_and_auth(install_req.link.url)
         )
         assert url == "https://github.com/psf/requests.git"
         assert rev == "v1.0"
@@ -1383,7 +1392,11 @@ class TestInstallReqFromPipfileVcsExtras:
 
     def test_vcs_with_ref_and_extras_keeps_extras_off_url(self):
         _install_req, _markers, req_str = self._build(
-            {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0", "extras": ["socks"]}
+            {
+                "git": "https://github.com/psf/requests.git",
+                "ref": "v2.31.0",
+                "extras": ["socks"],
+            }
         )
         assert req_str == (
             "requests[socks] @ git+https://github.com/psf/requests.git@v2.31.0"
@@ -1393,9 +1406,15 @@ class TestInstallReqFromPipfileVcsExtras:
         from pipenv.utils.dependencies import get_vcs_backend
 
         install_req, _markers, _req_str = self._build(
-            {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0", "extras": ["socks"]}
+            {
+                "git": "https://github.com/psf/requests.git",
+                "ref": "v2.31.0",
+                "extras": ["socks"],
+            }
         )
-        url, rev, _auth = get_vcs_backend("git").get_url_rev_and_auth(install_req.link.url)
+        url, rev, _auth = get_vcs_backend("git").get_url_rev_and_auth(
+            install_req.link.url
+        )
         assert url == "https://github.com/psf/requests.git"
         assert rev == "v2.31.0"
 
@@ -1403,9 +1422,7 @@ class TestInstallReqFromPipfileVcsExtras:
         _install_req, _markers, req_str = self._build(
             {"git": "https://github.com/psf/requests.git", "ref": "v2.31.0"}
         )
-        assert req_str == (
-            "requests @ git+https://github.com/psf/requests.git@v2.31.0"
-        )
+        assert req_str == ("requests @ git+https://github.com/psf/requests.git@v2.31.0")
 
 
 class TestNameDiscoveryParsersMalformedInput:
@@ -1483,9 +1500,7 @@ def test_prepare_constraint_file_drops_cache_dir_value(tmp_path):
     path = prepare_constraint_file(
         ["six==1.16.0"],
         directory=str(tmp_path),
-        sources=[
-            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
-        ],
+        sources=[{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
         pip_args=[
             "-i",
             "https://pypi.org/simple",
@@ -1633,7 +1648,10 @@ def test_translate_markers_groups_or_before_joining_shorthand_keys(entry):
         ("-e ./pkg", "-e ./pkg"),
         ('-e "./my pkg"', '-e "./my pkg"'),
         ("./my pkg", "./my pkg"),
-        ("requests==2.0; python_version >= '3.8'", "requests==2.0; python_version >= '3.8'"),
+        (
+            "requests==2.0; python_version >= '3.8'",
+            "requests==2.0; python_version >= '3.8'",
+        ),
     ],
 )
 def test_quote_editable_line_for_requirements_file(line, expected):
@@ -1667,7 +1685,9 @@ def test_quoted_editable_line_preserves_target_for_pip(target, marker_suffix):
 def test_prepare_constraint_file_quotes_editable_path_with_space(tmp_path):
     """pip shlex-splits the option part of a requirements line, so an
     editable path containing a space must be quoted or pip reads ``-e ./my``."""
-    path = prepare_constraint_file(["-e ./my pkg", "six==1.16.0"], directory=str(tmp_path))
+    path = prepare_constraint_file(
+        ["-e ./my pkg", "six==1.16.0"], directory=str(tmp_path)
+    )
     with open(path) as f:
         lines = f.read().splitlines()
     assert '-e "./my pkg"' in lines
@@ -1811,7 +1831,7 @@ def test_expansive_install_req_keeps_local_version_and_marker(line, requirement,
 
 
 def test_expansive_install_req_keeps_vcs_link_without_spaces():
-    """"name@git+https://..." used to be cut to "name@git"."""
+    """ "name@git+https://..." used to be cut to "name@git"."""
     install_req, _ = expansive_install_req_from_line(
         "six@git+https://github.com/benjaminp/six.git@1.16.0"
     )

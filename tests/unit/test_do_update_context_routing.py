@@ -84,9 +84,9 @@ class TestProcessPackageArgsSignature:
         ]
         # Everything after ctx is keyword-only.
         for name in params[2:]:
-            assert (
-                sig.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY
-            ), f"{name} must be keyword-only"
+            assert sig.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY, (
+                f"{name} must be keyword-only"
+            )
 
 
 class TestResolveAndUpdateLockfileSignature:
@@ -111,9 +111,9 @@ class TestResolveAndUpdateLockfileSignature:
         ]
         # Everything after ctx is keyword-only.
         for name in params[2:]:
-            assert (
-                sig.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY
-            ), f"{name} must be keyword-only"
+            assert sig.parameters[name].kind == inspect.Parameter.KEYWORD_ONLY, (
+                f"{name} must be keyword-only"
+            )
 
 
 class TestDoUpdateFlagRouting:
@@ -200,10 +200,7 @@ class TestDoUpdateFlagRouting:
         sync_ctx = patch_update_pipeline["do_sync"].call_args.args[1]
         assert sync_ctx.target_env.system is True
         assert sync_ctx.target_env.python == "3.12"
-        assert (
-            sync_ctx.target_env.pypi_mirror
-            == "https://mirror.example.org/simple"
-        )
+        assert sync_ctx.target_env.pypi_mirror == "https://mirror.example.org/simple"
 
         up_kwargs = patch_update_pipeline["upgrade"].call_args.kwargs
         assert up_kwargs["system"] is True
@@ -249,9 +246,7 @@ class TestDoUpdateFlagRouting:
         assert up_kwargs["editable_packages"] == ["./local-pkg"]
         assert up_kwargs["index_url"] == "https://pypi.example.org/simple"
 
-    def test_categories_routed_to_helpers(
-        self, project_stub, patch_update_pipeline
-    ):
+    def test_categories_routed_to_helpers(self, project_stub, patch_update_pipeline):
         from pipenv.routines.update import do_update
 
         ctx = RoutineContext.from_cli(
@@ -288,9 +283,7 @@ class TestDoUpdateFlagRouting:
         assert up_kwargs["extra_pip_args"] == ["--no-build-isolation"]
 
         sync_ctx = patch_update_pipeline["do_sync"].call_args.args[1]
-        assert list(sync_ctx.execution_options.extra_pip_args) == [
-            "--no-build-isolation"
-        ]
+        assert list(sync_ctx.execution_options.extra_pip_args) == ["--no-build-isolation"]
 
     def test_quiet_inverts_warn_flag(self, project_stub, patch_update_pipeline):
         from pipenv.routines.update import do_update
@@ -310,9 +303,7 @@ class TestDoUpdateFlagRouting:
         sync_ctx = patch_update_pipeline["do_sync"].call_args.args[1]
         assert sync_ctx.execution_options.bare is True
 
-    def test_dry_run_routes_to_do_outdated(
-        self, project_stub, patch_update_pipeline
-    ):
+    def test_dry_run_routes_to_do_outdated(self, project_stub, patch_update_pipeline):
         """``--dry-run`` / ``--outdated`` collapse to a single intent and
         select ``do_outdated`` over the sync+upgrade path."""
         from pipenv.routines.update import do_update
@@ -334,14 +325,9 @@ class TestDoUpdateFlagRouting:
         outdated_kwargs = patch_update_pipeline["do_outdated"].call_args.kwargs
         assert outdated_kwargs["clear"] is True
         assert outdated_kwargs["pre"] is True
-        assert (
-            outdated_kwargs["pypi_mirror"]
-            == "https://mirror.example.org/simple"
-        )
+        assert outdated_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
 
-    def test_pre_sync_skipped_when_no_lockfile(
-        self, project_stub, patch_update_pipeline
-    ):
+    def test_pre_sync_skipped_when_no_lockfile(self, project_stub, patch_update_pipeline):
         from pipenv.routines.update import do_update
 
         # T_D.5: was project.any_lockfile_exists -> project.lockfile.any_exists.

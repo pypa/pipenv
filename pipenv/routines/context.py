@@ -11,8 +11,8 @@ tasks (T_C.5+) migrate routines one at a time.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Sequence
 
 
 @dataclass(frozen=True)
@@ -148,12 +148,8 @@ class RoutineContext:
 
     target_env: TargetEnv = field(default_factory=TargetEnv)
     install_policy: InstallPolicy = field(default_factory=InstallPolicy)
-    package_selection: PackageSelection = field(
-        default_factory=PackageSelection
-    )
-    execution_options: ExecutionOptions = field(
-        default_factory=ExecutionOptions
-    )
+    package_selection: PackageSelection = field(default_factory=PackageSelection)
+    execution_options: ExecutionOptions = field(default_factory=ExecutionOptions)
 
     @classmethod
     def from_cli(  # noqa: PLR0913 — single CLI-defaults materialization point; see design doc section 4

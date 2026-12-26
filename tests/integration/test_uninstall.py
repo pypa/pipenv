@@ -15,7 +15,7 @@ def test_uninstall_local_editable(pipenv_instance_file_pypi, package_arg):
         package_dir = Path(p.path) / "demo"
         package_dir.mkdir()
         (package_dir / "setup.py").write_text(
-            'from setuptools import setup\n'
+            "from setuptools import setup\n"
             'setup(name="editable-demo", version="0.1", py_modules=[])\n'
         )
 

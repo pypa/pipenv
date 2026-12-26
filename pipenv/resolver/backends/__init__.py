@@ -14,6 +14,7 @@ Adding a backend is intentionally an in-tree edit: register it in
 hook — that's a separate initiative gated on a credible third backend
 appearing (design §3.2).
 """
+
 from __future__ import annotations
 
 from pipenv.resolver.backends.base import REGISTRY, Backend
@@ -68,9 +69,7 @@ def get_backend(name: str) -> Backend:
     """
     if name not in REGISTRY:
         available = ", ".join(sorted(REGISTRY)) or "(none registered)"
-        raise KeyError(
-            f"unknown resolver backend {name!r}; available: {available}"
-        )
+        raise KeyError(f"unknown resolver backend {name!r}; available: {available}")
     entry = REGISTRY[name]
     # The registry may hold either backend *classes* (the in-tree shape
     # used for ``PipBackend``) or pre-instantiated *singletons* (useful

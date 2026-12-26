@@ -4,14 +4,16 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import replace
-from typing import Dict, Set, Tuple
 
 from pipenv.exceptions import JSONParseError
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
+from pipenv.routines.install import restore_files_on_failure
 from pipenv.routines.lock import do_lock, overwrite_with_default
 from pipenv.routines.outdated import do_outdated
 from pipenv.routines.sync import do_sync
@@ -71,59 +73,70 @@ def do_update(project, ctx: RoutineContext):
         project.s.PIPENV_USE_SYSTEM = True
         os.environ["PIPENV_USE_SYSTEM"] = "1"
 
-    ensure_project(
-        project,
-        python=target.python,
-        pypi_mirror=target.pypi_mirror,
-        warn=(not exec_opts.quiet),
-        site_packages=target.site_packages,
-        clear=policy.clear,
-        system=system,
-    )
+    # Without a package nothing is added to the Pipfile, nor with --lock-only unless
+    # there is an index to add, so there is no entry to undo. Setup can create the
+    # Pipfile, so it runs after the snapshots; the sync after the upgrade is outside.
+    changes_pipfile = (packages or editable) and (sel.index or not policy.lock_only)
+    with (
+        restore_files_on_failure(project)
+        if changes_pipfile and not outdated
+        else nullcontext()
+    ):
+        ensure_project(
+            project,
+            python=target.python,
+            pypi_mirror=target.pypi_mirror,
+            warn=(not exec_opts.quiet),
+            site_packages=target.site_packages,
+            clear=policy.clear,
+            system=system,
+        )
+
+        if not outdated:
+            # Build a ctx for do_sync that mirrors the pre-T_C.9 keyword
+            # forwarding: the do_update ctx's target_env (with the possibly
+            # PIPENV_USE_SYSTEM-overridden ``system``), policy.clear,
+            # selection (dev + categories), and execution (bare +
+            # extra_pip_args). All other fields default appropriately;
+            # do_sync itself pins ignore_pipfile/skip_lock via replace().
+            sync_ctx = replace(
+                ctx,
+                target_env=replace(target, system=system, allow_global=system),
+            )
+            if not packages and not editable:
+                # Documented behavior of `pipenv update` (no args) is `lock + sync`:
+                # re-resolve every package against the Pipfile, then sync. The
+                # partial-upgrade path in `upgrade()` only re-resolves Pipfile
+                # entries whose locked version no longer satisfies the spec, which
+                # silently skips picking up newer allowed releases (gh-6672).
+                lock_ctx = replace(
+                    sync_ctx,
+                    package_selection=replace(
+                        sel,
+                        categories=_prepare_categories(categories, sel.dev, packages=[]),
+                    ),
+                )
+                do_lock(project, lock_ctx)
+            else:
+                # Sync before inspecting the installed dependency graph.
+                if project.lockfile.any_exists:
+                    do_sync(project, sync_ctx)
+                upgrade(
+                    project,
+                    pre=policy.pre,
+                    system=system,
+                    packages=packages,
+                    editable_packages=editable,
+                    pypi_mirror=target.pypi_mirror,
+                    categories=categories,
+                    index_url=sel.index,
+                    dev=sel.dev,
+                    lock_only=policy.lock_only,
+                    extra_pip_args=extra_pip_args,
+                    resolver=exec_opts.resolver,
+                )
 
     if not outdated:
-        # Build a ctx for do_sync that mirrors the pre-T_C.9 keyword
-        # forwarding: the do_update ctx's target_env (with the possibly
-        # PIPENV_USE_SYSTEM-overridden ``system``), policy.clear,
-        # selection (dev + categories), and execution (bare +
-        # extra_pip_args). All other fields default appropriately;
-        # do_sync itself pins ignore_pipfile/skip_lock via replace().
-        sync_ctx = replace(
-            ctx,
-            target_env=replace(target, system=system, allow_global=system),
-        )
-        if not packages and not editable:
-            # Documented behavior of `pipenv update` (no args) is `lock + sync`:
-            # re-resolve every package against the Pipfile, then sync. The
-            # partial-upgrade path in `upgrade()` only re-resolves Pipfile
-            # entries whose locked version no longer satisfies the spec, which
-            # silently skips picking up newer allowed releases (gh-6672).
-            lock_ctx = replace(
-                sync_ctx,
-                package_selection=replace(
-                    sel,
-                    categories=_prepare_categories(categories, sel.dev, packages=[]),
-                ),
-            )
-            do_lock(project, lock_ctx)
-        else:
-            # Sync before inspecting the installed dependency graph.
-            if project.lockfile.any_exists:
-                do_sync(project, sync_ctx)
-            upgrade(
-                project,
-                pre=policy.pre,
-                system=system,
-                packages=packages,
-                editable_packages=editable,
-                pypi_mirror=target.pypi_mirror,
-                categories=categories,
-                index_url=sel.index,
-                dev=sel.dev,
-                lock_only=policy.lock_only,
-                extra_pip_args=extra_pip_args,
-                resolver=exec_opts.resolver,
-            )
         # Finally sync packages after lock/upgrade
         do_sync(project, sync_ctx)
     else:
@@ -135,7 +148,7 @@ def do_update(project, ctx: RoutineContext):
         )
 
 
-def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
+def get_reverse_dependencies(project) -> dict[str, set[tuple[str, str]]]:
     """Get reverse dependencies from the project interpreter's installed metadata."""
     cmd_args = graph_command(project.venv_locator.python(), "dependents")
     result = run_command(cmd_args, is_verbose=project.s.is_verbose())
@@ -153,14 +166,14 @@ def get_reverse_dependencies(project) -> Dict[str, Set[Tuple[str, str]]]:
 def check_version_conflicts(
     package_name: str,
     new_version: str,
-    reverse_deps: Dict[str, Set[Tuple[str, str]]],
+    reverse_deps: dict[str, set[tuple[str, str]]],
     lockfile: dict,
-) -> Set[str]:
+) -> set[str]:
     """
     Check if updating a package would create version conflicts with its dependents.
     Returns set of conflicting packages.
     """
-    conflicts: Set[str] = set()
+    conflicts: set[str] = set()
 
     # Handle various wildcard patterns
     if new_version == "*":
@@ -171,7 +184,7 @@ def check_version_conflicts(
         # Major version wildcard like '2.*'
         try:
             major = int(new_version[:-2])
-            new_version_obj = SpecifierSet(f">={major},<{major+1}")
+            new_version_obj = SpecifierSet(f">={major},<{major + 1}")
         except (ValueError, TypeError):
             # If we can't parse the major version, use a permissive specifier
             new_version_obj = SpecifierSet(">=0.0.0")
@@ -374,7 +387,8 @@ def _find_additional_categories(packages, lockfile, current_categories):
                 # If the package is also in this category, add it to categories
                 additional_categories.append(category)
                 err.print(
-                    f"[bold][green]Package {package_name} found in {category} section, will update there too.[/bold][/green]"
+                    f"[bold][green]Package {package_name} found in {category}"
+                    " section, will update there too.[/bold][/green]"
                 )
                 break
 
@@ -531,7 +545,8 @@ def _resolve_and_update_lockfile(
         else list(requested_packages[pipfile_category].keys())
     )
     err.print(
-        f"[bold][green]Upgrading[/bold][/green] {', '.join(package_names)} in \\[{category}] dependencies."
+        f"[bold][green]Upgrading[/bold][/green] {rich_escape(', '.join(package_names))} "
+        f"in \\[{category}] dependencies."
     )
 
     # Resolve package to generate constraints of new package data

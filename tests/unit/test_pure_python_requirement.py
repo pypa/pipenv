@@ -220,9 +220,7 @@ def test_from_pipfile_entry_source_default_is_pipfile() -> None:
 
 def test_from_pipfile_entry_source_override() -> None:
     """Caller may override ``source`` (e.g. for constraint entries)."""
-    req = Requirement.from_pipfile_entry(
-        "django", ">=4.0", source="constraint"
-    )
+    req = Requirement.from_pipfile_entry("django", ">=4.0", source="constraint")
     assert req.source == "constraint"
 
 
@@ -270,7 +268,8 @@ def test_from_pipfile_entry_rejects_list_value() -> None:
     """A list is also rejected (only str / dict are valid)."""
     with pytest.raises(TypeError) as exc_info:
         Requirement.from_pipfile_entry(
-            "django", [">=4.0"]  # type: ignore[arg-type]
+            "django",
+            [">=4.0"],  # type: ignore[arg-type]
         )
     assert "list" in str(exc_info.value)
 
@@ -279,7 +278,8 @@ def test_from_pipfile_entry_rejects_none_value() -> None:
     """``None`` is not a valid Pipfile entry shape — raise TypeError."""
     with pytest.raises(TypeError):
         Requirement.from_pipfile_entry(
-            "django", None  # type: ignore[arg-type]
+            "django",
+            None,  # type: ignore[arg-type]
         )
 
 
@@ -301,9 +301,7 @@ def test_from_pipfile_entry_dict_with_editable_key_ignored() -> None:
     entries away from the pure-python provider.  We pin the current
     "silently ignore" behaviour so a future hardening pass is explicit.
     """
-    req = Requirement.from_pipfile_entry(
-        "django", {"version": "*", "editable": True}
-    )
+    req = Requirement.from_pipfile_entry("django", {"version": "*", "editable": True})
     assert req.name == "django"
     assert req.specifier == SpecifierSet("")
     assert req.extras == frozenset()
@@ -391,25 +389,19 @@ def test_from_pipfile_entry_dict_with_version_extras_and_markers() -> None:
 
 def test_from_pipfile_entry_dict_with_extras_none_treated_as_empty() -> None:
     """``"extras": None`` flattens to an empty frozenset (``or ()`` guard)."""
-    req = Requirement.from_pipfile_entry(
-        "django", {"version": "*", "extras": None}
-    )
+    req = Requirement.from_pipfile_entry("django", {"version": "*", "extras": None})
     assert req.extras == frozenset()
 
 
 def test_from_pipfile_entry_dict_with_markers_none() -> None:
     """``"markers": None`` results in ``marker is None`` (falsy branch)."""
-    req = Requirement.from_pipfile_entry(
-        "django", {"version": "*", "markers": None}
-    )
+    req = Requirement.from_pipfile_entry("django", {"version": "*", "markers": None})
     assert req.marker is None
 
 
 def test_from_pipfile_entry_dict_with_empty_markers_string() -> None:
     """``"markers": ""`` is falsy → ``marker is None``."""
-    req = Requirement.from_pipfile_entry(
-        "django", {"version": "*", "markers": ""}
-    )
+    req = Requirement.from_pipfile_entry("django", {"version": "*", "markers": ""})
     assert req.marker is None
 
 
@@ -480,7 +472,9 @@ def test_from_pipfile_entry_source_literal_passthrough() -> None:
     """``from_pipfile_entry`` does not validate ``source`` either —
     matches the dataclass-level audit above."""
     req = Requirement.from_pipfile_entry(
-        "django", "*", source="bogus"  # type: ignore[arg-type]
+        "django",
+        "*",
+        source="bogus",  # type: ignore[arg-type]
     )
     assert req.source == "bogus"
 
@@ -678,9 +672,7 @@ class TestRequirementIntroducingMarker:
         Pipfile constraints, never transitives.  Calling it with the
         kwarg raises :class:`TypeError` from Python's
         keyword-argument-handling, pinning the design decision."""
-        unsupported_kwargs = {
-            "introducing_marker": Marker("python_version < '3.10'")
-        }
+        unsupported_kwargs = {"introducing_marker": Marker("python_version < '3.10'")}
         with pytest.raises(TypeError):
             Requirement.from_pipfile_entry(
                 "django",

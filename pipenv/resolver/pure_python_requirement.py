@@ -209,8 +209,7 @@ class Requirement:
             # half-populated constraint.  Pipfile parsing upstream
             # should only hand us str/dict; anything else is a bug.
             raise TypeError(
-                f"unsupported Pipfile entry value for {name!r}: "
-                f"{type(value).__name__}"
+                f"unsupported Pipfile entry value for {name!r}: {type(value).__name__}"
             )
 
         if spec_string in (None, "", "*"):

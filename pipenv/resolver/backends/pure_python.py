@@ -38,14 +38,16 @@ See ``docs/dev/initiative-g-phase3-design.md`` §5.4 and
 The backend uses packaging, resolvelib and urllib3 from patched pip's
 ``_vendor`` namespace and keeps pip internals out of the resolver.
 """
+
 from __future__ import annotations
 
 import os
 import re
 import traceback
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from pipenv.exceptions import ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
@@ -187,9 +189,7 @@ class PurePythonBackend:
         # source name for each resolved candidate.  Empty when
         # ``request.sources`` is empty (no mapping possible — the
         # translator falls back to emitting the URL verbatim).
-        url_to_name: dict[str, str] = {
-            s.url: s.name for s in request.sources
-        }
+        url_to_name: dict[str, str] = {s.url: s.name for s in request.sources}
 
         # Direct references need network access (clone / download) before
         # the index pre-fetch happens; create the session here.  The
@@ -205,7 +205,9 @@ class PurePythonBackend:
         skipped_locked: list[LockedRequirement] = []
         direct_prepared: dict[tuple[str, frozenset], PreparedDirectRef] = {}
         category = request.category or "packages"
-        entries, foreign = pipfile_context("packages" if category == "default" else category)
+        entries, foreign = pipfile_context(
+            "packages" if category == "default" else category
+        )
         skipped_entries = {
             canonicalize_name(name): entry
             for name, entry in entries.items()
@@ -225,7 +227,9 @@ class PurePythonBackend:
         for name, spec_value in request.packages.specs.items():
             if canonicalize_name(name) in skipped_entries:
                 skipped_locked.append(
-                    _locked_skipped_pipfile_entry(name, skipped_entries[canonicalize_name(name)])
+                    _locked_skipped_pipfile_entry(
+                        name, skipped_entries[canonicalize_name(name)]
+                    )
                 )
                 continue
             line = spec_value.strip() if isinstance(spec_value, str) else ""
@@ -553,9 +557,7 @@ class PurePythonBackend:
         # nesting under ``pipenv-manifests``).
         if self._metadata_cache is None:
             metadata_root = (
-                self._cache_dir_from_request(request)
-                / "pipenv-manifests"
-                / "metadata-v1"
+                self._cache_dir_from_request(request) / "pipenv-manifests" / "metadata-v1"
             )
             self._metadata_cache = MetadataCache(metadata_root)
 
@@ -710,7 +712,6 @@ class PurePythonBackend:
 
             self._session = PoolManager()
 
-
     def _prepare_transitive_direct(self, parsed, parent_name: str) -> PreparedDirectRef:
         """Build a direct reference discovered inside a package's
         ``Requires-Dist`` (e.g. ``vistir @ git+https://...``)."""
@@ -722,7 +723,9 @@ class PurePythonBackend:
         return prepare_direct_reference(ref, session=self._session)
 
     @staticmethod
-    def _merge_direct_entries(a: LockedRequirement, b: LockedRequirement) -> LockedRequirement:
+    def _merge_direct_entries(
+        a: LockedRequirement, b: LockedRequirement
+    ) -> LockedRequirement:
         """Merge a bare twin with the extras twin of the same direct ref."""
         extras = tuple(sorted(set(a.extras) | set(b.extras)))
         hashes = tuple(sorted(set(a.hashes) | set(b.hashes)))
@@ -860,9 +863,7 @@ class PurePythonBackend:
                 getattr(criterion, "information", ()) if criterion is not None else ()
             )
             introducing_marker = _introducing_marker_for(criterion_information)
-            marker_string = _combine_markers(
-                [requires_python_marker, introducing_marker]
-            )
+            marker_string = _combine_markers([requires_python_marker, introducing_marker])
 
             direct = (direct_refs or {}).get(identifier)
             if direct is not None:
@@ -871,9 +872,7 @@ class PurePythonBackend:
                 entry = LockedRequirement(
                     name=cand_name,
                     version=(
-                        None
-                        if direct.vcs or direct.editable
-                        else f"=={cand_version}"
+                        None if direct.vcs or direct.editable else f"=={cand_version}"
                     ),
                     extras=extras_tuple,
                     markers=marker_string,
@@ -889,7 +888,9 @@ class PurePythonBackend:
                         if direct.vcs
                         else None
                     ),
-                    file=direct.url if (direct.url and not direct.vcs and not direct.path) else None,
+                    file=direct.url
+                    if (direct.url and not direct.vcs and not direct.path)
+                    else None,
                     path=direct.path,
                     subdirectory=direct.subdirectory,
                 )
@@ -900,7 +901,12 @@ class PurePythonBackend:
                     entry.version,
                     entry.editable,
                     (
-                        (entry.vcs.backend, entry.vcs.url, entry.vcs.ref, entry.vcs.subdirectory)
+                        (
+                            entry.vcs.backend,
+                            entry.vcs.url,
+                            entry.vcs.ref,
+                            entry.vcs.subdirectory,
+                        )
                         if entry.vcs
                         else None
                     ),
@@ -1085,10 +1091,7 @@ def _locked_skipped_pipfile_entry(name: str, entry: dict) -> LockedRequirement:
     )
 
 
-
-_SPEC_PART_RE = re.compile(
-    r"^(==|!=|>=|<=|>|<|~=|===)\s*(.+)$"
-)
+_SPEC_PART_RE = re.compile(r"^(==|!=|>=|<=|>|<|~=|===)\s*(.+)$")
 
 
 def _requires_python_to_marker(requires_python: str | None) -> str | None:
@@ -1231,7 +1234,9 @@ def _simplify_marker_conjunction(marker: str) -> str:
         except InvalidVersion:
             continue
         if kind == "lower":
-            best = max(range(len(idxs)), key=lambda i: (vals[i], uniq[idxs[i]][1] == ">="))
+            best = max(
+                range(len(idxs)), key=lambda i: (vals[i], uniq[idxs[i]][1] == ">=")
+            )
         else:
             best = min(range(len(idxs)), key=lambda i: (vals[i], uniq[idxs[i]][1] == "<"))
         for j in range(len(idxs)):
@@ -1244,7 +1249,9 @@ def _simplify_marker_conjunction(marker: str) -> str:
         # so quote style and ordering survive.
         return marker
     return " and ".join(
-        f"{uniq[i][0]} {uniq[i][1]} '{uniq[i][2]}'" for i in range(len(uniq)) if i not in drop
+        f"{uniq[i][0]} {uniq[i][1]} '{uniq[i][2]}'"
+        for i in range(len(uniq))
+        if i not in drop
     )
 
 
@@ -1277,7 +1284,6 @@ def _is_wrapped(marker: str) -> bool:
 
 
 def _combine_markers(parts: Sequence[str | None]) -> str | None:
-
     """AND-join non-None marker strings.  Returns ``None`` when every
     contribution is ``None`` / empty.
 
@@ -1287,6 +1293,7 @@ def _combine_markers(parts: Sequence[str | None]) -> str | None:
     ``" and "`` in the supplied order (caller controls ordering; the
     translator passes Requires-Python first then introducing markers).
     """
+
     def _paren(part: str) -> str:
         # ``a or b`` must bind tighter than the ``and`` being added,
         # otherwise "a or b and c" silently changes meaning.

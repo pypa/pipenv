@@ -150,5 +150,7 @@ def test_non_integer_numeric_env_vars_fall_back_to_default(
 )
 def test_valid_integer_numeric_env_vars_are_parsed(monkeypatch, envvar, attr, expected):
     """Integer values keep working as before (``PIPENV_MAX_DEPTH`` gets +1)."""
-    monkeypatch.setenv(envvar, str(expected if envvar != "PIPENV_MAX_DEPTH" else expected - 1))
+    monkeypatch.setenv(
+        envvar, str(expected if envvar != "PIPENV_MAX_DEPTH" else expected - 1)
+    )
     assert getattr(environments.Setting(), attr) == expected

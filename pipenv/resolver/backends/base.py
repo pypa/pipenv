@@ -26,6 +26,7 @@ on import.  We expose the dict from ``base`` so the registry is a
 single shared object — tests can monkey-patch via ``mock.patch.dict``
 on either module name and see the same effect.
 """
+
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable

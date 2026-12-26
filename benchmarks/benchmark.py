@@ -319,8 +319,7 @@ class PipenvBenchmark:
 
             if returncode != 0:
                 print(
-                    f"  Command failed after {elapsed:.3f}s: "
-                    f"{' '.join(command_to_run)}"
+                    f"  Command failed after {elapsed:.3f}s: {' '.join(command_to_run)}"
                 )
                 print(f"  Return code: {returncode}")
                 if stderr and stderr.strip():

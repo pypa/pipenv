@@ -43,14 +43,14 @@ def _uninstall_from_environment(project: Project, package, system=False):
             package,
             "-y",
         ]
-        c = run_command(
-            cmd, is_verbose=project.s.is_verbose(), catch_exceptions=False
-        )
+        c = run_command(cmd, is_verbose=project.s.is_verbose(), catch_exceptions=False)
         console.print(rich_escape(c.stdout), style="cyan")
         if c.returncode != 0:
             if c.stderr:
                 console.print(rich_escape(c.stderr), style="yellow")
-            console.print(f"Error occurred while uninstalling package {rich_escape(str(package))}.")
+            console.print(
+                f"Error occurred while uninstalling package {rich_escape(str(package))}."
+            )
             return False
     return True
 
@@ -75,9 +75,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     exec_opts = ctx.execution_options
 
     packages = list(sel.packages) if sel.packages else []
-    editable_packages = (
-        list(sel.editable_packages) if sel.editable_packages else []
-    )
+    editable_packages = list(sel.editable_packages) if sel.editable_packages else []
     system = target.system
     pypi_mirror = target.pypi_mirror
     pre = policy.pre

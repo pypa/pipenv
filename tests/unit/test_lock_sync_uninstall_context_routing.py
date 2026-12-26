@@ -118,9 +118,7 @@ def patch_lock_pipeline(monkeypatch):
     monkeypatch.setattr(
         "pipenv.routines.install.install_build_system_packages", install_build
     )
-    monkeypatch.setattr(
-        "pipenv.utils.resolver.venv_resolve_deps", venv_resolve
-    )
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", venv_resolve)
     return {
         "install_build_system_packages": install_build,
         "venv_resolve_deps": venv_resolve,
@@ -142,20 +140,14 @@ class TestDoLockFlagRouting:
         do_lock(lock_project_stub, ctx)
 
         # install_build_system_packages reads system/pypi_mirror.
-        ibs_kwargs = patch_lock_pipeline[
-            "install_build_system_packages"
-        ].call_args.kwargs
+        ibs_kwargs = patch_lock_pipeline["install_build_system_packages"].call_args.kwargs
         assert ibs_kwargs["allow_global"] is True
-        assert (
-            ibs_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
-        )
+        assert ibs_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
 
         # venv_resolve_deps gets the same target_env via kwargs.
         vrd_kwargs = patch_lock_pipeline["venv_resolve_deps"].call_args.kwargs
         assert vrd_kwargs["allow_global"] is True
-        assert (
-            vrd_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
-        )
+        assert vrd_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
 
     def test_install_policy_flags_route_to_resolver(
         self, lock_project_stub, patch_lock_pipeline
@@ -262,9 +254,7 @@ class TestDoLockFlagRouting:
             dev["demo"]["markers"] = markers
         assert overwrite_with_default(default, dev) == default
 
-    def test_write_false_returns_lockfile(
-        self, lock_project_stub, patch_lock_pipeline
-    ):
+    def test_write_false_returns_lockfile(self, lock_project_stub, patch_lock_pipeline):
         from pipenv.routines.lock import do_lock
 
         ctx = RoutineContext.from_cli(write=False)
@@ -276,9 +266,7 @@ class TestDoLockFlagRouting:
         # T_D.5: was project.write_lockfile -> project.lockfile.write.
         assert not lock_project_stub.lockfile.write.called
 
-    def test_write_true_writes_lockfile(
-        self, lock_project_stub, patch_lock_pipeline
-    ):
+    def test_write_true_writes_lockfile(self, lock_project_stub, patch_lock_pipeline):
         from pipenv.routines.lock import do_lock
 
         ctx = RoutineContext.from_cli(write=True)
@@ -317,9 +305,7 @@ def patch_sync_pipeline(monkeypatch):
 class TestDoSyncFlagRouting:
     """Each ctx field routes to the expected helper."""
 
-    def test_defaults_route_to_helpers(
-        self, sync_project_stub, patch_sync_pipeline
-    ):
+    def test_defaults_route_to_helpers(self, sync_project_stub, patch_sync_pipeline):
         from pipenv.routines.sync import do_sync
 
         ctx = RoutineContext.from_cli()
@@ -356,14 +342,9 @@ class TestDoSyncFlagRouting:
         di_ctx = patch_sync_pipeline["do_init"].call_args.args[1]
         assert di_ctx.target_env.system is True
         assert di_ctx.target_env.allow_global is True
-        assert (
-            di_ctx.target_env.pypi_mirror
-            == "https://mirror.example.org/simple"
-        )
+        assert di_ctx.target_env.pypi_mirror == "https://mirror.example.org/simple"
 
-        did_ctx = patch_sync_pipeline[
-            "do_install_dependencies"
-        ].call_args.args[1]
+        did_ctx = patch_sync_pipeline["do_install_dependencies"].call_args.args[1]
         assert did_ctx.target_env.system is True
 
     def test_sync_pins_ignore_pipfile_and_skip_lock(
@@ -381,9 +362,7 @@ class TestDoSyncFlagRouting:
         assert di_ctx.install_policy.ignore_pipfile is True
         assert di_ctx.install_policy.skip_lock is True
 
-        did_ctx = patch_sync_pipeline[
-            "do_install_dependencies"
-        ].call_args.args[1]
+        did_ctx = patch_sync_pipeline["do_install_dependencies"].call_args.args[1]
         assert did_ctx.install_policy.skip_lock is False
         assert did_ctx.install_policy.ignore_pipfile is False
 
@@ -398,9 +377,7 @@ class TestDoSyncFlagRouting:
         ep_kwargs = patch_sync_pipeline["ensure_project"].call_args.kwargs
         assert ep_kwargs["deploy"] is True
 
-    def test_clear_routes_to_ensure_project(
-        self, sync_project_stub, patch_sync_pipeline
-    ):
+    def test_clear_routes_to_ensure_project(self, sync_project_stub, patch_sync_pipeline):
         from pipenv.routines.sync import do_sync
 
         ctx = RoutineContext.from_cli(clear=True)
@@ -420,9 +397,7 @@ class TestDoSyncFlagRouting:
         )
         do_sync(sync_project_stub, ctx)
 
-        did_ctx = patch_sync_pipeline[
-            "do_install_dependencies"
-        ].call_args.args[1]
+        did_ctx = patch_sync_pipeline["do_install_dependencies"].call_args.args[1]
         assert did_ctx.package_selection.dev is True
         assert tuple(did_ctx.package_selection.categories) == (
             "packages",
@@ -439,16 +414,12 @@ class TestDoSyncFlagRouting:
         )
         do_sync(sync_project_stub, ctx)
 
-        did_ctx = patch_sync_pipeline[
-            "do_install_dependencies"
-        ].call_args.args[1]
+        did_ctx = patch_sync_pipeline["do_install_dependencies"].call_args.args[1]
         assert tuple(did_ctx.execution_options.extra_pip_args) == (
             "--no-build-isolation",
         )
 
-    def test_missing_lockfile_raises(
-        self, sync_project_stub, patch_sync_pipeline
-    ):
+    def test_missing_lockfile_raises(self, sync_project_stub, patch_sync_pipeline):
         from pipenv import exceptions
         from pipenv.routines.sync import do_sync
 
@@ -541,9 +512,7 @@ class TestDoUninstallFlagRouting:
         calls = mock.MagicMock()
         calls.venv_resolve_deps.return_value = {}
         for name in ("ensure_project", "venv_resolve_deps"):
-            monkeypatch.setattr(
-                f"pipenv.routines.uninstall.{name}", getattr(calls, name)
-            )
+            monkeypatch.setattr(f"pipenv.routines.uninstall.{name}", getattr(calls, name))
         monkeypatch.setattr(
             "pipenv.routines.uninstall._uninstall_from_environment",
             mock.MagicMock(return_value=True),
@@ -583,12 +552,8 @@ class TestDoUninstallFlagRouting:
         # T_D.5: Lockfile subsystem moved from project.lockfile_content.
         project.lockfile.content = {"default": {}}
         do_lock_mock = mock.MagicMock()
-        monkeypatch.setattr(
-            "pipenv.routines.uninstall.do_lock", do_lock_mock
-        )
-        monkeypatch.setattr(
-            "pipenv.routines.uninstall.ensure_project", mock.MagicMock()
-        )
+        monkeypatch.setattr("pipenv.routines.uninstall.do_lock", do_lock_mock)
+        monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.MagicMock())
         monkeypatch.setattr(
             "pipenv.routines.uninstall._uninstall_from_environment",
             mock.MagicMock(return_value=True),
@@ -623,10 +588,7 @@ class TestDoUninstallFlagRouting:
         assert do_lock_mock.called
         lock_ctx = do_lock_mock.call_args.args[1]
         assert lock_ctx.target_env.system is True
-        assert (
-            lock_ctx.target_env.pypi_mirror
-            == "https://mirror.example.org/simple"
-        )
+        assert lock_ctx.target_env.pypi_mirror == "https://mirror.example.org/simple"
         # The recursive lock pass should NOT carry lock=True onward, to
         # avoid re-entering the post-uninstall lock branch.
         assert lock_ctx.install_policy.lock is False
@@ -635,7 +597,9 @@ class TestDoUninstallFlagRouting:
 class TestDoSyncClean:
     """``sync --clean`` removes extraneous packages after installing."""
 
-    def test_clean_defaults_off(self, sync_project_stub, patch_sync_pipeline, monkeypatch):
+    def test_clean_defaults_off(
+        self, sync_project_stub, patch_sync_pipeline, monkeypatch
+    ):
         from pipenv.routines.sync import do_sync
 
         remove = mock.MagicMock(return_value=False)
@@ -649,8 +613,8 @@ class TestDoSyncClean:
         from pipenv.routines.sync import do_sync
 
         calls = []
-        patch_sync_pipeline["do_install_dependencies"].side_effect = (
-            lambda *a, **k: calls.append("install")
+        patch_sync_pipeline["do_install_dependencies"].side_effect = lambda *a, **k: (
+            calls.append("install")
         )
         remove = mock.MagicMock(
             side_effect=lambda *a, **k: calls.append("clean") or False

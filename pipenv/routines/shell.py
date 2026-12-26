@@ -134,9 +134,7 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     try:
         script = project.pipfile.build_script(command, args)
     except ScriptEmptyError:
-        err.print(
-            f"Can't run script {command!r}-it's empty?", markup=False, emoji=False
-        )
+        err.print(f"Can't run script {command!r}-it's empty?", markup=False, emoji=False)
         sys.exit(1)
     except ScriptParseError as e:
         err.print(f"Can't run script {command!r}: {e}", markup=False, emoji=False)

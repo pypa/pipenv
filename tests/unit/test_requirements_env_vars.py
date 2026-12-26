@@ -41,7 +41,11 @@ def test_requirements_braces_bare_env_vars_in_index_urls(tmp_path, no_lock):
     if no_lock:
         args.append("--no-lock")
 
-    result = subprocess.run(args, cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        args, cwd=tmp_path, env=env, capture_output=True, text=True, check=True
+    )
 
     # pip only expands the braced ${VAR} form in requirements files
-    assert "-i https://${PRIVATE_TOKEN}@private.example/simple" in result.stdout.splitlines()
+    assert (
+        "-i https://${PRIVATE_TOKEN}@private.example/simple" in result.stdout.splitlines()
+    )

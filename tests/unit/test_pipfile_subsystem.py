@@ -692,9 +692,7 @@ def test_ensure_proper_casing_returns_false_when_no_change_needed(
 ):
     # Even if proper_case lookup fails (no network), it should not crash.
     # Run with a stub to keep the test offline.
-    with mock.patch(
-        "pipenv.utils.pipfile.proper_case", side_effect=OSError
-    ):
+    with mock.patch("pipenv.utils.pipfile.proper_case", side_effect=OSError):
         # Should run without raising and return False (no changes possible
         # when proper_case can't resolve a name).
         changed = project_with_packages.pipfile.ensure_proper_casing()
@@ -726,9 +724,7 @@ def _override_settings(project, mapping: dict) -> None:
 def test_recase_canonical_mode_lowercases_offline(project_with_packages):
     pf = project_with_packages.pipfile
     pf.parsed.setdefault("packages", {})["Pillow"] = "*"
-    _override_settings(
-        project_with_packages, {"package_name_case": "canonical"}
-    )
+    _override_settings(project_with_packages, {"package_name_case": "canonical"})
     with mock.patch("pipenv.utils.pipfile.proper_case") as probe:
         pf.recase()
         probe.assert_not_called()
@@ -739,12 +735,8 @@ def test_recase_canonical_mode_lowercases_offline(project_with_packages):
 @pytest.mark.utils
 def test_recase_pypi_mode_invokes_probe(project_with_packages):
     pf = project_with_packages.pipfile
-    _override_settings(
-        project_with_packages, {"package_name_case": "pypi"}
-    )
-    with mock.patch(
-        "pipenv.utils.pipfile.proper_case", side_effect=OSError
-    ) as probe:
+    _override_settings(project_with_packages, {"package_name_case": "pypi"})
+    with mock.patch("pipenv.utils.pipfile.proper_case", side_effect=OSError) as probe:
         pf.recase()
         assert probe.called
 

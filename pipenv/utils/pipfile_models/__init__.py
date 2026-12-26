@@ -370,14 +370,14 @@ class Requires(DataModel):
         try:
             return self._data["python_version"]
         except KeyError:
-            raise AttributeError("python_version")
+            raise AttributeError("python_version") from None
 
     @property
     def python_full_version(self):
         try:
             return self._data["python_full_version"]
         except KeyError:
-            raise AttributeError("python_full_version")
+            raise AttributeError("python_full_version") from None
 
 
 class Pipenv(DataModel):
@@ -498,7 +498,7 @@ class Pipfile(DataModel):
         try:
             return self["source"]
         except KeyError:
-            raise AttributeError("sources")
+            raise AttributeError("sources") from None
 
     @sources.setter
     def sources(self, value):
@@ -509,7 +509,7 @@ class Pipfile(DataModel):
         try:
             return self["source"]
         except KeyError:
-            raise AttributeError("source")
+            raise AttributeError("source") from None
 
     @source.setter
     def source(self, value):
@@ -520,7 +520,7 @@ class Pipfile(DataModel):
         try:
             return self["packages"]
         except KeyError:
-            raise AttributeError("packages")
+            raise AttributeError("packages") from None
 
     @packages.setter
     def packages(self, value):
@@ -531,7 +531,7 @@ class Pipfile(DataModel):
         try:
             return self["dev-packages"]
         except KeyError:
-            raise AttributeError("dev-packages")
+            raise AttributeError("dev-packages") from None
 
     @dev_packages.setter
     def dev_packages(self, value):
@@ -542,7 +542,7 @@ class Pipfile(DataModel):
         try:
             return self["requires"]
         except KeyError:
-            raise AttributeError("requires")
+            raise AttributeError("requires") from None
 
     @requires.setter
     def requires(self, value):
@@ -643,7 +643,7 @@ class Lockfile(DataModel):
         try:
             return self["default"]
         except KeyError:
-            raise AttributeError("default")
+            raise AttributeError("default") from None
 
     @default.setter
     def default(self, value):
@@ -654,7 +654,7 @@ class Lockfile(DataModel):
         try:
             return self["develop"]
         except KeyError:
-            raise AttributeError("develop")
+            raise AttributeError("develop") from None
 
     @develop.setter
     def develop(self, value):

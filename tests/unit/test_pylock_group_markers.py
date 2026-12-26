@@ -15,10 +15,19 @@ def _normalized(marker):
     [
         # Written by pipenv itself (PylockFile.from_lockfile)
         ("'dev' in dependency_groups", None),
-        ("('dev' in dependency_groups) and (python_version >= '3.10')", 'python_version >= "3.10"'),
+        (
+            "('dev' in dependency_groups) and (python_version >= '3.10')",
+            'python_version >= "3.10"',
+        ),
         # Written by `pdm export -f pylock` and other tools
-        ('sys_platform == "win32" and "dev" in dependency_groups', 'sys_platform == "win32"'),
-        ('python_version < "3.11" and "dev" in dependency_groups', 'python_version < "3.11"'),
+        (
+            'sys_platform == "win32" and "dev" in dependency_groups',
+            'sys_platform == "win32"',
+        ),
+        (
+            'python_version < "3.11" and "dev" in dependency_groups',
+            'python_version < "3.11"',
+        ),
         ('"default" in dependency_groups', None),
         (
             'sys_platform == "linux" and ("default" in dependency_groups or "dev" in dependency_groups)',

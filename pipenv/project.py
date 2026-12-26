@@ -1,22 +1,17 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
-
 from functools import cached_property
 from pathlib import Path
-
-from pipenv.utils.dependencies import (
-    get_canonical_names,
-)
-
-import contextlib
 
 from pipenv.environment import Environment
 from pipenv.environments import Setting, is_in_virtualenv
 from pipenv.patched.pip._internal.configuration import Configuration
 from pipenv.patched.pip._internal.exceptions import ConfigurationError
+from pipenv.utils import pipfile_models
 
 # ``InstallCommand`` lazily imported inside ``Project.init_pipfile``
 # (the only call site).  The eager import pulls ~79 ms of pip-
@@ -24,26 +19,26 @@ from pipenv.patched.pip._internal.exceptions import ConfigurationError
 # invocation, including ones that never instantiate a Project that
 # initialises a Pipfile.
 from pipenv.utils.constants import is_type_checking
-from pipenv.utils.dependencies import python_version
-from pipenv.utils.internet import is_pypi_url
+from pipenv.utils.dependencies import (
+    get_canonical_names,
+    python_version,
+)
+from pipenv.utils.internet import is_pypi_url, url_scheme
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
 from pipenv.utils.venv_locator import VenvLocator
-from pipenv.utils import pipfile_models
 from pipenv.vendor import tomlkit
 
 if is_type_checking():
-    from typing import Dict, List, Union
-
     from pipenv.utils.lockfile import Lockfile
 
-    TSource = Dict[str, Union[str, bool]]
-    TPackageEntry = Dict[str, Union[bool, str, List[str]]]
-    TPackage = Dict[str, TPackageEntry]
-    TScripts = Dict[str, str]
-    TPipenv = Dict[str, bool]
-    TPipfile = Dict[str, Union[TPackage, TScripts, TPipenv, List[TSource]]]
+    TSource = dict[str, str | bool]
+    TPackageEntry = dict[str, bool | str | list[str]]
+    TPackage = dict[str, TPackageEntry]
+    TScripts = dict[str, str]
+    TPipenv = dict[str, bool]
+    TPipfile = dict[str, TPackage | TScripts | TPipenv | list[TSource]]
 
 
 class _LockFileEncoder(json.JSONEncoder):
@@ -128,7 +123,8 @@ def _parse_pip_conf_indexes(
             pip_conf_indexes.append(
                 {
                     "url": value,
-                    "verify_ssl": not any(th in value for th in trusted_hosts) and "https://" in value,
+                    "verify_ssl": not any(th in value for th in trusted_hosts)
+                    and url_scheme(value) == "https",
                     "name": f"pip_conf_index_{section}",
                 }
             )
@@ -141,7 +137,8 @@ def _parse_pip_conf_indexes(
                 pip_conf_extra_indexes.append(
                     {
                         "url": url,
-                        "verify_ssl": not any(th in url for th in trusted_hosts) and "https://" in url,
+                        "verify_ssl": not any(th in url for th in trusted_hosts)
+                        and url_scheme(url) == "https",
                         "name": f"pip_conf_extra_index_{section}{name_suffix}",
                     }
                 )
@@ -169,7 +166,9 @@ class Project:
         # Load Pip configuration and merge index-url / extra-index-url entries.
         self.configuration = Configuration(isolated=False, load_only=None)
         self.configuration.load()
-        pip_conf_indexes, pip_conf_extra_indexes = _parse_pip_conf_indexes(self.configuration)
+        pip_conf_indexes, pip_conf_extra_indexes = _parse_pip_conf_indexes(
+            self.configuration
+        )
 
         if pip_conf_indexes:
             self.default_source = None
@@ -196,7 +195,9 @@ class Project:
         for pip_conf_index in pip_conf_indexes:
             default_sources_toml += f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_index)}"
         for pip_conf_extra_index in pip_conf_extra_indexes:
-            default_sources_toml += f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_extra_index)}"
+            default_sources_toml += (
+                f"\n\n[[source]]\n{tomlkit.dumps(pip_conf_extra_index)}"
+            )
         pipfile_models.DEFAULT_SOURCE_TOML = default_sources_toml
 
         if chdir:
@@ -372,7 +373,7 @@ class Project:
                 continue
 
             source_name = f"pip_index_{i}"
-            verify_ssl = index.startswith("https")
+            verify_ssl = url_scheme(index) == "https"
             sources.append({"url": index, "verify_ssl": verify_ssl, "name": source_name})
 
         data = {
@@ -394,7 +395,9 @@ class Project:
             # spurious "Pipfile requires X but you are using Y" warning on
             # every subsequent pipenv invocation.  See GH-6571.
             if self.venv_locator.exists:
-                required_python = self.venv_locator._which("python") or self.venv_locator.which("python")
+                required_python = self.venv_locator._which(
+                    "python"
+                ) or self.venv_locator.which("python")
             else:
                 required_python = self.venv_locator.which("python")
         version = python_version(required_python) or self.s.PIPENV_DEFAULT_PYTHON_VERSION
@@ -421,12 +424,18 @@ class Project:
             for category in categories:
                 lockfile_dict[category] = _lockfile.get(category, {}).copy()
             lockfile_dict.update({"_meta": self.lockfile.meta()})
-            lockfile = Req_Lockfile.from_data(path=self.lockfile.location, data=lockfile_dict, meta_from_project=False)
-        elif self.lockfile.exists and not (self.settings.use_pylock and self.lockfile.pylock_exists):
+            lockfile = Req_Lockfile.from_data(
+                path=self.lockfile.location, data=lockfile_dict, meta_from_project=False
+            )
+        elif self.lockfile.exists and not (
+            self.settings.use_pylock and self.lockfile.pylock_exists
+        ):
             try:
                 lockfile = Req_Lockfile.load(self.lockfile.location)
             except OSError:
-                lockfile = Req_Lockfile.from_data(self.lockfile.location, self.lockfile.content)
+                lockfile = Req_Lockfile.from_data(
+                    self.lockfile.location, self.lockfile.content
+                )
         # TODO(pylock): pylock branch — will fold into the format-detection layer.
         elif self.lockfile.pylock_exists:
             # Prefer pylock.toml when requested or when it is the only lockfile.
@@ -437,8 +446,12 @@ class Project:
             elif not isinstance(sources, list):
                 sources = [sources]
             if sources:
-                lockfile_dict["_meta"]["sources"] = [Sources.populate_source(s) for s in sources]
-            lockfile = Req_Lockfile.from_data(path=self.lockfile.location, data=lockfile_dict, meta_from_project=False)
+                lockfile_dict["_meta"]["sources"] = [
+                    Sources.populate_source(s) for s in sources
+                ]
+            lockfile = Req_Lockfile.from_data(
+                path=self.lockfile.location, data=lockfile_dict, meta_from_project=False
+            )
         else:
             lockfile = Req_Lockfile.from_data(
                 path=self.lockfile.location,
@@ -455,8 +468,12 @@ class Project:
             elif not isinstance(sources, list):
                 sources = [sources]
             if sources:
-                lockfile_dict["_meta"]["sources"] = [Sources.populate_source(s) for s in sources]
-            _created_lockfile = Req_Lockfile.from_data(path=self.lockfile.location, data=lockfile_dict, meta_from_project=False)
+                lockfile_dict["_meta"]["sources"] = [
+                    Sources.populate_source(s) for s in sources
+                ]
+            _created_lockfile = Req_Lockfile.from_data(
+                path=self.lockfile.location, data=lockfile_dict, meta_from_project=False
+            )
             lockfile.lockfile = lockfile.projectfile.model = _created_lockfile
             return lockfile
         else:

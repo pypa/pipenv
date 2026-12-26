@@ -273,8 +273,7 @@ def _group_marker_project(tmp_path, monkeypatch, installed):
                     "name": "negpkg",
                     "version": "1.0",
                     "marker": (
-                        "'lint' in dependency_groups "
-                        "and 'docs' not in dependency_groups"
+                        "'lint' in dependency_groups and 'docs' not in dependency_groups"
                     ),
                 },
                 {
@@ -286,8 +285,7 @@ def _group_marker_project(tmp_path, monkeypatch, installed):
                     "name": "badpkg",
                     "version": "1.0",
                     "marker": (
-                        "'lint' in dependency_groups "
-                        "and 'lint' not in dependency_groups"
+                        "'lint' in dependency_groups and 'lint' not in dependency_groups"
                     ),
                 },
             ],
@@ -469,8 +467,7 @@ def test_group_selectable_budget_exceeded_protects_package(tmp_path, monkeypatch
                     "name": "badpkg",
                     "version": "1.0",
                     "marker": (
-                        "'lint' in dependency_groups "
-                        "and 'lint' not in dependency_groups"
+                        "'lint' in dependency_groups and 'lint' not in dependency_groups"
                     ),
                 }
             ],

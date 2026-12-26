@@ -1,5 +1,4 @@
 import re
-from typing import Tuple
 from urllib.parse import quote
 
 from pipenv.patched.pip._internal.utils.misc import _transform_url, split_auth_from_netloc
@@ -76,7 +75,7 @@ def redact_auth_from_url(url: str) -> str:
     ``docs/dev/initiative-b-triage.md`` for the full rationale.
     """
 
-    def _redact_netloc_wrapper(netloc: str) -> Tuple[str]:
+    def _redact_netloc_wrapper(netloc: str) -> tuple[str]:
         return (redact_netloc(netloc),)
 
     return _transform_url(url, _redact_netloc_wrapper)[0]
