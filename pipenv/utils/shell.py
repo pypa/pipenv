@@ -356,14 +356,8 @@ def get_workon_home():
     else:
         workon_home = Path(workon_home)
 
-    # Expand environment variables if present in the path string
-    if isinstance(workon_home, Path):
-        path_str = str(workon_home)
-        if "$" in path_str:
-            workon_home = safe_expandvars(path_str)
-
-    # Expand user directory and ensure path is absolute
-    expanded_path = workon_home.expanduser()
+    # Expand environment variables and the user directory, ensure path is absolute
+    expanded_path = safe_expandvars(workon_home).expanduser()
     expanded_path = ensure_path(expanded_path)
 
     # Create directory if it does not already exist
