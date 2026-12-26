@@ -80,6 +80,20 @@ class AttestError(Exception):
     """Fatal error during attestation verification; maps to exit code 2."""
 
 
+def _redact_url(url):
+    """Strip userinfo, query and fragment so tokens never reach output."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(str(url))
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    except ValueError:
+        return "<unparseable-url>"
+
+
 def _fetch_bytes(url, accept, max_attempts=MAX_ATTEMPTS):
     last_error = None
     for _attempt in range(max_attempts):
@@ -94,11 +108,11 @@ def _fetch_bytes(url, accept, max_attempts=MAX_ATTEMPTS):
             if error.code in (429, 500, 502, 503, 504):
                 last_error = error
                 continue
-            raise AttestError(f"GET {url} failed: HTTP {error.code}") from error
+            raise AttestError(f"GET {_redact_url(url)} failed: HTTP {error.code}") from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             last_error = error
             continue
-    raise AttestError(f"GET {url} failed: {last_error}")
+    raise AttestError(f"GET {_redact_url(url)} failed: {last_error}")
 
 
 def _fetch_json(url, accept=PROVENANCE_ACCEPT, *, allow_404=False):
@@ -107,11 +121,11 @@ def _fetch_json(url, accept=PROVENANCE_ACCEPT, *, allow_404=False):
     except _NotFound:
         if allow_404:
             return None
-        raise AttestError(f"GET {url} failed: HTTP 404")
+        raise AttestError(f"GET {_redact_url(url)} failed: HTTP 404")
     try:
         return json.loads(raw)
     except ValueError as error:
-        raise AttestError(f"GET {url} returned invalid JSON: {error}")
+        raise AttestError(f"GET {_redact_url(url)} returned invalid JSON: {error}")
 
 
 class _NotFound(Exception):

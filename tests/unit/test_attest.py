@@ -764,11 +764,6 @@ def test_sentinel_in_provenance_url_never_printed(tmp_path, capsys, monkeypatch,
     assert SENTINEL not in err
 
 
-@pytest.mark.xfail(
-    reason="attest.py embeds the provenance URL (including any embedded token) in "
-    "AttestError messages; see the T11 notes in supply-chain-plan.md",
-    strict=False,
-)
 def test_sentinel_in_provenance_url_never_printed_on_fetch_error(
     tmp_path, capsys, transport
 ):
