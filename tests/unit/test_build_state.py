@@ -108,6 +108,7 @@ def test_round_trip_with_object_infos(project_dir, cache_dir):
     assert loaded.files[0].filename == wheel.name
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Requires POSIX permission bits")
 def test_state_file_written_with_0600(project_dir, cache_dir):
     wheel, _ = _make_dist(project_dir)
     write_selection(project_dir, [_make_info(wheel)], cache_dir=cache_dir)
@@ -286,6 +287,7 @@ def test_write_uses_env_cache_dir(project_dir, monkeypatch, tmp_path):
     assert load_selection(project_dir) is not None
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Requires POSIX permission bits")
 def test_written_state_file_mode_survives_rewrite(project_dir, cache_dir):
     wheel, _ = _make_dist(project_dir)
     write_selection(project_dir, [_make_info(wheel)], cache_dir=cache_dir)
