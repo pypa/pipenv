@@ -516,7 +516,7 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
 # The user is optional in git's scp-like syntax (and in pip's own SCP_REGEX),
 # so ``host:path`` counts too; a one-letter host without a user is left alone
 # so a Windows drive path such as ``C:/srv/repo.git`` is not read as ssh.
-_GIT_SSH_SHORTHAND = re.compile(r"(?:git\+)?(?:[^@/\s]+@[^@:/\s]+|[^@:/\s]{2,}):")
+_GIT_SSH_SHORTHAND = re.compile(r"(?:[^@/\s]+@[^@:/\s]+|[^@:/\s]{2,}):")
 
 
 def _expand_git_ssh_shorthand(vcs_url: str) -> str:
@@ -527,9 +527,18 @@ def _expand_git_ssh_shorthand(vcs_url: str) -> str:
     start of a ref.  The user-less ``host:org/repo.git`` form is expanded the
     same way.  Any other URL, and a ``git+`` prefix, is kept.
     """
-    if "://" in vcs_url or not _GIT_SSH_SHORTHAND.match(vcs_url):
+    # Strip the optional ``git+`` once, before matching: leaving it in the
+    # pattern lets the regex backtrack over it and read ``git+C:`` as a host
+    # named ``git+C``, bypassing the one-letter drive guard.  A ``file:`` URI
+    # is a local path however many slashes follow it, not an ssh host.
+    bare = vcs_url.removeprefix("git+")
+    if (
+        "://" in vcs_url
+        or bare.lower().startswith("file:")
+        or not _GIT_SSH_SHORTHAND.match(bare)
+    ):
         return vcs_url
-    expanded = add_ssh_scheme_to_git_uri(f"git+{vcs_url.removeprefix('git+')}")
+    expanded = add_ssh_scheme_to_git_uri(f"git+{bare}")
     return expanded if vcs_url.startswith("git+") else expanded.removeprefix("git+")
 
 

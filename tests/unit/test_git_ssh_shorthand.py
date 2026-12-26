@@ -152,3 +152,20 @@ def test_windows_drive_path_is_not_read_as_shorthand(convert):
     # A one-letter host without a user is a drive letter, not an ssh host.
     line = convert("pkg", {"git": "C:/srv/repo.git", "ref": "v1"})
     assert "ssh://" not in line
+
+
+@pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # The optional ``git+`` must not backtrack into the hostname and
+        # bypass the one-letter drive guard.
+        ("git+C:/srv/repo.git", "pkg @ git+c:/srv/repo.git@v1"),
+        # A single-slash file URI is a local path, not an ssh host named
+        # ``file``; it keeps the ``file:///`` form the previous code gave it.
+        ("file:/srv/git/repo.git", "pkg @ git+file:///srv/git/repo.git@v1"),
+        ("git+file:/srv/git/repo.git", "pkg @ git+file:///srv/git/repo.git@v1"),
+    ],
+)
+def test_local_paths_are_not_read_as_shorthand(convert, url, expected):
+    assert convert("pkg", {"git": url, "ref": "v1"}) == expected
