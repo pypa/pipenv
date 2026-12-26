@@ -143,11 +143,12 @@ class Inventory:
         return lines
 
 
-def probe_environment() -> dict[str, str]:
+def probe_environment(python=None) -> dict[str, str]:
     """Marker variables for the running interpreter via the pep508checker probe."""
     try:
         probe = subprocess.run(
-            [sys.executable, "-I", pep508checker.__file__],
+            [python or sys.executable, "-I", "-S", pep508checker.__file__],
+            timeout=15,
             capture_output=True,
             check=True,
         )
@@ -307,7 +308,7 @@ def _resolve_groups(pylock, categories):
     selected: set = set()
     for category in requested:
         groups = pylock.groups_for_categories([category])
-        if not groups:
+        if not groups and category != "default":
             raise SupplyChainError(
                 f"Select at least one lock category: no groups match {category!r}"
             )

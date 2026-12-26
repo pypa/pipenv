@@ -34,16 +34,24 @@ def parse_extras(value):
     return parsed or None
 
 
-def resolve_inventory(project, *, lockfile=None, categories=None, extras=None):
+def resolve_inventory(
+    project,
+    *,
+    lockfile=None,
+    categories=None,
+    extras=None,
+    target_python=None,
+    all_groups=False,
+):
     """Select the inventory for a supply-chain command. Exits 2 on failure.
 
-    Returns ``(inventory, environment)``. ``categories`` may be a raw CLI
+    Returns ``(inventory, target_python)``. ``categories`` may be a raw CLI
     string or a list; ``extras`` may be a raw CLI string or a list.
     """
     project_exists = project is not None and project.pipfile.exists
     if lockfile is None and not project_exists:
         err.print(
-            "No project found (no Pipfile) and no --lockfile given. "
+            "No project found and no --lockfile given. "
             "Run inside a project or pass --lockfile PATH.",
             markup=False,
         )
@@ -55,7 +63,12 @@ def resolve_inventory(project, *, lockfile=None, categories=None, extras=None):
         extras = parse_extras(extras)
 
     try:
-        environment = probe_environment()
+        if not target_python and project_exists and project.venv_locator.exists:
+            target_python = project.venv_locator.python()
+        target_python = target_python or sys.executable
+        environment = probe_environment(target_python)
+        if not categories and not all_groups:
+            categories = "default"
         inventory = select_inventory(
             lock_path=lockfile,
             project=None if lockfile else project,
@@ -66,7 +79,7 @@ def resolve_inventory(project, *, lockfile=None, categories=None, extras=None):
     except SupplyChainError as error:
         err.print(str(error), markup=False)
         sys.exit(2)
-    return inventory, environment
+    return inventory, target_python
 
 
 def load_supply_chain_policy(
@@ -127,14 +140,21 @@ def do_sbom(
     categories=None,
     extras=None,
     output_file=None,
+    target_python=None,
+    all_groups=False,
     strict=False,
     allow_source=None,
     require_immutable_refs=None,
     require_hashes=None,
 ):
     """Implement ``pipenv sbom``. Exits the process with 0, 1 or 2."""
-    inventory, _environment = resolve_inventory(
-        project, lockfile=lockfile, categories=categories, extras=extras
+    inventory, _python = resolve_inventory(
+        project,
+        lockfile=lockfile,
+        categories=categories,
+        extras=extras,
+        target_python=target_python,
+        all_groups=all_groups,
     )
     policy = load_supply_chain_policy(
         project,

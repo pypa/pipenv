@@ -580,3 +580,27 @@ def test_summary_line_and_counts(tmp_path):
     line = report.summarize()
     assert "verified=1" in line
     assert report.exit_code() == 0
+
+
+def test_target_interpreter_controls_wheel_compatibility(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pipenv.routines import verify_artifacts as verifier
+
+    def probe(cmd, **kwargs):
+        assert cmd[:3] == ["target-python", "-I", "-S"]
+        return SimpleNamespace(stdout="py399-none-any\n")
+
+    monkeypatch.setattr(verifier.subprocess, "run", probe)
+    wheel = "six-1.11.0-py399-none-any.whl"
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    data = wheel_bytes()
+    (house / wheel).write_bytes(data)
+    path = write_pylock(
+        tmp_path, [pylock_entry("six", "1.11.0", [wheel_record(wheel, data)])]
+    )
+    report = verify_artifacts(
+        house, lock_path=path, environment=PY312, target_python="target-python"
+    )
+    assert report.exit_code() == 0

@@ -239,6 +239,17 @@ def _add_lock_selection_options(p):
         ),
     )
     p.add_argument(
+        "--target-python",
+        metavar="PATH",
+        help="Interpreter for marker and wheel compatibility checks.",
+    )
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--all-groups",
+        action="store_true",
+        help="Include all dependency groups instead of the lock defaults.",
+    )
+    selection.add_argument(
         "--categories",
         dest="categories",
         default=None,
