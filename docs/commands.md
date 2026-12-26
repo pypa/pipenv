@@ -23,6 +23,8 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 | `requirements` | Generate a requirements.txt from Pipfile.lock |
 | `scripts` | List scripts defined in the environment |
 | `open` | Open a Python module in your editor |
+| `build` | Build source and wheel distributions for the project |
+| `publish` | Upload distributions to a package index |
 
 ## init
 
@@ -614,3 +616,104 @@ $ pipenv open requests
 ```
 
 **Note**: This command uses the `EDITOR` environment variable to determine which editor to use.
+
+## build
+
+The `build` command builds distributions for the project using the build backend declared in `pyproject.toml`. By default it builds an sdist and then a wheel from that sdist (the default behavior of PyPA `build`), writing the artifacts to `dist/`. It never reads the Pipfile or lock file, and never runs your package's install-time dependencies.
+
+Builds stage into a temporary `<outdir>/.pipenv-build-*` directory and are moved into place only after every artifact validates. Pre-existing files in the output directory with the same bytes are silently replaced; files with different bytes abort the whole build before anything is moved; unrelated files are never touched. Every build — successful or failed — invalidates the saved selection used by `pipenv publish`.
+
+### Basic Usage
+
+```bash
+$ pipenv build
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--wheel-only` | Build only a wheel (mutually exclusive with `--sdist-only`) |
+| `--sdist-only` | Build only an sdist (mutually exclusive with `--wheel-only`) |
+| `--outdir` | Directory to write the built distributions to (default: `dist`) |
+| `--no-isolation` | Build without an isolated environment; build dependencies must be preinstalled |
+| `--json` | Emit the result as JSON on stdout (logs stay on stderr) |
+
+### Examples
+
+Build an sdist and a wheel:
+
+```bash
+$ pipenv build
+```
+
+Build only a wheel into a custom directory:
+
+```bash
+$ pipenv build --wheel-only --outdir out
+```
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Build succeeded |
+| `1` | Build or validation failure |
+| `2` | Usage error (for example, `--wheel-only` combined with `--sdist-only`) |
+
+Requires [PyPA `build`](https://build.pypa.io/) to be installed (`python -m pip install build`). See [Publishing](publishing.md) for the full guide.
+
+## publish
+
+The `publish` command uploads distributions to a package index via Twine. With no arguments it uploads the saved selection recorded by the last `pipenv build`; with explicit paths it uploads exactly those files (pipenv never globs `dist/` for you). HTTPS is required for remote hosts; pipenv never derives the target from your configured package index.
+
+### Basic Usage
+
+```bash
+$ pipenv publish [files...]
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `PATH...` | Distribution files to upload; with no paths the saved build selection is used |
+| `--repository` | Named repository — a built-in name (`pypi`, `testpypi`) or a section in `.pypirc` |
+| `--repository-url` | Direct URL of the repository (mutually exclusive with `--repository`) |
+| `--config-file` | Path to a twine configuration file (default: `~/.pypirc`, or `TWINE_CONFIG_FILE`) |
+| `--dry-run` | Check the distributions and show what would be uploaded, without uploading; performs no network or credential access |
+| `--skip-existing` | Skip files that already exist on the index (`upload.pypi.org` / `test.pypi.org` only) |
+| `--non-interactive` | Never prompt; fail instead of asking for confirmation |
+| `--build` | Build first, then publish the freshly built distributions (interactive only; rejected with `--dry-run`, explicit paths, or `--non-interactive`) |
+| `--json` | Emit the result as JSON on stdout (logs stay on stderr) |
+
+### Examples
+
+Preview the upload without uploading anything:
+
+```bash
+$ pipenv publish --dry-run
+```
+
+Upload the saved build selection to TestPyPI, then to PyPI:
+
+```bash
+$ pipenv publish --repository testpypi
+$ pipenv publish --repository pypi
+```
+
+Upload explicit files:
+
+```bash
+$ pipenv publish dist/pkg-1.0.tar.gz dist/pkg-1.0-py3-none-any.whl
+```
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | All files uploaded (or skipped via `--skip-existing`), or the dry run completed |
+| `1` | Failure — `twine check` failed, upload failed, selected files changed before upload, `twine` missing, or unparseable Twine output |
+| `2` | Usage/selection error — conflicting options, nothing selected, saved selection failed verification, bad repository configuration, insecure URL, `--skip-existing` for a non-PyPI host, or the confirmation was refused |
+
+Requires [Twine](https://twine.readthedocs.io/) (`python -m pip install twine`). Credentials are resolved by Twine from keyring, `.pypirc`, or `TWINE_*` environment variables and are never stored or printed by pipenv. See [Publishing](publishing.md) for the full guide, including CI usage and the saved-selection model.

@@ -446,6 +446,143 @@ def _add_upgrade_options(p):
     _add_lock_only_option(p)
 
 
+def _add_pylock_subparser(subs):
+    p = subs.add_parser(
+        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument("--generate", action="store_true", default=False)
+    p.add_argument(
+        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
+    )
+    p.add_argument("--validate", action="store_true", default=False)
+    p.add_argument("--output", "-o", dest="output", default=None)
+    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
+    _add_common_options(p)
+
+
+def _add_build_subparser(subs):
+    """Add the ``build`` subparser (see the ``build`` CLI surface in the plan)."""
+    p = subs.add_parser(
+        "build",
+        add_help=False,
+        help="Build source and wheel distributions for the project.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "--wheel-only",
+        dest="wheel_only",
+        action="store_true",
+        default=False,
+        help="Build only a wheel (mutually exclusive with --sdist-only).",
+    )
+    p.add_argument(
+        "--sdist-only",
+        dest="sdist_only",
+        action="store_true",
+        default=False,
+        help="Build only an sdist (mutually exclusive with --wheel-only).",
+    )
+    p.add_argument(
+        "--outdir",
+        dest="outdir",
+        default="dist",
+        metavar="DIR",
+        help="Directory to write built distributions to (default: dist).",
+    )
+    p.add_argument(
+        "--no-isolation",
+        dest="no_isolation",
+        action="store_true",
+        default=False,
+        help="Build without isolation (pass --no-isolation to the build backend).",
+    )
+    p.add_argument(
+        "--json",
+        dest="json",
+        action="store_true",
+        default=False,
+        help="Emit the result as JSON on stdout.",
+    )
+
+
+def _add_publish_subparser(subs):
+    """Add the ``publish`` subparser (see the ``publish`` CLI surface in the plan)."""
+    p = subs.add_parser(
+        "publish",
+        add_help=False,
+        help="Upload distributions to a package index.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "paths",
+        nargs="*",
+        default=[],
+        metavar="PATH",
+        help="Distribution files to upload. With no paths, the saved build "
+        "selection is used.",
+    )
+    p.add_argument(
+        "--repository",
+        dest="repository",
+        default=None,
+        metavar="NAME",
+        help="Named repository from the twine configuration (e.g. pypi, "
+        "testpypi), or a named section in .pypirc "
+        "(mutually exclusive with --repository-url).",
+    )
+    p.add_argument(
+        "--repository-url",
+        dest="repository_url",
+        default=None,
+        metavar="URL",
+        help="Direct URL of the repository to upload to "
+        "(mutually exclusive with --repository).",
+    )
+    p.add_argument(
+        "--config-file",
+        dest="config_file",
+        default=None,
+        metavar="PATH",
+        help="Path to a twine configuration file (default: ~/.pypirc).",
+    )
+    p.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        default=False,
+        help="Check the distributions without uploading them.",
+    )
+    p.add_argument(
+        "--skip-existing",
+        dest="skip_existing",
+        action="store_true",
+        default=False,
+        help="Skip files that already exist on the index (PyPI/TestPyPI only).",
+    )
+    p.add_argument(
+        "--non-interactive",
+        dest="non_interactive",
+        action="store_true",
+        default=False,
+        help="Never prompt; fail instead of asking for confirmation or credentials.",
+    )
+    p.add_argument(
+        "--build",
+        dest="build",
+        action="store_true",
+        default=False,
+        help="Build the project first, then publish the built distributions.",
+    )
+    p.add_argument(
+        "--json",
+        dest="json",
+        action="store_true",
+        default=False,
+        help="Emit the result as JSON on stdout.",
+    )
+
+
 # ── PIPENV_ environment variable overlay ─────────────────────────────────────
 
 # Destination names for boolean (store_true) arguments — needed to apply the
@@ -977,19 +1114,13 @@ def build_parser():
     p.add_argument("--no-lock", dest="no_lock", action="store_true", default=False)
     _add_pypi_mirror_option(p)
 
-    # ── pylock ────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument("--generate", action="store_true", default=False)
-    p.add_argument(
-        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
-    )
-    p.add_argument("--validate", action="store_true", default=False)
-    p.add_argument("--output", "-o", dest="output", default=None)
-    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
-    _add_common_options(p)
+    _add_pylock_subparser(subs)
+
+    # ── build ───────────────────────────────────────────────────────────────
+    _add_build_subparser(subs)
+
+    # ── publish ──────────────────────────────────────────────────────────────
+    _add_publish_subparser(subs)
 
     return parser
 

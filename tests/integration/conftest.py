@@ -1,5 +1,6 @@
 import ast
 import contextlib
+import email
 import errno
 import functools
 import hashlib
@@ -14,7 +15,11 @@ import sys
 import tarfile
 import warnings
 import zipfile
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import (
+    BaseHTTPRequestHandler,
+    SimpleHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 from pathlib import Path
 from shutil import rmtree as _rmtree
 from tempfile import TemporaryDirectory
@@ -713,3 +718,113 @@ def local_adaptix_git_repo(tmp_path_factory):
 @pytest.fixture()
 def testsroot():
     return TESTS_ROOT
+
+
+class _RecordingUploadRepository:
+    """State for the recording upload repository fixture.
+
+    Attributes:
+        url: The ``http://127.0.0.1:<port>/legacy/`` URL to pass as
+            ``--repository-url``.
+        records: List of upload records, in arrival order. Each record is a
+            dict with ``path`` (request path), ``filename`` (multipart
+            filename), ``file_bytes`` (the uploaded file payload),
+            ``authorization`` (the ``Authorization`` header, or ``None``),
+            ``body`` (the raw request body) and ``status`` (the status code
+            returned to the client).
+    """
+
+    def __init__(self):
+        self.records = []
+        self._statuses = {}
+        self._url = None
+
+    @property
+    def url(self):
+        return self._url
+
+    @property
+    def count(self):
+        return len(self.records)
+
+    def set_status(self, filename, status):
+        """Return ``status`` for uploads of ``filename`` (default is 200)."""
+        self._statuses[filename] = status
+
+    def status_for(self, filename):
+        return self._statuses.get(filename, 200)
+
+    def filenames(self):
+        return [record["filename"] for record in self.records]
+
+
+@pytest.fixture()
+def recording_upload_repository():
+    """An HTTP repository that records uploads and returns configurable statuses.
+
+    Serves ``http://127.0.0.1:<random port>/legacy/`` with a request handler
+    that stores, per upload: the request path, the multipart filename, the
+    raw file bytes, the ``Authorization`` header and the status code that was
+    returned. The status code per filename can be configured with
+    ``recorder.set_status(filename, code)``; the default is 200.
+    """
+    recorder = _RecordingUploadRepository()
+
+    class UploadHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            content_length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(content_length)
+            content_type = self.headers.get("Content-Type", "")
+            filename = None
+            file_bytes = None
+            if "multipart" in content_type:
+                try:
+                    message = email.message_from_bytes(
+                        b"Content-Type: "
+                        + content_type.encode("latin-1")
+                        + b"\r\nMIME-Version: 1.0\r\n\r\n"
+                        + body
+                    )
+                    for part in message.walk():
+                        if part.get_filename():
+                            filename = part.get_filename()
+                            file_bytes = part.get_payload(decode=True)
+                            break
+                except Exception:
+                    filename = None
+            if filename is None:
+                match = re.search(rb'filename="([^"]+)"', body)
+                if match:
+                    filename = match.group(1).decode("utf-8", "replace")
+                file_bytes = body
+            status = recorder.status_for(filename)
+            recorder.records.append(
+                {
+                    "path": self.path,
+                    "filename": filename,
+                    "file_bytes": file_bytes,
+                    "authorization": self.headers.get("Authorization"),
+                    "body": body,
+                    "status": status,
+                }
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            if status < 300:
+                self.wfile.write(b"upload accepted")
+            else:
+                self.wfile.write(b"upload rejected")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), UploadHandler)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    thread.start()
+    recorder._url = f"http://127.0.0.1:{server.server_port}/legacy/"
+    try:
+        yield recorder
+    finally:
+        server.shutdown()
+        thread.join()
