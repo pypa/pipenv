@@ -313,7 +313,7 @@ $ pipenv check --scan
 
 ### sbom
 
-Emits a CycloneDX 1.6 JSON document of the locked dependencies for the current
+Emits a CycloneDX 1.6 JSON document of the locked dependencies for the target
 interpreter. Diagnostics go to stderr; the document goes to stdout, or to
 `--output-file` (written atomically). The SBOM describes the *planned*
 environment recorded in the lock — never an attestation of origin. See
@@ -331,6 +331,8 @@ pipenv sbom --strict
 | Option | Description |
 |--------|-------------|
 | `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--all-groups` | Include all groups instead of the lock defaults. |
+| `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
 | `--categories CATEGORIES` | Space/comma-separated list of dependency categories to include. |
 | `--extras EXTRAS` | Comma/space-separated list of extras to select. |
 | `--output-file PATH` | Write the SBOM to `PATH` atomically instead of stdout; on any failure no file is created or overwritten. |
@@ -629,13 +631,6 @@ Verifies that the Pipfile.lock is up-to-date with the Pipfile.
 pipenv verify [OPTIONS]
 ```
 
-#### Examples
-
-Verify lock file integrity:
-```bash
-$ pipenv verify
-```
-
 #### Verifying a wheelhouse
 
 `--artifacts DIR` verifies every recorded artifact of the selected locked
@@ -657,6 +652,8 @@ $ pipenv verify --artifacts dist/wheels --lockfile pylock.toml
 |--------|-------------|
 | `--artifacts DIR` | Verify the wheelhouse directory `DIR` (top level only) against the lock instead of checking the `Pipfile.lock` hash. Requires `--lockfile` outside a project. |
 | `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--all-groups` | Include all groups instead of the lock defaults. |
+| `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
 | `--categories CATEGORIES` | Space/comma-separated list of dependency categories. |
 | `--extras EXTRAS` | Comma/space-separated list of extras to select. |
 | `--strict` | Exit 2 when any locked entry has unverifiable evidence; unrelated/invalid wheelhouse files also fail (exit 1). |
@@ -669,6 +666,13 @@ Bare `pipenv verify` (no `--artifacts`) is unchanged. Note that with no
 `0` ok, `1` a check failed (missing, mismatch, filename-mismatch, rejected
 file, or unrelated/invalid file under `--strict`), `2` usage error or
 incomplete evaluation.
+
+#### Examples
+
+Verify lock file integrity:
+```bash
+$ pipenv verify
+```
 
 ## Environment Variables
 
