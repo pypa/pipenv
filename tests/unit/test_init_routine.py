@@ -145,3 +145,16 @@ def test_successful_install_keeps_pipfile(project, tmp_path):
     ):
         do_project_init(proj, _ctx(), yes=True, install=True)
     assert (tmp_path / "Pipfile").is_file()
+
+
+def test_interactive_uppercase_index_url_is_secure(project, monkeypatch):
+    answers = iter(["3.11", "HTTPS://mirror.example/simple", "", ""])
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("pipenv.routines.init.Prompt.ask", lambda *a, **k: next(answers))
+    monkeypatch.setattr("pipenv.routines.init.Confirm.ask", lambda *a, **k: False)
+    proj = project()
+    do_project_init(proj, _ctx(), install=False)
+
+    source = proj.pipfile.parsed["source"][0]
+    assert source["url"] == "HTTPS://mirror.example/simple"
+    assert source["verify_ssl"] is True

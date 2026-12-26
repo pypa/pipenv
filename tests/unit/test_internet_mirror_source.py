@@ -56,3 +56,47 @@ def test_is_pypi_url_is_case_insensitive():
     assert is_pypi_url("HTTPS://PYPI.ORG/simple/")
     assert is_pypi_url("https://pypi.org/simple")
     assert not is_pypi_url("https://example.org/simple")
+
+
+def test_is_pypi_url_path_and_unicode_host_are_not_folded():
+    # Case folding stops at the scheme and ASCII hostname: an uppercase
+    # path or a dotless-i lookalike host is a different index, not PyPI.
+    assert not is_pypi_url("https://pypi.org/SIMPLE")
+    assert not is_pypi_url("https://pyp\u0131.org/simple")
+
+
+def test_create_pipfile_uppercase_extra_index_is_secure():
+    """A mocked ``HTTPS://`` extra index must generate a source with
+    ``verify_ssl=True`` so pip arguments carry no ``--trusted-host``."""
+    from unittest.mock import MagicMock, patch
+
+    from pipenv.project import Project
+    from pipenv.utils.indexes import prepare_pip_source_args
+
+    project = MagicMock()
+    project.default_source = {
+        "url": "https://pypi.org/simple",
+        "verify_ssl": True,
+        "name": "pypi",
+    }
+    project.s.PIPENV_DEFAULT_PYTHON_VERSION = None
+    written = {}
+    project.pipfile.write_toml.side_effect = written.update
+
+    fake_cmd = MagicMock()
+    fake_cmd.cmd_opts.get_option.return_value.default = ["HTTPS://example.org/simple"]
+    with patch(
+        "pipenv.patched.pip._internal.commands.install.InstallCommand",
+        return_value=fake_cmd,
+    ), patch("pipenv.project.python_version", return_value="3.12"):
+        Project.create_pipfile(project, python="/usr/bin/python3.12")
+
+    source = written["source"][1]
+    assert source == {
+        "url": "HTTPS://example.org/simple",
+        "verify_ssl": True,
+        "name": "pip_index_0",
+    }
+    pip_args = prepare_pip_source_args(written["source"])
+    assert "--trusted-host" not in pip_args
+    assert "HTTPS://example.org/simple" in pip_args

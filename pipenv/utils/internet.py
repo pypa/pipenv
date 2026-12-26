@@ -71,8 +71,19 @@ def url_scheme(url):
 
 
 def is_pypi_url(url):
-    return isinstance(url, str) and bool(
-        re.match(r"^https?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url, re.IGNORECASE)
+    # Only the scheme and ASCII hostname are case-insensitive; the path
+    # stays case-sensitive. A blanket re.IGNORECASE would also fold
+    # non-ASCII lookalikes (e.g. the dotless i in "pyp\u0131.org") and
+    # "/SIMPLE", letting a mirror replace a different index.
+    if not isinstance(url, str):
+        return False
+    pieces = urlparse(url)
+    return (
+        pieces.scheme.lower() in {"http", "https"}
+        and pieces.netloc.lower() in {"pypi.org", "pypi.python.org"}
+        and pieces.path in {"/simple", "/simple/"}
+        and not pieces.query
+        and not pieces.fragment
     )
 
 

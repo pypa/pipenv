@@ -19,6 +19,7 @@ from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
+from pipenv.utils.internet import url_scheme
 
 
 def parse_package_list(text):
@@ -167,7 +168,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     url = _ask("Package index URL", source["url"], interactive).strip()
     if url and url != source["url"]:
         source["url"] = url
-        source["verify_ssl"] = url.startswith("https")
+        source["verify_ssl"] = url_scheme(url) == "https"
 
     for category, label in (("packages", "Packages"), ("dev-packages", "Dev packages")):
         entries = _ask_packages(
