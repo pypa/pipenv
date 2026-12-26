@@ -904,10 +904,8 @@ def build_parser():
     p.add_argument("--reverse", action="store_true", default=False)
 
     # ── open ──────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "open", add_help=False, help="View a given module in your editor."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    # argparse's own ``--help`` also works while the required module is missing.
+    p = subs.add_parser("open", help="View a given module in your editor.")
     _add_common_options(p)
     p.add_argument("module", help="Module to open.")
 
