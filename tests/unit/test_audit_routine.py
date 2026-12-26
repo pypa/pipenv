@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from unittest import mock
 
 import pytest
@@ -43,3 +44,15 @@ def test_audit_exits_non_zero_when_pip_audit_is_missing_after_install(
 
     assert exc.value.code == 1
     run.assert_not_called()
+
+
+@pytest.mark.parametrize("yes", [True, False])
+def test_install_pip_audit_when_nobody_can_answer(monkeypatch, audit_project, yes):
+    audit_project.s.PIPENV_YES = yes
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    monkeypatch.setattr(audit, "project_python", lambda *a, **kw: "python")
+    run = mock.Mock(return_value=mock.Mock(returncode=0))
+    monkeypatch.setattr(audit, "run_command", run)
+
+    assert audit.install_pip_audit(audit_project) is yes
+    assert run.called is yes
