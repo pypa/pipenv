@@ -956,11 +956,7 @@ def do_install_dependencies(
             categories = ["packages"]
 
     has_pylock = project.lockfile.pylock_exists
-    use_pylock = (
-        not policy.skip_lock
-        and has_pylock
-        and (project.settings.use_pylock or not project.lockfile.exists)
-    )
+    use_pylock = not policy.skip_lock and project.lockfile.uses_pylock
     if use_pylock:
         _check_pylock_environment(project, categories, allow_global=target.allow_global)
 

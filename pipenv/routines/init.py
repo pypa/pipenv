@@ -1,10 +1,4 @@
-"""``pipenv init`` — create a Pipfile for a new project, optionally by dialog.
-
-Pipenv manages application environments, not package metadata, so the
-dialog only asks about things a Pipfile actually records: the Python
-version, the package index, and the initial packages.  Name / version /
-author belong in ``pyproject.toml`` and are deliberately out of scope.
-"""
+"""Initialize a project in the current directory, optionally by dialog."""
 
 import os
 import shlex
@@ -128,12 +122,18 @@ def do_project_init(project, ctx, yes=False, install=None):
     # chdir'd into) belongs to some *other* project.
     if not project.s.PIPENV_PIPFILE:
         os.chdir(project._original_dir)
-        project.pipfile._location = str(project._original_dir / "Pipfile")
+        from pipenv.utils.project_formats import default_manifest, manifest_in
+
+        directory = project._original_dir
+        project.pipfile._location = str(
+            manifest_in(directory) or default_manifest(directory)
+        )
+        project.pipfile._parsed_cache = None
         project.pipfile._name = None
     pipfile_path = Path(project.pipfile.location)
     if pipfile_path.exists():
         err.print(
-            f"[bold red]A Pipfile already exists at {rich_escape(str(pipfile_path))}.[/bold red] "
+            f"[bold red]A project manifest already exists at {rich_escape(str(pipfile_path))}.[/bold red] "
             "Use [bold]pipenv install[/bold] to add packages to it."
         )
         sys.exit(1)

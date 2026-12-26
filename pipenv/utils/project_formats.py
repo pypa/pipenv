@@ -1,0 +1,300 @@
+"""Project discovery and the mapping between standard TOML and Pipenv categories."""
+
+from pathlib import Path
+
+from pipenv.exceptions import PipenvUsageError
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+    Requirement,
+)
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.vendor import tomlkit
+
+
+def manifest_in(directory):
+    """Prefer a legacy checkout, even if it also has package/build metadata."""
+    directory = Path(directory)
+    legacy = directory / "Pipfile"
+    standard = directory / "pyproject.toml"
+    if legacy.is_file():
+        return legacy
+    if standard.is_file():
+        import tomllib
+
+        try:
+            data = tomllib.loads(standard.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            raise PipenvUsageError(f"Invalid {standard}: {exc}") from exc
+        if not isinstance(data.get("tool", {}), dict):
+            raise PipenvUsageError("Expected a tool table in pyproject.toml.")
+        if (
+            "project" in data
+            or "dependency-groups" in data
+            or "pipenv" in data.get("tool", {})
+        ):
+            return standard
+    return None
+
+
+def default_manifest(directory):
+    directory = Path(directory)
+    # Never overwrite an unrelated tool configuration or strand a legacy lock.
+    if any(
+        (directory / name).exists()
+        for name in ("pyproject.toml", "Pipfile.lock", "requirements.txt")
+    ):
+        return directory / "Pipfile"
+    return directory / "pyproject.toml"
+
+
+def default_lock_format(project):
+    path = Path(project.pipfile.location)
+    if path.name == "pyproject.toml":
+        return "pylock"
+    if not project.lockfile.exists and project.lockfile.pylock_exists:
+        return "pylock"
+    return "pipfile"
+
+
+def _entry(line):
+    if not isinstance(line, str):
+        raise PipenvUsageError("Dependency group includes cannot be edited safely yet.")
+    try:
+        req = Requirement(line)
+    except InvalidRequirement as exc:
+        raise PipenvUsageError(f"Invalid pyproject.toml requirement: {exc}") from exc
+    version = str(req.specifier) or "*"
+    entry = {}
+    if req.url:
+        kind, _, url = req.url.partition("+")
+        if kind in {"git", "hg", "svn", "bzr"}:
+            url, _, fragment = url.partition("#")
+            if fragment:
+                if not fragment.startswith("subdirectory="):
+                    raise PipenvUsageError(
+                        "Unsupported VCS URL fragment in pyproject.toml"
+                    )
+                entry["subdirectory"] = fragment.split("=", 1)[1]
+            if "@" in url.partition("://")[2].partition("/")[2]:
+                url, entry["ref"] = url.rsplit("@", 1)
+            entry[kind] = url
+        else:
+            entry["file"] = req.url
+    else:
+        entry["version"] = version
+    if req.extras:
+        entry["extras"] = sorted(req.extras)
+    if req.marker:
+        entry["markers"] = str(req.marker)
+    return req.name, version if set(entry) == {"version"} else entry
+
+
+def _dependencies(lines):
+    if not isinstance(lines, list):
+        raise PipenvUsageError("Expected a list of pyproject.toml dependencies.")
+    result = {}
+    seen = set()
+    for line in lines:
+        name, spec = _entry(line)
+        key = canonicalize_name(name)
+        if key in seen:
+            raise PipenvUsageError(f"Multiple requirements for {name} in one group.")
+        seen.add(key)
+        result[name] = spec
+    return result
+
+
+def read_manifest(doc):
+    """Present standard dependencies to existing lock and installation code."""
+    project = doc.get("project", {})
+    if not isinstance(project, dict) or not isinstance(
+        doc.get("dependency-groups", {}), dict
+    ):
+        raise PipenvUsageError("Expected project and dependency-groups tables.")
+    if "requires-python" in project:
+        from pipenv.patched.pip._vendor.packaging.specifiers import (
+            InvalidSpecifier,
+            SpecifierSet,
+        )
+
+        try:
+            SpecifierSet(project["requires-python"])
+        except (InvalidSpecifier, TypeError) as exc:
+            raise PipenvUsageError("Invalid project.requires-python") from exc
+    if "dependencies" in project.get("dynamic", []):
+        raise PipenvUsageError("Cannot lock dynamic project dependencies.")
+    settings = doc.get("tool", {}).get("pipenv", {})
+    if not isinstance(settings, dict):
+        raise PipenvUsageError("Expected a tool.pipenv table.")
+    tool = dict(settings)
+    overrides = tool.pop("overrides", {})
+    data = {
+        "packages": _dependencies(project.get("dependencies", [])),
+        "dev-packages": {},
+    }
+    seen_groups = set()
+    for name, lines in doc.get("dependency-groups", {}).items():
+        normalized = canonicalize_name(name)
+        if normalized in seen_groups:
+            raise PipenvUsageError(f"Duplicate dependency group {name}.")
+        seen_groups.add(normalized)
+        if normalized in {
+            "packages",
+            "dev-packages",
+            "source",
+            "requires",
+            "scripts",
+            "pipenv",
+            "default",
+            "develop",
+            "build-system",
+        }:
+            raise PipenvUsageError(f"Reserved dependency group name: {name}")
+        data["dev-packages" if normalized == "dev" else name] = _dependencies(lines)
+    if not isinstance(overrides, dict):
+        raise PipenvUsageError("Expected a tool.pipenv.overrides table.")
+    for category, entries in overrides.items():
+        if not isinstance(entries, dict):
+            raise PipenvUsageError(f"Invalid overrides for {category}.")
+        if category not in data:
+            raise PipenvUsageError(f"Unknown dependency category {category}")
+        for name, extra in entries.items():
+            if not isinstance(extra, dict):
+                raise PipenvUsageError(f"Invalid override for {name}.")
+            if "path" in extra:
+                if name in data[category]:
+                    raise PipenvUsageError(
+                        f"Both a local path and dependency exist for {name}"
+                    )
+                data[category][name] = extra
+                continue
+            if name not in data[category]:
+                raise PipenvUsageError(f"Missing dependency for Pipenv override {name}")
+            base = data[category][name]
+            base = {"version": base} if isinstance(base, str) else dict(base)
+            if any(key in extra for key in ("path", "file", "git", "svn", "hg", "bzr")):
+                base.pop("version", None)
+            data[category][name] = {**base, **extra}
+    for key in ("source", "scripts", "requires"):
+        if key in tool:
+            data[key] = tool.pop(key)
+    if tool:
+        data["pipenv"] = tool
+    if "requires-python" in project:
+        spec = project["requires-python"]
+        requires = data.setdefault("requires", {})
+        if not requires or _python_spec(requires) != spec:
+            data["requires"] = {"python_version": spec}
+    if "build-system" in doc:
+        data["build-system"] = doc["build-system"]
+    result = tomlkit.document()
+    result.update(data)
+    return result
+
+
+def _python_spec(requires):
+    if requires.get("python_full_version"):
+        return "==" + requires["python_full_version"]
+    version = requires.get("python_version", "")
+    if version in ("", "*"):
+        return ""
+    return ">=" + version if version[0].isdigit() else version
+
+
+def _render(name, spec):
+    from pipenv.utils.dependencies import requirement_from_pipfile
+
+    if isinstance(spec, str):
+        return requirement_from_pipfile(name, spec), {}
+    # PEP 508 cannot encode editability, relative paths or per-package indexes.
+    standard = {k: v for k, v in spec.items() if k in {"version", "extras", "markers"}}
+    extra = {k: v for k, v in spec.items() if k not in standard}
+    line = requirement_from_pipfile(name, standard)
+    url = extra.pop("file", None)
+    for vcs in ("git", "hg", "svn", "bzr"):
+        if vcs in extra:
+            url = extra.pop(vcs)
+            if not url.startswith(vcs + "+"):
+                url = vcs + "+" + url
+            if "ref" in extra:
+                url += "@" + extra.pop("ref")
+            if "subdirectory" in extra:
+                url += "#subdirectory=" + extra.pop("subdirectory")
+            break
+    if url:
+        suffix = (
+            "[" + ",".join(standard["extras"]) + "]" if standard.get("extras") else ""
+        )
+        line = f"{name}{suffix} @ {url}"
+        if standard.get("markers"):
+            line += " ; " + standard["markers"]
+    Requirement(line)
+    return line, extra
+
+
+def write_manifest(doc, data, directory):
+    """Update only owned fields, retaining unrelated TOML tables and comments."""
+    import re
+
+    if "project" not in doc:
+        name = re.sub(r"[^a-zA-Z0-9]+", "-", Path(directory).name).strip("-")
+        doc["project"] = {"name": name or "application", "version": "0.1.0"}
+    project = doc["project"]
+    groups = doc.setdefault("dependency-groups", {})
+    tool = doc.setdefault("tool", {}).setdefault("pipenv", {})
+    for key in ("source", "scripts", "requires"):
+        if key in data and data[key] != tool.get(key):
+            tool[key] = data[key]
+    for key, value in data.get("pipenv", {}).items():
+        if tool.get(key) != value:
+            tool[key] = value
+    spec = _python_spec(data.get("requires", {}))
+    if spec and project.get("requires-python") != spec:
+        project["requires-python"] = spec
+    overrides = {}
+    for category, deps in data.items():
+        if category == "dev":
+            raise PipenvUsageError("Use dev-packages for the dev dependency group.")
+        if category in {"source", "scripts", "requires", "pipenv", "build-system"}:
+            continue
+        if category == "packages":
+            target, key = project, "dependencies"
+        else:
+            target = groups
+            key = category
+            if category == "dev-packages":
+                key = next((g for g in groups if canonicalize_name(g) == "dev"), "dev")
+        lines = []
+        for name, entry in deps.items():
+            # A bare name in project.dependencies would send other tools to
+            # an index for a local package. Keep relative paths tool-local.
+            if isinstance(entry, dict) and "path" in entry:
+                overrides.setdefault(category, {})[name] = entry
+                continue
+            line, extra = _render(name, entry)
+            lines.append(line)
+            if extra:
+                overrides.setdefault(category, {})[name] = extra
+        if key not in target:
+            target[key] = lines
+        else:
+            # Keep the original spelling, comments and layout of untouched entries.
+            existing = target[key]
+            wanted = {canonicalize_name(Requirement(line).name): line for line in lines}
+            if len(wanted) != len(lines):
+                raise PipenvUsageError(f"Duplicate dependency in {category}.")
+            for i in reversed(range(len(existing))):
+                old = Requirement(existing[i])
+                replacement = wanted.pop(canonicalize_name(old.name), None)
+                if replacement is None:
+                    del existing[i]
+                elif old != Requirement(replacement):
+                    existing[i] = replacement
+            existing.extend(wanted.values())
+    if overrides:
+        tool["overrides"] = overrides
+    else:
+        tool.pop("overrides", None)
+    rendered = tomlkit.dumps(doc)
+    read_manifest(tomlkit.parse(rendered))
+    return rendered

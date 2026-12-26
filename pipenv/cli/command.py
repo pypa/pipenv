@@ -109,6 +109,18 @@ def cmd_install(args, state):
     do_install(state.project, ctx)
 
 
+def cmd_migrate(args, state):
+    from pipenv.exceptions import PipenvUsageError
+    from pipenv.routines.migrate import migrate
+    from pipenv.utils.pylock import PylockError
+
+    try:
+        migrate(state.project, dry_run=args.dry_run, keep_legacy=args.keep_legacy)
+    except (OSError, ValueError, PylockError, PipenvUsageError) as exc:
+        err.print(f"Migration failed: {exc}", markup=False)
+        sys.exit(1)
+
+
 def cmd_init(args, state):
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.init import do_project_init
@@ -776,6 +788,7 @@ def cmd_pylock(args, state):
 
 _DISPATCH = {
     "init": cmd_init,
+    "migrate": cmd_migrate,
     "install": cmd_install,
     "remove": cmd_remove,
     "upgrade": cmd_upgrade,

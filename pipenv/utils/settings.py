@@ -186,7 +186,11 @@ class Settings(MutableMapping):
         """
         value = self.get("lock_format")
         if value is None:
-            return "both" if self.get("use_pylock", False) else "pipfile"
+            from pipenv.utils.project_formats import default_lock_format
+
+            if "use_pylock" in self:
+                return "both" if self.get("use_pylock") else "pipfile"
+            return default_lock_format(self._project)
         text = str(value).strip().lower()
         if text not in LOCK_FORMATS:
             from pipenv.exceptions import PipenvUsageError

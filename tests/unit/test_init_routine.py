@@ -96,7 +96,7 @@ def test_parent_pipfile_does_not_block(project, tmp_path, monkeypatch):
     monkeypatch.chdir(sub)
     proj = project()
     do_project_init(proj, _ctx(), yes=True, install=False)
-    assert (sub / "Pipfile").is_file()
+    assert (sub / "pyproject.toml").is_file()
     assert (tmp_path / "Pipfile").read_text() == "[packages]\n"
 
 
@@ -134,7 +134,7 @@ def test_failed_install_removes_new_pipfile(project, tmp_path, failure):
         pytest.raises(type(failure)),
     ):
         do_project_init(proj, _ctx(), yes=True, install=True)
-    assert not (tmp_path / "Pipfile").exists()
+    assert not (tmp_path / "pyproject.toml").exists()
 
 
 def test_successful_install_keeps_pipfile(project, tmp_path):
@@ -144,7 +144,7 @@ def test_successful_install_keeps_pipfile(project, tmp_path):
         pytest.raises(SystemExit),
     ):
         do_project_init(proj, _ctx(), yes=True, install=True)
-    assert (tmp_path / "Pipfile").is_file()
+    assert (tmp_path / "pyproject.toml").is_file()
 
 
 def test_interactive_uppercase_index_url_is_secure(project, monkeypatch):

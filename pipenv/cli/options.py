@@ -527,6 +527,29 @@ class _PipenvArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
+def _add_migrate_parser(subs):
+    p = subs.add_parser(
+        "migrate",
+        add_help=False,
+        help="Convert Pipfile projects to pyproject.toml and pylock.toml.",
+    )
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument(
+        "--dry-run", action="store_true", help="Validate without changing project files."
+    )
+    p.add_argument(
+        "--keep-legacy", action="store_true", help="Leave the original files active."
+    )
+
+
+def _add_scripts_parser(subs):
+    p = subs.add_parser(
+        "scripts", add_help=False, help="List scripts in current environment config."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    _add_common_options(p)
+
+
 def build_parser():
     """Build and return the top-level ArgumentParser for pipenv.
 
@@ -612,11 +635,13 @@ def build_parser():
     _add_site_packages_option(p)
     _add_install_options(p)
 
+    _add_migrate_parser(subs)
+
     # ── init ─────────────────────────────────────────────────────────────────
     p = subs.add_parser(
         "init",
         add_help=False,
-        help="Create a Pipfile for a new project, prompting for its settings.",
+        help="Create a pyproject.toml for a new project, prompting for its settings.",
     )
     p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
     p.add_argument(
@@ -632,7 +657,7 @@ def build_parser():
         dest="install",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Create the virtualenv and lock after writing the Pipfile "
+        help="Create the virtualenv and lock after writing the manifest "
         "(default: ask; off with --yes).",
     )
     _add_common_options(p)
@@ -941,12 +966,7 @@ def build_parser():
     _add_verbose_option(p)
     _add_python_option(p)
 
-    # ── scripts ───────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "scripts", add_help=False, help="List scripts in current environment config."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    _add_common_options(p)
+    _add_scripts_parser(subs)
 
     # ── verify ────────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -1007,6 +1027,15 @@ def build_state(args):
     formerly handled inline.
     """
     state = State(chdir=getattr(args, "command", None) != "run")
+
+    # Existing API callers can still explicitly create a Pipfile. Select the
+    # new CLI default before choosing a virtualenv, whose name uses this path.
+    if getattr(args, "command", None) in ("install", "lock", None):
+        from pipenv.utils.project_formats import default_manifest
+
+        manifest = state.project.pipfile
+        if not state.project.s.PIPENV_PIPFILE and not manifest.exists:
+            manifest._location = str(default_manifest(Path(manifest.project_directory)))
 
     # ── Global / common fields ───────────────────────────────────────────────
     state.index = getattr(args, "index", None)
