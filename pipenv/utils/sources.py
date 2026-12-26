@@ -49,6 +49,7 @@ from pipenv.utils.internet import (
     get_url_name,
     is_pypi_url,
     is_valid_url,
+    url_scheme,
 )
 from pipenv.utils.shell import expand_url_credentials, safe_expandvars
 from pipenv.vendor import tomlkit
@@ -260,7 +261,7 @@ class Sources:
         if "name" not in source:
             source["name"] = get_url_name(source["url"])
         if "verify_ssl" not in source:
-            source["verify_ssl"] = "https://" in source["url"]
+            source["verify_ssl"] = url_scheme(source["url"]) == "https"
         if not isinstance(source["verify_ssl"], bool):
             source["verify_ssl"] = str(source["verify_ssl"]).lower() == "true"
         return source

@@ -109,7 +109,7 @@ from pipenv.utils.dependencies import (
     pep423_name,
     split_target_and_marker,
 )
-from pipenv.utils.internet import get_url_name, proper_case
+from pipenv.utils.internet import get_url_name, proper_case, url_scheme
 from pipenv.utils.markers import RequirementError
 from pipenv.utils.toml import (
     cleanup_toml,
@@ -361,7 +361,7 @@ class PipfileLoader(pipfile_models.Pipfile):
         if "name" not in source:
             source["name"] = get_url_name(source["url"])
         if "verify_ssl" not in source:
-            source["verify_ssl"] = "https://" in source["url"]
+            source["verify_ssl"] = url_scheme(source["url"]) == "https"
         if not isinstance(source["verify_ssl"], bool):
             source["verify_ssl"] = str(source["verify_ssl"]).lower() == "true"
         return source

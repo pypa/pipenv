@@ -237,6 +237,25 @@ def test_sources_populate_source_fills_defaults():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        # URL schemes are case-insensitive: an uppercase HTTPS source is
+        # still TLS-verified and must not gain a --trusted-host flag.
+        ("HTTPS://example.org/simple", True),
+        ("Https://example.org/simple", True),
+        # Only the scheme counts: "https://" appearing in the path of a
+        # plain-http source does not make it secure.
+        ("http://example.org/https://mirror.example/simple", False),
+        ("HTTP://example.org/simple", False),
+    ],
+)
+def test_sources_populate_source_verify_ssl_uses_scheme(url, expected):
+    out = Sources.populate_source({"url": url})
+    assert out["verify_ssl"] is expected
+
+
+@pytest.mark.utils
 def test_sources_populate_source_coerces_verify_ssl_string():
     """String ``verify_ssl`` values are coerced to bool."""
     out = Sources.populate_source(

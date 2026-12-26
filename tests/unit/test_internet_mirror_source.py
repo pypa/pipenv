@@ -1,6 +1,6 @@
 """Tests for :func:`pipenv.utils.internet.create_mirror_source`."""
 
-from pipenv.utils.internet import create_mirror_source
+from pipenv.utils.internet import create_mirror_source, is_pypi_url
 
 
 def test_create_mirror_source_https_is_secure():
@@ -36,3 +36,23 @@ def test_create_mirror_source_ftp_is_insecure():
     assert (
         create_mirror_source("ftp://example.org/simple", "example")["verify_ssl"] is False
     )
+
+
+def test_create_mirror_source_uppercase_scheme_is_secure():
+    """URL schemes are case-insensitive, so HTTPS/FILE mirrors get the
+    same verify_ssl classification as their lowercase forms."""
+    assert (
+        create_mirror_source("HTTPS://example.org/simple", "example")["verify_ssl"]
+        is True
+    )
+    assert create_mirror_source("FILE:///tmp/index", "local")["verify_ssl"] is True
+    assert (
+        create_mirror_source("HTTP://example.org/simple", "example")["verify_ssl"]
+        is False
+    )
+
+
+def test_is_pypi_url_is_case_insensitive():
+    assert is_pypi_url("HTTPS://PYPI.ORG/simple/")
+    assert is_pypi_url("https://pypi.org/simple")
+    assert not is_pypi_url("https://example.org/simple")

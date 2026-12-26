@@ -56,8 +56,26 @@ def is_valid_url(url):
     return all([pieces.scheme, pieces.netloc])
 
 
+def url_scheme(url):
+    """Return the lowercase scheme of ``url`` (``""`` if it has none).
+
+    URL schemes are case-insensitive, so classification must go through
+    the parsed scheme: a substring/startswith check on the raw string
+    marks ``HTTPS://`` sources insecure (emitting ``--trusted-host`` and
+    disabling TLS verification) and an ``http://`` URL whose path merely
+    contains ``https://`` secure.
+    """
+    if not isinstance(url, str):
+        return ""
+    return urlparse(url).scheme.lower()
+
+
 def is_pypi_url(url):
-    return bool(re.match(r"^http[s]?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url))
+    return isinstance(url, str) and bool(
+        re.match(
+            r"^https?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url, re.IGNORECASE
+        )
+    )
 
 
 def replace_pypi_sources(sources, pypi_replacement_source):
@@ -77,7 +95,7 @@ def create_mirror_source(url, name):
         # (plain http://, ftp://, ...) keeps the original insecure
         # classification so prepare_pip_source_args still supplies
         # --trusted-host for it.
-        "verify_ssl": url.startswith(("https://", "file://")),
+        "verify_ssl": url_scheme(url) in {"https", "file"},
         "name": name,
     }
 
