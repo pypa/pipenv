@@ -68,6 +68,20 @@ pipenv init [--package]
 
 See the `init` section of [commands.md](commands.md) and [authoring](authoring.md) for details.
 
+### version
+
+Shows or sets the `[project].version` in `pyproject.toml`.
+
+```bash
+$ pipenv version           # print the current version (or "version: dynamic (provider: ...)")
+$ pipenv version patch     # bump 0.1.0 -> 0.1.1
+$ pipenv version minor     # bump 0.1.0 -> 0.2.0
+$ pipenv version major     # bump 0.1.0 -> 1.0.0
+$ pipenv version 1.4.2     # set explicitly (normalized per PEP 440)
+```
+
+Write operations require a plain three-part version (`x.y.z`); explicit versions are normalized per PEP 440. When the version is dynamic, read mode reports the provider and every write form is refused. Never tags, commits, or uploads. See [authoring](authoring.md).
+
 ### install
 
 Installs packages and adds them to Pipfile, or installs all packages from Pipfile.lock if no packages are specified.
@@ -633,20 +647,6 @@ Verify lock file integrity:
 ```bash
 $ pipenv verify
 ```
-
-### version
-
-Shows or sets the `[project].version` in `pyproject.toml`.
-
-```bash
-$ pipenv version           # print the current version (or "version: dynamic (provider: ...)")
-$ pipenv version patch     # bump 0.1.0 -> 0.1.1
-$ pipenv version minor     # bump 0.1.0 -> 0.2.0
-$ pipenv version major     # bump 0.1.0 -> 1.0.0
-$ pipenv version 1.4.2     # set explicitly (normalized per PEP 440)
-```
-
-Write operations require a plain three-part version (`x.y.z`); explicit versions are normalized per PEP 440. When the version is dynamic, read mode reports the provider and every write form is refused. Never tags, commits, or uploads. See [authoring](authoring.md).
 
 ## Environment Variables
 

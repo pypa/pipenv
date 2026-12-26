@@ -90,6 +90,7 @@ quick_start
 faq
 migrating
 pipfile
+authoring
 cli
 commands
 configuration
@@ -106,7 +107,6 @@ shell
 docker
 scripts
 pylock
-authoring
 advanced
 diagnose
 changelog

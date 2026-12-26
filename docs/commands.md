@@ -8,6 +8,7 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 |---------|-------------|
 | `new` | Scaffold a new library or application project |
 | `init` | Create a Pipfile for a new project, prompting for its settings (or adopt `pyproject.toml` with `--package`) |
+| `version` | Show or set the `[project].version` in `pyproject.toml` |
 | `install` | Install packages or create/update virtual environment |
 | `uninstall` | Remove packages from virtual environment and Pipfile |
 | `lock` | Generate Pipfile.lock with dependencies and hashes |
@@ -24,36 +25,6 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 | `requirements` | Generate a requirements.txt from Pipfile.lock |
 | `scripts` | List scripts defined in the environment |
 | `open` | Open a Python module in your editor |
-| `version` | Show or set the `[project].version` in `pyproject.toml` |
-
-## new
-
-The `new` command scaffolds a new project in `<cwd>/<NAME>`. It is fully offline, never writes a lock file, and refuses to touch a non-empty existing directory (a lone `.git` counts as non-empty).
-
-```bash
-$ pipenv new my-library                  # library (default), setuptools backend
-$ pipenv new my-library --backend hatchling
-$ pipenv new my-service --app            # application, dependency-group based
-```
-
-Libraries get a `src/` layout, a `[project]` table (version `0.1.0`), and a
-`[dependency-groups]` `test` group with pytest. Applications get no
-`[project]` table at all — only `[dependency-groups] app = []`, a `main.py`,
-and a README. `NAME` is validated as a [PEP 503](https://peps.python.org/pep-0503/)
-distribution name; the import name is derived from it (or set with
-`--import-name`). Nothing about the project is inferred from your local git
-config, and no license or author metadata is written. See
-[authoring](authoring.md) for the full guide.
-
-### Options
-
-| Option | Description |
-|--------|-------------|
-| `--app` | Scaffold an application (dependency-group based, no distribution metadata or import name) |
-| `--backend setuptools\|hatchling` | Build backend for a library project (default: `setuptools`) |
-| `--import-name NAME` | Import package name (default: derived from NAME) |
-| `--requires-python SPEC` | `requires-python` specifier (default: `>=3.11`) |
-| `-y`, `--yes` | Accept all defaults without prompting. Implied when stdin is not a terminal. |
 
 ## init
 
@@ -103,6 +74,35 @@ $ pipenv init --package
 # Non-interactive with explicit values
 $ pipenv init --package --non-interactive --name mypkg --requires-python '>=3.9'
 ```
+
+## new
+
+The `new` command scaffolds a new project in `<cwd>/<NAME>`. It is fully offline, never writes a lock file, and refuses to touch a non-empty existing directory (a lone `.git` counts as non-empty).
+
+```bash
+$ pipenv new my-library                  # library (default), setuptools backend
+$ pipenv new my-library --backend hatchling
+$ pipenv new my-service --app            # application, dependency-group based
+```
+
+Libraries get a `src/` layout, a `[project]` table (version `0.1.0`), and a
+`[dependency-groups]` `test` group with pytest. Applications get no
+`[project]` table at all — only `[dependency-groups] app = []`, a `main.py`,
+and a README. `NAME` is validated as a [PEP 503](https://peps.python.org/pep-0503/)
+distribution name; the import name is derived from it (or set with
+`--import-name`). Nothing about the project is inferred from your local git
+config, and no license or author metadata is written. See
+[authoring](authoring.md) for the full guide.
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--app` | Scaffold an application (dependency-group based, no distribution metadata or import name) |
+| `--backend setuptools\|hatchling` | Build backend for a library project (default: `setuptools`) |
+| `--import-name NAME` | Import package name (default: derived from NAME) |
+| `--requires-python SPEC` | `requires-python` specifier (default: `>=3.11`) |
+| `-y`, `--yes` | Accept all defaults without prompting. Implied when stdin is not a terminal. |
 
 ## install
 
