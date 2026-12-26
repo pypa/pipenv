@@ -258,8 +258,18 @@ def test_unwritable_parent_refused(tmp_path, monkeypatch, capsys):
     assert not (tmp_path / "my-library").exists()
 
 
+def test_windows_nul_uses_defaults_even_when_isatty_is_true(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(new_module, "_windows_stdin_is_console", lambda: False)
+
+    assert _run(tmp_path, monkeypatch, "my-library") == 0
+    assert (tmp_path / "my-library" / "pyproject.toml").is_file()
+
+
 def test_interactive_defaults_accepted(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(new_module, "_windows_stdin_is_console", lambda: True)
     asked = []
 
     def fake_prompt(message, **kwargs):
@@ -281,6 +291,7 @@ def test_interactive_defaults_accepted(tmp_path, monkeypatch, capsys):
 
 def test_interactive_abort_creates_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(new_module, "_windows_stdin_is_console", lambda: True)
     monkeypatch.setattr(
         new_module.Prompt,
         "ask",

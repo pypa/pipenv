@@ -52,11 +52,30 @@ _DEFAULT_REQUIRES_PYTHON = ">=3.11"
 _BACKENDS = ("setuptools", "hatchling")
 
 
+def _windows_stdin_is_console():
+    # Windows reports NUL as a tty, but only a console has a console mode.
+    import msvcrt
+    from ctypes import wintypes
+
+    from pipenv.patched.pip._vendor.rich._win32_console import (
+        GetConsoleMode,
+        LegacyWindowsError,
+    )
+
+    try:
+        GetConsoleMode(wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno())))
+    except LegacyWindowsError:
+        return False
+    return True
+
+
 def _interactive(args):
     if getattr(args, "yes", False):
         return False
     try:
-        return bool(sys.stdin.isatty())
+        if not sys.stdin.isatty():
+            return False
+        return sys.platform != "win32" or _windows_stdin_is_console()
     except Exception:
         return False
 

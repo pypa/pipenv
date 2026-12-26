@@ -8,4 +8,6 @@ metadata in an existing directory with a preview and confirmation) and
 PEP 735, PEP 440).
 For pyproject.toml projects, uninstalling a direct project or group
 dependency refreshes an existing lock unless ``--skip-lock`` is set.
+On Windows, ``pipenv new`` uses defaults without prompting when stdin
+is redirected from ``NUL``.
 See `PR #7029 <https://github.com/pypa/pipenv/pull/7029>`_.
