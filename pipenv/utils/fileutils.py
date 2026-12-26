@@ -11,7 +11,6 @@ from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Optional
 from urllib import parse as urllib_parse
-from urllib import request as urllib_request
 from urllib.parse import quote
 
 if TYPE_CHECKING:
@@ -48,7 +47,10 @@ def url_to_path(url: str) -> Path:
     elif netloc:
         netloc = "\\\\" + netloc
 
-    path_str = urllib_request.url2pathname(netloc + path)
+    # Lazy: ``urllib.request`` loads ``http.client`` and ``ssl``.
+    from urllib.request import url2pathname
+
+    path_str = url2pathname(netloc + path)
     return Path(path_str)
 
 
