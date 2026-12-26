@@ -31,7 +31,6 @@ from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 # function-scope-only and lazy-imported inside their callers so
 # ``import pipenv.utils.dependencies`` does not force the heavy
 # pip-internal chain.
-from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
     Marker,
@@ -69,6 +68,11 @@ from .constants import (
 from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
+
+# Same pattern as ``COMPARE_OP`` in ``distlib.util``.  Importing it from
+# there would load ``ssl``, ``http.client`` and ``xmlrpc`` on every
+# ``pipenv`` startup.
+COMPARE_OP = re.compile(r"^(<=?|>=?|={2,3}|[~!]=)\s*")
 
 
 def get_version(pipfile_entry):
