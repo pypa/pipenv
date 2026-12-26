@@ -393,6 +393,7 @@ def cmd_audit(args, state):
             use_lockfile=args.locked,
             categories=args.categories,
             require_hashes=args.require_hashes,
+            lockfile=args.lockfile,
         )
 
 
@@ -552,7 +553,95 @@ def cmd_scripts(args, state):
     console.print("\n".join(lines), markup=False, highlight=False, soft_wrap=True)
 
 
+def cmd_sbom(args, state):
+    from pipenv.routines.sbom import do_sbom
+
+    do_sbom(
+        state.project,
+        lockfile=args.lockfile,
+        categories=args.categories,
+        extras=args.extras,
+        output_file=args.output_file,
+        strict=args.strict,
+        allow_source=args.allow_source,
+        require_immutable_refs=args.require_immutable_refs,
+        require_hashes=args.require_hashes,
+    )
+
+
+def _cmd_verify_artifacts(args, state, artifacts):
+    from pipenv.routines.sbom import (
+        enforce_policy,
+        load_supply_chain_policy,
+        parse_extras,
+        resolve_inventory,
+    )
+    from pipenv.routines.verify_artifacts import verify_artifacts
+    from pipenv.utils import err
+    from pipenv.utils.dependencies import parse_categories
+    from pipenv.utils.supply_chain import SupplyChainError
+
+    project = state.project
+    categories = (
+        parse_categories(args.categories)
+        if isinstance(args.categories, str)
+        else args.categories
+    )
+    extras = parse_extras(args.extras)
+    inventory, environment = resolve_inventory(
+        project, lockfile=args.lockfile, categories=categories, extras=extras
+    )
+    policy = load_supply_chain_policy(
+        project,
+        allow_source=args.allow_source,
+        require_immutable_refs=args.require_immutable_refs,
+        require_hashes=args.require_hashes,
+    )
+    enforce_policy(policy, inventory)
+
+    try:
+        report = verify_artifacts(
+            artifacts,
+            lock_path=args.lockfile,
+            project=None if args.lockfile else project,
+            categories=categories,
+            extras=extras,
+            environment=environment,
+            strict=args.strict,
+        )
+    except SupplyChainError as error:
+        err.print(f"verify: {error}", markup=False)
+        sys.exit(2)
+    report.render()
+    sys.exit(report.exit_code())
+
+
 def cmd_verify(args, state):
+    artifacts = getattr(args, "artifacts", None)
+    if artifacts is not None:
+        _cmd_verify_artifacts(args, state, artifacts)
+        return
+    # Bare ``pipenv verify``: unchanged behavior, but the supply-chain
+    # flags only make sense with --artifacts.
+    stray = [
+        flag
+        for flag, value in (
+            ("--lockfile", args.lockfile),
+            ("--categories", args.categories),
+            ("--extras", args.extras),
+            ("--strict", args.strict),
+            ("--allow-source", args.allow_source),
+            ("--require-immutable-refs", args.require_immutable_refs),
+            ("--require-hashes", args.require_hashes),
+        )
+        if value
+    ]
+    if stray:
+        err.print(
+            f"{', '.join(stray)} only apply together with --artifacts.",
+            markup=False,
+        )
+        sys.exit(2)
     if not state.project.pipfile.exists:
         err.print("No Pipfile present at project home.")
         sys.exit(1)
@@ -786,6 +875,7 @@ _DISPATCH = {
     "run": cmd_run,
     "check": cmd_check,
     "audit": cmd_audit,
+    "sbom": cmd_sbom,
     "update": cmd_update,
     "graph": cmd_graph,
     "open": cmd_open,
