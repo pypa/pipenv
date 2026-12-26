@@ -271,6 +271,9 @@ def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None
             sys.exit(1)
         # Remove the virtualenv.
         cleanup_virtualenv(project, bare=True)
+        if project.venv_locator.exists:
+            # It can't be removed, and the reason was printed. Don't try forever.
+            sys.exit(1)
         # Call this function again.
         ensure_virtualenv(
             project,
