@@ -65,6 +65,12 @@ def test_is_pypi_url_path_and_unicode_host_are_not_folded():
     assert not is_pypi_url("https://pyp\u0131.org/simple")
 
 
+def test_is_pypi_url_rejects_path_parameters():
+    assert not is_pypi_url("https://pypi.org/simple;other")
+    assert not is_pypi_url("https://pypi.org/simple/;other")
+    assert not is_pypi_url("https://pypi.org/simple;")
+
+
 def test_create_pipfile_uppercase_extra_index_is_secure():
     """A mocked ``HTTPS://`` extra index must generate a source with
     ``verify_ssl=True`` so pip arguments carry no ``--trusted-host``."""

@@ -1,7 +1,7 @@
 import os
 import re
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlparse, urlunsplit
+from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
 
 # Lazy-imported on first use to keep ``pipenv`` CLI startup off the
@@ -77,7 +77,8 @@ def is_pypi_url(url):
     # "/SIMPLE", letting a mirror replace a different index.
     if not isinstance(url, str):
         return False
-    pieces = urlparse(url)
+    # Keep semicolon parameters in the path for the exact match below.
+    pieces = urlsplit(url)
     return (
         pieces.scheme.lower() in {"http", "https"}
         and pieces.netloc.lower() in {"pypi.org", "pypi.python.org"}
