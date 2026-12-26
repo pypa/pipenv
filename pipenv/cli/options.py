@@ -55,6 +55,9 @@ class InstallState:
         self.categories = []
         self.skip_lock = False
         self.all_categories = False
+        self.groups = []
+        self.optionals = []
+        self.extras = None
 
 
 class LockOptions:
@@ -409,6 +412,34 @@ def _add_sync_options(p):
     _add_all_categories_option(p)
 
 
+def _add_group_optional_options(p):
+    # ``upgrade``/``update`` compose both the install options and the upgrade
+    # options, so make the helper idempotent.
+    if "--group" in getattr(p, "_option_string_actions", {}):
+        return
+    p.add_argument(
+        "--group",
+        dest="groups",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Dependency group to operate on (repeatable). Only valid for "
+        "pyproject.toml-backed projects; writes to the dependency-groups "
+        "table. Mutually exclusive with --optional, --dev and --extras.",
+    )
+    p.add_argument(
+        "--optional",
+        dest="optionals",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Optional dependencies to operate on (repeatable). Only valid for "
+        "pyproject.toml-backed projects; writes to the "
+        "optional-dependencies table of project. Mutually exclusive with --group "
+        "and with --dev/--extras.",
+    )
+
+
 def _add_install_options(p):
     _add_sync_options(p)
     _add_config_settings_option(p)
@@ -418,6 +449,7 @@ def _add_install_options(p):
     _add_editable_option(p)
     _add_package_arg(p)
     _add_skip_lock_option(p)
+    _add_group_optional_options(p)
 
 
 def _add_lock_options(p):
@@ -440,10 +472,12 @@ def _add_uninstall_options(p):
     _add_editable_option(p)
     _add_package_arg(p)
     _add_skip_lock_option(p)
+    _add_group_optional_options(p)
 
 
 def _add_upgrade_options(p):
     _add_lock_only_option(p)
+    _add_group_optional_options(p)
 
 
 # ── PIPENV_ environment variable overlay ─────────────────────────────────────
@@ -550,6 +584,154 @@ def _add_scripts_parser(subs):
     _add_common_options(p)
 
 
+def _add_init_package_options(p):
+    """Flags for ``pipenv init --package`` (scaffolded package, not a plain manifest)."""
+    p.add_argument(
+        "--package",
+        dest="package",
+        action="store_true",
+        default=False,
+        help="Scaffold this directory as a distributable package instead of "
+        "writing a plain pyproject.toml.",
+    )
+    p.add_argument(
+        "--name",
+        dest="name",
+        default=None,
+        help="Name of the package to scaffold (default: prompted or derived).",
+    )
+    p.add_argument(
+        "--import-name",
+        dest="import_name",
+        default=None,
+        metavar="NAME",
+        help="Import package name (default: derived from NAME).",
+    )
+    p.add_argument(
+        "--backend",
+        dest="backend",
+        choices=["setuptools", "hatchling"],
+        default=None,
+        help="Build backend for the package (default: keep or derive the existing one).",
+    )
+    p.add_argument(
+        "--requires-python",
+        dest="requires_python",
+        default=None,
+        metavar="SPEC",
+        help="requires-python specifier for the package (e.g. '>=3.9').",
+    )
+    p.add_argument(
+        "--non-interactive",
+        dest="non_interactive",
+        action="store_true",
+        default=False,
+        help="Do not prompt; all inputs must be provided via flags.",
+    )
+
+
+def _add_new_version_subparsers(subs):
+    _add_new_subparser(subs)
+    _add_version_subparser(subs)
+
+
+def _add_new_subparser(subs):
+    p = subs.add_parser(
+        "new",
+        add_help=False,
+        help="Scaffold a new project (application or library).",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "name",
+        metavar="NAME",
+        nargs="?",
+        default=None,
+        help="Name of the project to scaffold.",
+    )
+    p.add_argument(
+        "--app",
+        dest="app",
+        action="store_true",
+        default=False,
+        help="Scaffold an application (dependency-group based, no distribution metadata)",
+    )
+    p.add_argument(
+        "--backend",
+        dest="backend",
+        choices=["setuptools", "hatchling"],
+        default=None,
+        help="Build backend for a library project (default: setuptools when not given).",
+    )
+    p.add_argument(
+        "--import-name",
+        dest="import_name",
+        default=None,
+        metavar="NAME",
+        help="Import package name (default: derived from NAME).",
+    )
+    p.add_argument(
+        "--requires-python",
+        dest="requires_python",
+        default=None,
+        metavar="SPEC",
+        help="requires-python specifier for the project (e.g. '>=3.9').",
+    )
+    p.add_argument(
+        "--yes",
+        dest="yes",
+        action="store_true",
+        default=False,
+        help="Accept all defaults without prompting.",
+    )
+    return p
+
+
+def _add_version_subparser(subs):
+    p = subs.add_parser(
+        "version",
+        add_help=False,
+        help="Show or set the project version from pyproject.toml.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "kind",
+        nargs="?",
+        default="",
+        metavar="KIND",
+        help="'patch', 'minor', 'major', or an explicit version string. "
+        "Omit to show the current version.",
+    )
+    return p
+
+
+def _add_init_parser(subs):
+    p = subs.add_parser(
+        "init",
+        add_help=False,
+        help="Create a pyproject.toml for a new project, prompting for its settings.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "-y",
+        "--yes",
+        dest="yes",
+        action="store_true",
+        default=False,
+        help="Accept all defaults without prompting.",
+    )
+    p.add_argument(
+        "--install",
+        dest="install",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Create the virtualenv and lock after writing the manifest "
+        "(default: ask; off with --yes).",
+    )
+    _add_init_package_options(p)
+    _add_common_options(p)
+
+
 def build_parser():
     """Build and return the top-level ArgumentParser for pipenv.
 
@@ -636,31 +818,9 @@ def build_parser():
     _add_install_options(p)
 
     _add_migrate_parser(subs)
+    _add_new_version_subparsers(subs)
 
-    # ── init ─────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "init",
-        add_help=False,
-        help="Create a pyproject.toml for a new project, prompting for its settings.",
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument(
-        "-y",
-        "--yes",
-        dest="yes",
-        action="store_true",
-        default=False,
-        help="Accept all defaults without prompting.",
-    )
-    p.add_argument(
-        "--install",
-        dest="install",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Create the virtualenv and lock after writing the manifest "
-        "(default: ask; off with --yes).",
-    )
-    _add_common_options(p)
+    _add_init_parser(subs)
 
     # ── remove ───────────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -1053,7 +1213,14 @@ def build_state(args):
     # Initiative G phase 3) takes precedence over the free-form
     # ``--resolver NAME`` flag (T_F.5 scaffolding) when both are
     # supplied — ``--backend`` is the documented user-facing surface.
+    # ``--backend`` doubles as the resolver selector (lock, constrained to
+    # pip/pure-python/uv) and as the build-backend selector for the
+    # scaffold commands (``new`` / ``init --package``, constrained to
+    # setuptools/hatchling). Only resolver-backend values feed the resolver
+    # dispatch; scaffold values are consumed by those routines instead.
     raw_backend = getattr(args, "backend", None)
+    if raw_backend not in (None, "pip", "pure-python", "uv"):
+        raw_backend = None
     raw_resolver = getattr(args, "resolver", None)
     chosen = raw_backend if raw_backend else raw_resolver
     state.resolver = (
@@ -1109,6 +1276,9 @@ def build_state(args):
 
     state.installstate.packages = list(getattr(args, "packages", []))
     state.installstate.editables = list(getattr(args, "editables", None) or [])
+    state.installstate.groups = list(getattr(args, "groups", None) or [])
+    state.installstate.optionals = list(getattr(args, "optionals", None) or [])
+    state.installstate.extras = getattr(args, "extras", None)
 
     raw_categories = getattr(args, "categories", None)
     if raw_categories:

@@ -431,3 +431,45 @@ Now that you have Pipenv installed, you can:
 4. Run commands: `pipenv run python script.py`
 
 For more detailed usage instructions, see the [Quick Start Guide](quick_start.md) and [Commands Reference](commands.md).
+
+## Authoring commands
+
+Pipenv can scaffold and maintain projects that use `pyproject.toml`. These commands work offline and never write a lock file as a side effect.
+
+### `pipenv new`
+
+Create a new library or application in the current directory:
+
+```console
+$ pipenv new my-library
+$ pipenv new my-service --app
+$ pipenv new my-library --backend hatchling
+```
+
+A library is created with a src/ layout, a `[project]` table (version 0.1.0), and a `[dependency-groups]` test group. An application carries no `[project]` table: only `[dependency-groups] app = []`, a `main.py` and a README. The target directory must be missing or completely empty. Pass `--import-name` to override the derived import name, `--requires-python` to set requires-python (default: `>=3.11`), `--backend` to choose setuptools (default) or hatchling, and `--yes` to accept all defaults without prompting. No license, author or repository metadata is ever written, and nothing is read from your local git config.
+
+### `pipenv init --package`
+
+Adopt pyproject.toml distribution metadata in the current directory. A unified diff of the proposed changes is printed first; changes are applied only after confirmation (or with `--yes`). An existing `[build-system]` is kept verbatim (`--backend` is only used when no `[build-system]` exists); an existing `[project]` table is only rewritten on confirmation. If a Pipfile is present it remains the dependency-edit target and pins are never copied into `[project.dependencies]`. With `--non-interactive`, every input must come from a flag and, on failure, every problem is listed and the command exits 2.
+
+### `pipenv version`
+
+Show or set the `[project].version` in ./pyproject.toml:
+
+```console
+$ pipenv version           # print the current version
+$ pipenv version patch     # bump the patch component (also: minor, major)
+$ pipenv version 1.4.2     # set an explicit version (normalized per PEP 440)
+```
+
+Bumps require a plain three-part version (x.y.z). When the version is dynamic, the read form prints `version: dynamic (provider: ...)` and every write form is refused. `pipenv version` never tags, commits, uploads, or runs a build backend.
+
+### Dependency groups: `--group` and `--optional`
+
+`pipenv install`, `pipenv uninstall` and `pipenv upgrade` accept `--group NAME` and `--optional NAME` (repeatable) on pyproject.toml-backed projects:
+
+- libraries: ordinary installs write to `[project.dependencies]`; `--group tests` writes to `[dependency-groups].tests`; `--optional postgres` writes to `[project.optional-dependencies].postgres`.
+- applications (group-only manifest): ordinary installs and `--group` writes go to the `app` dependency group; `--optional` is rejected.
+- `--group` and `--optional` are mutually exclusive; combining them exits 2. `--dev` remains for Pipfile-backed projects.
+
+Dependency-group members declared with `{include-group = "..."}` are never edited or moved; when a requirement is provided only through an include, the owning group is reported and the edit is refused.

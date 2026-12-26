@@ -185,6 +185,18 @@ def generate_requirements(
     include_index=True,
     pypi_mirror=None,
 ):
+    from pipenv.routines.manifest_routing import is_pyproject_backed
+    from pipenv.utils.project_formats import APPLICATION_GROUP, is_application_manifest
+
+    if (
+        not categories
+        and not dev_only
+        and is_pyproject_backed(project)
+        and is_application_manifest(project.pipfile.location)
+        and APPLICATION_GROUP in project.pipfile.parsed
+    ):
+        categories = f"{APPLICATION_GROUP},develop" if dev else APPLICATION_GROUP
+
     # If --no-lock, generate from Pipfile directly without using lockfile versions
     if no_lock:
         _generate_requirements_from_pipfile(

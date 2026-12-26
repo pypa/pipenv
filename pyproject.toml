@@ -66,6 +66,7 @@ exclude = [ "tests*", "tests.*", "tasks*", "tasks.*", "docs*", "docs.*" ]
 
 [tool.setuptools.package-data]
 "*" = [ "LICENSE", "NOTICES" ]
+"pipenv" = [ "templates/*", "templates/*/*", "templates/*/*/*", "templates/*/*/*/*" ]
 "pipenv.patched.pip._vendor.certifi" = [ "*.pem" ]
 "pipenv.patched.pip._vendor.requests" = [ "*.pem" ]
 "pipenv.patched.pip._vendor.distlib" = [

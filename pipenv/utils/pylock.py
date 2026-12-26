@@ -1260,7 +1260,7 @@ class PylockFile:
             result.append(matching[0] if matching else entries[0])
         return result
 
-    def _category_groups(self) -> dict[str, set[str]]:
+    def _category_groups(self, *, whole_lock=False) -> dict[str, set[str]]:
         """Map Pipfile.lock categories to normalized pylock dependency groups."""
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -1278,6 +1278,15 @@ class PylockFile:
         recorded = {
             canonicalize_name(group): category for group, category in recorded.items()
         }
+        # A default application group remains selectable by its explicit name.
+        for group in defaults & recorded.keys():
+            category = recorded[group]
+            if category != "default":
+                categories.setdefault(category, set()).add(group)
+                # Preserve one owner for upgrades and lock rewrites. Runtime
+                # selections can still request either default or the named group.
+                if whole_lock:
+                    defaults.remove(group)
         for group, name in names.items():
             if group in defaults:
                 continue
@@ -1400,7 +1409,7 @@ class PylockFile:
             self.data.get("sources", default_sources), self.packages
         )
 
-        category_groups = self._category_groups()
+        category_groups = self._category_groups(whole_lock=categories is None)
         selected_groups = None
         if categories is not None:
             categories = [_lockfile_category(category) for category in categories]

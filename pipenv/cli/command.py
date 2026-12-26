@@ -101,6 +101,9 @@ def cmd_install(args, state):
         dev=state.installstate.dev,
         index=state.index,
         requirementstxt=state.installstate.requirementstxt,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         config_settings=state.installstate.config_settings,
@@ -122,6 +125,11 @@ def cmd_migrate(args, state):
 
 
 def cmd_init(args, state):
+    if getattr(args, "package", False):
+        from pipenv.routines.init import do_package_init
+
+        sys.exit(do_package_init(args, state))
+
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.init import do_project_init
 
@@ -131,6 +139,30 @@ def cmd_init(args, state):
         clear=state.clear,
     )
     do_project_init(state.project, ctx, yes=args.yes, install=args.install)
+
+
+def cmd_new(args, state):
+    try:
+        from pipenv.routines.new import do_new
+    except ImportError:
+        err.print(
+            "pipenv new is not available in this installation yet.",
+            markup=False,
+        )
+        sys.exit(1)
+    sys.exit(do_new(args, state))
+
+
+def cmd_version(args, state):
+    try:
+        from pipenv.routines.version import do_version
+    except ImportError:
+        err.print(
+            "pipenv version is not available in this installation yet.",
+            markup=False,
+        )
+        sys.exit(1)
+    sys.exit(do_version(args, state))
 
 
 def cmd_remove(args, state):
@@ -196,6 +228,9 @@ def cmd_upgrade(args, state):
             lock_only=state.installstate.lock_only,
             extra_pip_args=state.installstate.extra_pip_args,
             resolver=state.resolver,
+            groups=state.installstate.groups,
+            optionals=state.installstate.optionals,
+            extras=state.installstate.extras,
         )
 
 
@@ -218,12 +253,17 @@ def cmd_uninstall(args, state):
         # install_policy
         pre=state.installstate.pre,
         lock=False,
+        skip_lock=state.installstate.skip_lock,
         # package_selection
+        dev=state.installstate.dev,
         packages=state.installstate.packages,
         editable_packages=state.installstate.editables,
         categories=state.installstate.categories,
         all_dev=args.all_dev,
         all=args.all,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         resolver=state.resolver,
     )
@@ -442,6 +482,9 @@ def cmd_update(args, state):
         categories=state.installstate.categories,
         dev=state.installstate.dev,
         index=state.index,
+        groups=state.installstate.groups,
+        optionals=state.installstate.optionals,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         bare=args.bare,
@@ -788,6 +831,8 @@ def cmd_pylock(args, state):
 
 _DISPATCH = {
     "init": cmd_init,
+    "new": cmd_new,
+    "version": cmd_version,
     "migrate": cmd_migrate,
     "install": cmd_install,
     "remove": cmd_remove,

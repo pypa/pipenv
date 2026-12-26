@@ -35,6 +35,53 @@ These options can be used with any Pipenv command:
 
 ## Core Commands
 
+### new
+
+Scaffolds a new library or application project in `<cwd>/<NAME>`. Fully offline; never writes a lock file.
+
+```bash
+pipenv new [OPTIONS] NAME
+```
+
+#### Options
+
+| Option | Description |
+|--------|-------------|
+| `--app` | Scaffold an application (dependency-group based, no distribution metadata) |
+| `--backend setuptools\|hatchling` | Build backend for a library (default: setuptools) |
+| `--import-name NAME` | Import package name (default: derived from NAME) |
+| `--requires-python SPEC` | `requires-python` specifier (default: `>=3.11`) |
+| `-y, --yes` | Accept all defaults without prompting |
+
+```bash
+$ pipenv new my-library
+$ pipenv new my-service --app
+```
+
+### init
+
+Creates a Pipfile for the project, walking through a dialog (add `--package` to instead adopt `pyproject.toml` distribution metadata in the current directory, with a preview and confirmation; `--non-interactive` fails with exit code 2 listing every problem).
+
+```bash
+pipenv init [--package]
+```
+
+See the `init` section of [commands.md](commands.md) and [authoring](authoring.md) for details.
+
+### version
+
+Shows or sets the `[project].version` in `pyproject.toml`.
+
+```bash
+$ pipenv version           # print the current version (or "version: dynamic (provider: ...)")
+$ pipenv version patch     # bump 0.1.0 -> 0.1.1
+$ pipenv version minor     # bump 0.1.0 -> 0.2.0
+$ pipenv version major     # bump 0.1.0 -> 1.0.0
+$ pipenv version 1.4.2     # set explicitly (normalized per PEP 440)
+```
+
+Write operations require a plain three-part version (`x.y.z`); explicit versions are normalized per PEP 440. When the version is dynamic, read mode reports the provider and every write form is refused. Never tags, commits, or uploads. See [authoring](authoring.md).
+
 ### install
 
 Installs packages and adds them to Pipfile, or installs all packages from Pipfile.lock if no packages are specified.
@@ -56,6 +103,8 @@ pipenv install [OPTIONS] [PACKAGES]...
 | `--requirements, -r TEXT` | Import a requirements.txt file |
 | `--extra-pip-args TEXT` | Pass additional arguments to pip |
 | `--python TEXT` | Specify which Python version to use |
+| `--group NAME` | Dependency group to operate on (repeatable); pyproject.toml-backed projects only, writes to `[dependency-groups]`. Mutually exclusive with `--optional` and `--dev` |
+| `--optional NAME` | Optional dependency to operate on (repeatable); pyproject.toml-backed projects only, writes to `[project.optional-dependencies]`. Mutually exclusive with `--group` and `--dev` |
 
 #### Examples
 
@@ -100,6 +149,8 @@ pipenv uninstall [OPTIONS] [PACKAGES]...
 | `--all-dev` | Remove all development packages |
 | `--skip-lock` | Skip locking of dependencies |
 | `--categories TEXT` | Uninstall from specified category groups |
+| `--group NAME` | Dependency group to remove from (repeatable); pyproject.toml-backed projects only. Mutually exclusive with `--optional`/`--dev`/`--extras` |
+| `--optional NAME` | Optional dependency (extra) to remove from (repeatable); pyproject.toml-backed projects only, writes to `[project.optional-dependencies]`. Mutually exclusive with `--group`/`--dev`/`--extras` |
 
 #### Examples
 
@@ -259,6 +310,8 @@ pipenv upgrade [OPTIONS] [PACKAGES]...
 | `--categories TEXT` | Upgrade packages in specified categories |
 | `--python TEXT` | Specify which Python version to use |
 | `--clear` | Clear the dependency cache |
+| `--group NAME` | Dependency group to rewrite in place (repeatable); pyproject.toml-backed projects only. Mutually exclusive with `--optional`/`--dev`/`--extras` |
+| `--optional NAME` | Optional dependency (extra) to rewrite in place (repeatable); pyproject.toml-backed projects only. Mutually exclusive with `--group`/`--dev`/`--extras` |
 
 #### Examples
 

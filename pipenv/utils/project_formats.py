@@ -1,5 +1,6 @@
 """Project discovery and the mapping between standard TOML and Pipenv categories."""
 
+import re
 from pathlib import Path
 
 from pipenv.exceptions import PipenvUsageError
@@ -9,6 +10,59 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
 )
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.vendor import tomlkit
+
+# Default dependency group for application manifests: pyproject.toml files
+# carrying [dependency-groups] (and optionally [tool.*]) but no [project] or
+# [build-system]. Such applications have no distribution metadata, so ordinary
+# installs route here instead of to [project.dependencies]. The name must not
+# be one of the reserved group names rejected by read_manifest().
+APPLICATION_GROUP = "app"
+
+_INCLUDE_KEY = "include-group"
+_INCLUDE_NAME_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
+
+
+def _include_group_name(entry):
+    """Validate a PEP 735 ``{include-group = "name"}`` entry.
+
+    Returns the validated group name. Raises PipenvUsageError when the entry
+    is not a valid include table at all (wrong keys, non-string or empty
+    name, or a name outside the distribution-name charset).
+    """
+    keys = list(entry)
+    if keys != [_INCLUDE_KEY]:
+        raise PipenvUsageError(
+            f"Dependency group entries must be requirement strings or "
+            f'{{include-group = "name"}} tables; got keys {keys}.'
+        )
+    name = entry[_INCLUDE_KEY]
+    if not isinstance(name, str) or not name:
+        raise PipenvUsageError(
+            "Dependency group include-group must be a non-empty string."
+        )
+    if not _INCLUDE_NAME_RE.fullmatch(name):
+        raise PipenvUsageError(
+            f"Invalid include-group name {name!r}: only ASCII letters, digits, "
+            "'-', '.', '_' are allowed, with no leading or trailing separator."
+        )
+    return name
+
+
+def is_application_manifest(path) -> bool:
+    """True for application manifests (no ``[project]``, no ``[build-system]``).
+
+    Unparseable manifests return False; the edit itself will surface the
+    parse error through :func:`pipenv.utils.manifest_edits`.
+    """
+    import tomllib
+
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return "project" not in data and "build-system" not in data
 
 
 def manifest_in(directory):
@@ -58,7 +112,10 @@ def default_lock_format(project):
 
 def _entry(line):
     if not isinstance(line, str):
-        raise PipenvUsageError("Dependency group includes cannot be edited safely yet.")
+        raise PipenvUsageError(
+            "Dependency group entries must be requirement strings or "
+            '{include-group = "name"} tables.'
+        )
     try:
         req = Requirement(line)
     except InvalidRequirement as exc:
@@ -89,12 +146,24 @@ def _entry(line):
     return req.name, version if set(entry) == {"version"} else entry
 
 
-def _dependencies(lines):
+def _dependencies(lines, *, group=False):
     if not isinstance(lines, list):
         raise PipenvUsageError("Expected a list of pyproject.toml dependencies.")
     result = {}
     seen = set()
     for line in lines:
+        if isinstance(line, dict):
+            if not group:
+                raise PipenvUsageError(
+                    "project.dependencies must contain requirement strings."
+                )
+            # PEP 735 {include-group = "name"}: resolved at the lock layer
+            # (pipenv/utils/pylock.py uses DependencyGroupResolver). Includes
+            # are invisible to the requirement view and to the content hash,
+            # which does not cover include lines (accepted limitation).
+            # Invalid includes raise PipenvUsageError.
+            _include_group_name(line)
+            continue
         name, spec = _entry(line)
         key = canonicalize_name(name)
         if key in seen:
@@ -150,7 +219,9 @@ def read_manifest(doc):
             "build-system",
         }:
             raise PipenvUsageError(f"Reserved dependency group name: {name}")
-        data["dev-packages" if normalized == "dev" else name] = _dependencies(lines)
+        data["dev-packages" if normalized == "dev" else name] = _dependencies(
+            lines, group=True
+        )
     if not isinstance(overrides, dict):
         raise PipenvUsageError("Expected a tool.pipenv.overrides table.")
     for category, entries in overrides.items():
@@ -233,13 +304,39 @@ def _render(name, spec):
 
 
 def write_manifest(doc, data, directory):
-    """Update only owned fields, retaining unrelated TOML tables and comments."""
-    import re
+    """Update only owned fields, retaining unrelated TOML tables and comments.
 
+    Manifest classification (based on the ORIGINAL document, before edits):
+
+    - fresh: ``doc`` is empty (e.g. the file did not exist) — a ``[project]``
+      table with a directory-derived name and version "0.1.0" is synthesized.
+    - package: ``[project]`` present — unchanged behavior
+      (requirements go to ``[project.dependencies]``).
+    - application: no ``[project]``, no ``[build-system]``, non-empty document
+      (``[dependency-groups]`` and/or ``[tool.*]`` allowed) — ``[project]`` is
+      never synthesized; the ``packages`` category routes to the default
+      ``app`` group, ``dev-packages`` keeps the ``dev`` group, other
+      categories map to their same-named groups.
+    - half-configured: ``[build-system]`` present, ``[project]`` absent —
+      refuses with an actionable error (defensive; manifest_in() already
+      excludes such files from discovery).
+    """
     if "project" not in doc:
-        name = re.sub(r"[^a-zA-Z0-9]+", "-", Path(directory).name).strip("-")
-        doc["project"] = {"name": name or "application", "version": "0.1.0"}
-    project = doc["project"]
+        if "build-system" in doc:
+            path = Path(directory) / "pyproject.toml"
+            raise PipenvUsageError(
+                f"{path} has a [build-system] table but no [project] table. "
+                "Either run `pipenv init --package` to add a [project] table "
+                "and keep the build system, or remove the [build-system] "
+                "table to make it a dependency-group application."
+            )
+        if len(doc) == 0:
+            # Fresh manifest: no file content yet — synthesize [project].
+            name = re.sub(r"[^a-zA-Z0-9]+", "-", Path(directory).name).strip("-")
+            doc["project"] = {"name": name or "application", "version": "0.1.0"}
+        # Non-empty document without [project] and without [build-system]:
+        # leave it an application (no distribution metadata).
+    project = doc.get("project")
     groups = doc.setdefault("dependency-groups", {})
     tool = doc.setdefault("tool", {}).setdefault("pipenv", {})
     for key in ("source", "scripts", "requires"):
@@ -249,8 +346,14 @@ def write_manifest(doc, data, directory):
         if tool.get(key) != value:
             tool[key] = value
     spec = _python_spec(data.get("requires", {}))
-    if spec and project.get("requires-python") != spec:
+    if spec and project is not None and project.get("requires-python") != spec:
         project["requires-python"] = spec
+    # read_manifest returns both an empty packages section and the app
+    # group. Write that array just once, retaining comments and additions
+    # made through the default packages section.
+    if project is None and APPLICATION_GROUP in data and "packages" in data:
+        data = dict(data)
+        data[APPLICATION_GROUP] = {**data[APPLICATION_GROUP], **data.pop("packages")}
     overrides = {}
     for category, deps in data.items():
         if category == "dev":
@@ -258,7 +361,11 @@ def write_manifest(doc, data, directory):
         if category in {"source", "scripts", "requires", "pipenv", "build-system"}:
             continue
         if category == "packages":
-            target, key = project, "dependencies"
+            if project is not None:
+                target, key = project, "dependencies"
+            else:
+                # Application manifest: route to the default app group.
+                target, key = groups, APPLICATION_GROUP
         else:
             target = groups
             key = category
@@ -284,7 +391,13 @@ def write_manifest(doc, data, directory):
             if len(wanted) != len(lines):
                 raise PipenvUsageError(f"Duplicate dependency in {category}.")
             for i in reversed(range(len(existing))):
-                old = Requirement(existing[i])
+                entry = existing[i]
+                if isinstance(entry, dict):
+                    # PEP 735 include entries: keep them in place, byte-for-byte.
+                    # Never call Requirement() on them. Invalid includes raise.
+                    _include_group_name(entry)
+                    continue
+                old = Requirement(entry)
                 replacement = wanted.pop(canonicalize_name(old.name), None)
                 if replacement is None:
                     del existing[i]

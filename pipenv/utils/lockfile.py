@@ -429,7 +429,19 @@ class Lockfile:
                 lockfile_data=json.loads(s),
             )
             if Path(project.pipfile.location).name == "pyproject.toml":
+                from pipenv.utils.project_formats import (
+                    APPLICATION_GROUP,
+                    is_application_manifest,
+                )
+
                 pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
+                if (
+                    APPLICATION_GROUP in pylock.dependency_groups
+                    and is_application_manifest(project.pipfile.location)
+                ):
+                    # PEP 751 keeps default and optional groups disjoint.
+                    pylock.dependency_groups.remove(APPLICATION_GROUP)
+                    pylock.default_groups.append(APPLICATION_GROUP)
             # A partial upgrade can leave a stale transitive pin in develop.
             # Check the combined install before replacing either lock. Avoid
             # overwriting a dev requirement without resolving its dependents.

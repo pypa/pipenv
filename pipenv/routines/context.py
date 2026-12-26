@@ -75,6 +75,10 @@ class PackageSelection:
       uninstall-specific but live here because they are semantically
       "which packages to act on". Placement deferred per design doc
       section 9 decision 6.
+    * ``groups`` / ``optionals`` carry the ``--group`` / ``--optional``
+      selectors (pyproject.toml-backed projects, T12). ``extras`` carries
+      the uninstall-only ``--extras`` value so the routines (not
+      argparse) can enforce mutual exclusion.
     """
 
     packages: Sequence[str] = ()
@@ -87,6 +91,9 @@ class PackageSelection:
     index: str | None = None
     index_name: str | None = None
     requirementstxt: str | None = None
+    groups: Sequence[str] = ()
+    optionals: Sequence[str] = ()
+    extras: str | None = None
 
     @property
     def package_args(self) -> tuple[str, ...]:
@@ -182,6 +189,9 @@ class RoutineContext:
         index: str | None = None,
         index_name: str | None = None,
         requirementstxt: str | None = None,
+        groups: Sequence[str] = (),
+        optionals: Sequence[str] = (),
+        extras: str | None = None,
         # execution_options
         extra_pip_args: Sequence[str] = (),
         config_settings: Sequence[str] = (),
@@ -233,6 +243,8 @@ class RoutineContext:
                 packages=tuple(packages),
                 editable_packages=tuple(editable_packages),
                 categories=tuple(categories),
+                groups=tuple(groups),
+                optionals=tuple(optionals),
                 dev=dev,
                 dev_only=dev_only,
                 all=all,
@@ -240,6 +252,7 @@ class RoutineContext:
                 index=index,
                 index_name=index_name,
                 requirementstxt=requirementstxt,
+                extras=extras,
             ),
             execution_options=ExecutionOptions(
                 extra_pip_args=tuple(extra_pip_args),

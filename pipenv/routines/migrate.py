@@ -1,6 +1,7 @@
 """Explicit, reversible migration of a Pipfile checkout."""
 
 import json
+import re
 import stat
 from contextlib import ExitStack
 from pathlib import Path
@@ -80,6 +81,12 @@ def _prepare_manifest(project, dest):
         raise PipenvUsageError(
             "Existing Pipenv settings or dependency groups need a manual merge."
         )
+    if "project" not in doc:
+        # Migration produces a package manifest, so synthesize [project] here
+        # (write_manifest classifies non-empty tool-only manifests as
+        # applications and will not synthesize it).
+        name = re.sub(r"[^a-zA-Z0-9]+", "-", dest.parent.name).strip("-")
+        doc["project"] = {"name": name or "application", "version": "0.1.0"}
     metadata = doc.get("project", {})
     if metadata.get("dependencies") or "dependencies" in metadata.get("dynamic", []):
         raise PipenvUsageError("Existing project dependencies need a manual merge.")
