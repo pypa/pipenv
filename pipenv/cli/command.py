@@ -808,7 +808,7 @@ def _get_subparser(parser, name):
 
 def cli():
     """Main argparse-based entry point for pipenv."""
-    from pipenv.utils.display import format_help
+    from pipenv.utils.display import print_help
     from pipenv.utils.shell import system_which
     from pipenv.utils.virtualenv import do_where, warn_in_virtualenv
 
@@ -883,7 +883,7 @@ def cli():
     # ── Root-level (no subcommand) ────────────────────────────────────────────
     if cmd is None:
         if getattr(args, "help", False):
-            console.print(format_help(parser.format_help()))
+            print_help(parser)
             return 0
 
         if args.man:
@@ -964,16 +964,16 @@ def cli():
             return 0
 
         # No flags: show help
-        console.print(format_help(parser.format_help()))
+        print_help(parser)
         return 0
 
     # ── Subcommand --help ─────────────────────────────────────────────────────
     if getattr(args, "help", False):
         sub = _get_subparser(parser, cmd)
         if sub is not None:
-            console.print(format_help(sub.format_help()))
+            print_help(sub)
         else:
-            console.print(format_help(parser.format_help()))
+            print_help(parser)
         return 0
 
     # ── Unrecognised arguments (except for 'run' which passes them through) ──
