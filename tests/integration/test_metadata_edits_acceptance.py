@@ -85,9 +85,9 @@ def _build_dist(project):
         timeout=600,
         check=False,
     )
-    assert (
-        result.returncode == 0
-    ), f"python -m build failed:\n{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, (
+        f"python -m build failed:\n{result.stdout}\n{result.stderr}"
+    )
     assert dist.is_dir()
     return dist
 
@@ -157,8 +157,7 @@ def test_wheel_contains_runtime_requirement(requests_wheel_project):
     msg = _metadata(metadata_text)
     requirement_names = [_requirement_name(e) for e in _requires_dist(msg)]
     assert "requests" in requirement_names, (
-        f"wheel {wheel.name} missing Requires-Dist: requests; "
-        f"got {_requires_dist(msg)}"
+        f"wheel {wheel.name} missing Requires-Dist: requests; got {_requires_dist(msg)}"
     )
 
 
@@ -196,9 +195,9 @@ def test_optional_extra_present_in_wheel(tmp_path):
     msg = _metadata(metadata_text)
 
     provides_extra = msg.get_all("Provides-Extra") or []
-    assert (
-        "postgres" in provides_extra
-    ), f"Provides-Extra missing postgres: {provides_extra}"
+    assert "postgres" in provides_extra, (
+        f"Provides-Extra missing postgres: {provides_extra}"
+    )
 
     psycopg_entries = [
         entry for entry in _requires_dist(msg) if _requirement_name(entry) == "psycopg"
@@ -227,17 +226,17 @@ def test_version_bumps_survive_rebuild(tmp_path):
 
     for bump, expected in (("patch", "1.2.4"), ("minor", "1.3.0"), ("major", "2.0.0")):
         result = _run_pipenv(["version", bump], cwd=project)
-        assert (
-            result.returncode == 0
-        ), f"pipenv version {bump} failed: {result.stdout}\n{result.stderr}"
+        assert result.returncode == 0, (
+            f"pipenv version {bump} failed: {result.stdout}\n{result.stderr}"
+        )
         assert _project_version(project) == expected
 
         dist = _build_dist(project)
         metadata_text, wheel = _read_artifact(dist, ".whl")
         msg = _metadata(metadata_text)
-        assert (
-            msg["Version"] == expected
-        ), f"wheel {wheel.name} reports Version {msg['Version']!r}, expected {expected}"
+        assert msg["Version"] == expected, (
+            f"wheel {wheel.name} reports Version {msg['Version']!r}, expected {expected}"
+        )
 
 
 # ---------------------------------------------------------------------------

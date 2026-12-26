@@ -23,14 +23,14 @@ def test_install_github_vcs_with_credentials(pipenv_instance_pypi, use_credentia
     """
     with pipenv_instance_pypi() as p:
         # Set environment variables
-        os.environ['GIT_REPO'] = 'github.com/reagento/adaptix.git'
+        os.environ["GIT_REPO"] = "github.com/reagento/adaptix.git"
         if use_credentials:
-            os.environ['GIT_USERNAME'] = 'git'  # Use 'git' as a dummy username
-            os.environ['GIT_PASSWORD'] = ''  # Empty password for public repos
+            os.environ["GIT_USERNAME"] = "git"  # Use 'git' as a dummy username
+            os.environ["GIT_PASSWORD"] = ""  # Empty password for public repos
             url = "git+https://${GIT_USERNAME}:${GIT_PASSWORD}@${GIT_REPO}@2.16"
         else:
             url = "git+https://${GIT_REPO}@2.16"
-        if os.name == 'nt':
+        if os.name == "nt":
             c = p.pipenv(f"install {url} -v")
         else:
             c = p.pipenv(f"install '{url}' -v")
@@ -40,13 +40,19 @@ def test_install_github_vcs_with_credentials(pipenv_instance_pypi, use_credentia
 
         # Check if the URL in the lockfile still contains the environment variables
         lockfile_content = p.lockfile
-        assert "${GIT_REPO}" in lockfile_content['default']['dataclass-factory']['git']
+        assert "${GIT_REPO}" in lockfile_content["default"]["dataclass-factory"]["git"]
         if use_credentials:
-            assert "${GIT_USERNAME}" in lockfile_content['default']['dataclass-factory']['git']
-            assert "${GIT_PASSWORD}" in lockfile_content['default']['dataclass-factory']['git']
+            assert (
+                "${GIT_USERNAME}"
+                in lockfile_content["default"]["dataclass-factory"]["git"]
+            )
+            assert (
+                "${GIT_PASSWORD}"
+                in lockfile_content["default"]["dataclass-factory"]["git"]
+            )
 
         # Verify that the package is installed and usable
-        c = p.pipenv("run python -c \"import dataclass_factory\"")
+        c = p.pipenv('run python -c "import dataclass_factory"')
         assert c.returncode == 0, f"Failed to import library: {c.stderr}"
 
 
@@ -63,9 +69,7 @@ def test_install_vcs_ref_by_commit_hash(
         assert p.pipfile["packages"]["commitpkg"]["ref"] == first
         assert p.lockfile["default"]["commitpkg"]["ref"] == first
 
-        p.pipfile_path.write_text(
-            p.pipfile_path.read_text().replace(first, second)
-        )
+        p.pipfile_path.write_text(p.pipfile_path.read_text().replace(first, second))
         result = p.pipenv("lock")
         assert result.returncode == 0, result.stderr
         assert p.pipfile["packages"]["commitpkg"]["ref"] == second
@@ -109,13 +113,22 @@ pytest-xdist = {git = "https://github.com/pytest-dev/pytest-xdist.git", ref = "v
 
         # Verify package appears in dev-packages in Pipfile
         assert "pytest-xdist" in p.pipfile["dev-packages"]
-        assert p.pipfile["dev-packages"]["pytest-xdist"]["git"] == "https://github.com/pytest-dev/pytest-xdist.git"
+        assert (
+            p.pipfile["dev-packages"]["pytest-xdist"]["git"]
+            == "https://github.com/pytest-dev/pytest-xdist.git"
+        )
         assert p.pipfile["dev-packages"]["pytest-xdist"]["ref"] == "v3.6.1"
 
         # Verify package appears in develop section of lockfile
         assert "pytest-xdist" in p.lockfile["develop"]
-        assert p.lockfile["develop"]["pytest-xdist"]["git"] == "https://github.com/pytest-dev/pytest-xdist.git"
-        assert p.lockfile["develop"]["pytest-xdist"]["ref"] == "4dd2978031eaf7017c84a1cc77667379a2b11c64"
+        assert (
+            p.lockfile["develop"]["pytest-xdist"]["git"]
+            == "https://github.com/pytest-dev/pytest-xdist.git"
+        )
+        assert (
+            p.lockfile["develop"]["pytest-xdist"]["ref"]
+            == "4dd2978031eaf7017c84a1cc77667379a2b11c64"
+        )
 
         # Verify the package is importable
         c = p.pipenv('run python -c "import xdist"')

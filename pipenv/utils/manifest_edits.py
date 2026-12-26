@@ -51,7 +51,7 @@ document would change, regardless of whether the file was written.
 
 import re
 from pathlib import Path
-from typing import Literal, NamedTuple, Optional
+from typing import Literal, NamedTuple
 
 from pipenv.patched.pip._vendor.packaging.dependency_groups import DependencyGroupResolver
 from pipenv.patched.pip._vendor.packaging.requirements import (
@@ -96,7 +96,7 @@ class EditTarget(NamedTuple):
     """
 
     kind: Literal["project", "group", "optional"]
-    name: Optional[str] = None
+    name: str | None = None
 
 
 class EditResult(NamedTuple):
@@ -137,9 +137,7 @@ def _validate_target(target):
         raise EditError(f"{target.kind} target requires a name")
     if not _GROUP_NAME_RE.fullmatch(name):
         raise EditError(f"Invalid {target.kind} name {name!r}")
-    if target.kind == "group" and (
-        _normalize_group_name(name) in _RESERVED_GROUP_NAMES
-    ):
+    if target.kind == "group" and (_normalize_group_name(name) in _RESERVED_GROUP_NAMES):
         raise EditError(f"Reserved dependency group name: {name!r}")
 
 
@@ -169,7 +167,7 @@ def _extras_of(head):
     match = _NAME_AT_START_RE.match(head)
     if not match:
         return None
-    rest = head[match.end():].lstrip()
+    rest = head[match.end() :].lstrip()
     if not rest.startswith("["):
         return None
     match = _EXTRAS_RE.match(rest)
@@ -226,7 +224,7 @@ def _entry_name(entry):
     except InvalidRequirement:
         raise EditRefusedError(
             f"Invalid requirement in dependency list: {entry!r}"
-        )
+        ) from None
 
 
 # -- include (PEP 735) analysis ----------------------------------------------
@@ -445,7 +443,9 @@ def _target_exists(doc, target):
         return isinstance(project, dict) and "dependencies" in project
     if target.kind == "optional":
         project = doc.get("project")
-        extras = project.get("optional-dependencies") if isinstance(project, dict) else None
+        extras = (
+            project.get("optional-dependencies") if isinstance(project, dict) else None
+        )
         return isinstance(extras, dict) and target.name in extras
     groups = doc.get("dependency-groups")
     return isinstance(groups, dict) and target.name in groups
@@ -603,10 +603,7 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
                 f"{', '.join(owners)})"
             )
         else:
-            message = (
-                f"removed {len(matches)} {entry_word} for "
-                f"{requirement_or_name!r}"
-            )
+            message = f"removed {len(matches)} {entry_word} for {requirement_or_name!r}"
         return True, "removed", message
 
     return _apply(path, target, preview, work)

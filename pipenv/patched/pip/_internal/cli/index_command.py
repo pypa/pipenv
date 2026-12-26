@@ -47,6 +47,9 @@ def _create_truststore_ssl_context() -> SSLContext | None:
         return None
 
     ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # Some Python builds inherit OpenSSL defaults without an explicit floor.
+    if ctx.minimum_version < ssl.TLSVersion.TLSv1_2:
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_verify_locations(certifi.where())
     return ctx
 

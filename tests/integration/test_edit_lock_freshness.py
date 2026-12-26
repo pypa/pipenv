@@ -81,3 +81,30 @@ def test_group_install_and_upgrade(pipenv_instance_file_pypi, manifest, selector
         [package] = PylockFile.from_path(lock).packages
         assert package["version"] == "1.17.0"
         assert f"'{group}' in dependency_groups" in package["marker"]
+
+
+def test_clean_sync_and_export_application_group(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        (root / "pyproject.toml").write_text(
+            '[dependency-groups]\napp = ["six==1.16.0"]\ntest = ["idna==2.7"]\n'
+            f'[[tool.pipenv.source]]\nname="local"\nurl="{p.index_url}"\nverify_ssl=true\n',
+            encoding="utf-8",
+        )
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stdout + result.stderr
+        lock = root / "pylock.toml"
+        before = lock.read_bytes()
+        pylock = PylockFile.from_path(lock)
+        assert "app" in pylock.default_groups
+        assert "app" not in pylock.dependency_groups
+        assert pylock.groups_for_categories(["app"]) == {"app"}
+        for command in ("requirements", "requirements --no-lock"):
+            result = p.pipenv(command)
+            assert "six==1.16.0" in result.stdout
+            assert "idna" not in result.stdout
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stdout + result.stderr
+        result = p.pipenv('run python -c "import six; print(six.__version__)"')
+        assert "1.16.0" in result.stdout
+        assert before == lock.read_bytes()

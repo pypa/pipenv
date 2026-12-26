@@ -22,7 +22,9 @@ def test_ensure_python_non_interactive_no_yes(monkeypatch, project):
     monkeypatch.setattr("pipenv.installers.Pyenv", MockInstaller)
 
     # Mock find_a_system_python to return None (Python not found)
-    monkeypatch.setattr("pipenv.utils.virtualenv.find_a_system_python", lambda x, pyenv_only=False: None)
+    monkeypatch.setattr(
+        "pipenv.utils.virtualenv.find_a_system_python", lambda x, pyenv_only=False: None
+    )
 
     # Mock os.name to not be 'nt' to skip Windows-specific code
     monkeypatch.setattr("os.name", "posix")
@@ -58,6 +60,7 @@ def test_ensure_python_non_interactive_with_yes(monkeypatch, project):
         def install(self, *args, **kwargs):
             class Result:
                 stdout = "Installed successfully"
+
             return Result()
 
     monkeypatch.setattr("pipenv.installers.Pyenv", MockInstaller)

@@ -66,3 +66,27 @@
  
  try:
      if sys.version_info >= (3, 14):
+--- a/util/ssl_.py
++++ b/util/ssl_.py
+@@ -255,9 +255,18 @@
+
+     context = SSLContext(PROTOCOL_TLS_CLIENT)
+-    if ssl_minimum_version is not None:
++    # Pipenv requires TLS 1.2 and preserves stricter system or caller policy.
++    if context.minimum_version < TLSVersion.TLSv1_2:
++        context.minimum_version = TLSVersion.TLSv1_2
++    if ssl_minimum_version is not None and (
++        ssl_minimum_version == TLSVersion.MAXIMUM_SUPPORTED
++        or ssl_minimum_version > context.minimum_version
++    ):
+         context.minimum_version = ssl_minimum_version
+-    else:  # pyOpenSSL defaults to 'MINIMUM_SUPPORTED' so explicitly set TLSv1.2 here
+-        context.minimum_version = TLSVersion.TLSv1_2
+
+     if ssl_maximum_version is not None:
++        if (
++            ssl_maximum_version != TLSVersion.MAXIMUM_SUPPORTED
++            and ssl_maximum_version < TLSVersion.TLSv1_2
++        ):
++            raise ValueError("Pipenv requires TLS 1.2 or newer")
+         context.maximum_version = ssl_maximum_version

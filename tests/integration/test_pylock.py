@@ -63,7 +63,7 @@ def test_pylock_installs_from_custom_source(
             f'[[source]]\nname = "{source_name}"\n'
             f'url = "{project.index_url}"\nverify_ssl = true\n'
             '[packages]\nsix = "==1.16.0"\n'
-            '[pipenv]\nuse_pylock = true\n',
+            "[pipenv]\nuse_pylock = true\n",
             encoding="utf-8",
         )
         result = project.pipenv("lock")
@@ -83,13 +83,18 @@ def test_pylock_installs_from_custom_source(
         assert "Version: 1.16.0" in installed.stdout
 
 
-@pytest.mark.parametrize("selection, expected", [
-    ("", {"six"}),
-    ("--dev", {"six", "tomli"}),
-    ("--categories=lint", {"attrs"}),
-    ("--categories=packages,lint", {"six", "attrs"}),
-])
-def test_sync_installs_only_selected_pylock_groups(pipenv_instance_file_pypi, selection, expected):
+@pytest.mark.parametrize(
+    "selection, expected",
+    [
+        ("", {"six"}),
+        ("--dev", {"six", "tomli"}),
+        ("--categories=lint", {"attrs"}),
+        ("--categories=packages,lint", {"six", "attrs"}),
+    ],
+)
+def test_sync_installs_only_selected_pylock_groups(
+    pipenv_instance_file_pypi, selection, expected
+):
     wheels = Path(__file__).parent.parent / "test_artifacts" / "extra_pypi"
     packages = []
     for name, version, marker in [
@@ -99,21 +104,31 @@ def test_sync_installs_only_selected_pylock_groups(pipenv_instance_file_pypi, se
         ("docutils", "0.19", "'docs' in dependency_groups"),
     ]:
         wheel = wheels / name / f"{name}-{version}-py3-none-any.whl"
-        packages.append({
-            "name": name,
-            "version": version,
-            "marker": marker,
-            "archive": {"url": wheel.as_uri(), "hashes": {"sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()}},
-        })
+        packages.append(
+            {
+                "name": name,
+                "version": version,
+                "marker": marker,
+                "archive": {
+                    "url": wheel.as_uri(),
+                    "hashes": {"sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()},
+                },
+            }
+        )
     # An unselected group's Python requirement must not block the install.
     packages[-1]["requires-python"] = ">=99"
     with pipenv_instance_file_pypi() as project:
         project.pipfile_path.write_text("[packages]\n[dev-packages]\n[lint]\n[docs]\n")
-        PylockFile(Path(project.path) / "pylock.toml", {
-            "lock-version": "1.0", "created-by": "test",
-            "dependency-groups": ["dev", "lint", "docs"], "default-groups": ["default"],
-            "packages": packages,
-        }).write()
+        PylockFile(
+            Path(project.path) / "pylock.toml",
+            {
+                "lock-version": "1.0",
+                "created-by": "test",
+                "dependency-groups": ["dev", "lint", "docs"],
+                "default-groups": ["default"],
+                "packages": packages,
+            },
+        ).write()
 
         result = project.pipenv(f"sync {selection}")
         assert result.returncode == 0, result.stderr
@@ -136,7 +151,9 @@ def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pyp
         pylock_path = Path(project.path) / "pylock.toml"
         project.lockfile_path.unlink()
         if state == "drifted":
-            project.pipfile_path.write_text(pipfile.replace("1.16.0", "1.17.0"), encoding="utf-8")
+            project.pipfile_path.write_text(
+                pipfile.replace("1.16.0", "1.17.0"), encoding="utf-8"
+            )
         elif state in ("hashless", "invalid_hash"):
             pylock = PylockFile.from_path(pylock_path)
             if state == "hashless":
@@ -405,7 +422,9 @@ def test_write_pylock_file(pylock_write_project):
     assert project.settings.use_pylock is True
 
     # Check that pylock_output_path is correct
-    assert project.lockfile.pylock_output_path == str(pylock_write_project / "pylock.toml")
+    assert project.lockfile.pylock_output_path == str(
+        pylock_write_project / "pylock.toml"
+    )
 
     # Load the lockfile content
     lockfile_content = project.lockfile.content
@@ -545,7 +564,9 @@ def test_write_named_pylock_file(pylock_write_named_project):
     assert project.settings.get("pylock_name") == "dev"
 
     # Check that pylock_output_path is correct
-    assert project.lockfile.pylock_output_path == str(pylock_write_named_project / "pylock.dev.toml")
+    assert project.lockfile.pylock_output_path == str(
+        pylock_write_named_project / "pylock.dev.toml"
+    )
 
     # Load the lockfile content
     lockfile_content = project.lockfile.content

@@ -36,7 +36,9 @@ def _section(text, header):
     return match.group(0).rstrip("\n")
 
 
-def test_tool_only_pyproject_gains_project_and_build_system(tmp_path, monkeypatch, capsys):
+def test_tool_only_pyproject_gains_project_and_build_system(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.chdir(tmp_path)
     tool_black = "[tool.black]\nline-length = 100\n"
     (tmp_path / "pyproject.toml").write_text(tool_black, encoding="utf-8")
@@ -82,9 +84,7 @@ def test_configured_backend_kept_verbatim(tmp_path, monkeypatch, capsys):
     assert list(doc["project"]["dependencies"]) == []
 
 
-def test_mixed_manifest_pipfile_is_dependency_target(
-    tmp_path, monkeypatch, capsys
-):
+def test_mixed_manifest_pipfile_is_dependency_target(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     pipfile = '[packages]\nrequests = "==2.31.0"\n'
     (tmp_path / "Pipfile").write_text(pipfile, encoding="utf-8")
@@ -109,8 +109,7 @@ def test_existing_project_different_values_refused_non_interactive(
 ):
     monkeypatch.chdir(tmp_path)
     original = (
-        '[project]\nname = "mypkg"\nversion = "9.9.9"\n'
-        'requires-python = ">=3.11"\n'
+        '[project]\nname = "mypkg"\nversion = "9.9.9"\nrequires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
@@ -121,13 +120,10 @@ def test_existing_project_different_values_refused_non_interactive(
     assert _sha256(tmp_path / "pyproject.toml") == before
 
 
-def test_existing_project_exact_match_is_nothing_to_do(
-    tmp_path, monkeypatch, capsys
-):
+def test_existing_project_exact_match_is_nothing_to_do(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     original = (
-        '[project]\nname = "mypkg"\nversion = "0.1.0"\n'
-        'requires-python = ">=3.11"\n'
+        '[project]\nname = "mypkg"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
     before = _sha256(tmp_path / "pyproject.toml")
@@ -241,8 +237,7 @@ def test_no_pyproject_created_with_project_and_build_system(
 def test_half_configured_build_system_is_kept(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
-        '[build-system]\nrequires = ["hatchling"]\n'
-        'build-backend = "hatchling.build"\n',
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n',
         encoding="utf-8",
     )
 
@@ -255,11 +250,9 @@ def test_half_configured_build_system_is_kept(tmp_path, monkeypatch, capsys):
     assert doc["project"]["name"] == "mypkg"
 
 
-def test_dependency_groups_only_manifest_is_converted(
-    tmp_path, monkeypatch, capsys
-):
+def test_dependency_groups_only_manifest_is_converted(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    groups = "[dependency-groups]\ndev = [\"pytest==8.0.0\", \"ruff>=0.5\"]\n"
+    groups = '[dependency-groups]\ndev = ["pytest==8.0.0", "ruff>=0.5"]\n'
     (tmp_path / "pyproject.toml").write_text(groups, encoding="utf-8")
 
     code = _run("--name", "mypkg", "--non-interactive")
@@ -273,9 +266,7 @@ def test_dependency_groups_only_manifest_is_converted(
     assert list(doc["project"]["dependencies"]) == []
 
 
-def test_backend_hatchling_added_when_no_build_system(
-    tmp_path, monkeypatch, capsys
-):
+def test_backend_hatchling_added_when_no_build_system(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
 
     code = _run("--name", "mypkg", "--backend", "hatchling", "--non-interactive")
@@ -286,9 +277,7 @@ def test_backend_hatchling_added_when_no_build_system(
     assert list(doc["build-system"]["requires"]) == ["hatchling"]
 
 
-def test_backend_flag_ignored_when_build_system_exists(
-    tmp_path, monkeypatch, capsys
-):
+def test_backend_flag_ignored_when_build_system_exists(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=68"]\n'
@@ -315,8 +304,7 @@ def test_exact_match_overwrite_confirmed_by_yes_is_noop_content(
 ):
     monkeypatch.chdir(tmp_path)
     original = (
-        '[project]\nname = "mypkg"\nversion = "0.1.0"\n'
-        'requires-python = ">=3.11"\n'
+        '[project]\nname = "mypkg"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n'
     )
     (tmp_path / "pyproject.toml").write_text(original, encoding="utf-8")
 

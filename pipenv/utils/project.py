@@ -3,6 +3,7 @@ import os
 from pipenv import exceptions
 from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pipenv.patched.pip._vendor.packaging.version import parse as parse_version
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import err
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.pipfile import ensure_pipfile
@@ -108,7 +109,9 @@ def ensure_project(
         and not project.s.PIPENV_USE_SYSTEM
     ):
         try:
-            venv_python_path = project.venv_locator._which("python") or project.venv_locator._which("py")
+            venv_python_path = project.venv_locator._which(
+                "python"
+            ) or project.venv_locator._which("py")
             if venv_python_path:
                 venv_python_ver = python_version(str(venv_python_path))
                 if os.path.isabs(python):
@@ -152,7 +155,9 @@ def ensure_project(
 
                 path_to_python = system_which("python3") or system_which("python")
         else:
-            path_to_python = project.venv_locator._which("python") or project.venv_locator._which("py")
+            path_to_python = project.venv_locator._which(
+                "python"
+            ) or project.venv_locator._which("py")
 
         if path_to_python and not _python_version_matches_required(
             python_version(path_to_python) or "", project.pipfile.required_python_version
@@ -161,7 +166,7 @@ def ensure_project(
                 f"[red][bold]Warning[/bold][/red]: Your Pipfile requires "
                 f'[bold]"python_version"[/bold] [cyan]{project.pipfile.required_python_version}[/cyan], '
                 f"but you are using [cyan]{python_version(path_to_python)}[/cyan] "
-                f"from [green]{shorten_path(path_to_python)}[/green]."
+                f"from [green]{rich_escape(shorten_path(path_to_python))}[/green]."
             )
             if not (system or project.s.PIPENV_USE_SYSTEM):
                 err.print(

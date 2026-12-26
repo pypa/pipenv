@@ -370,7 +370,9 @@ def test_inline_env_var_value_with_spaces():
     as an env var and set FOO to the full value including the space.
     """
     # Simulate what Script.parse does with  FOO='hello world' python -c '...'
-    script = Script("FOO=hello world", ["python", "-c", "import os; print(os.getenv('FOO'))"])
+    script = Script(
+        "FOO=hello world", ["python", "-c", "import os; print(os.getenv('FOO'))"]
+    )
     new_script, env = script.with_extracted_env_vars()
     assert env == {"FOO": "hello world"}
     assert new_script.command == "python"

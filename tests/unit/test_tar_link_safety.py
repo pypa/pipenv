@@ -202,9 +202,7 @@ def _force_buggy_cpython(monkeypatch):
         return real_data_filter(member, dest_path)
 
     monkeypatch.setattr(unpacking.tarfile, "data_filter", fake_data_filter)
-    monkeypatch.setattr(
-        unpacking.sys, "version_info", (3, 11, 4, "final", 0)
-    )
+    monkeypatch.setattr(unpacking.sys, "version_info", (3, 11, 4, "final", 0))
 
 
 @pytest.mark.utils
@@ -238,9 +236,7 @@ def test_untar_file_blocks_escaping_hardlink_on_buggy_cpython(monkeypatch, tmp_p
 
 
 @pytest.mark.utils
-def test_untar_file_allows_in_bounds_hardlink_on_buggy_cpython(
-    monkeypatch, tmp_path
-):
+def test_untar_file_allows_in_bounds_hardlink_on_buggy_cpython(monkeypatch, tmp_path):
     """The fallback must still succeed for the false-positive case the
     workaround was originally added for — a hardlink whose target really
     does stay inside the destination.

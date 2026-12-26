@@ -45,8 +45,9 @@ def test_url_to_path_returns_path():
 @pytest.mark.parametrize("host", ["localhost", "LOCALHOST"])
 def test_open_file_localhost(tmp_path, host):
     path = tmp_path / "requirements dev.txt"
-    path.write_bytes(b"requests\n")
+    content = b"requests\n"
+    path.write_bytes(content)
     url = path.as_uri().replace("file://", f"file://{host}", 1)
     assert url_to_path(url) == path
     with open_file(url) as stream:
-        assert stream.read() == b"requests\n"
+        assert stream.read() == content

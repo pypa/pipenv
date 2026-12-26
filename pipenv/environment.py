@@ -39,8 +39,9 @@ from pipenv.utils.virtualenv import virtualenv_scripts_dir
 from pipenv.vendor.pythonfinder.utils import is_in_path
 
 if typing.TYPE_CHECKING:
+    from collections.abc import Generator, Iterator
     from types import ModuleType
-    from typing import Any, Generator, Iterator
+    from typing import Any
 
     from pipenv.patched.pip._internal.index.package_finder import PackageFinder
     from pipenv.patched.pip._internal.req.req_install import InstallRequirement
@@ -350,7 +351,9 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(
+                f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow"
+            )
             console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         return None
 
@@ -373,7 +376,9 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(
+                f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow"
+            )
             console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         if not paths:
             if not self.prefix.joinpath("lib").exists():
@@ -421,7 +426,9 @@ class Environment:
                     paths[key] = Path(paths[key])
             return paths
         else:
-            console.print(f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow")
+            console.print(
+                f"Failed to load paths: {rich_escape(c.stderr)}", style="yellow"
+            )
             console.print(f"Output: {rich_escape(c.stdout)}", style="yellow")
         return None
 
@@ -537,8 +544,7 @@ class Environment:
         packages = [
             pkg
             for pkg in workingset
-            if self.dist_is_in_project(pkg)
-            and pkg._normalized_name != "python"  # type: ignore[attr-defined]
+            if self.dist_is_in_project(pkg) and pkg._normalized_name != "python"  # type: ignore[attr-defined]
         ]
         return packages
 
@@ -564,7 +570,10 @@ class Environment:
         keyring_provider = self.project.s.PIPENV_KEYRING_PROVIDER
         if keyring_provider:
             pip_options.keyring_provider = keyring_provider
-        with temp_environ(), tempfile.TemporaryDirectory(prefix="pipenv-finder-") as tmp_dir:
+        with (
+            temp_environ(),
+            tempfile.TemporaryDirectory(prefix="pipenv-finder-") as tmp_dir,
+        ):
             netrc_path = write_credentials_netrc(self.sources, tmp_dir)
             if netrc_path:
                 os.environ["NETRC"] = netrc_path

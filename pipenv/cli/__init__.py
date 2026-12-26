@@ -1,6 +1,5 @@
 import os
 import sys
-import warnings
 
 
 def cli():
@@ -19,9 +18,6 @@ def cli():
             console.print(format_help(build_parser().format_help()))
             return 0
 
-    from pipenv.patched.pip._vendor.urllib3.exceptions import DependencyWarning
-
-    warnings.filterwarnings("ignore", category=DependencyWarning)
     from .command import cli as dispatch
 
     return dispatch()

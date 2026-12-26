@@ -1,5 +1,5 @@
 import tomllib as toml
-from typing import Any, Dict, Union, cast
+from typing import Any, TypeAlias, cast
 
 from pipenv.utils.pipfile_models import Package, PackageCollection
 from pipenv.vendor import tomlkit
@@ -7,7 +7,7 @@ from pipenv.vendor.tomlkit.container import Container, OutOfOrderTableProxy
 from pipenv.vendor.tomlkit.items import AoT, Array, Bool, InlineTable, Item, String, Table
 from pipenv.vendor.tomlkit.toml_document import TOMLDocument
 
-TOML_DICT_TYPES = Union[Container, Package, PackageCollection, Table, InlineTable]
+TOML_DICT_TYPES: TypeAlias = Container | Package | PackageCollection | Table | InlineTable
 TOML_DICT_OBJECTS = (Container, Package, Table, InlineTable, PackageCollection)
 TOML_DICT_NAMES = [o.__class__.__name__ for o in TOML_DICT_OBJECTS]
 
@@ -106,7 +106,7 @@ def convert_toml_outline_tables(parsed: TOMLDocument, project) -> TOMLDocument:
     return parsed
 
 
-def tomlkit_value_to_python(toml_value: Union[Array, AoT, TOML_DICT_TYPES, Item]) -> Any:
+def tomlkit_value_to_python(toml_value: Array | AoT | TOML_DICT_TYPES | Item) -> Any:
     value_type = type(toml_value).__name__
     if (
         isinstance(toml_value, TOML_DICT_OBJECTS + (dict,))
@@ -126,7 +126,7 @@ def tomlkit_value_to_python(toml_value: Union[Array, AoT, TOML_DICT_TYPES, Item]
     return toml_value
 
 
-def tomlkit_dict_to_python(toml_dict: TOML_DICT_TYPES) -> Dict:
+def tomlkit_dict_to_python(toml_dict: TOML_DICT_TYPES) -> dict:
     value_type = type(toml_dict).__name__
     if toml_dict is None:
         raise TypeError("Invalid type NoneType when converting toml dict to python")

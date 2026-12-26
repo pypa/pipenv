@@ -1,6 +1,6 @@
 # Taken from pip
 # see https://github.com/pypa/pip/blob/95bcf8c5f6394298035a7332c441868f3b0169f4/tasks/vendoring/__init__.py
-""""Vendoring script, python 3.6>= needed"""
+""" "Vendoring script, python 3.6>= needed"""
 
 import itertools
 import json
@@ -677,9 +677,9 @@ def _prepare_pip_override(source, target):
     if module == "urllib3":
         imports["idna"] = "pipenv.patched.pip._vendor.idna"
     rewrite_imports(source, imports)
-    if module == "urllib3":
-        # Preserve pip's import and Brotli patches for the CVE-2026-141414 fix.
-        patch = Path(__file__).parent / "patches/patched/overrides/urllib3.patch"
+    # Apply module patches on both full and individual override refreshes.
+    if module in {"distlib", "urllib3"}:
+        patch = Path(__file__).parent / "patches/patched/overrides" / f"{module}.patch"
         root = Path(__file__).resolve().parents[2]
         subprocess.run(
             ["git", "apply", f"--directory={source.relative_to(root)}", str(patch)],
@@ -833,7 +833,6 @@ def update_safety(ctx):
     """This used to be a thing. It was removed by frostming.
     It was doing a whole lot of other things besides updating safety.
     """
-    pass
 
 
 @invoke.task

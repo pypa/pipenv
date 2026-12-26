@@ -60,7 +60,10 @@ def test_auth_with_pw_redacted(
         requirements_file.close()
         import_requirements(project, r=requirements_file.name)
         os.unlink(requirements_file.name)
-        assert p.pipfile["packages"]["myproject"] == {'git': 'https://${AUTH_USER}:****@github.com/user/myproject.git', 'ref': 'main'}
+        assert p.pipfile["packages"]["myproject"] == {
+            "git": "https://${AUTH_USER}:****@github.com/user/myproject.git",
+            "ref": "main",
+        }
 
 
 @pytest.mark.cli
@@ -85,8 +88,10 @@ def test_auth_with_username_redacted(
         requirements_file.close()
         import_requirements(project, r=requirements_file.name)
         os.unlink(requirements_file.name)
-        assert p.pipfile["packages"]["myproject"] == {'git': 'https://****@github.com/user/myproject.git', 'ref': 'main'}
-
+        assert p.pipfile["packages"]["myproject"] == {
+            "git": "https://****@github.com/user/myproject.git",
+            "ref": "main",
+        }
 
 
 @pytest.mark.cli
@@ -111,7 +116,10 @@ def test_auth_with_pw_are_variables_passed_to_pipfile(
         requirements_file.close()
         import_requirements(project, r=requirements_file.name)
         os.unlink(requirements_file.name)
-        expected = {'git': 'https://${AUTH_USER}:${AUTH_PW}@github.com/user/myproject.git', 'ref': 'main'}
+        expected = {
+            "git": "https://${AUTH_USER}:${AUTH_PW}@github.com/user/myproject.git",
+            "ref": "main",
+        }
         assert p.pipfile["packages"]["myproject"] == expected
 
 
@@ -137,8 +145,10 @@ def test_auth_with_only_username_variable_passed_to_pipfile(
         requirements_file.close()
         import_requirements(project, r=requirements_file.name)
         os.unlink(requirements_file.name)
-        assert p.pipfile["packages"]["myproject"] == {'git': 'https://${AUTH_USER}@github.com/user/myproject.git', 'ref': 'main'}
-
+        assert p.pipfile["packages"]["myproject"] == {
+            "git": "https://${AUTH_USER}@github.com/user/myproject.git",
+            "ref": "main",
+        }
 
 
 @pytest.mark.integration
@@ -204,12 +214,12 @@ def test_import_requirements_preserves_existing_pypi_source(pipenv_instance_file
         # own intentional pypi.org configuration (not an
         # auto-generated stand-in from a bare conversion).
         p.pipfile_path.write_text(
-            '[[source]]\n'
+            "[[source]]\n"
             'url = "https://pypi.org/simple"\n'
             'name = "pypi"\n'
-            'verify_ssl = true\n'
-            '\n'
-            '[packages]\n'
+            "verify_ssl = true\n"
+            "\n"
+            "[packages]\n"
         )
         req_file_path = Path(p.path) / "requirements.txt"
         req_file_path.write_text("-i https://other-index.example/simple\nsix\n")
@@ -218,9 +228,9 @@ def test_import_requirements_preserves_existing_pypi_source(pipenv_instance_file
         import_requirements(project, r=req_file_path)
 
         sources = project.pipfile.parsed.get("source")
-        assert any(
-            s.get("url") == "https://pypi.org/simple" for s in sources
-        ), "the project's existing pypi.org source must be preserved, not replaced"
+        assert any(s.get("url") == "https://pypi.org/simple" for s in sources), (
+            "the project's existing pypi.org source must be preserved, not replaced"
+        )
 
 
 @pytest.mark.integration

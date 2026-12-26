@@ -26,6 +26,7 @@ Coverage:
 The integration counterpart in ``tests/integration/test_resolver_protocol.py``
 (C2) covers end-to-end ``pipenv lock`` against a fixture Pipfile.
 """
+
 from __future__ import annotations
 
 import json
@@ -73,9 +74,7 @@ def _build_request(
         category="default",
         packages=PackageSpecs(specs=packages),
         options=ResolverOptions(pre=False, clear=False, system=False, verbose=False),
-        sources=(
-            Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),
-        ),
+        sources=(Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
     )
 
 
@@ -98,9 +97,7 @@ def _invoke_subprocess(
     """
     request_file = tmp_path / "request.json"
     response_file = tmp_path / "response.json"
-    request_file.write_text(
-        json.dumps(request.to_json_dict(), indent=2, sort_keys=True)
-    )
+    request_file.write_text(json.dumps(request.to_json_dict(), indent=2, sort_keys=True))
 
     env = os.environ.copy()
     # Make sure the subprocess can import pipenv from the working tree
@@ -118,7 +115,8 @@ def _invoke_subprocess(
         # wire protocol without dragging in B2 / B3's mid-flight files.
         stub_dir = tmp_path / "_stub_path"
         stub_dir.mkdir()
-        (stub_dir / "sitecustomize.py").write_text(textwrap.dedent("""
+        (stub_dir / "sitecustomize.py").write_text(
+            textwrap.dedent("""
             import pipenv.resolver.core as _resolver_core
             from pipenv.resolver.schema import LockedRequirement
 
@@ -133,7 +131,8 @@ def _invoke_subprocess(
 
 
             _resolver_core._dispatch_resolve_packages = _stub_resolve_packages
-        """))
+        """)
+        )
         pythonpath_entries.insert(0, str(stub_dir))
 
     existing = env.get("PYTHONPATH", "")
@@ -192,8 +191,7 @@ def test_resolver_subprocess_happy_path_returns_success_with_stubbed_resolver(tm
     response = ResolverResponse.from_json_dict(response_dict)
     assert response.schema_version == SCHEMA_VERSION
     assert response.result.kind == "success", (
-        f"expected success, got {response.result.kind!r} "
-        f"with payload {response_dict!r}"
+        f"expected success, got {response.result.kind!r} with payload {response_dict!r}"
     )
     locked_names = {lr.name for lr in response.result.locked}
     assert "pytz" in locked_names, (

@@ -67,8 +67,7 @@ def render_template(
     """
     if template_name not in TEMPLATES:
         raise TemplateError(
-            f"unknown template {template_name!r}; "
-            f"known templates: {', '.join(TEMPLATES)}"
+            f"unknown template {template_name!r}; known templates: {', '.join(TEMPLATES)}"
         )
     try:
         dist_name = validate_distribution_name(dist_name)

@@ -158,7 +158,10 @@ def _powershell_char(char):
     if char.isascii():
         return char
     units = char.encode("utf-16-le")
-    return "".join(f"$([char]0x{int.from_bytes(units[i : i + 2], 'little'):04x})" for i in range(0, len(units), 2))
+    return "".join(
+        f"$([char]0x{int.from_bytes(units[i : i + 2], 'little'):04x})"
+        for i in range(0, len(units), 2)
+    )
 
 
 def _get_activate_script(cmd, venv):
@@ -509,7 +512,7 @@ class Bash(Shell):
             activate = shlex.quote(str(Path(venv).absolute() / "bin" / "activate"))
             rc.write(
                 f"exec {fd}<&-\n"
-                'if [[ -f ~/.bashrc ]]; then source ~/.bashrc; fi\n'
+                "if [[ -f ~/.bashrc ]]; then source ~/.bashrc; fi\n"
                 f"source {activate} || exit 1\n"
                 f"{_get_deactivate_wrapper_script(self.cmd)}\n"
             )
@@ -588,28 +591,28 @@ class CmderPowershell(Shell):
 
 # Two dimensional dict. First is the shell type, second is the emulator type.
 # Example: SHELL_LOOKUP['powershell']['cmder'] => CmderPowershell.
-SHELL_LOOKUP: collections.defaultdict[
-    str, collections.defaultdict[str, type[Shell]]
-] = collections.defaultdict(
-    lambda: collections.defaultdict(lambda: Shell),
-    {
-        "bash": collections.defaultdict[str, type[Shell]](
-            lambda: Bash,
-            {"msys": MsysBash},
-        ),
-        "cmd": collections.defaultdict[str, type[Shell]](
-            lambda: Shell,
-            {"cmder": CmderCommandPrompt},
-        ),
-        "powershell": collections.defaultdict[str, type[Shell]](
-            lambda: Shell,
-            {"cmder": CmderPowershell},
-        ),
-        "pwsh": collections.defaultdict[str, type[Shell]](
-            lambda: Shell,
-            {"cmder": CmderPowershell},
-        ),
-    },
+SHELL_LOOKUP: collections.defaultdict[str, collections.defaultdict[str, type[Shell]]] = (
+    collections.defaultdict(
+        lambda: collections.defaultdict(lambda: Shell),
+        {
+            "bash": collections.defaultdict[str, type[Shell]](
+                lambda: Bash,
+                {"msys": MsysBash},
+            ),
+            "cmd": collections.defaultdict[str, type[Shell]](
+                lambda: Shell,
+                {"cmder": CmderCommandPrompt},
+            ),
+            "powershell": collections.defaultdict[str, type[Shell]](
+                lambda: Shell,
+                {"cmder": CmderPowershell},
+            ),
+            "pwsh": collections.defaultdict[str, type[Shell]](
+                lambda: Shell,
+                {"cmder": CmderPowershell},
+            ),
+        },
+    )
 )
 
 

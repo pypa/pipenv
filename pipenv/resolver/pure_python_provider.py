@@ -39,9 +39,10 @@ matrix.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace as _dataclass_replace
 from functools import lru_cache
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.requirements import (
@@ -87,6 +88,7 @@ def _strip_extra_clauses(marker: Marker) -> Marker | None:
     joiners (a leading ``"and"`` or trailing ``"or"``) are dropped
     so the re-serialised marker string parses cleanly.
     """
+
     def _is_extra_clause(node: Any) -> bool:
         if not isinstance(node, tuple) or len(node) != 3:
             return False
@@ -179,9 +181,7 @@ class _SdistEncountered(Exception):
         # offending Pipfile entry / transitive parent chain.
         name = getattr(candidate, "name", "<unknown>")
         version = getattr(candidate, "version", "<unknown>")
-        super().__init__(
-            f"sdist-only candidate {name} {version!r}"
-        )
+        super().__init__(f"sdist-only candidate {name} {version!r}")
 
 
 # Identifier shape — matches the design §5.3 contract: a 2-tuple of
@@ -370,9 +370,7 @@ class PurePythonProvider(AbstractProvider):
         # ``frozenset()`` via ``field(default_factory=frozenset)`` so
         # this fallback should never fire in practice).
         name: str = requirement_or_candidate.name
-        extras: frozenset[str] = getattr(
-            requirement_or_candidate, "extras", frozenset()
-        )
+        extras: frozenset[str] = getattr(requirement_or_candidate, "extras", frozenset())
         return (name, extras)
 
     # ------------------------------------------------------------------
@@ -444,8 +442,9 @@ class PurePythonProvider(AbstractProvider):
 
         direct = self._direct_refs.get(identifier)
         if direct is not None:
-            return self._filter_direct_matches(direct, identifier, reqs,
-                                               incompatibilities)
+            return self._filter_direct_matches(
+                direct, identifier, reqs, incompatibilities
+            )
 
         # Step 3-4: read cache; on full miss, dispatch populate then
         # re-read.  We use a tiny private helper because the same shape
@@ -464,8 +463,7 @@ class PurePythonProvider(AbstractProvider):
         # identity tuple.  Built before the memo lookup because it is
         # part of the key.
         rejected: frozenset[tuple[str, str, str]] = frozenset(
-            (c.name, c.version, c.filename)
-            for c in incompatibilities.get(identifier, [])
+            (c.name, c.version, c.filename) for c in incompatibilities.get(identifier, [])
         )
 
         memo_key = self._find_matches_key(identifier, reqs, rejected)
@@ -496,12 +494,9 @@ class PurePythonProvider(AbstractProvider):
         # backtracking past the wheel doesn't rediscover the sdist.
         # Bench fixture trigger: ``sentry-protos`` / ``grpcio-status``
         # exploding into dozens of sdist builds during backtracking.
-        wheel_versions_in_cache = {
-            c.version for c in unique if c.is_wheel
-        }
+        wheel_versions_in_cache = {c.version for c in unique if c.is_wheel}
         unique = [
-            c for c in unique
-            if c.is_wheel or c.version not in wheel_versions_in_cache
+            c for c in unique if c.is_wheel or c.version not in wheel_versions_in_cache
         ]
 
         # Step 7: filter.  Two-pass prerelease policy mirrors pip's
@@ -527,8 +522,10 @@ class PurePythonProvider(AbstractProvider):
                 if cand_key in rejected:
                     continue
                 if cand.version not in matches_version:
-                    matches_version[cand.version] = self._candidate_satisfies_requirements(
-                        cand, reqs, strict_prereleases=strict_prereleases
+                    matches_version[cand.version] = (
+                        self._candidate_satisfies_requirements(
+                            cand, reqs, strict_prereleases=strict_prereleases
+                        )
                     )
                 if not matches_version[cand.version]:
                     continue
@@ -813,8 +810,7 @@ class PurePythonProvider(AbstractProvider):
         """
         candidate = direct.candidate
         rejected = {
-            (c.name, c.version, c.filename)
-            for c in incompatibilities.get(identifier, ())
+            (c.name, c.version, c.filename) for c in incompatibilities.get(identifier, ())
         }
         if (candidate.name, candidate.version, candidate.filename) in rejected:
             return []
@@ -956,8 +952,7 @@ class PurePythonProvider(AbstractProvider):
         # Step 2: source-flag — ``source == "pipfile"`` is our analog
         # of pip's ``direct``.  See divergence note above.
         is_pipfile = any(
-            getattr(row.requirement, "source", None) == "pipfile"
-            for row in info_rows
+            getattr(row.requirement, "source", None) == "pipfile" for row in info_rows
         )
 
         # Step 3: walk every ``SpecifierSet`` attached to any of the
@@ -969,18 +964,13 @@ class PurePythonProvider(AbstractProvider):
             spec_set = getattr(row.requirement, "specifier", None)
             if spec_set is None:
                 continue
-            operators.extend(
-                (spec.operator, spec.version) for spec in spec_set
-            )
+            operators.extend((spec.operator, spec.version) for spec in spec_set)
 
         # Step 4: derive pinned / upper-bounded / unfree from the
         # operator list — mirrors provider.py lines 236-241 verbatim.
         # ``op[:2] == "=="`` covers both ``==`` and ``===`` (the latter
         # is pip's arbitrary-equality, also pin-shaped).
-        is_pinned = any(
-            (op[:2] == "==") and ("*" not in ver)
-            for op, ver in operators
-        )
+        is_pinned = any((op[:2] == "==") and ("*" not in ver) for op, ver in operators)
         is_upper_bounded = any(
             (op in ("<", "<=", "~=")) or (op == "==" and "*" in ver)
             for op, ver in operators
@@ -1027,9 +1017,7 @@ class PurePythonProvider(AbstractProvider):
         # slot.  Backtracking is expensive when it propagates through a
         # wide unconflicted layer; resolving high-conflict identifiers
         # earlier prunes the search tree.
-        has_backtracked = (
-            backtrack_count > 0 or identifier in self._conflict_promoted
-        )
+        has_backtracked = backtrack_count > 0 or identifier in self._conflict_promoted
 
         return (
             not has_backtracked,
@@ -1123,10 +1111,7 @@ class PurePythonProvider(AbstractProvider):
                 # conflict; only unresolved ones deserve promotion.
                 if name not in resolutions:
                     self._conflict_counts[name] += 1
-                    if (
-                        self._conflict_counts[name]
-                        >= self._CONFLICT_PRIORITY_THRESHOLD
-                    ):
+                    if self._conflict_counts[name] >= self._CONFLICT_PRIORITY_THRESHOLD:
                         self._conflict_promoted.add(name)
 
         # Step 2: collect the live backtrack causes that are also
@@ -1428,9 +1413,7 @@ class PurePythonProvider(AbstractProvider):
 
         # Parent extras (frozenset) — drives the marker-context fork.
         # Empty frozenset → use ``extra=""`` context (single iteration).
-        parent_extras: frozenset[str] = getattr(
-            candidate, "extras", frozenset()
-        )
+        parent_extras: frozenset[str] = getattr(candidate, "extras", frozenset())
 
         deps: list[Requirement] = []
 
@@ -1549,9 +1532,7 @@ class PurePythonProvider(AbstractProvider):
             # lockfile emitter (T_M3 :func:`_introducing_marker_for`)
             # still records the precise ``Requires-Dist`` text.
             runtime_marker = (
-                _strip_extra_clauses(parsed.marker)
-                if parsed.marker is not None
-                else None
+                _strip_extra_clauses(parsed.marker) if parsed.marker is not None else None
             )
             deps.append(
                 Requirement(
@@ -1691,6 +1672,4 @@ def _drive_resolver(
 
     if reporter is None:
         reporter = BaseReporter()
-    return Resolver(provider, reporter).resolve(
-        requirements, max_rounds=max_rounds
-    )
+    return Resolver(provider, reporter).resolve(requirements, max_rounds=max_rounds)

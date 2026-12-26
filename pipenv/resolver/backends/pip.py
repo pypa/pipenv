@@ -12,6 +12,7 @@ backend is the only backend shipped in this PR.  The uv backend port
 from ``origin/uv-backend`` becomes a future initiative (T_F.8 or
 similar).
 """
+
 from __future__ import annotations
 
 from pipenv.resolver.schema import ResolverRequest, ResolverResponse

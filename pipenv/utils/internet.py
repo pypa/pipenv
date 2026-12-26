@@ -1,8 +1,7 @@
 import os
 import re
 from html.parser import HTMLParser
-from typing import Optional, Tuple
-from urllib.parse import unquote, urlparse, urlunsplit
+from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
 
 # Lazy-imported on first use to keep ``pipenv`` CLI startup off the
@@ -16,9 +15,7 @@ def _urllib3_util():
     return urllib3_util
 
 
-def get_requests_session(
-    max_retries=1, verify_ssl=True, cache_dir=None, source=None
-):
+def get_requests_session(max_retries=1, verify_ssl=True, cache_dir=None, source=None):
     """Load requests lazily."""
     from pipenv.patched.pip._internal.cli.index_command import (
         _create_truststore_ssl_context,
@@ -59,8 +56,36 @@ def is_valid_url(url):
     return all([pieces.scheme, pieces.netloc])
 
 
+def url_scheme(url):
+    """Return the lowercase scheme of ``url`` (``""`` if it has none).
+
+    URL schemes are case-insensitive, so classification must go through
+    the parsed scheme: a substring/startswith check on the raw string
+    marks ``HTTPS://`` sources insecure (emitting ``--trusted-host`` and
+    disabling TLS verification) and an ``http://`` URL whose path merely
+    contains ``https://`` secure.
+    """
+    if not isinstance(url, str):
+        return ""
+    return urlparse(url).scheme.lower()
+
+
 def is_pypi_url(url):
-    return bool(re.match(r"^http[s]?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url))
+    # Only the scheme and ASCII hostname are case-insensitive; the path
+    # stays case-sensitive. A blanket re.IGNORECASE would also fold
+    # non-ASCII lookalikes (e.g. the dotless i in "pyp\u0131.org") and
+    # "/SIMPLE", letting a mirror replace a different index.
+    if not isinstance(url, str):
+        return False
+    # Keep semicolon parameters in the path for the exact match below.
+    pieces = urlsplit(url)
+    return (
+        pieces.scheme.lower() in {"http", "https"}
+        and pieces.netloc.lower() in {"pypi.org", "pypi.python.org"}
+        and pieces.path in {"/simple", "/simple/"}
+        and not pieces.query
+        and not pieces.fragment
+    )
 
 
 def replace_pypi_sources(sources, pypi_replacement_source):
@@ -80,7 +105,7 @@ def create_mirror_source(url, name):
         # (plain http://, ftp://, ...) keeps the original insecure
         # classification so prepare_pip_source_args still supplies
         # --trusted-host for it.
-        "verify_ssl": url.startswith(("https://", "file://")),
+        "verify_ssl": url_scheme(url) in {"https", "file"},
         "name": name,
     }
 
@@ -180,8 +205,8 @@ def proper_case(package_name):
 
 
 def _strip_credentials_from_url(
-    url: Optional[str],
-) -> Tuple[Optional[str], Optional[Tuple[str, str]]]:
+    url: str | None,
+) -> tuple[str | None, tuple[str, str] | None]:
     """Split userinfo (username/password) out of a URL.
 
     Returns ``(stripped_url, (username, password))``.  When the URL has no
@@ -220,7 +245,9 @@ def _read_existing_netrc_content() -> str:
     home = os.path.expanduser("~")
     if home and home != "~":
         if os.name == "nt":
-            candidates.extend([os.path.join(home, "_netrc"), os.path.join(home, ".netrc")])
+            candidates.extend(
+                [os.path.join(home, "_netrc"), os.path.join(home, ".netrc")]
+            )
         else:
             candidates.append(os.path.join(home, ".netrc"))
     for path in candidates:
@@ -247,7 +274,7 @@ def _quote_netrc_value(value: str) -> str:
     return f'"{escaped}"'
 
 
-def write_credentials_netrc(sources, directory) -> Optional[str]:
+def write_credentials_netrc(sources, directory) -> str | None:
     """Write a netrc file containing credentials extracted from source URLs.
 
     Pipenv strips userinfo from index URLs before they reach pip's argv (to

@@ -28,7 +28,7 @@ from pipenv.utils.manifest_edits import (
     EditTarget,
     _normalize_group_name,
 )
-from pipenv.utils.project_formats import APPLICATION_GROUP
+from pipenv.utils.project_formats import APPLICATION_GROUP, is_application_manifest
 
 
 def is_pyproject_backed(project) -> bool:
@@ -91,23 +91,6 @@ def validate_selection(
         _fail(
             f"pipenv {command} --group/--optional require a pyproject.toml-backed project"
         )
-
-
-def is_application_manifest(path) -> bool:
-    """True for application manifests (no ``[project]``, no ``[build-system]``).
-
-    Unparseable manifests return False; the edit itself will surface the
-    parse error through :func:`pipenv.utils.manifest_edits`.
-    """
-    import tomllib
-
-    try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return False
-    if not isinstance(data, dict):
-        return False
-    return "project" not in data and "build-system" not in data
 
 
 def edit_targets(project, *, groups, optionals, dev=False):

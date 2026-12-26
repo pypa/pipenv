@@ -1,4 +1,4 @@
-exclude: '^(pipenv/patched/|pipenv/vendor/|tests/|pipenv/pipenv.1)'
+exclude: '^(pipenv/patched/|pipenv/vendor/|tests/((.*/)?fixtures|pypi|test_artifacts)/|pipenv/pipenv.1)'
 
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -18,9 +18,12 @@ repos:
     exclude: .patch
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.9.3
+  rev: v0.17.8
   hooks:
-  - id: ruff
+  - id: ruff-check
+    types_or: [python, pyi]
+  - id: ruff-format
+    types_or: [python, pyi]
 
 - repo: https://github.com/pre-commit/mirrors-mypy
   rev: v2.4.0
@@ -65,9 +68,6 @@ repos:
     # WS5 (todo-sweep T10) — reject untagged TODO/FIXME/HACK markers.
     # Only the blessed tags ``TODO(pylock)``, ``TODO(T_F.8)`` and
     # ``TODO(swarm)`` are allowed (see docs/dev/marker-tags.md).
-    # The top-level ``exclude:`` already silences ``tests/`` (and
-    # ``pipenv/vendor/``, ``pipenv/patched/``) for every hook — same
-    # trade-off as the no-pip-internal-in-resolver hook above.
     name: no untagged TODO/FIXME/HACK markers
     entry: '(?i)\b(TODO|FIXME|HACK)\b(?!\((pylock|T_F\.8|swarm)\))'
     language: pygrep

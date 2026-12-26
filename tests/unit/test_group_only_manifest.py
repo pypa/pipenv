@@ -185,9 +185,7 @@ def test_invalid_include_rejected_on_write_path(tmp_path):
 
 def test_calculate_hash_handles_include_manifest(tmp_path, monkeypatch):
     source = (
-        "[dependency-groups]\n"
-        'lint = [{include-group = "test"}]\n'
-        'test = ["pytest>=8"]\n'
+        '[dependency-groups]\nlint = [{include-group = "test"}]\ntest = ["pytest>=8"]\n'
     )
     (tmp_path / "pyproject.toml").write_text(source)
     monkeypatch.chdir(tmp_path)

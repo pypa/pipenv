@@ -63,7 +63,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
         using_string = "Using default python from"
 
     err.print(
-        f"[bold]{using_string}[/bold] [bold][yellow]{python}[/yellow][/bold] "
+        f"[bold]{using_string}[/bold] [bold][yellow]{rich_escape(str(python))}[/yellow][/bold] "
         f"[green]{python_version(python)}[/green] "
         "[bold]to create virtualenv...[/bold]"
     )
@@ -151,12 +151,12 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
                 )
             )
     if error is not None:
-        raise exceptions.VirtualenvCreationException(extra=f"[red]{error}[/red]")
+        raise exceptions.VirtualenvCreationException(extra=error)
 
     # Associate project directory with the environment.
     virtualenv_path = Path(project.venv_locator.location)
     project_file_path = virtualenv_path / ".project"
-    project_file_path.write_text(project.pipfile.project_directory)
+    project_file_path.write_text(project.pipfile.project_directory, encoding="utf-8")
 
     from pipenv.environment import Environment
 
@@ -301,7 +301,7 @@ def ensure_python(project, python=None):
         python = project.s.PIPENV_PYTHON
 
     def abort(msg=""):
-        err.print(f"[red]{msg}[/red]")
+        err.print(msg, style="red", markup=False, emoji=False)
         err.print("You can specify specific versions of Python with:")
         err.print(
             f"[yellow]$ pipenv --python {os.sep.join(['path', 'to', 'python'])}[/yellow]"
@@ -321,12 +321,14 @@ def ensure_python(project, python=None):
                 )
                 if path_to_python:
                     err.print(
-                        f"Found Python satisfying [cyan]{python}[/cyan]: [green]{path_to_python}[/green]"
+                        f"Found Python satisfying [cyan]{rich_escape(python)}[/cyan]: "
+                        f"[green]{rich_escape(str(path_to_python))}[/green]"
                     )
                     return path_to_python
                 else:
                     err.print(
-                        f"[bold red]Error[/bold red]: No installed Python satisfies [cyan]{python}[/cyan]. "
+                        f"[bold red]Error[/bold red]: No installed Python satisfies "
+                        f"[cyan]{rich_escape(python)}[/cyan]. "
                         "[yellow]Install a compatible Python via pyenv or asdf first.[/yellow]"
                     )
                     sys.exit(1)
@@ -344,8 +346,8 @@ def ensure_python(project, python=None):
     path_to_python = find_a_system_python(python, pyenv_only=project.s.PIPENV_PYENV_ONLY)
 
     if project.s.is_verbose():
-        err.print(f"Using python: {python}")
-        err.print(f"Path to python: {path_to_python}")
+        err.print(f"Using python: {python}", markup=False, emoji=False)
+        err.print(f"Path to python: {path_to_python}", markup=False, emoji=False)
 
     # If not found and we're on Windows, try using the py launcher
     if (
@@ -367,14 +369,18 @@ def ensure_python(project, python=None):
         python_path = find_python_from_py_launcher(python_version_str)
         if python_path:
             if project.s.is_verbose():
-                err.print(f"Found Python using py launcher: {python_path}")
+                err.print(
+                    f"Found Python using py launcher: {python_path}",
+                    markup=False,
+                    emoji=False,
+                )
             return python_path
 
     if not path_to_python and python is not None:
         # We need to install Python.
         err.print(
             "[bold][red]Warning:[/red][/bold] "
-            f"Python [cyan]{python}[/cyan] "
+            f"Python [cyan]{rich_escape(str(python))}[/cyan] "
             "was not found on your system..."
         )
         # check for python installers
@@ -445,7 +451,8 @@ def ensure_python(project, python=None):
 
             # Tell the user we're installing Python.
             console.print(
-                f"[bold]Installing [green]CPython[/green] {version} with {installer.cmd}[/bold]"
+                f"[bold]Installing [green]CPython[/green] {version} "
+                f"with {rich_escape(str(installer.cmd))}[/bold]"
             )
             console.print("(this may take a few minutes)[bold]...[/bold]")
             with console.status("Installing python...", spinner=project.s.PIPENV_SPINNER):
@@ -454,11 +461,11 @@ def ensure_python(project, python=None):
                 except InstallerError as e:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
                     err.print("Something went wrong...")
-                    err.print(f"[cyan]{rich_escape(e.err)}[/cyan]")
+                    err.print(e.err, style="cyan", markup=False, emoji=False)
                 else:
                     console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
                     # Print the results, in a beautiful blue...
-                    err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
+                    err.print(c.stdout, style="cyan", markup=False, emoji=False)
             # Find the newly installed Python, hopefully.
             version = str(version)
             path_to_python = find_a_system_python(
@@ -647,7 +654,8 @@ def do_where(project, virtualenv=False, bare=True):
         if not bare:
             location = shorten_path(location)
             err.print(
-                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\nConsidering this to be the project home."
+                f"Pipfile found at [green]{rich_escape(str(location))}[/green].\n"
+                "Considering this to be the project home."
             )
         else:
             # Plain print: Rich folds lines at 80 columns when stdout is not a

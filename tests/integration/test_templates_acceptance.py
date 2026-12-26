@@ -117,7 +117,9 @@ def _build_project(project_dir):
         text=True,
         env=_env(),
     )
-    assert result.returncode == 0, f"python -m build failed:\n{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, (
+        f"python -m build failed:\n{result.stdout}\n{result.stderr}"
+    )
     dist = project_dir / "dist"
     wheels = list(dist.glob("*.whl"))
     sdists = list(dist.glob("*.tar.gz"))

@@ -158,9 +158,7 @@ class TestDoInstallFlagRouting:
         di_ctx = patch_install_pipeline["do_init"].call_args.args[1]
         assert di_ctx.target_env.system is True
         assert di_ctx.target_env.allow_global is True
-        assert (
-            di_ctx.target_env.pypi_mirror == "https://mirror.example.org/simple"
-        )
+        assert di_ctx.target_env.pypi_mirror == "https://mirror.example.org/simple"
 
     def test_install_policy_fields_route_to_helpers(
         self, project_stub, patch_install_pipeline
@@ -241,9 +239,7 @@ class TestDoInstallFlagRouting:
         hnp = patch_install_pipeline["handle_new_packages"].call_args.kwargs
         assert hnp["perform_upgrades"] is False
 
-    def test_extra_pip_args_threaded_through(
-        self, project_stub, patch_install_pipeline
-    ):
+    def test_extra_pip_args_threaded_through(self, project_stub, patch_install_pipeline):
         from pipenv.routines.install import do_install
 
         ctx = RoutineContext.from_cli(
@@ -257,9 +253,7 @@ class TestDoInstallFlagRouting:
         assert hnp_ctx.execution_options.extra_pip_args == ("--no-build-isolation",)
         # Post T_C.7: do_install_dependencies reads extra_pip_args via ctx.
         did_ctx = patch_install_pipeline["do_install_dependencies"].call_args.args[1]
-        assert did_ctx.execution_options.extra_pip_args == (
-            "--no-build-isolation",
-        )
+        assert did_ctx.execution_options.extra_pip_args == ("--no-build-isolation",)
 
     def test_requirementstxt_routed_to_validations(
         self, project_stub, patch_install_pipeline
@@ -274,9 +268,7 @@ class TestDoInstallFlagRouting:
         div_ctx = patch_install_pipeline["do_install_validations"].call_args.args[1]
         assert div_ctx.package_selection.requirementstxt == "reqs.txt"
 
-    def test_editable_packages_are_normalised(
-        self, project_stub, patch_install_pipeline
-    ):
+    def test_editable_packages_are_normalised(self, project_stub, patch_install_pipeline):
         """``do_install`` runs editable paths through
         ``normalize_editable_path_for_pip`` before handing them to
         ``handle_new_packages``. The exact transform is the
@@ -306,10 +298,7 @@ class TestHandleNewPackagesSignature:
         sig = inspect.signature(handle_new_packages)
         params = list(sig.parameters)
         assert params == ["project", "ctx", "perform_upgrades"]
-        assert (
-            sig.parameters["perform_upgrades"].kind
-            == inspect.Parameter.KEYWORD_ONLY
-        )
+        assert sig.parameters["perform_upgrades"].kind == inspect.Parameter.KEYWORD_ONLY
 
 
 class TestHandleLockfileSignature:
@@ -375,12 +364,8 @@ class TestHandleOutdatedLockfileSignature:
         sig = inspect.signature(handle_outdated_lockfile)
         params = list(sig.parameters)
         assert params == ["project", "ctx", "old_hash", "new_hash"]
-        assert (
-            sig.parameters["old_hash"].kind == inspect.Parameter.KEYWORD_ONLY
-        )
-        assert (
-            sig.parameters["new_hash"].kind == inspect.Parameter.KEYWORD_ONLY
-        )
+        assert sig.parameters["old_hash"].kind == inspect.Parameter.KEYWORD_ONLY
+        assert sig.parameters["new_hash"].kind == inspect.Parameter.KEYWORD_ONLY
 
 
 class TestHandleMissingLockfileSignature:
@@ -421,10 +406,7 @@ class TestBatchInstallSignature:
             "sequential_deps",
             "lockfile_sources",
         ]
-        assert (
-            sig.parameters["sequential_deps"].kind
-            == inspect.Parameter.KEYWORD_ONLY
-        )
+        assert sig.parameters["sequential_deps"].kind == inspect.Parameter.KEYWORD_ONLY
         assert sig.parameters["lockfile_sources"].kind == inspect.Parameter.KEYWORD_ONLY
 
 
@@ -562,8 +544,8 @@ def test_failed_addition_removes_first_pipfile_and_lock(
 
     pipfile = Path(install_project.pipfile.location)
     lock = Path(install_project.lockfile.location)
-    patch_install_pipeline["ensure_project"].side_effect = (
-        lambda *args, **kwargs: pipfile.write_bytes(b"[packages]\n")
+    patch_install_pipeline["ensure_project"].side_effect = lambda *args, **kwargs: (
+        pipfile.write_bytes(b"[packages]\n")
     )
     patch_install_pipeline["do_init"].side_effect = do_init
     monkeypatch.setattr("pipenv.routines.install.ensure_pipfile", mock.Mock())

@@ -28,6 +28,7 @@ Test pinning notes
   uses the anchor's inner text (with the href filename as fallback if
   the anchor had no text).
 """
+
 from __future__ import annotations
 
 import json
@@ -116,11 +117,13 @@ class TestPep691JsonSynthetic:
         digest = "a" * 64
         payload = {
             "name": "foo",
-            "files": [{
-                "filename": "foo-1.0-py3-none-any.whl",
-                "url": "https://x/foo-1.0-py3-none-any.whl",
-                "core-metadata": {"sha256": digest},
-            }],
+            "files": [
+                {
+                    "filename": "foo-1.0-py3-none-any.whl",
+                    "url": "https://x/foo-1.0-py3-none-any.whl",
+                    "core-metadata": {"sha256": digest},
+                }
+            ],
         }
         json_candidate = _parse_pep691_json(
             json.dumps(payload).encode(), "https://x/simple/foo/"
@@ -129,7 +132,7 @@ class TestPep691JsonSynthetic:
             (
                 '<a href="https://x/foo-1.0-py3-none-any.whl" '
                 f'data-core-metadata="sha256={digest}">'
-                'foo-1.0-py3-none-any.whl</a>'
+                "foo-1.0-py3-none-any.whl</a>"
             ).encode(),
             "https://x/simple/foo/",
         )[0]
@@ -416,16 +419,12 @@ class TestPep691JsonYanked:
 
     def test_yanked_pkg_fixture_decodes(self):
         body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/yanked-pkg/")
         assert len(candidates) == 4
 
     def test_yanked_false_branch(self):
         body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/yanked-pkg/")
         # The 1.0.0 sdist has "yanked": false
         target = next(c for c in candidates if c.version == "1.0.0")
         assert target.yanked is False
@@ -433,9 +432,7 @@ class TestPep691JsonYanked:
 
     def test_yanked_true_branch(self):
         body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/yanked-pkg/")
         # 1.1.0 sdist + wheel have "yanked": true
         targets = [c for c in candidates if c.version == "1.1.0"]
         assert len(targets) == 2
@@ -445,9 +442,7 @@ class TestPep691JsonYanked:
 
     def test_yanked_string_reason_branch(self):
         body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/yanked-pkg/")
         # 1.2.0 wheel has "yanked": "security-advisory-CVE-2024-99999"
         target = next(c for c in candidates if c.version == "1.2.0")
         assert target.yanked is True
@@ -499,12 +494,8 @@ class TestPep691JsonHashesAndRequiresPython:
     def test_missing_hash_fixture(self):
         """The first entry in ``missing-hash.json`` has ``"hashes": {}``."""
         body = (FIXTURES_JSON / "missing-hash.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/missing-hash/"
-        )
-        empty_hash_entry = next(
-            c for c in candidates if c.filename.endswith(".tar.gz")
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/missing-hash/")
+        empty_hash_entry = next(c for c in candidates if c.filename.endswith(".tar.gz"))
         assert empty_hash_entry.hashes == frozenset()
         # The other entry has a real sha256.
         wheel_entry = next(c for c in candidates if c.is_wheel)
@@ -527,9 +518,7 @@ class TestPep691JsonHashesAndRequiresPython:
 
     def test_requires_python_present(self):
         body = (FIXTURES_JSON / "missing-hash.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/missing-hash/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/missing-hash/")
         # Both entries declare ``requires-python = ">=3.8"``.
         assert all(c.requires_python == ">=3.8" for c in candidates)
 
@@ -574,9 +563,7 @@ class TestPep691JsonHashesAndRequiresPython:
 class TestPep691JsonUploadTime:
     def test_upload_time_parses_for_fixture(self):
         body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
-        candidates = _parse_pep691_json(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep691_json(body, "https://pypi.org/simple/yanked-pkg/")
         assert all(c.upload_time is not None for c in candidates)
 
     def test_upload_time_missing_yields_none(self):
@@ -664,17 +651,14 @@ class TestPep503HtmlSynthetic:
 
     def test_relative_url_resolves(self):
         """Same urljoin semantics as the JSON parser — one segment per ``..``."""
-        html = _wrap_html(
-            '<a href="../../files/foo-1.0.tar.gz">foo-1.0.tar.gz</a>'
-        )
+        html = _wrap_html('<a href="../../files/foo-1.0.tar.gz">foo-1.0.tar.gz</a>')
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert len(candidates) == 1
         assert candidates[0].url == "https://pypi.org/files/foo-1.0.tar.gz"
 
     def test_anchor_without_href_skipped(self):
         html = _wrap_html(
-            '<a>orphan</a>'
-            '<a href="https://x/foo-1.0.tar.gz">foo-1.0.tar.gz</a>'
+            '<a>orphan</a><a href="https://x/foo-1.0.tar.gz">foo-1.0.tar.gz</a>'
         )
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert len(candidates) == 1
@@ -692,9 +676,7 @@ class TestPep503HtmlSynthetic:
         """Per the parser's actual contract: anchor inner text wins
         when it's present.  (PEP 503 says the text *is* the filename;
         we trust it.)"""
-        html = _wrap_html(
-            '<a href="https://x/whatever">foo-1.0.tar.gz</a>'
-        )
+        html = _wrap_html('<a href="https://x/whatever">foo-1.0.tar.gz</a>')
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert len(candidates) == 1
         assert candidates[0].filename == "foo-1.0.tar.gz"
@@ -733,7 +715,7 @@ class TestPep503HtmlSynthetic:
         html = _wrap_html(
             '<a href="https://x/foo-1.0.whl">foo-1.0.whl</a>'
             '<a href="https://x/foo-1.0-py3-none-any.whl">'
-            'foo-1.0-py3-none-any.whl</a>'
+            "foo-1.0-py3-none-any.whl</a>"
         )
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         names = {c.filename for c in candidates}
@@ -754,7 +736,7 @@ class TestPep503HtmlSynthetic:
         replacement decoding."""
         body = (
             b'<a href="https://x/foo-1.0.tar.gz">foo-1.0.tar.gz</a>'
-            b'\xff'  # invalid UTF-8 byte
+            b"\xff"  # invalid UTF-8 byte
         )
         candidates = _parse_pep503_html(body, "https://pypi.org/simple/foo/")
         # No raise; we recover the well-formed anchor.
@@ -768,9 +750,7 @@ class TestPep503HtmlSynthetic:
 
 class TestPep503HtmlYanked:
     def test_yanked_absent_attribute(self):
-        html = _wrap_html(
-            '<a href="https://x/foo-1.0.tar.gz">foo-1.0.tar.gz</a>'
-        )
+        html = _wrap_html('<a href="https://x/foo-1.0.tar.gz">foo-1.0.tar.gz</a>')
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert candidates[0].yanked is False
         assert candidates[0].yanked_reason is None
@@ -779,8 +759,7 @@ class TestPep503HtmlYanked:
         """T5's HTML contract — *opposite* of T4's JSON empty-string
         contract: HTML ``data-yanked=""`` is yanked-with-no-reason."""
         html = _wrap_html(
-            '<a href="https://x/foo-1.0.tar.gz" data-yanked="">'
-            'foo-1.0.tar.gz</a>'
+            '<a href="https://x/foo-1.0.tar.gz" data-yanked="">foo-1.0.tar.gz</a>'
         )
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert candidates[0].yanked is True
@@ -790,7 +769,7 @@ class TestPep503HtmlYanked:
         html = _wrap_html(
             '<a href="https://x/foo-1.0.tar.gz" '
             'data-yanked="security-advisory-CVE-2024-99999">'
-            'foo-1.0.tar.gz</a>'
+            "foo-1.0.tar.gz</a>"
         )
         candidates = _parse_pep503_html(html, "https://pypi.org/simple/foo/")
         assert candidates[0].yanked is True
@@ -806,9 +785,7 @@ class TestPep503HtmlYanked:
 
     def test_yanked_fixture_full_matrix(self):
         body = (FIXTURES_HTML / "yanked-pkg.html").read_bytes()
-        candidates = _parse_pep503_html(
-            body, "https://pypi.org/simple/yanked-pkg/"
-        )
+        candidates = _parse_pep503_html(body, "https://pypi.org/simple/yanked-pkg/")
         by_version = {c.filename: c for c in candidates}
         # 1.0.0 sdist: no data-yanked → not yanked
         c100 = by_version["yanked-pkg-1.0.0.tar.gz"]
@@ -858,12 +835,8 @@ class TestCrossFormatParity:
         json_body = (FIXTURES_JSON / "yanked-pkg.json").read_bytes()
         html_body = (FIXTURES_HTML / "yanked-pkg.html").read_bytes()
         page = "https://pypi.org/simple/yanked-pkg/"
-        json_by_file = {
-            c.filename: c.hashes for c in _parse_pep691_json(json_body, page)
-        }
-        html_by_file = {
-            c.filename: c.hashes for c in _parse_pep503_html(html_body, page)
-        }
+        json_by_file = {c.filename: c.hashes for c in _parse_pep691_json(json_body, page)}
+        html_by_file = {c.filename: c.hashes for c in _parse_pep503_html(html_body, page)}
         assert json_by_file == html_by_file
 
 
@@ -881,15 +854,12 @@ class TestExtractVersion:
 
     def test_django_case_variant(self):
         """``Django-5.0.0...`` vs canonical ``django``."""
-        assert (
-            _extract_version("Django-5.0.0-py3-none-any.whl", "django") == "5.0.0"
-        )
+        assert _extract_version("Django-5.0.0-py3-none-any.whl", "django") == "5.0.0"
 
     def test_underscore_dash_variant(self):
         """``python_dateutil-2.8.0.tar.gz`` for canonical ``python-dateutil``."""
         assert (
-            _extract_version("python_dateutil-2.8.0.tar.gz", "python-dateutil")
-            == "2.8.0"
+            _extract_version("python_dateutil-2.8.0.tar.gz", "python-dateutil") == "2.8.0"
         )
 
     def test_unparseable_returns_none(self):
@@ -911,9 +881,7 @@ class TestExtractVersion:
     def test_build_tag_wheel(self):
         """Wheel with a build tag: ``foo-1.0-1-py3-none-any.whl``.
         The first ``-``-chunk after the dist prefix is the version."""
-        assert (
-            _extract_version("foo-1.0-1-py3-none-any.whl", "foo") == "1.0"
-        )
+        assert _extract_version("foo-1.0-1-py3-none-any.whl", "foo") == "1.0"
 
     def test_tgz_suffix(self):
         assert _extract_version("foo-1.0.tgz", "foo") == "1.0"
@@ -993,9 +961,7 @@ class TestNormalizeHashes:
         assert _normalize_hashes(42) == frozenset()
 
     def test_single_algo(self):
-        assert _normalize_hashes({"sha256": "abc"}) == frozenset(
-            {Hash("sha256", "abc")}
-        )
+        assert _normalize_hashes({"sha256": "abc"}) == frozenset({Hash("sha256", "abc")})
 
     def test_multiple_algos(self):
         result = _normalize_hashes({"sha256": "abc", "md5": "def"})
@@ -1004,9 +970,7 @@ class TestNormalizeHashes:
         assert len(result) == 2
 
     def test_algo_lowercased(self):
-        assert _normalize_hashes({"SHA256": "ABC"}) == frozenset(
-            {Hash("sha256", "ABC")}
-        )
+        assert _normalize_hashes({"SHA256": "ABC"}) == frozenset({Hash("sha256", "ABC")})
 
     def test_non_string_keys_or_values_filtered(self):
         assert _normalize_hashes({"sha256": 12345}) == frozenset()
@@ -1102,16 +1066,11 @@ class TestPackageNameFromPageUrl:
 
     def test_canonicalised(self):
         """``Django`` (capitalised) canonicalises to ``django``."""
-        assert (
-            _package_name_from_page_url("https://pypi.org/simple/Django/")
-            == "django"
-        )
+        assert _package_name_from_page_url("https://pypi.org/simple/Django/") == "django"
 
     def test_underscore_canonicalised(self):
         assert (
-            _package_name_from_page_url(
-                "https://pypi.org/simple/Python_Dateutil/"
-            )
+            _package_name_from_page_url("https://pypi.org/simple/Python_Dateutil/")
             == "python-dateutil"
         )
 
@@ -1172,7 +1131,7 @@ class TestAnchorCollector:
     def test_handle_data_outside_anchor_ignored(self):
         """Top-level text content is not collected (current_attrs is None)."""
         collector = _AnchorCollector()
-        collector.feed("loose text<a href=\"https://x\">in-anchor</a>more loose")
+        collector.feed('loose text<a href="https://x">in-anchor</a>more loose')
         collector.close()
         assert len(collector.entries) == 1
 

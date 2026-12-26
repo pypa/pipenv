@@ -20,6 +20,7 @@ T19 regression: the previous "majority-verify wins" heuristic
 constructed exactly one fetcher even for mixed-policy Pipfiles.  These
 tests fail RED against that code and pass GREEN after the FU2 refactor.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -116,9 +117,7 @@ class _RecordingFetcher:
         _RecordingFetcher.instances.append(self)
 
     def populate(self, targets: list[tuple[str, str]]) -> dict[str, Any]:
-        _RecordingFetcher.populate_calls.append(
-            (self, self.client, list(targets))
-        )
+        _RecordingFetcher.populate_calls.append((self, self.client, list(targets)))
         return {}
 
 
@@ -177,9 +176,7 @@ def install_recording_imports(monkeypatch, tmp_path):
     # sufficient.
     import pipenv.utils.internet as _internet_mod
 
-    monkeypatch.setattr(
-        _internet_mod, "get_requests_session", _fake_get_requests_session
-    )
+    monkeypatch.setattr(_internet_mod, "get_requests_session", _fake_get_requests_session)
 
     # Patch the resolver modules' class symbols similarly.
     import pipenv.resolver.fetcher as _fetcher_mod
@@ -214,9 +211,7 @@ def test_single_policy_constructs_one_fetcher(install_recording_imports, tmp_pat
         cache_dir=str(tmp_path / "cache"),
     )
 
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=False
-    )
+    _prefetch_index_manifests_if_enabled(project, ["default"], clear=False)
 
     assert len(_RecordingFetcher.instances) == 1, (
         "single-policy project must build exactly one fetcher; got "
@@ -234,9 +229,7 @@ def test_single_policy_constructs_one_fetcher(install_recording_imports, tmp_pat
 
 
 @pytest.mark.utils
-def test_mixed_verify_ssl_fans_out_per_policy(
-    install_recording_imports, tmp_path
-):
+def test_mixed_verify_ssl_fans_out_per_policy(install_recording_imports, tmp_path):
     """FU2 contract: two sources with differing ``verify_ssl`` policies
     each get their own ParallelFetcher, and each fetcher receives ONLY
     the targets belonging to its policy.
@@ -261,9 +254,7 @@ def test_mixed_verify_ssl_fans_out_per_policy(
         cache_dir=str(tmp_path / "cache"),
     )
 
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=False
-    )
+    _prefetch_index_manifests_if_enabled(project, ["default"], clear=False)
 
     # Two fetchers — one per verify policy.
     assert len(_RecordingFetcher.instances) == 2, (
@@ -284,9 +275,7 @@ def test_mixed_verify_ssl_fans_out_per_policy(
     # The verify=True fetcher saw ONLY the pypi target.
     assert targets_by_verify[True] == [("https://pypi.org/simple", "six")]
     # The verify=False fetcher saw ONLY the private-index target.
-    assert targets_by_verify[False] == [
-        ("https://private.example.test/simple", "six")
-    ]
+    assert targets_by_verify[False] == [("https://private.example.test/simple", "six")]
 
     # And each client was wired to the matching session — proves the
     # session-per-verify dispatch flowed end-to-end.
@@ -315,9 +304,7 @@ def test_clear_short_circuits_fan_out(install_recording_imports, tmp_path):
         cache_dir=str(tmp_path / "cache"),
     )
 
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=True
-    )
+    _prefetch_index_manifests_if_enabled(project, ["default"], clear=True)
 
     assert _RecordingFetcher.instances == []
     assert _RecordingFetcher.populate_calls == []
@@ -337,9 +324,7 @@ def test_setting_disabled_short_circuits(install_recording_imports, tmp_path):
         prefetch=False,
     )
 
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=False
-    )
+    _prefetch_index_manifests_if_enabled(project, ["default"], clear=False)
 
     assert _RecordingFetcher.instances == []
 
@@ -388,9 +373,7 @@ def test_invalid_setting_short_circuits(install_recording_imports, tmp_path):
         prefetch="maybe",
     )
 
-    _prefetch_index_manifests_if_enabled(
-        project, ["default"], clear=False
-    )
+    _prefetch_index_manifests_if_enabled(project, ["default"], clear=False)
 
     assert _RecordingFetcher.instances == []
     assert _RecordingFetcher.populate_calls == []

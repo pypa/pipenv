@@ -77,11 +77,13 @@ construction.
 Critical constraint (enforced by the T17 pre-commit gate):
 **this module must not import from patched-pip's internal package.**
 """
+
 from __future__ import annotations
 
 import concurrent.futures
 import logging
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC
 
 from pipenv.resolver.candidate import Candidate
 from pipenv.resolver.manifest_cache import CachedManifest, ParsedManifestCache
@@ -121,9 +123,7 @@ class ParallelFetcher:
         default_ttl: int = 600,
     ) -> None:
         if max_workers < 1:
-            raise ValueError(
-                f"max_workers must be >= 1, got {max_workers!r}"
-            )
+            raise ValueError(f"max_workers must be >= 1, got {max_workers!r}")
         if max_workers > _MAX_WORKERS_CEILING:
             _LOGGER.info(
                 "ParallelFetcher: clamping max_workers from %d to %d "
@@ -219,9 +219,7 @@ class ParallelFetcher:
             thread_name_prefix="pipenv-fetch",
         ) as ex:
             futures = {
-                ex.submit(
-                    self._fetch_one, idx_url, pkg, if_none_match
-                ): (idx_url, pkg)
+                ex.submit(self._fetch_one, idx_url, pkg, if_none_match): (idx_url, pkg)
                 for (idx_url, pkg, if_none_match) in to_fetch
             }
             for future in concurrent.futures.as_completed(futures):
@@ -232,8 +230,7 @@ class ParallelFetcher:
                     fetch_result = future.result()
                 except Exception as exc:
                     _LOGGER.debug(
-                        "executor surfaced unexpected exception for %s "
-                        "package=%r: %r",
+                        "executor surfaced unexpected exception for %s package=%r: %r",
                         idx_url,
                         package_name,
                         exc,
@@ -365,9 +362,9 @@ class ParallelFetcher:
         # ttl_seconds=0 → already-expired by the time we re-`get`.
         # Build the equivalent CachedManifest in-process; this is a
         # tests-and-edge-cases path, not a normal-flow one.
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return CachedManifest(
             candidates=tuple(response.candidates),
             etag=response.etag,

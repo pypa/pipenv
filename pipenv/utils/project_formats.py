@@ -48,6 +48,23 @@ def _include_group_name(entry):
     return name
 
 
+def is_application_manifest(path) -> bool:
+    """True for application manifests (no ``[project]``, no ``[build-system]``).
+
+    Unparseable manifests return False; the edit itself will surface the
+    parse error through :func:`pipenv.utils.manifest_edits`.
+    """
+    import tomllib
+
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return "project" not in data and "build-system" not in data
+
+
 def manifest_in(directory):
     """Prefer a legacy checkout, even if it also has package/build metadata."""
     directory = Path(directory)

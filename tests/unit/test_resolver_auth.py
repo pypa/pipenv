@@ -16,6 +16,7 @@ Module-level function tests (no class wrapper) for consistency with the
 considered, but Initiative G phase 1's T16 spec explicitly asks for the
 flatter module-level style, so that is what we use here.
 """
+
 from __future__ import annotations
 
 import netrc
@@ -28,7 +29,6 @@ from pipenv.resolver.auth import (
     extract_url_credentials,
     lookup_netrc_auth,
 )
-
 
 # ---------------------------------------------------------------------------
 # extract_url_credentials
@@ -50,9 +50,7 @@ def test_extract_url_credentials_plain_user_password():
 
 def test_extract_url_credentials_url_encoded_decoded():
     # ``%40`` -> ``@``, ``%23`` -> ``#``: callers receive decoded creds.
-    stripped, creds = extract_url_credentials(
-        "https://u%40e:p%23ass@host/path"
-    )
+    stripped, creds = extract_url_credentials("https://u%40e:p%23ass@host/path")
     assert stripped == "https://host/path"
     assert creds == ("u@e", "p#ass")
 
@@ -76,17 +74,13 @@ def test_extract_url_credentials_ftp_scheme_preserved():
 
 
 def test_extract_url_credentials_query_and_fragment_preserved():
-    stripped, creds = extract_url_credentials(
-        "https://u:p@h/x?q=1#frag"
-    )
+    stripped, creds = extract_url_credentials("https://u:p@h/x?q=1#frag")
     assert stripped == "https://h/x?q=1#frag"
     assert creds == ("u", "p")
 
 
 def test_extract_url_credentials_port_preserved():
-    stripped, creds = extract_url_credentials(
-        "https://u:p@host:8443/"
-    )
+    stripped, creds = extract_url_credentials("https://u:p@host:8443/")
     assert stripped == "https://host:8443/"
     assert creds == ("u", "p")
 
@@ -135,15 +129,11 @@ def test_lookup_netrc_auth_empty_file_returns_none(tmp_path, monkeypatch):
     assert lookup_netrc_auth("example.com") is None
 
 
-def test_lookup_netrc_auth_matching_host_returns_credentials(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_matching_host_returns_credentials(tmp_path, monkeypatch):
     nrc = tmp_path / ".netrc"
     _write_netrc(
         nrc,
-        "machine example.com\n"
-        "  login alice\n"
-        "  password s3cret\n",
+        "machine example.com\n  login alice\n  password s3cret\n",
     )
     monkeypatch.setenv("NETRC", str(nrc))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -152,15 +142,11 @@ def test_lookup_netrc_auth_matching_host_returns_credentials(
     assert lookup_netrc_auth("example.com") == ("alice", "s3cret")
 
 
-def test_lookup_netrc_auth_non_matching_host_returns_none(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_non_matching_host_returns_none(tmp_path, monkeypatch):
     nrc = tmp_path / ".netrc"
     _write_netrc(
         nrc,
-        "machine other.example.com\n"
-        "  login alice\n"
-        "  password s3cret\n",
+        "machine other.example.com\n  login alice\n  password s3cret\n",
     )
     monkeypatch.setenv("NETRC", str(nrc))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -227,9 +213,7 @@ def test_lookup_netrc_auth_empty_login_returns_none(tmp_path, monkeypatch):
     assert lookup_netrc_auth("example.com") is None
 
 
-def test_lookup_netrc_auth_missing_password_returns_none(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_missing_password_returns_none(tmp_path, monkeypatch):
     """An entry whose password is ``None`` is treated as no creds.
 
     We exercise this via ``monkeypatch`` on ``netrc.netrc`` to inject a
@@ -336,9 +320,7 @@ def test_lookup_netrc_auth_empty_host_returns_none(tmp_path, monkeypatch):
     assert lookup_netrc_auth("") is None
 
 
-def test_lookup_netrc_auth_falls_back_to_home_when_no_env(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_falls_back_to_home_when_no_env(tmp_path, monkeypatch):
     """No ``$NETRC``, no explicit arg → ``~/.netrc`` is consulted."""
     home_dir = tmp_path / "home"
     home_dir.mkdir()
@@ -353,9 +335,7 @@ def test_lookup_netrc_auth_falls_back_to_home_when_no_env(
     assert lookup_netrc_auth("example.com") == ("alice", "s3cret")
 
 
-def test_lookup_netrc_auth_skips_missing_explicit_then_uses_env(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_skips_missing_explicit_then_uses_env(tmp_path, monkeypatch):
     """A non-existent explicit path is skipped; the next candidate wins."""
     env_dir = tmp_path / "envdir"
     env_dir.mkdir()
@@ -368,9 +348,7 @@ def test_lookup_netrc_auth_skips_missing_explicit_then_uses_env(
     monkeypatch.setenv("HOME", str(tmp_path))
     if os.name == "nt":
         monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    got = lookup_netrc_auth(
-        "example.com", netrc_path=str(tmp_path / "does_not_exist")
-    )
+    got = lookup_netrc_auth("example.com", netrc_path=str(tmp_path / "does_not_exist"))
     assert got == ("env_user", "env_pw")
 
 
@@ -384,9 +362,7 @@ def test_lookup_netrc_auth_no_home_returns_none(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows _netrc filename only")
-def test_lookup_netrc_auth_windows_underscore_filename(
-    tmp_path, monkeypatch
-):
+def test_lookup_netrc_auth_windows_underscore_filename(tmp_path, monkeypatch):
     """On Windows the helper also looks for ``~/_netrc``."""
     home_dir = tmp_path / "home"
     home_dir.mkdir()

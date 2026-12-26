@@ -74,7 +74,7 @@ version = '2.28.1'
 
 @pytest.fixture
 def pylock_file(valid_pylock_content):
-    with tempfile.NamedTemporaryFile(mode='w+', suffix='.toml', delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode="w+", suffix=".toml", delete=False) as f:
         f.write(valid_pylock_content)
         f.flush()
         path = f.name
@@ -97,12 +97,15 @@ def test_pylock_file_from_path(pylock_file):
     assert pylock.packages[0]["name"] == "requests"
     assert pylock.packages[0]["version"] == "2.28.1"
     assert pylock.packages[1]["name"] == "pytest"
-    assert pylock.packages[1]["marker"] == "'dev' in dependency_groups or 'test' in dependency_groups"
+    assert (
+        pylock.packages[1]["marker"]
+        == "'dev' in dependency_groups or 'test' in dependency_groups"
+    )
 
 
 def test_pylock_file_invalid_version(invalid_version_pylock_content):
     """Test loading a pylock file with an invalid version."""
-    with tempfile.NamedTemporaryFile(mode='w+', suffix='.toml', delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode="w+", suffix=".toml", delete=False) as f:
         f.write(invalid_version_pylock_content)
         f.flush()
         path = f.name
@@ -117,7 +120,7 @@ def test_pylock_file_invalid_version(invalid_version_pylock_content):
 
 def test_pylock_file_missing_version(missing_version_pylock_content):
     """Test loading a pylock file with a missing version."""
-    with tempfile.NamedTemporaryFile(mode='w+', suffix='.toml', delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode="w+", suffix=".toml", delete=False) as f:
         f.write(missing_version_pylock_content)
         f.flush()
         path = f.name
@@ -446,16 +449,12 @@ def test_write_method(tmp_path):
                 "wheels": [
                     {
                         "name": "requests-2.28.1-py3-none-any.whl",
-                        "hashes": {"sha256": "test-hash"}
+                        "hashes": {"sha256": "test-hash"},
                     }
-                ]
+                ],
             }
         ],
-        "tool": {
-            "pipenv": {
-                "generated_from": "test"
-            }
-        }
+        "tool": {"pipenv": {"generated_from": "test"}},
     }
 
     pylock_path = tmp_path / "pylock.toml"
@@ -548,16 +547,22 @@ marker = "'dev' in dependency_groups"
     assert "dev-only-tool" not in package_names
 
     # Test 2: With 'dev' dependency_group
-    packages = pylock.get_packages_for_environment(extras=set(), dependency_groups={"dev"})
+    packages = pylock.get_packages_for_environment(
+        extras=set(), dependency_groups={"dev"}
+    )
     package_names = [p["name"] for p in packages]
     assert "requests" in package_names
     assert "pytest" in package_names  # 'dev' in dependency_groups evaluates to True
     assert "sphinx" not in package_names  # 'docs' not provided
-    assert "dev-only-tool" in package_names  # 'dev' in dependency_groups evaluates to True
+    assert (
+        "dev-only-tool" in package_names
+    )  # 'dev' in dependency_groups evaluates to True
     assert "cryptography" not in package_names
 
     # Test 3: With 'docs' dependency_group
-    packages = pylock.get_packages_for_environment(extras=set(), dependency_groups={"docs"})
+    packages = pylock.get_packages_for_environment(
+        extras=set(), dependency_groups={"docs"}
+    )
     package_names = [p["name"] for p in packages]
     assert "requests" in package_names
     assert "pytest" not in package_names
@@ -565,7 +570,9 @@ marker = "'dev' in dependency_groups"
     assert "dev-only-tool" not in package_names
 
     # Test 4: With 'crypto' extra
-    packages = pylock.get_packages_for_environment(extras={"crypto"}, dependency_groups=set())
+    packages = pylock.get_packages_for_environment(
+        extras={"crypto"}, dependency_groups=set()
+    )
     package_names = [p["name"] for p in packages]
     assert "requests" in package_names
     assert "cryptography" in package_names  # 'crypto' in extras evaluates to True
@@ -574,8 +581,7 @@ marker = "'dev' in dependency_groups"
 
     # Test 5: With multiple dependency_groups and extras
     packages = pylock.get_packages_for_environment(
-        extras={"crypto", "validation"},
-        dependency_groups={"dev", "docs"}
+        extras={"crypto", "validation"}, dependency_groups={"dev", "docs"}
     )
     package_names = [p["name"] for p in packages]
     assert "requests" in package_names
@@ -628,6 +634,7 @@ def test_from_lockfile_with_custom_dev_groups(tmp_path):
 
     lockfile_path = tmp_path / "Pipfile.lock"
     import json
+
     with open(lockfile_path, "w") as f:
         json.dump(lockfile_content, f)
 
@@ -691,11 +698,15 @@ def test_from_lockfile_package_in_default_and_develop_has_one_entry(
     ]:
         for groups in [{"default"}, {"dev"}, {"default", "dev"}]:
             expected = (
-                "default" in groups and (not default_markers or Marker(default_markers).evaluate(environment))
+                "default" in groups
+                and (not default_markers or Marker(default_markers).evaluate(environment))
             ) or (
-                "dev" in groups and (not develop_markers or Marker(develop_markers).evaluate(environment))
+                "dev" in groups
+                and (not develop_markers or Marker(develop_markers).evaluate(environment))
             )
-            selected = pylock.get_packages_for_environment(dependency_groups=groups, environment=environment)
+            selected = pylock.get_packages_for_environment(
+                dependency_groups=groups, environment=environment
+            )
             assert any(package["name"] == "packaging" for package in selected) == expected
     names = [p["name"] for p in pylock._narrow_package_entries()]
     assert names.count("packaging") == 1
@@ -718,6 +729,7 @@ def test_from_lockfile_adds_package_index(tmp_path):
 
     lockfile_path = tmp_path / "Pipfile.lock"
     import json
+
     with open(lockfile_path, "w") as f:
         json.dump(lockfile_content, f)
 
@@ -731,7 +743,7 @@ def test_from_lockfile_adds_package_index(tmp_path):
 
 def test_from_pyproject(tmp_path):
     """Test creating a PylockFile from pyproject.toml."""
-    pyproject_content = '''
+    pyproject_content = """
 [project]
 name = "my-project"
 version = "1.0.0"
@@ -751,7 +763,7 @@ dev = [
     "pytest>=7.0.0",
     "black>=23.0.0",
 ]
-'''
+"""
     pyproject_path = tmp_path / "pyproject.toml"
     with open(pyproject_path, "w") as f:
         f.write(pyproject_content)
@@ -849,7 +861,6 @@ dev = ["Example_Test"]
     ]
 
 
-
 # --- Tests for pylock.toml as primary lockfile (no Pipfile.lock) ---
 
 
@@ -918,7 +929,9 @@ name = "pypi"
             "hash": {"sha256": "abc123"},
             "pipfile-spec": 6,
             "requires": {},
-            "sources": [{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
+            "sources": [
+                {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+            ],
         },
         "default": {},
         "develop": {},
@@ -1302,16 +1315,21 @@ def test_deploy_checks_selected_pylock_for_pipfile_drift(tmp_path, with_legacy_l
         _write_project_pipfile(tmp_path, "1.17.0")
         legacy_lock = tmp_path / "Pipfile.lock"
         if with_legacy_lock:
-            legacy_lock.write_text(json.dumps({
-                "_meta": {
-                    "hash": {"sha256": project.pipfile.calculate_hash()},
-                    "pipfile-spec": 6,
-                    "requires": {},
-                    "sources": [],
-                },
-                "default": {},
-                "develop": {},
-            }), encoding="utf-8")
+            legacy_lock.write_text(
+                json.dumps(
+                    {
+                        "_meta": {
+                            "hash": {"sha256": project.pipfile.calculate_hash()},
+                            "pipfile-spec": 6,
+                            "requires": {},
+                            "sources": [],
+                        },
+                        "default": {},
+                        "develop": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
         original_legacy = legacy_lock.read_bytes() if with_legacy_lock else None
 
         with pytest.raises(exceptions.DeployException):
@@ -1326,7 +1344,9 @@ def test_deploy_checks_selected_pylock_for_pipfile_drift(tmp_path, with_legacy_l
 
 
 @pytest.mark.parametrize("with_legacy_lock", [False, True])
-def test_deploy_accepts_matching_pylock_hash_without_relocking(tmp_path, with_legacy_lock):
+def test_deploy_accepts_matching_pylock_hash_without_relocking(
+    tmp_path, with_legacy_lock
+):
     import json
 
     from pipenv.project import Project
@@ -1344,16 +1364,24 @@ def test_deploy_accepts_matching_pylock_hash_without_relocking(tmp_path, with_le
         if with_legacy_lock:
             meta = project.lockfile.meta()
             meta["hash"]["sha256"] = "stale"
-            legacy_lock.write_text(json.dumps({
-                "_meta": meta,
-                "default": {"six": {"version": "==1.17.0"}},
-                "develop": {},
-            }), encoding="utf-8")
+            legacy_lock.write_text(
+                json.dumps(
+                    {
+                        "_meta": meta,
+                        "default": {"six": {"version": "==1.17.0"}},
+                        "develop": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
         original_legacy = legacy_lock.read_bytes() if with_legacy_lock else None
 
         handle_lockfile(project, RoutineContext.from_cli(deploy=True))
 
-        assert project.get_or_create_lockfile(["packages"])["default"]["six"]["version"] == "==1.16.0"
+        assert (
+            project.get_or_create_lockfile(["packages"])["default"]["six"]["version"]
+            == "==1.16.0"
+        )
         assert legacy_lock.exists() == with_legacy_lock
         if with_legacy_lock:
             assert legacy_lock.read_bytes() == original_legacy
@@ -1413,12 +1441,15 @@ def test_non_deploy_drifted_pylock_relocks(tmp_path, monkeypatch):
         os.chdir(old_cwd)
 
 
-@pytest.mark.parametrize(("contents", "diagnostic"), [
-    ("not = valid [ toml", "corrupt or unreadable"),
-    ("tool = 'not a table'", "tool field must be a table"),
-    ("[tool]\npipenv = 'not a table'", "tool.pipenv field must be a table"),
-    ("[tool.pipenv]\npipfile_hash = 42", "pipfile_hash field must be a string"),
-])
+@pytest.mark.parametrize(
+    ("contents", "diagnostic"),
+    [
+        ("not = valid [ toml", "corrupt or unreadable"),
+        ("tool = 'not a table'", "tool field must be a table"),
+        ("[tool]\npipenv = 'not a table'", "tool.pipenv field must be a table"),
+        ("[tool.pipenv]\npipfile_hash = 42", "pipfile_hash field must be a string"),
+    ],
+)
 def test_deploy_aborts_on_corrupt_pylock(tmp_path, capsys, contents, diagnostic):
     """``--deploy`` aborts instead of installing from an unreadable pylock.toml."""
     from pipenv import exceptions
@@ -1480,6 +1511,8 @@ def test_non_deploy_unverifiable_pylock_relocks(tmp_path, monkeypatch, capsys, m
         assert len(calls) == 1
         assert not outdated
         output = Text.from_ansi(capsys.readouterr().err).plain
-        assert "Re-locking because pylock.toml could not be verified." in " ".join(output.split())
+        assert "Re-locking because pylock.toml could not be verified." in " ".join(
+            output.split()
+        )
     finally:
         os.chdir(old_cwd)

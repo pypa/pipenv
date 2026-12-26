@@ -4,6 +4,7 @@ Skipped unless a ``uv`` binary is on ``$PATH``.  Both tests use the
 offline ``file://`` index fixture or indexes they generate, so they need
 no network access.
 """
+
 import hashlib
 import shutil
 import subprocess
@@ -144,8 +145,8 @@ verify_ssl = true
 name = "index"
 
 [packages]
-editablepkg = {{path = "{tmp_path / 'editablepkg'}", editable = true, extras = ["test"], markers = "os_name != 'nonexistent'"}}
-plainpkg = {{path = "{tmp_path / 'plainpkg'}", extras = ["test"]}}
+editablepkg = {{path="{tmp_path / "editablepkg"}", editable=true, extras=["test"], markers="os_name != 'nonexistent'"}}
+plainpkg = {{path = "{tmp_path / "plainpkg"}", extras = ["test"]}}
 localwheel = {{file = "{wheel}"}}
 gitpkg = {{git = "{repo.as_uri()}", subdirectory = "sub", extras = ["test"], markers = "os_name != 'nonexistent'"}}
 """

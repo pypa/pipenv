@@ -13,6 +13,7 @@ from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
+from pipenv.utils.internet import url_scheme
 
 
 def parse_package_list(text):
@@ -45,9 +46,7 @@ def parse_package_list(text):
             entry["extras"] = sorted(req.extras)
         if req.marker:
             entry["markers"] = str(req.marker)
-        entries[canonicalize_name(req.name)] = (
-            version if len(entry) == 1 else entry
-        )
+        entries[canonicalize_name(req.name)] = version if len(entry) == 1 else entry
     return entries, rejected
 
 
@@ -73,7 +72,7 @@ def _ask_packages(question, interactive):
         if not rejected:
             return entries
         err.print(
-            f"[yellow]Not a plain requirement: {', '.join(rejected)}.[/yellow] "
+            f"[yellow]Not a plain requirement: {rich_escape(', '.join(rejected))}.[/yellow] "
             "Add those afterwards with [bold]pipenv install[/bold]."
         )
 
@@ -126,7 +125,9 @@ def do_project_init(project, ctx, yes=False, install=None):
         from pipenv.utils.project_formats import default_manifest, manifest_in
 
         directory = project._original_dir
-        project.pipfile._location = str(manifest_in(directory) or default_manifest(directory))
+        project.pipfile._location = str(
+            manifest_in(directory) or default_manifest(directory)
+        )
         project.pipfile._parsed_cache = None
         project.pipfile._name = None
     pipfile_path = Path(project.pipfile.location)
@@ -167,7 +168,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     url = _ask("Package index URL", source["url"], interactive).strip()
     if url and url != source["url"]:
         source["url"] = url
-        source["verify_ssl"] = url.startswith("https")
+        source["verify_ssl"] = url_scheme(url) == "https"
 
     for category, label in (("packages", "Packages"), ("dev-packages", "Dev packages")):
         entries = _ask_packages(
@@ -281,11 +282,7 @@ def _iter_candidate_packages(root):
             continue
         for child in sorted(base.iterdir()):
             name = child.name
-            if (
-                not child.is_dir()
-                or name.startswith(".")
-                or name == "__pycache__"
-            ):
+            if not child.is_dir() or name.startswith(".") or name == "__pycache__":
                 continue
             try:
                 validate_import_name(name)
@@ -324,10 +321,7 @@ def _resolve_import_name_and_layout(args, root, name, interactive, problems):
         except ImportNameError as exc:
             if interactive:
                 value = (
-                    Prompt.ask(
-                        f"Import name ({exc})", console=err, default=""
-                    )
-                    or ""
+                    Prompt.ask(f"Import name ({exc})", console=err, default="") or ""
                 ).strip()
                 try:
                     import_name = validate_import_name(value)
@@ -367,8 +361,7 @@ def _resolve_import_name_and_layout(args, root, name, interactive, problems):
         layout = _detect_layout(root, chosen)
         if layout is None:
             problems.append(
-                f"import-name: no package directory matches {chosen!r} "
-                f"(found: {listing})"
+                f"import-name: no package directory matches {chosen!r} (found: {listing})"
             )
             return None, None
         return chosen, layout
@@ -589,9 +582,7 @@ def _render(old_text, mutator):
 def _diff(old_text, new_text, old_label, new_label):
     from pipenv.utils.toml_edit import unified_diff
 
-    return unified_diff(
-        _normalize_newlines(old_text), new_text, old_label, new_label
-    )
+    return unified_diff(_normalize_newlines(old_text), new_text, old_label, new_label)
 
 
 def do_package_init(args, state=None):
@@ -650,9 +641,7 @@ def do_package_init(args, state=None):
         _, build_backend = _BACKENDS[backend_family]
         backend_note = f"backend: {backend_family} (added: {build_backend})"
 
-    discovery_action, discovery_note = _discovery_decision(
-        doc, backend_family, layout
-    )
+    discovery_action, discovery_note = _discovery_decision(doc, backend_family, layout)
 
     # --- case: [project] already present -----------------------------------
     overwrite_project = False

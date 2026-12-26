@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path, PurePosixPath
@@ -15,13 +16,6 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import (
     TYPE_CHECKING,
     Any,
-    Dict,
-    List,
-    Mapping,
-    Optional,
-    Sequence,
-    Tuple,
-    Union,
     overload,
 )
 from urllib.parse import unquote, urlparse, urlsplit, urlunparse, urlunsplit
@@ -37,7 +31,6 @@ from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 # function-scope-only and lazy-imported inside their callers so
 # ``import pipenv.utils.dependencies`` does not force the heavy
 # pip-internal chain.
-from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
     Marker,
@@ -75,6 +68,11 @@ from .constants import (
 from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
+
+# Same pattern as ``COMPARE_OP`` in ``distlib.util``.  Importing it from
+# there would load ``ssl``, ``http.client`` and ``xmlrpc`` on every
+# ``pipenv`` startup.
+COMPARE_OP = re.compile(r"^(<=?|>=?|={2,3}|[~!]=)\s*")
 
 
 def get_version(pipfile_entry):
@@ -211,7 +209,7 @@ def pep423_name(name):
     return name
 
 
-def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
+def _strip_extra_marker_clauses(marker: Marker) -> Marker | None:
     """Return ``marker`` without comparisons against the ``extra`` variable.
 
     Extra gates are resolved by the time a dependency is locked or converted
@@ -261,7 +259,7 @@ def _strip_extra_marker_clauses(marker: Marker) -> Optional[Marker]:
         return None
 
 
-def translate_markers(pipfile_entry: Mapping[str, Any]) -> Dict[str, Any]:
+def translate_markers(pipfile_entry: Mapping[str, Any]) -> dict[str, Any]:
     from pipenv.patched.pip._vendor.packaging.markers import default_environment
 
     allowed_marker_keys = ["markers"] + list(default_environment().keys())
@@ -511,6 +509,23 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
     return uri
 
 
+# ``user@host:path``, the shorthand git accepts for ssh.  It has no scheme.
+_GIT_SSH_SHORTHAND = re.compile(r"(?:git\+)?[^@/\s]+@[^@:/\s]+:")
+
+
+def _expand_git_ssh_shorthand(vcs_url: str) -> str:
+    """Write ``git@host:org/repo.git`` as ``ssh://git@host/org/repo.git``.
+
+    pip reads neither ``name @ git+git@host:path`` nor the editable form, and
+    ``urlparse`` takes the whole shorthand for a path, so its "@" looks like the
+    start of a ref.  Any other URL, and a ``git+`` prefix, is kept.
+    """
+    if "://" in vcs_url or not _GIT_SSH_SHORTHAND.match(vcs_url):
+        return vcs_url
+    expanded = add_ssh_scheme_to_git_uri(f"git+{vcs_url.removeprefix('git+')}")
+    return expanded if vcs_url.startswith("git+") else expanded.removeprefix("git+")
+
+
 def is_vcs(
     pipfile_entry: Mapping[str, Any] | str | None,
 ) -> bool:
@@ -716,7 +731,7 @@ def clean_resolved_dep(  # noqa: PLR0912
     return {name: lockfile}
 
 
-def as_pipfile(dep: InstallRequirement) -> Dict[str, Any]:
+def as_pipfile(dep: InstallRequirement) -> dict[str, Any]:
     """Create a pipfile entry for the given InstallRequirement."""
     pipfile_dict = {}
     name = dep.name
@@ -788,7 +803,7 @@ def is_editable_path(path):
 
 def dependency_as_pip_install_line(
     dep_name: str,
-    dep: Union[str, Mapping],
+    dep: str | Mapping,
     include_hashes: bool,
     include_markers: bool,
     include_index: bool,
@@ -839,7 +854,7 @@ def dependency_as_pip_install_line(
                     req_str = f"{location}{extras}"
                 # Add markers for file/path dependencies
                 if include_markers and dep.get("markers"):
-                    req_str = f'{req_str}; {dep["markers"]}'
+                    req_str = f"{req_str}; {dep['markers']}"
                 line.append(req_str)
                 break
         else:
@@ -855,7 +870,7 @@ def dependency_as_pip_install_line(
                         version = f"=={version}"
                     line[-1] += version
             if include_markers and dep.get("markers"):
-                line[-1] = f'{line[-1]}; {dep["markers"]}'
+                line[-1] = f"{line[-1]}; {dep['markers']}"
 
             if include_hashes and dep.get("hashes"):
                 line.extend([f" --hash={hash}" for hash in dep["hashes"]])
@@ -869,21 +884,14 @@ def dependency_as_pip_install_line(
             line.extend(index_list)
     elif vcs and vcs in dep:  # VCS Requirements
         extras = ""
-        ref = ""
-        if dep.get("ref"):
-            ref = f"@{dep['ref']}"
         if "extras" in dep:
             extras = f"[{','.join(dep['extras'])}]"
-        include_vcs = "" if f"{vcs}+" in dep[vcs] else f"{vcs}+"
-        vcs_url = dep[vcs]
+        vcs_url = _vcs_url_with_ref(vcs, dep[vcs], dep.get("ref", ""))
+        include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
-        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(vcs_url)):
-            # The ref belongs to the URL path, before any fragment the URL
-            # already carries (``#egg=``); appended after it, it ends up in
-            # the egg name and pip rejects the line with InvalidEggFragment.
-            url, fragment_sep, fragment = dep[vcs].partition("#")
-            editable_url = f"{include_vcs}{url}{ref}{fragment_sep}{fragment}"
-            if "#egg=" not in dep[vcs]:
+        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(dep[vcs])):
+            editable_url = f"{include_vcs}{vcs_url}"
+            if "#egg=" not in vcs_url:
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
                 git_req = f"-e {editable_url}#egg={dep_name}"
@@ -897,11 +905,11 @@ def dependency_as_pip_install_line(
         else:
             if "#egg=" in vcs_url:
                 vcs_url = vcs_url.split("#egg=")[0]
-            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}{ref}"
+            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}"
             git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
-                git_req = f'{git_req} ; {dep["markers"]}'
+                git_req = f"{git_req} ; {dep['markers']}"
 
         line.append(git_req)
 
@@ -1289,7 +1297,9 @@ def determine_vcs_revision_hash(
         return repo_backend.get_revision(checkout_directory)
     except Exception as e:
         err.print(
-            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}."
+            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}.",
+            markup=False,
+            emoji=False,
         )
         return revision
 
@@ -1497,18 +1507,18 @@ def expand_env_variables(line: str) -> str:
 
 def expansive_install_req_from_line(
     pip_line: str,
-    comes_from: Optional[Union[str, InstallRequirement]] = None,
+    comes_from: str | InstallRequirement | None = None,
     *,
-    use_pep517: Optional[bool] = None,
+    use_pep517: bool | None = None,
     isolated: bool = False,
-    global_options: Optional[List[str]] = None,
-    hash_options: Optional[Dict[str, List[str]]] = None,
+    global_options: list[str] | None = None,
+    hash_options: dict[str, list[str]] | None = None,
     constraint: bool = False,
-    line_source: Optional[str] = None,
+    line_source: str | None = None,
     user_supplied: bool = False,
-    config_settings: Optional[Dict[str, Union[str, List[str]]]] = None,
+    config_settings: dict[str, str | list[str]] | None = None,
     expand_env: bool = False,
-) -> Tuple[InstallRequirement, Optional[str]]:
+) -> tuple[InstallRequirement, str | None]:
     """Create an InstallRequirement from a pip-style requirement line.
     InstallRequirement is a pip internal construct that represents an installable requirement,
     and is used as an intermediary between the pip command and the resolver.
@@ -1709,19 +1719,23 @@ def normalize_vcs_url(vcs_url):
     return vcs_url, vcs_ref
 
 
-def _vcs_url_with_ref(vcs_url, ref=""):
+def _vcs_url_with_ref(vcs, vcs_url, ref=""):
     """Put ``ref`` at the end of the URL path, before any query or fragment.
 
     A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
     empty. An "@" in the netloc (credentials, ssh user) is not a ref.
     """
-    parsed_url = urlparse(vcs_url)
-    repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
-    if not separator:
-        repository_path, inline_ref = parsed_url.path, ""
-    ref = ref or inline_ref
-    path = f"{repository_path}@{ref}" if ref else repository_path
-    return parsed_url._replace(path=path).geturl()
+    if vcs == "git":
+        vcs_url = _expand_git_ssh_shorthand(vcs_url)
+    if not ref:
+        return vcs_url
+
+    # Parse the transport alone so git+file:/// retains all three slashes.
+    prefix = f"{vcs}+" if vcs_url.startswith(f"{vcs}+") else ""
+    parsed_url = urlparse(vcs_url.removeprefix(prefix))
+    repository_path = parsed_url.path.rsplit("@", 1)[0]
+    path = f"{repository_path}@{ref}"
+    return prefix + parsed_url._replace(path=path).geturl()
 
 
 def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
@@ -1764,7 +1778,9 @@ class VCSURLProcessor:
         try:
             return cls.ENV_VAR_PATTERN.sub(_replace_var, value)
         except Exception as e:
-            raise PipenvUsageError(f"Error expanding environment variables: {str(e)}")
+            raise PipenvUsageError(
+                f"Error expanding environment variables: {str(e)}"
+            ) from e
 
     @classmethod
     def process_vcs_url(cls, url: str) -> str:
@@ -1798,7 +1814,7 @@ class VCSURLProcessor:
         return urlunparse(tuple(processed_parts))
 
 
-def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
+def _validate_pipfile_entry(name: str, pipfile_dict: dict[str, Any]) -> None:
     """Warn or raise when a Pipfile entry contains unrecognised keys.
 
     This catches common mistakes such as writing ``commit = "hash"`` instead
@@ -1818,13 +1834,13 @@ def _validate_pipfile_entry(name: str, pipfile_dict: Dict[str, Any]) -> None:
 
 
 def install_req_from_pipfile(
-    name: str, pipfile: Union[str, Dict[str, Any]]
-) -> Tuple[Any, Any, str]:
+    name: str, pipfile: str | dict[str, Any]
+) -> tuple[Any, Any, str]:
     """
     Creates an InstallRequirement from a name and a pipfile entry.
     Enhanced to handle environment variables within VCS URLs.
     """
-    _pipfile: Dict[str, Any] = {}
+    _pipfile: dict[str, Any] = {}
     vcs = None
 
     if hasattr(pipfile, "keys"):
@@ -1860,7 +1876,7 @@ def install_req_from_pipfile(
             # "name[extras] @ url" form — appending them to the URL would
             # make pip read the revision as "<ref>[extras]", which git
             # cannot check out because brackets are invalid in refnames.
-            req_str = _vcs_url_with_ref(vcs_url, ref)
+            req_str = _vcs_url_with_ref(vcs, vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
             req_str = _vcs_url_with_subdirectory(req_str, subdirectory)
@@ -1872,7 +1888,7 @@ def install_req_from_pipfile(
         except PipenvUsageError as e:
             raise PipenvUsageError(
                 f"Error processing VCS URL for requirement '{name}': {str(e)}"
-            )
+            ) from e
     else:
         # Handle non-VCS requirements (unchanged)
         req_str = handle_non_vcs_requirement(name, _pipfile, extras_str)
@@ -1893,7 +1909,7 @@ def install_req_from_pipfile(
 
 
 def handle_non_vcs_requirement(
-    name: str, _pipfile: Dict[str, Any], extras_str: str
+    name: str, _pipfile: dict[str, Any], extras_str: str
 ) -> str:
     """Helper function to handle non-VCS requirements."""
     if "path" in _pipfile:
@@ -2331,7 +2347,7 @@ def requirement_from_lockfile(
     for vcs in VCS_LIST:
         if vcs in package_info:
             vcs_url = package_info[vcs]
-            vcs_url = _vcs_url_with_ref(vcs_url, package_info.get("ref", ""))
+            vcs_url = _vcs_url_with_ref(vcs, vcs_url, package_info.get("ref", ""))
             extras = (
                 "[{}]".format(",".join(package_info.get("extras", [])))
                 if "extras" in package_info
@@ -2481,8 +2497,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            if ref:
-                vcs_url = _vcs_url_with_ref(vcs_url, ref)
+            vcs_url = _vcs_url_with_ref(vcs_type, vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""

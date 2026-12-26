@@ -26,25 +26,25 @@ NO_SOURCE_NO_LEADING_NEWLINE = '[packages]\nrequests = "*"\n'
 NO_SOURCE_LEADING_BLANK_LINES = '\n\n[packages]\nrequests = "*"\n'
 
 PLURAL_SOURCES = (
-    '[[sources]]\n'
+    "[[sources]]\n"
     'name = "custom"\n'
     'url = "https://example.com/simple"\n'
-    'verify_ssl = false\n'
-    '\n'
-    '[packages]\n'
+    "verify_ssl = false\n"
+    "\n"
+    "[packages]\n"
     'requests = "*"\n'
 )
 
 CONFORMANT = (
-    '[[source]]\n'
+    "[[source]]\n"
     'name = "pypi"\n'
     'url = "https://pypi.org/simple"\n'
-    'verify_ssl = true\n'
-    '\n'
-    '[packages]\n'
+    "verify_ssl = true\n"
+    "\n"
+    "[packages]\n"
     'requests = "*"\n'
-    '\n'
-    '[dev-packages]\n'
+    "\n"
+    "[dev-packages]\n"
 )
 
 

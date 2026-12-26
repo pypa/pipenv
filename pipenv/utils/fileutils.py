@@ -5,12 +5,12 @@ import io
 import os
 import sys
 import warnings
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Optional
 from urllib import parse as urllib_parse
-from urllib import request as urllib_request
 from urllib.parse import quote
 
 if TYPE_CHECKING:
@@ -29,8 +29,8 @@ def is_file_url(url: Any) -> bool:
     if not isinstance(url, str):
         try:
             url = url.url
-        except AttributeError:
-            raise ValueError(f"Cannot parse url from unknown type: {url!r}")
+        except AttributeError as exc:
+            raise ValueError(f"Cannot parse url from unknown type: {url!r}") from exc
     return urllib_parse.urlparse(url.lower()).scheme == "file"
 
 
@@ -47,7 +47,10 @@ def url_to_path(url: str) -> Path:
     elif netloc:
         netloc = "\\\\" + netloc
 
-    path_str = urllib_request.url2pathname(netloc + path)
+    # Lazy: ``urllib.request`` loads ``http.client`` and ``ssl``.
+    from urllib.request import url2pathname
+
+    path_str = url2pathname(netloc + path)
     return Path(path_str)
 
 
@@ -158,8 +161,8 @@ def open_file(link, session: Optional["PipSession"] = None, stream: bool = False
     if not isinstance(link, str):
         try:
             link = link.url_without_fragment
-        except AttributeError:
-            raise ValueError(f"Cannot parse url from unknown type: {link!r}")
+        except AttributeError as exc:
+            raise ValueError(f"Cannot parse url from unknown type: {link!r}") from exc
 
     if not is_valid_url(link):
         path_obj = Path(link)

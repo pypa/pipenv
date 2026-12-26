@@ -123,9 +123,9 @@ def test_maintain_file_line_endings(pipenv_instance_file_pypi, newlines):
             with open(fn) as f:
                 f.read()  # Consumes the content to detect newlines.
                 actual_newlines = f.newlines
-            assert (
-                actual_newlines == newlines
-            ), f"{actual_newlines!r} != {newlines!r} for {fn}"
+            assert actual_newlines == newlines, (
+                f"{actual_newlines!r} != {newlines!r} for {fn}"
+            )
 
 
 @pytest.mark.project
@@ -215,6 +215,7 @@ def test_proper_names_unmanaged_virtualenv(pipenv_instance_file_pypi):
         except Exception:
             # Skip test if virtualenv module is not available
             import pytest
+
             pytest.skip("virtualenv module not available")
         project = Project()
         assert project.pipfile.proper_names == []

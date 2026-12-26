@@ -10,4 +10,5 @@ For pyproject.toml projects, uninstalling a direct project or group
 dependency refreshes an existing lock unless ``--skip-lock`` is set.
 On Windows, ``pipenv new`` uses defaults without prompting when stdin
 is redirected from ``NUL``.
+Application locks select the ``app`` group by default for sync and requirements export.
 See `PR #7029 <https://github.com/pypa/pipenv/pull/7029>`_.

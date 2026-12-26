@@ -14,7 +14,8 @@ def test_editable_vcs_reinstall(pipenv_instance_file_pypi, local_gunicorn_git_re
         # Create a Pipfile with an editable VCS dependency, cloned from a
         # local git repo (file://) standing in for the real github.com one.
         with open(p.pipfile_path, "w") as f:
-            f.write(f"""
+            f.write(
+                f"""
 [[source]]
 url = "{p.index_url}"
 verify_ssl = true
@@ -22,7 +23,8 @@ name = "pypi"
 
 [packages]
 gunicorn = {{git = "{local_gunicorn_git_repo.as_uri()}", ref = "23.0.0", editable = true}}
-            """.strip())
+            """.strip()
+            )
 
         # Install the dependency
         c = p.pipenv("install")
@@ -36,7 +38,9 @@ gunicorn = {{git = "{local_gunicorn_git_repo.as_uri()}", ref = "23.0.0", editabl
 
         # Check if either src directory exists
         src_dir = src_dir_project if src_dir_project.exists() else src_dir_venv
-        assert src_dir.exists(), f"src directory was not created in either {src_dir_project} or {src_dir_venv}"
+        assert src_dir.exists(), (
+            f"src directory was not created in either {src_dir_project} or {src_dir_venv}"
+        )
         assert any(src_dir.iterdir()), "src directory is empty"
 
         # Import the package to verify it's installed correctly
@@ -60,7 +64,9 @@ gunicorn = {{git = "{local_gunicorn_git_repo.as_uri()}", ref = "23.0.0", editabl
 
         # Check if either src directory exists
         src_dir = src_dir_project if src_dir_project.exists() else src_dir_venv
-        assert src_dir.exists(), f"src directory was not recreated in either {src_dir_project} or {src_dir_venv}"
+        assert src_dir.exists(), (
+            f"src directory was not recreated in either {src_dir_project} or {src_dir_venv}"
+        )
         assert any(src_dir.iterdir()), "recreated src directory is empty"
 
         # Import the package again to verify it's reinstalled correctly

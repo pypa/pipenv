@@ -198,7 +198,9 @@ def test_sources_get_index_by_name_returns_match(project_multi):
 def test_sources_src_name_from_url_synthesises_unique(project_single):
     """``Sources.src_name_from_url`` produces a non-empty name string for
     a new URL not already present in the Pipfile."""
-    name = project_single.sources.src_name_from_url("https://my-custom-index.example.com/simple")
+    name = project_single.sources.src_name_from_url(
+        "https://my-custom-index.example.com/simple"
+    )
     assert name
     assert isinstance(name, str)
 
@@ -235,13 +237,34 @@ def test_sources_populate_source_fills_defaults():
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        # URL schemes are case-insensitive: an uppercase HTTPS source is
+        # still TLS-verified and must not gain a --trusted-host flag.
+        ("HTTPS://example.org/simple", True),
+        ("Https://example.org/simple", True),
+        # Only the scheme counts: "https://" appearing in the path of a
+        # plain-http source does not make it secure.
+        ("http://example.org/https://mirror.example/simple", False),
+        ("HTTP://example.org/simple", False),
+    ],
+)
+def test_sources_populate_source_verify_ssl_uses_scheme(url, expected):
+    out = Sources.populate_source({"url": url})
+    assert out["verify_ssl"] is expected
+
+
+@pytest.mark.utils
 def test_sources_populate_source_coerces_verify_ssl_string():
     """String ``verify_ssl`` values are coerced to bool."""
-    out = Sources.populate_source({
-        "url": "https://example.org/simple",
-        "name": "x",
-        "verify_ssl": "false",
-    })
+    out = Sources.populate_source(
+        {
+            "url": "https://example.org/simple",
+            "name": "x",
+            "verify_ssl": "false",
+        }
+    )
     assert out["verify_ssl"] is False
 
 
@@ -288,7 +311,9 @@ def _hashes_from_index(project, pages, requirement):
     ireq = mock.Mock(specifier=SpecifierSet(requirement))
     ireq.name = "pkg"
     with mock.patch.object(
-        project.sources, "get_requests_session_for_source", return_value=mock.Mock(get=get)
+        project.sources,
+        "get_requests_session_for_source",
+        return_value=mock.Mock(get=get),
     ):
         hashes = project.sources.get_hashes_from_remote_index_urls(
             ireq, {"name": "private", "url": "https://idx.example.com/simple"}

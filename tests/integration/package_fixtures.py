@@ -27,7 +27,8 @@ def add_to_index(root, name, version, *, requires=(), extras=()):
     directory = root / name
     wheel = write_wheel(directory, name, version, requires=requires, extras=extras)
     links = "".join(
-        f'<a href="{file.name}">{file.name}</a>' for file in sorted(directory.glob("*.whl"))
+        f'<a href="{file.name}">{file.name}</a>'
+        for file in sorted(directory.glob("*.whl"))
     )
     (directory / "index.html").write_text(f"<html><body>{links}</body></html>")
     return wheel

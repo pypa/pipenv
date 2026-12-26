@@ -136,7 +136,8 @@ def _prefetch_index_manifests_if_enabled(
     if (
         setting is None
         and len(sources) == 1
-        and sources[0].get("url") in ("https://pypi.org/simple", "https://pypi.org/simple/")
+        and sources[0].get("url")
+        in ("https://pypi.org/simple", "https://pypi.org/simple/")
         and sources[0].get("verify_ssl", True)
     ):
         return
@@ -268,8 +269,7 @@ def _prefetch_index_manifests_if_enabled(
         unique_names = len({name for (_, name, _) in targets})
         try:
             err.print(
-                f"[dim]Prefetched {unique_names} package indexes "
-                f"in {elapsed:.2f}s.[/dim]"
+                f"[dim]Prefetched {unique_names} package indexes in {elapsed:.2f}s.[/dim]"
             )
         except Exception:
             # Even logging failures must not break the lock.
@@ -295,9 +295,7 @@ def do_lock(project, ctx: RoutineContext):
     pre = policy.pre
     quiet = exec_opts.quiet
     write = exec_opts.write
-    extra_pip_args = (
-        list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
-    )
+    extra_pip_args = list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
     categories = list(sel.categories) if sel.categories else None
 
     # T_PLUMBING (Initiative G phase 3): backend selection.
@@ -483,10 +481,10 @@ def do_lock(project, ctx: RoutineContext):
             # The resolver already printed pip's message; a traceback for
             # an unresolvable requirement is just noise.
             if project.s.is_verbose():
-                err.print(traceback.format_exc())
+                err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
         except Exception:
-            err.print(traceback.format_exc())
+            err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
 
         # After resolving default, capture the resolved pins for constraining

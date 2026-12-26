@@ -36,9 +36,7 @@ def do_sync(project, ctx: RoutineContext):
     # Removing everything not in the lockfile from a system interpreter
     # would uninstall unrelated packages, so only allow it in a virtualenv.
     if policy.clean and target.system:
-        err.print(
-            "[bold red]--clean cannot be used with --system.[/bold red]"
-        )
+        err.print("[bold red]--clean cannot be used with --system.[/bold red]")
         sys.exit(1)
 
     # Ensure that virtualenv is available if not system.

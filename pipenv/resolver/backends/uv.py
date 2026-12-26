@@ -49,6 +49,7 @@ package's ``Requires-Python`` into its ``markers``; uv does not report
 ``Requires-Python``, so those markers are absent.  They are always true
 for the environment the lockfile was resolved for.
 """
+
 from __future__ import annotations
 
 import json
@@ -60,9 +61,10 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from pipenv.resolver.backends._pipfile import pipfile_context as _pipfile_context
@@ -200,10 +202,7 @@ class UvBackend:
                 + " ".join(request.extra_pip_args)
             )
 
-        index_pins = {
-            _canonical(name): index
-            for name, index in foreign_pins.items()
-        }
+        index_pins = {_canonical(name): index for name, index in foreign_pins.items()}
         for dep in deps:
             if dep.index:
                 index_pins[_canonical(dep.name)] = dep.index
@@ -211,9 +210,7 @@ class UvBackend:
         # restricts nothing: the package resolves from the primary index.
         # Direct references (VCS, file, path) don't come from an index.
         known = set(url_to_name.values())
-        direct = {
-            _canonical(dep.name) for dep in deps if dep.vcs or dep.file or dep.path
-        }
+        direct = {_canonical(dep.name) for dep in deps if dep.vcs or dep.file or dep.path}
         index_pins = {
             k: v for k, v in index_pins.items() if v in known and k not in direct
         }
@@ -224,7 +221,8 @@ class UvBackend:
         # primary index.
         top_level = {_canonical(dep.name) for dep in deps}
         pin_only = frozenset(
-            k for k, v in index_pins.items()
+            k
+            for k, v in index_pins.items()
             if k not in top_level and v != sources[0].name
         )
         pyproject = workdir / "pyproject.toml"
@@ -350,9 +348,7 @@ def _parse_spec(
         # Pipfile asks for, and leaves out the markers.
         if isinstance(pipfile_entry, dict):
             editable = bool(entry.get("editable"))
-        text = _legacy_vcs_to_pep508(
-            name, text, translate_markers(entry).get("markers")
-        )
+        text = _legacy_vcs_to_pep508(name, text, translate_markers(entry).get("markers"))
     elif " @ " in text:
         # The install line has ``URL; marker``, but PEP 508 requires
         # whitespace after a URL.
@@ -572,9 +568,7 @@ def _translate(
     from pipenv.utils.dependencies import pep423_name
 
     top_level = {_canonical(dep.name): dep for dep in deps}
-    by_path = {
-        os.path.normcase(dep.abs_path): dep for dep in deps if dep.abs_path
-    }
+    by_path = {os.path.normcase(dep.abs_path): dep for dep in deps if dep.abs_path}
 
     resolved: dict[str, tuple[_CompiledEntry, _Dependency | None, Any]] = {}
     for entry in entries:
@@ -653,7 +647,9 @@ def _translate(
         locked.append(
             LockedRequirement(
                 name=pep423_name(dep.name),
-                version=None if (dep.vcs or dep.path or dep.file) else (dep.specifier or "*"),
+                version=None
+                if (dep.vcs or dep.path or dep.file)
+                else (dep.specifier or "*"),
                 extras=dep.extras,
                 markers=dep.markers,
                 index=dep.lock_index,
@@ -755,7 +751,9 @@ def _canonical(name: str) -> str:
 
 def _uv_index_name(name: str) -> str:
     """uv index names allow only ASCII alphanumerics, ``-``, ``_``, ``.``."""
-    return "".join(c if c.isascii() and (c.isalnum() or c in "-_.") else "-" for c in name)
+    return "".join(
+        c if c.isascii() and (c.isalnum() or c in "-_.") else "-" for c in name
+    )
 
 
 def _normalize_url(url: str) -> str:

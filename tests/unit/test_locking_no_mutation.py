@@ -6,6 +6,7 @@ cached ``parsed_pipfile`` document, so the mutation persisted across the
 rest of the pipenv invocation — the next ``write_toml`` call would emit
 ``six = {}`` instead of ``six = {version = "*"}``.
 """
+
 from unittest import mock
 
 import pytest
@@ -55,9 +56,7 @@ def test_get_locked_dep_does_not_mutate_pipfile_section():
             {"name": "requests", "version": "==2.32.3"},
             {"name": "mypkg"},
         ):
-            locking.get_locked_dep(
-                project=None, dep=dep, pipfile_section=pipfile_section
-            )
+            locking.get_locked_dep(project=None, dep=dep, pipfile_section=pipfile_section)
 
     assert pipfile_section["six"] == snapshot["six"]
     assert pipfile_section["requests"] == snapshot["requests"]
@@ -90,9 +89,7 @@ def _fake_resolve_for_pipenv(request):
 
     locked = (
         LockedRequirement(name="six", version="==1.16.0"),
-        LockedRequirement(
-            name="requests", version="==2.32.3", extras=("socks",)
-        ),
+        LockedRequirement(name="requests", version="==2.32.3", extras=("socks",)),
         LockedRequirement(
             name="mypkg",
             vcs=VCSPin(
@@ -114,14 +111,16 @@ def test_missing_lock_then_write_toml_keeps_cached_pipfile_entries(
 ):
     project = project_with_cached_outline_tables
 
-    with mock.patch.object(project.s, "PIPENV_RESOLVER_PARENT_PYTHON", True), mock.patch(
-        "pipenv.resolver.core.resolve_for_pipenv", side_effect=_fake_resolve_for_pipenv
+    with (
+        mock.patch.object(project.s, "PIPENV_RESOLVER_PARENT_PYTHON", True),
+        mock.patch(
+            "pipenv.resolver.core.resolve_for_pipenv",
+            side_effect=_fake_resolve_for_pipenv,
+        ),
     ):
         do_lock(project, RoutineContext.from_cli(write=False, quiet=True))
 
-    project.pipfile.add_entry(
-        "colorama", "colorama", "*", category="packages"
-    )
+    project.pipfile.add_entry("colorama", "colorama", "*", category="packages")
     reparsed = project.pipfile.parsed["packages"]
 
     assert str(reparsed["six"]["version"]) == "*"

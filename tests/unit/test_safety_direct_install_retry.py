@@ -33,9 +33,7 @@ def _patch_common(monkeypatch, module):
     monkeypatch.setattr(module, "is_safety_installed", lambda *a, **kw: False)
 
 
-@pytest.mark.parametrize(
-    "module, func", [(check, check.do_check), (scan, scan.do_scan)]
-)
+@pytest.mark.parametrize("module, func", [(check, check.do_check), (scan, scan.do_scan)])
 def test_direct_pip_install_retry_runs(monkeypatch, module, func):
     _patch_common(monkeypatch, module)
 

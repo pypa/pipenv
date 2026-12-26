@@ -13,8 +13,14 @@ CONTENT = "# dépendances\n-i https://private.example/simple\nrequests==2.31.0\n
     "data",
     [
         pytest.param(CONTENT.encode("utf-16"), id="utf-16-bom"),
-        pytest.param(b"\xef\xbb\xbf-i https://private.example/simple\nrequests==2.31.0\n", id="utf-8-bom"),
-        pytest.param(CONTENT.encode("latin-1").replace(b"# d", b"# coding: latin-1\n# d", 1), id="coding-cookie"),
+        pytest.param(
+            b"\xef\xbb\xbf-i https://private.example/simple\nrequests==2.31.0\n",
+            id="utf-8-bom",
+        ),
+        pytest.param(
+            CONTENT.encode("latin-1").replace(b"# d", b"# coding: latin-1\n# d", 1),
+            id="coding-cookie",
+        ),
     ],
 )
 def test_import_requirements_decodes_like_pip(tmp_path, data):
@@ -23,7 +29,8 @@ def test_import_requirements_decodes_like_pip(tmp_path, data):
     project = mock.MagicMock()
 
     with mock.patch(
-        "pipenv.utils.dependencies.add_index_to_pipfile_with_trust_check", return_value="private"
+        "pipenv.utils.dependencies.add_index_to_pipfile_with_trust_check",
+        return_value="private",
     ) as add_index:
         import_requirements(project, r=str(requirements))
 
