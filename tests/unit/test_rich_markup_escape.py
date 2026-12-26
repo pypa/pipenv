@@ -431,6 +431,7 @@ def test_ensure_python_installer_messages_preserve_brackets(capsys, python_proje
     with (
         mock.patch.object(installers, "Pyenv", return_value=installer),
         mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        mock.patch.object(virtualenv, "find_python_from_py_launcher", return_value=None),
         mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
     ):
         installer.install.return_value = SimpleNamespace(stdout="")
@@ -459,6 +460,7 @@ def test_python_installer_output_is_not_changed(capsys, python_project, fails):
     with (
         mock.patch.object(installers, "Pyenv", return_value=installer),
         mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        mock.patch.object(virtualenv, "find_python_from_py_launcher", return_value=None),
         mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
     ):
         virtualenv.ensure_python(python_project, "3.12")
