@@ -23,7 +23,7 @@ from pipenv.utils.dependencies import (
     get_canonical_names,
     python_version,
 )
-from pipenv.utils.internet import is_pypi_url
+from pipenv.utils.internet import is_pypi_url, url_scheme
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
 from pipenv.utils.sources import Sources
@@ -124,7 +124,7 @@ def _parse_pip_conf_indexes(
                 {
                     "url": value,
                     "verify_ssl": not any(th in value for th in trusted_hosts)
-                    and "https://" in value,
+                    and url_scheme(value) == "https",
                     "name": f"pip_conf_index_{section}",
                 }
             )
@@ -138,7 +138,7 @@ def _parse_pip_conf_indexes(
                     {
                         "url": url,
                         "verify_ssl": not any(th in url for th in trusted_hosts)
-                        and "https://" in url,
+                        and url_scheme(url) == "https",
                         "name": f"pip_conf_extra_index_{section}{name_suffix}",
                     }
                 )
@@ -373,7 +373,7 @@ class Project:
                 continue
 
             source_name = f"pip_index_{i}"
-            verify_ssl = index.startswith("https")
+            verify_ssl = url_scheme(index) == "https"
             sources.append({"url": index, "verify_ssl": verify_ssl, "name": source_name})
 
         data = {
