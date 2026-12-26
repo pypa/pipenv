@@ -49,13 +49,17 @@ def install_pip_audit(project, system=False):
         "[yellow bold]pip-audit is required for vulnerability scanning but not installed.[/yellow bold]"
     )
 
+    # Nobody can answer the question if stdin is closed (`None`) or empty,
+    # for example in CI.
     try:
-        install = project.s.PIPENV_YES or Confirm.ask(
-            "Would you like to install pip-audit? This will not modify your Pipfile/lockfile.",
-            default=True,
+        install = project.s.PIPENV_YES or (
+            sys.stdin is not None
+            and Confirm.ask(
+                "Would you like to install pip-audit? This will not modify your Pipfile/lockfile.",
+                default=True,
+            )
         )
     except EOFError:
-        # Nobody can answer the question, for example in CI.
         console.print()
         install = False
 

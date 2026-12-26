@@ -46,10 +46,11 @@ def test_audit_exits_non_zero_when_pip_audit_is_missing_after_install(
     run.assert_not_called()
 
 
+@pytest.mark.parametrize("stdin", [io.StringIO(), None], ids=["empty", "closed"])
 @pytest.mark.parametrize("yes", [True, False])
-def test_install_pip_audit_when_nobody_can_answer(monkeypatch, audit_project, yes):
+def test_install_pip_audit_when_nobody_can_answer(monkeypatch, audit_project, stdin, yes):
     audit_project.s.PIPENV_YES = yes
-    monkeypatch.setattr("sys.stdin", io.StringIO())
+    monkeypatch.setattr("sys.stdin", stdin)
     monkeypatch.setattr(audit, "project_python", lambda *a, **kw: "python")
     run = mock.Mock(return_value=mock.Mock(returncode=0))
     monkeypatch.setattr(audit, "run_command", run)
