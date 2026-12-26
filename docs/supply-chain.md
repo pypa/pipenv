@@ -287,8 +287,8 @@ the recorded digests.
   Verified supply chains (PEP 740 attestations) ship as a separate command
   in a follow-up release; see the
   [roadmap discussion](https://github.com/pypa/pipenv/discussions/6896).
-- **No cross-target simulation.** The inventory is resolved for the current
-  interpreter only.
+- **Target selection.** Use an available Python interpreter. Arbitrary foreign
+  platform simulation is unsupported.
 - **No filename verification for `Pipfile.lock`.** Legacy locks record
   package-level digests only.
 - **No reproducible-build proof.** A passing check does not mean an sdist
