@@ -151,7 +151,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
                 )
             )
     if error is not None:
-        raise exceptions.VirtualenvCreationException(extra=f"[red]{error}[/red]")
+        raise exceptions.VirtualenvCreationException(extra=error)
 
     # Associate project directory with the environment.
     virtualenv_path = Path(project.venv_locator.location)

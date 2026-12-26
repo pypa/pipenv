@@ -1,3 +1,4 @@
+import contextlib
 import io
 import re
 from types import SimpleNamespace
@@ -333,6 +334,8 @@ BRACKETED_PATH = "/opt/[/x]/python"
 BRACKETED_REQUIREMENT = "requests[socks]==2.0"
 # ``:100:`` is an emoji code for Rich.
 COMPILER_ERROR = "src/foo.c:100:5: error in [/x]"
+# ``escape()`` doubles a backslash at the end of the text.
+TRAILING_BACKSLASH = "#define CHECK(x) \\"
 
 
 @pytest.fixture
@@ -690,7 +693,7 @@ def test_failed_pip_install_preserves_brackets(capsys, verbose):
     project = mock.MagicMock()
     project.s.is_verbose.return_value = verbose
     process = mock.Mock(returncode=1, deps={})
-    process.communicate.return_value = ("", COMPILER_ERROR)
+    process.communicate.return_value = ("", f"{COMPILER_ERROR}\n{TRAILING_BACKSLASH}")
     procs = queue.Queue()
     procs.put(process)
     with pytest.raises(InstallError) as exc_info:
@@ -699,7 +702,8 @@ def test_failed_pip_install_preserves_brackets(capsys, verbose):
     exc_info.value.show(file=shown)
 
     assert (COMPILER_ERROR in _plain(capsys.readouterr().out)) is verbose
-    assert COMPILER_ERROR in _plain(shown.getvalue())
+    lines = _plain(shown.getvalue()).splitlines()
+    assert lines[:2] == [COMPILER_ERROR, TRAILING_BACKSLASH]
 
 
 def _show(exc):
@@ -732,8 +736,9 @@ def test_exception_text_has_no_markup(name, expected):
 def test_command_output_in_exceptions_is_not_changed():
     from pipenv.exceptions import JSONParseError, PipenvCmdError
 
-    shown = _show(PipenvCmdError("make", out=COMPILER_ERROR, err=COMPILER_ERROR))
-    assert f"OUTPUT: {COMPILER_ERROR} STDERR: {COMPILER_ERROR}" in shown
+    text = f"{COMPILER_ERROR} {TRAILING_BACKSLASH}"
+    shown = _show(PipenvCmdError("make", out=text, err=text))
+    assert shown.endswith(f"OUTPUT: {text} STDERR: {text}")
 
     shown = _show(JSONParseError(COMPILER_ERROR, COMPILER_ERROR))
     assert shown.count(COMPILER_ERROR) == 2
@@ -790,15 +795,91 @@ def test_lock_traceback_preserves_brackets(capsys, monkeypatch, error):
     assert "[bold]" not in output
 
 
-def test_verbose_resolver_output_preserves_brackets(capsys):
-    from pipenv.utils import resolver
+@pytest.mark.parametrize("creator", [None, "builtin"])
+def test_virtualenv_creation_error_shows_no_markup(python_project, creator):
+    from pipenv.exceptions import VirtualenvCreationException
+    from pipenv.utils import virtualenv
+
+    python_project.s.PIPENV_VIRTUALENV_CREATOR = creator
+    text = f"RuntimeError: {COMPILER_ERROR} {TRAILING_BACKSLASH}"
+    failed = SimpleNamespace(returncode=1, stdout="", stderr=text)
+    with (
+        mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
+        mock.patch.object(virtualenv, "_create_virtualenv_cmd", return_value=["x"]),
+        mock.patch.object(virtualenv, "subprocess_run", return_value=failed),
+        pytest.raises(VirtualenvCreationException) as exc_info,
+    ):
+        virtualenv.do_create_virtualenv(python_project, python="python")
+
+    error = text if creator else f"{text} venv fallback error: {text}"
+    assert _show(exc_info.value) == f"{error} Failed to create virtual environment."
+
+
+def test_interrupted_virtualenv_creation_message():
+    from pipenv.exceptions import VirtualenvCreationException
+
+    shown = _show(VirtualenvCreationException(extra="Traceback\nKeyboardInterrupt"))
+    assert shown == (
+        "Virtualenv creation interrupted by user Failed to create virtual environment."
+    )
+
+
+@pytest.mark.parametrize(
+    ("verbose", "stderr"),
+    [
+        (True, [COMPILER_ERROR, TRAILING_BACKSLASH]),
+        (False, [f"Downloading {COMPILER_ERROR} (1 MB)"]),
+    ],
+)
+def test_live_resolver_output_is_not_changed(capsys, verbose, stderr):
+    from pipenv.utils import err, resolver
 
     project = mock.MagicMock()
-    project.s.is_verbose.return_value = True
+    project.s.is_verbose.return_value = verbose
     process = mock.Mock(args=["python"], stdout=io.StringIO(BRACKETED))
-    process.stderr = io.StringIO("")
+    process.stderr = io.StringIO("\n".join(stderr))
     process.poll.return_value = 0
+    status = SimpleNamespace(console=err)
     with mock.patch.object(resolver, "subprocess_run", return_value=process):
-        resolver.resolve(["python"], mock.Mock(), project, deadline_seconds=1)
+        resolver.resolve(["python"], status, project, deadline_seconds=1)
 
-    assert BRACKETED in _plain(capsys.readouterr().err)
+    lines = [line.strip() for line in _plain(capsys.readouterr().err).splitlines()]
+    assert lines == [*stderr, *([BRACKETED] if verbose else [])]
+
+
+@pytest.mark.parametrize("crashed", [True, False])
+def test_captured_resolver_output_is_not_changed(capsys, crashed):
+    from pathlib import Path
+
+    from pipenv.utils import resolver
+
+    text = f"{COMPILER_ERROR} {TRAILING_BACKSLASH}"
+
+    def fake_resolve(cmd, *args, **kwargs):
+        if not crashed:
+            Path(cmd[-1]).write_text("{}", encoding="utf-8")
+        return SimpleNamespace(returncode=int(crashed), stdout=text, stderr=text)
+
+    project = mock.MagicMock()
+    project.s.is_verbose.return_value = False
+    request = mock.MagicMock()
+    request.to_json_dict.return_value = {}
+    with (
+        mock.patch.object(resolver, "resolve", side_effect=fake_resolve),
+        mock.patch.object(resolver, "ResolverResponse"),
+        mock.patch.object(resolver, "_surface_resolver_log"),
+        mock.patch.object(resolver, "_dispatch_resolver_response"),
+        pytest.raises(RuntimeError) if crashed else contextlib.nullcontext(),
+    ):
+        resolver._run_resolver_subprocess(
+            request=request,
+            python_executable="python",
+            project=project,
+            st=mock.MagicMock(),
+        )
+
+    lines = _plain(capsys.readouterr().err).splitlines()
+    if crashed:
+        assert lines == [f"Output: {text}", f"Error: {text}"]
+    else:
+        assert lines == [f"Warning: {text}"]

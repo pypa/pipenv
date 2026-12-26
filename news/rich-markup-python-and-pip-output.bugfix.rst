@@ -4,4 +4,5 @@ Text in square brackets was read as Rich markup:
 and ``pipenv --python`` with an interpreter in a directory like ``/opt/[/x]/bin``
 failed with ``MarkupError``.
 A failed ``pipenv upgrade`` no longer prints ``[bold][red]ERROR[/red][/bold]``.
+A failed virtualenv creation no longer prints ``[red]`` and ``[/red]`` around the error.
 Compiler errors such as ``foo.c:100:5`` in pip output no longer show an emoji.

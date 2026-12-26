@@ -1379,11 +1379,13 @@ def resolve(cmd, st, project, *, deadline_seconds=None):
             if line.rstrip():
                 stderr_lines.append(line)
                 if is_verbose:
-                    st.console.print(rich_escape(line.rstrip()))
+                    st.console.print(line.rstrip(), markup=False, emoji=False)
                 elif _is_download_status_line(line):
                     # Always show download progress so users know pipenv is not
                     # frozen when pip is fetching a large package (issue #5718).
-                    err.print(f"  [dim]{rich_escape(line.rstrip())}[/dim]")
+                    err.print(
+                        f"  {line.rstrip()}", style="dim", markup=False, emoji=False
+                    )
 
     # Start reader threads
     stdout_thread = threading.Thread(target=read_stdout, daemon=True)
@@ -1765,7 +1767,9 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             # double-output.
             if not project.s.is_verbose() and c.stderr and c.stderr.strip():
                 err.print(
-                    f"Warning: {rich_escape(c.stderr.strip())}",
+                    f"Warning: {c.stderr.strip()}",
+                    markup=False,
+                    emoji=False,
                     overflow="ignore",
                     crop=False,
                 )
@@ -1784,8 +1788,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             )
 
         st.console.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Locking Failed!"))
-        err.print(f"Output: {rich_escape(c.stdout.strip())}")
-        err.print(f"Error: {rich_escape(c.stderr.strip())}")
+        err.print(f"Output: {c.stdout.strip()}", markup=False, emoji=False)
+        err.print(f"Error: {c.stderr.strip()}", markup=False, emoji=False)
         # Provide helpful hints for common build errors
         # See: https://github.com/pypa/pipenv/issues/6058
         combined_output = (c.stdout + c.stderr).lower()

@@ -51,18 +51,6 @@ class _FileError(_ClickException):
         self.message = hint
 
 
-def unstyle(text: str) -> str:
-    """Remove all styles from the given text."""
-    try:
-        styled_text = Text.from_markup(text)
-        stripped_text = styled_text.strip_styles()
-        return stripped_text.plain
-    except (AttributeError, MarkupError):
-        # Fallback if the expected methods are not available, or the text
-        # is not valid markup (e.g. it carries a closing-tag shape).
-        return str(text)
-
-
 class KnownException(NamedTuple):
     exception_name: str | None = None
     match_string: str | None = None
@@ -171,9 +159,9 @@ class PipenvCmdError(PipenvException):
             f"[red]Error running command:[/red] [bold]$ {rich_escape(self.cmd)}[/bold]"
         )
         if self.out:
-            console.print(f"OUTPUT: {rich_escape(self.out)}")
+            console.print(f"OUTPUT: {self.out}", markup=False)
         if self.err:
-            console.print(f"STDERR: {rich_escape(self.err)}")
+            console.print(f"STDERR: {self.err}", markup=False)
 
 
 class JSONParseError(PipenvException):
@@ -333,12 +321,9 @@ class VirtualenvCreationException(VirtualenvException):
         self.message = message
         extra = kwargs.pop("extra", None)
         if extra is not None and isinstance(extra, str):
-            extra = unstyle(f"{extra}")
             if "KeyboardInterrupt" in extra:
-                extra = "[red]Virtualenv creation interrupted by user[/red]"
-            else:
-                extra = rich_escape(extra)
-            self.extra = extra = [extra]
+                extra = "Virtualenv creation interrupted by user"
+            self.extra = extra = [Text(extra, style="red")]
         VirtualenvException.__init__(self, message, extra=extra)
 
 

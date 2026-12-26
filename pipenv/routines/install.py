@@ -13,7 +13,6 @@ from typing import Any
 
 from pipenv import environments, exceptions
 from pipenv.patched.pip._internal.exceptions import PipError
-from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
 from pipenv.utils import console, err, fileutils
@@ -1351,7 +1350,11 @@ def _cleanup_procs(project, procs):
             deps = getattr(c, "deps", {}).copy()
             # Return the subprocess' return code.
             raise exceptions.InstallError(
-                deps, extra=[rich_escape(line) for line in err_lines]
+                deps,
+                extra=[
+                    console.render_str(line, markup=False, emoji=False)
+                    for line in err_lines
+                ],
             )
 
 
