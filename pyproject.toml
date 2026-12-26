@@ -32,6 +32,7 @@ dependencies = [
   "certifi",
   "cyclonedx-python-lib>=11,<12",
   "filelock>=4.2.1",
+  "sigstore>=3,<4",
   "virtualenv>=21.14.9",
 ]
 optional-dependencies.completion = [
