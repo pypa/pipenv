@@ -204,6 +204,7 @@ def do_audit(  # noqa: PLR0913
     categories="",
     require_hashes=False,
     use_lockfile=False,
+    lockfile=None,
 ):
     """Audit packages for known security vulnerabilities using pip-audit.
 
@@ -213,29 +214,43 @@ def do_audit(  # noqa: PLR0913
     Supports auditing from:
     - The current virtualenv (default)
     - The primary Pipfile.lock or pylock.toml (with --locked)
+    - An explicit lock file (``lockfile=PATH``): project discovery is bypassed
+      entirely, pip-audit is probed with ``sys.executable`` (never
+      auto-installed; missing pip-audit exits 2), and requirement-selection
+      failures exit 2. With ``lockfile`` set, ``fix`` is rejected (exit 2)
+      because re-locking requires a project Pipfile. When no project exists,
+      the ``[pipenv]`` ``audit_ignore`` configuration is ignored silently and
+      only ``--ignore-vuln`` applies.
     """
     if dry_run and not fix:
         err.print("--dry-run requires --fix. Omit --dry-run to audit without changes.")
         sys.exit(2)
-    if not use_lockfile and (categories or require_hashes or no_deps):
+    locked = use_lockfile or lockfile is not None
+    if not locked and (categories or require_hashes or no_deps):
         err.print(
             "--categories, --require-hashes and --no-deps/--disable-pip require --locked."
         )
         sys.exit(2)
-    if use_lockfile and (local_only or (fix and (categories or skip_editable))):
+    if lockfile is not None and fix:
+        err.print(
+            "--fix is not supported with an explicit --lockfile. "
+            "Re-lock the project with 'pipenv lock' and audit with --locked instead."
+        )
+        sys.exit(2)
+    if locked and (local_only or (fix and (categories or skip_editable))):
         err.print(
             "Use --local only for installed packages and --locked --fix on the full lock."
         )
         sys.exit(2)
 
-    if use_lockfile and not project.lockfile.any_exists:
+    if use_lockfile and lockfile is None and not project.lockfile.any_exists:
         err.print("No Pipfile.lock or pylock.toml found. Run 'pipenv lock' first.")
         sys.exit(1)
 
     if not verbose:
         logging.getLogger("pipenv").setLevel(logging.ERROR if quiet else logging.WARN)
 
-    if not system:
+    if not system and lockfile is None:
         ensure_project(
             project,
             python=python,
@@ -246,15 +261,29 @@ def do_audit(  # noqa: PLR0913
         )
 
     if not quiet and not project.s.is_quiet():
-        if use_lockfile:
+        if locked:
             console.print(
                 "[bold]Auditing lockfile packages for vulnerabilities...[/bold]"
             )
         else:
             console.print("[bold]Auditing packages for vulnerabilities...[/bold]")
 
-    # Check if pip-audit is installed
-    if not is_pip_audit_installed(project, system=system):
+    # Check if pip-audit is installed. Outside a project (or with an explicit
+    # lock file) probe with the current interpreter; inside a project keep
+    # probing the project's python. pip-audit is never auto-installed when an
+    # explicit --lockfile is given.
+    if lockfile is not None:
+        pip_audit_available = is_pip_audit_installed(None)
+    else:
+        pip_audit_available = is_pip_audit_installed(project, system=system)
+
+    if not pip_audit_available:
+        if lockfile is not None:
+            err.print(
+                "[red]pip-audit is required to audit a lock file but is not installed. "
+                "Install it with 'pip install pip-audit'.[/red]"
+            )
+            sys.exit(2)
         if not install_pip_audit(project, system=system):
             console.print("[yellow]Vulnerability audit aborted.[/yellow]")
             # Nothing was audited: a non-zero exit keeps CI from reading it as a pass.
@@ -269,9 +298,19 @@ def do_audit(  # noqa: PLR0913
             sys.exit(1)
 
     try:
-        ignore = _ignore_ids(project, ignore)
-        locked_fix = use_lockfile and fix
-        cmd = [project_python(project, system=system), "-m", "pip_audit"]
+        if lockfile is not None and not project.pipfile.exists:
+            # No project: there is no [pipenv] configuration to honor, so
+            # --ignore-vuln config is ignored silently; CLI --ignore-vuln only.
+            ignore = list(dict.fromkeys(ignore or ()))
+        else:
+            ignore = _ignore_ids(project, ignore)
+        locked_fix = locked and fix
+        audit_python = (
+            sys.executable
+            if lockfile is not None
+            else project_python(project, system=system)
+        )
+        cmd = [audit_python, "-m", "pip_audit"]
         cmd.extend(
             build_audit_options(
                 strict=strict or locked_fix,
@@ -283,7 +322,7 @@ def do_audit(  # noqa: PLR0913
         report = build_audit_options(
             output=output,
             ignore=ignore,
-            fix=fix and not use_lockfile,
+            fix=fix and not locked,
             dry_run=dry_run and not locked_fix,
             descriptions=descriptions,
             aliases=aliases,
@@ -293,13 +332,17 @@ def do_audit(  # noqa: PLR0913
         with tempfile.TemporaryDirectory(prefix="pipenv-audit-") as directory:
             candidate = None
             scan = cmd
-            if use_lockfile:
+            lock = None
+            if locked:
                 from pipenv import pep508checker
                 from pipenv.routines.audit_lock import (
                     locked_command,
+                    locked_command_for_lockfile,
                     resolve_candidate,
                     show_pin_changes,
                 )
+                from pipenv.utils.pylock import PylockError
+                from pipenv.utils.supply_chain import SupplyChainError
 
                 # --system can select a different Python from the one running Pipenv.
                 probe = subprocess.run(
@@ -318,8 +361,29 @@ def do_audit(  # noqa: PLR0913
                     "no_deps": no_deps,
                 }
                 path = Path(directory) / "requirements.txt"
-                lock = project.lockfile.load_primary(**read_options)
-                scan = locked_command(cmd, path, lock, **lock_options)
+                try:
+                    if lockfile is not None:
+                        scan = locked_command_for_lockfile(
+                            cmd,
+                            path,
+                            lockfile,
+                            categories=categories,
+                            environment=environment,
+                            skip_editable=skip_editable,
+                            require_hashes=require_hashes,
+                            no_deps=no_deps,
+                        )
+                    else:
+                        lock = project.lockfile.load_primary(**read_options)
+                        scan = locked_command(cmd, path, lock, **lock_options)
+                except (SupplyChainError, PylockError, ValueError) as error:
+                    err.print(
+                        f"Error selecting locked requirements: {error}",
+                        style="red",
+                        markup=False,
+                        emoji=False,
+                    )
+                    sys.exit(2)
 
             if locked_fix or ignore:
                 affected = _findings(scan, ignore)
