@@ -589,7 +589,8 @@ def _merge_markers(existing, extra):
     """
     if not existing or not existing.strip():
         return extra
-    if extra in existing:
+    # The resolver and Pipfile can quote the same marker differently.
+    if extra in existing or Marker(extra) == Marker(existing):
         return existing
     if " or " in existing:
         existing = f"({existing})"

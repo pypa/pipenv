@@ -1,5 +1,4 @@
 import contextlib
-import os
 import sys
 import traceback
 from pathlib import Path
@@ -284,6 +283,8 @@ def do_lock(project, ctx: RoutineContext):
     ``write`` / ``quiet`` / ``pypi_mirror`` / ``categories`` /
     ``extra_pip_args``).
     """
+    from pipenv.utils.resolver import _selected_backend_for_request, venv_resolve_deps
+
     target = ctx.target_env
     policy = ctx.install_policy
     sel = ctx.package_selection
@@ -298,35 +299,7 @@ def do_lock(project, ctx: RoutineContext):
     extra_pip_args = list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
     categories = list(sel.categories) if sel.categories else None
 
-    # T_PLUMBING (Initiative G phase 3): backend selection.
-    #
-    # Precedence (matching :func:`pipenv.resolver.core._selected_backend_name`
-    # but evaluated parent-side so the choice can ride on the typed
-    # ``ResolverRequest.options.backend`` field):
-    #
-    #     1. CLI flag (``--backend NAME`` or back-compat ``--resolver NAME``)
-    #        → ``ctx.execution_options.resolver``
-    #     2. ``[pipenv] resolver_backend`` Pipfile setting (T_PLUMBING)
-    #     3. ``[pipenv] resolver`` Pipfile setting (T_F.5 back-compat)
-    #     4. ``None`` (== empty wire sentinel) — the dispatcher's
-    #        env/Pipfile/default chain in the child / in-process branch
-    #        still applies.
-    #
-    # We do NOT default to ``"pip"`` here: the empty wire sentinel keeps
-    # the default-path resolve byte-identical to today (no
-    # ``ResolverOptions.backend`` field set on the request, so
-    # ``ResolverRequest.to_json_dict`` strips it).
-    resolver_backend = exec_opts.resolver
-    if not resolver_backend:
-        try:
-            resolver_backend = project.settings.get("resolver_backend") or None
-        except Exception:  # noqa: BLE001 — Pipfile-read failure defers to default
-            resolver_backend = None
-    if not resolver_backend:
-        try:
-            resolver_backend = project.settings.get("resolver") or None
-        except Exception:  # noqa: BLE001
-            resolver_backend = None
+    resolver_backend = _selected_backend_for_request(project, exec_opts.resolver)
 
     # T17: ``--clear`` must invalidate our parsed-manifest cache in
     # addition to pip's HTTP/resolution caches.  Runs at the top of
@@ -367,16 +340,12 @@ def do_lock(project, ctx: RoutineContext):
             if not hasattr(v, "keys"):
                 del lockfile[category][k]
 
-    # Fan out top-level index lookups for pure-Python resolves.  The
-    # backend consumes the parsed cache; pip remains opt-in.  Best-effort:
-    # failures fall through to normal resolution, and --clear skips it.
+    # The pure-Python backend consumes the parsed index cache.
     _prefetch_index_manifests_if_enabled(
         project,
         lockfile_categories,
         clear=clear,
-        default_enabled=(
-            (resolver_backend or os.environ.get("PIPENV_RESOLVER")) == "pure-python"
-        ),
+        default_enabled=resolver_backend == "pure-python",
     )
 
     # Determine whether to enforce default constraints on non-default categories.
@@ -437,8 +406,6 @@ def do_lock(project, ctx: RoutineContext):
             # with) and unchanged for non-default categories.
             continue
 
-        from pipenv.utils.resolver import venv_resolve_deps
-
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
@@ -467,12 +434,6 @@ def do_lock(project, ctx: RoutineContext):
                 old_lock_data=old_lock_data,
                 extra_pip_args=extra_pip_args,
                 resolved_default_deps=category_default_deps,
-                # T_PLUMBING (Initiative G phase 3): pass the resolved
-                # backend name down to the resolver-subprocess argv /
-                # in-process driver.  ``None`` is the "not specified"
-                # sentinel; the wire-shape stays empty-string so the
-                # default ``--backend pip``-or-unset path is
-                # byte-identical to today.
                 resolver_backend=resolver_backend,
             )
         except RuntimeError:
@@ -514,7 +475,7 @@ def do_lock(project, ctx: RoutineContext):
             sys.exit(1)
         if not quiet:
             lock_name = (
-                os.path.basename(project.lockfile.pylock_output_path)
+                Path(project.lockfile.pylock_output_path).name
                 if project.settings.pylock_only
                 else "Pipfile.lock"
             )

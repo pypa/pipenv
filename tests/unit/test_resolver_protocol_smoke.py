@@ -73,7 +73,7 @@ def _build_request(
         schema_version=schema_version,
         category="default",
         packages=PackageSpecs(specs=packages),
-        options=ResolverOptions(pre=False, clear=False, system=False, verbose=False),
+        options=ResolverOptions(backend="pip"),
         sources=(Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
     )
 

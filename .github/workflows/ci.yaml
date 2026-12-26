@@ -198,16 +198,10 @@ jobs:
           path: test-reports/junit.xml
           retention-days: 7
 
-  tests-pure-python-backend:
-    # Initiative G phase 3b (T_CI1): run the full pipenv test suite
-    # under ``PIPENV_RESOLVER=pure-python`` to dogfood the new
-    # pure-Python resolver backend.  The test step is non-blocking —
-    # the acceptance gate is "matrix runs and produces a result", not
-    # "matrix passes", until the backend reaches feature parity with
-    # pip.  Ubuntu + 3.12 only at this phase to keep CI minutes
-    # reasonable; widen the matrix once the backend is consistently
-    # green.
-    name: Tests (pure-python backend) / Ubuntu / 3.12
+  tests-pip-backend:
+    # The main matrix exercises the default. Keep a separate run for
+    # projects that explicitly select pip.
+    name: Tests (pip backend) / Ubuntu / 3.12
     needs: [tests-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -232,9 +226,8 @@ jobs:
           python -m pip install -e . --upgrade
           pipenv install --deploy --dev --python=3.12
           pipenv run python -m pip install -e ".[tests,dev]" --upgrade
-      - name: Run tests with pure-python backend
-        id: pure_python_tests
-        continue-on-error: true
+      - name: Run tests with pip backend
+        id: pip_backend_tests
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
           PYTHONWARNINGS: ignore:DEPRECATION
@@ -244,24 +237,20 @@ jobs:
           PYPI_VENDOR_DIR: "./tests/pypi/"
           PYTHONIOENCODING: "utf-8"
           GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new -o CheckHostIP=no
-          # T_CI1 (Initiative G phase 3b): select the pure-Python
-          # backend via the documented env-var path.  Honoured by
-          # ``pipenv.resolver.core._selected_backend_name`` after the
-          # parent-side CLI / Pipfile chain falls through.
-          PIPENV_RESOLVER: pure-python
+          PIPENV_RESOLVER: pip
         run: |
           pipenv run pytest -ra -n auto --dist worksteal -v --fulltrace --durations=30 --junitxml=test-reports/junit.xml tests
-      - name: Upload pure-Python test report
+      - name: Upload pip backend test report
         if: ${{ !cancelled() && hashFiles('test-reports/junit.xml') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-report-pure-python-Ubuntu-3.12-attempt-${{ github.run_attempt }}
+          name: test-report-pip-Ubuntu-3.12-attempt-${{ github.run_attempt }}
           path: test-reports/junit.xml
           retention-days: 7
-      - name: Report pure-python dogfood result
+      - name: Report pip backend test result
         if: always()
         run: |
-          echo "Pure-Python backend suite outcome: ${{ steps.pure_python_tests.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pip backend suite outcome: ${{ steps.pip_backend_tests.outcome }}" >> "$GITHUB_STEP_SUMMARY"
 
   resolver-module-coverage:
     # Initiative G phase 1 (T17): enforce per-module coverage floors
@@ -320,8 +309,8 @@ jobs:
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The pure-python and uv backends are experimental; report their
-    # numbers without letting a failure there block CI.
+    # Keep the existing pip performance check and report the other
+    # backend results alongside it.
     continue-on-error: ${{ matrix.backend != 'pip' }}
     strategy:
       fail-fast: false

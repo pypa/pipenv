@@ -599,9 +599,8 @@ def _pip_resolve(request: ResolverRequest) -> ResolverResponse:
 #     1. ``ResolverOptions.backend`` on the request (the CLI flag
 #        ``--resolver NAME`` stamps it here);
 #     2. ``PIPENV_RESOLVER`` env var;
-#     3. ``[pipenv] resolver`` Pipfile setting (read via
-#        :class:`pipenv.utils.settings.Settings`);
-#     4. ``"pip"`` (the default).
+#     3. ``[pipenv] resolver_backend`` Pipfile setting, then ``resolver``;
+#     4. the registry's default backend.
 #
 # An unknown backend name yields a structured ``InternalError``
 # response — NOT a crash (sign-off answer 4 "fail loud", but loudly
@@ -623,8 +622,7 @@ def _resolver_name_from_env() -> str | None:
 
 
 def _resolver_name_from_pipfile() -> str | None:
-    """Return the ``[pipenv] resolver`` value from the current project
-    Pipfile, or ``None`` if absent / unreadable.
+    """Return the backend configured in the current Pipfile, if available.
 
     Best-effort fallback: the parent-side request builder normally stamps
     the selected backend onto ``request.options.backend`` before the wire
@@ -640,11 +638,7 @@ def _resolver_name_from_pipfile() -> str | None:
         return None
     try:
         project = Project(chdir=False)
-        # T_PLUMBING (Initiative G phase 3): prefer the documented
-        # ``resolver_backend`` key over the T_F.5 back-compat alias
-        # ``resolver``.  Either may be present; the documented spelling
-        # wins to match the parent-side precedence in
-        # :func:`pipenv.routines.lock.do_lock`.
+        # Match the precedence used when the parent builds the request.
         resolver = project.settings.get("resolver_backend") or project.settings.get(
             "resolver"
         )
@@ -666,12 +660,7 @@ def _selected_backend_name(request: ResolverRequest) -> str:
     direct callers / tests that still pass an empty backend field.  All
     four levels of the chain are individually monkey-patchable by tests.
     """
-    # 1. CLI / explicit request override: ``ResolverOptions.backend`` is
-    # the wire-level home for ``--resolver NAME``.  Empty / unset / the
-    # "pip" default all fall through to the lower precedence levels so
-    # that ``pipenv install`` without ``--resolver`` honours the Pipfile
-    # or env-var selection.  The CLI plumbing only stamps this field
-    # when the user explicitly passed ``--resolver``.
+    # 1. Backend already selected by the caller or parent process.
     cli_choice = getattr(request.options, "backend", None)
     if cli_choice:
         return str(cli_choice)
@@ -687,16 +676,13 @@ def _selected_backend_name(request: ResolverRequest) -> str:
         return pipfile_choice
 
     # 4. Default.
-    return "pip"
+    from pipenv.resolver.backends import DEFAULT_BACKEND_NAME
+
+    return DEFAULT_BACKEND_NAME
 
 
 def resolve_for_pipenv(request: ResolverRequest) -> ResolverResponse:
     """Dispatch ``request`` to the configured resolver backend.
-
-    Default behaviour (no ``--resolver`` flag, no ``PIPENV_RESOLVER``
-    env var, no ``[pipenv] resolver`` Pipfile key) is unchanged from
-    pre-T_F.5 pipenv: the pip backend is selected and the resolve flow
-    that previously lived inline here (now :func:`_pip_resolve`) runs.
 
     Unknown or unavailable backends produce a typed ``InternalError``
     response with a clear message — the function still never raises.

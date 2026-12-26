@@ -49,7 +49,9 @@ def test_uninstall_requests(pipenv_instance_file_pypi):
 
 @pytest.mark.uninstall
 @pytest.mark.install
-def test_failed_uninstall_keeps_pipfile_and_lock(pipenv_instance_pypi, tmp_path):
+def test_failed_uninstall_keeps_pipfile_and_lock(
+    pipenv_instance_pypi, tmp_path, monkeypatch
+):
     index = tmp_path / "simple"
     for name in ("okleaf", "goneleaf"):
         add_to_index(index, name, "1.0.0")
@@ -64,6 +66,8 @@ def test_failed_uninstall_keeps_pipfile_and_lock(pipenv_instance_pypi, tmp_path)
 
         # Removing okleaf resolves goneleaf again, which the index no longer has.
         shutil.rmtree(index / "goneleaf")
+        # A warm resolver cache can still satisfy the pin after the index changes.
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cold-cache"))
         result = p.pipenv("uninstall okleaf")
         assert result.returncode != 0
         assert "Removed okleaf from Pipfile." in result.stdout

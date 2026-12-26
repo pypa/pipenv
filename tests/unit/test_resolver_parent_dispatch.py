@@ -220,7 +220,7 @@ class TestBuildResolverRequest:
             resolved_default_deps=None,
             project=_stub_project(tmp_path),
         )
-        assert request.options.backend == "pip"
+        assert request.options.backend == "pure-python"
 
     def test_request_stamps_pipfile_selected_backend(self, tmp_path, monkeypatch):
         """The parent serializes the Pipfile-selected backend onto the wire
@@ -252,14 +252,14 @@ class TestBuildResolverRequest:
         """
         monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
         project = _stub_project(tmp_path)
-        project.settings = {"resolver_backend": "pure-python"}
-        assert resolver_mod._selected_backend_for_request(project) == "pure-python"
+        project.settings = {"resolver_backend": "pip"}
+        assert resolver_mod._selected_backend_for_request(project) == "pip"
 
     def test_pipfile_resolver_backend_wins_over_alias(self, tmp_path, monkeypatch):
         monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
         project = _stub_project(tmp_path)
-        project.settings = {"resolver_backend": "pure-python", "resolver": "pip"}
-        assert resolver_mod._selected_backend_for_request(project) == "pure-python"
+        project.settings = {"resolver_backend": "pip", "resolver": "uv"}
+        assert resolver_mod._selected_backend_for_request(project) == "pip"
 
     def test_explicit_and_env_backend_win_over_pipfile(self, tmp_path, monkeypatch):
         project = _stub_project(tmp_path)
@@ -269,13 +269,15 @@ class TestBuildResolverRequest:
         monkeypatch.delenv("PIPENV_RESOLVER")
         assert resolver_mod._selected_backend_for_request(project, "pip") == "pip"
 
-    def test_cache_key_uses_effective_backend_from_pipfile(self, tmp_path, monkeypatch):
-        """A Pipfile-selected backend must participate in the cache key so a
-        pip-resolved entry can't satisfy a pure-python lookup.
-        """
+    @pytest.mark.parametrize(
+        ("pipfile_backend", "expected"), [(None, "pure-python"), ("pip", "pip")]
+    )
+    def test_cache_key_uses_default_or_pipfile_backend(
+        self, tmp_path, monkeypatch, pipfile_backend, expected
+    ):
         monkeypatch.delenv("PIPENV_RESOLVER", raising=False)
         project = _stub_project(tmp_path)
-        project.settings = {"resolver_backend": "pure-python"}
+        project.settings = {"resolver_backend": pipfile_backend}
 
         observed = {}
 
@@ -306,14 +308,14 @@ class TestBuildResolverRequest:
         finally:
             resolver_mod._resolution_cache.pop("cache-key", None)
 
-        assert observed["resolver_backend"] == "pure-python"
+        assert observed["resolver_backend"] == expected
 
     def test_cache_key_uses_effective_backend_from_env(self, tmp_path, monkeypatch):
         """When ``resolver_backend`` is omitted, the cache key still uses
         the effective backend selected from ``PIPENV_RESOLVER``.
         """
         project = _stub_project(tmp_path)
-        monkeypatch.setenv("PIPENV_RESOLVER", "pure-python")
+        monkeypatch.setenv("PIPENV_RESOLVER", "uv")
 
         observed = {}
 
@@ -344,7 +346,7 @@ class TestBuildResolverRequest:
         finally:
             resolver_mod._resolution_cache.pop("cache-key", None)
 
-        assert observed["resolver_backend"] == "pure-python"
+        assert observed["resolver_backend"] == "uv"
 
 
 # ---------------------------------------------------------------------------
