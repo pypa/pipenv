@@ -37,7 +37,6 @@ gap properties set.
 This module performs no I/O and never calls ``sys.exit``.
 """
 
-from typing import List, Optional
 from urllib.parse import urlsplit
 
 from cyclonedx.model import HashAlgorithm, HashType, Property
@@ -93,7 +92,7 @@ def _make_bom() -> Bom:
     return bom
 
 
-def _host_of(ref: str) -> Optional[str]:
+def _host_of(ref: str) -> str | None:
     """Extract a bare host from a (possibly sanitized) source reference."""
     if not ref:
         return None
@@ -121,8 +120,8 @@ def _source_property(entry: InventoryEntry) -> str:
     return f"{kind} {host}" if host else kind
 
 
-def _entry_hashes(entry: InventoryEntry) -> List[HashType]:
-    hashes: List[HashType] = []
+def _entry_hashes(entry: InventoryEntry) -> list[HashType]:
+    hashes: list[HashType] = []
     for algo in sorted(SUPPORTED_HASH_ALGORITHMS):
         algorithm = SUPPORTED_HASH_ALGORITHMS[algo]
         hashes.extend(
@@ -132,7 +131,7 @@ def _entry_hashes(entry: InventoryEntry) -> List[HashType]:
     return hashes
 
 
-def _purl(entry: InventoryEntry) -> Optional[PackageURL]:
+def _purl(entry: InventoryEntry) -> PackageURL | None:
     try:
         if entry.version:
             return PackageURL(type="pypi", name=entry.name, version=entry.version)
@@ -141,7 +140,7 @@ def _purl(entry: InventoryEntry) -> Optional[PackageURL]:
         return None
 
 
-def _component_properties(entry: InventoryEntry) -> List[Property]:
+def _component_properties(entry: InventoryEntry) -> list[Property]:
     properties = [Property(name="pipenv:source", value=_source_property(entry))]
     if entry.unverifiable:
         properties.append(

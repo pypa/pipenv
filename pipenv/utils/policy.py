@@ -57,9 +57,9 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence
 from urllib.parse import urlsplit
 
 from pipenv.utils.supply_chain import (
@@ -88,7 +88,7 @@ _SCP_STYLE_RE = re.compile(r"^(?P<user>[^@/\s]+)@(?P<host>[^:/\s]+):(?P<path>\S.
 class Policy:
     """Resolved supply-chain policy. All checks default to off."""
 
-    allow_sources: List[str] = field(default_factory=list)
+    allow_sources: list[str] = field(default_factory=list)
     require_immutable_refs: bool = False
     require_hashes: bool = False
 
@@ -240,8 +240,8 @@ def _digest_violations(entry: InventoryEntry):
 
 
 def check_policy(
-    entries: Optional[Iterable[InventoryEntry]], policy: Optional[Policy]
-) -> List[PolicyViolation]:
+    entries: Iterable[InventoryEntry] | None, policy: Policy | None
+) -> list[PolicyViolation]:
     """Check ``entries`` against ``policy``; returns all violations found.
 
     Never fails fast: every violation in every selected entry is collected.
@@ -250,7 +250,7 @@ def check_policy(
     """
     if policy is None:
         policy = Policy()
-    violations: List[PolicyViolation] = []
+    violations: list[PolicyViolation] = []
     if not entries:
         return violations
     if (
@@ -296,11 +296,10 @@ def _valid_keys_message() -> str:
     return ", ".join(VALID_POLICY_KEYS)
 
 
-def _unknown_keys_error(unknown: List[str], source_desc: str) -> SupplyChainError:
+def _unknown_keys_error(unknown: list[str], source_desc: str) -> SupplyChainError:
     keys = ", ".join(sorted(unknown))
     return SupplyChainError(
-        f"{source_desc}: unknown key(s): {keys}; "
-        f"valid keys are: {_valid_keys_message()}"
+        f"{source_desc}: unknown key(s): {keys}; valid keys are: {_valid_keys_message()}"
     )
 
 

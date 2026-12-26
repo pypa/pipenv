@@ -23,7 +23,6 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 from pipenv import pep508checker
@@ -102,9 +101,9 @@ class ArtifactRef:
     algorithms are kept and flagged on the owning entry instead of dropped.
     """
 
-    filename: Optional[str]
-    url: Optional[str]
-    hashes: Dict[str, str]
+    filename: str | None
+    url: str | None
+    hashes: dict[str, str]
 
 
 @dataclass
@@ -115,26 +114,26 @@ class InventoryEntry:
     version: str
     source_kind: str  # "index" | "vcs" | "url" | "editable" | "path"
     source_ref: str
-    hashes: Dict[str, List[str]]  # algorithm -> every recorded digest
-    wheels: List[ArtifactRef]
-    sdist: Optional[ArtifactRef]
-    markers: Optional[str]
-    categories: List[str]
-    unverifiable: List[str] = field(default_factory=list)
+    hashes: dict[str, list[str]]  # algorithm -> every recorded digest
+    wheels: list[ArtifactRef]
+    sdist: ArtifactRef | None
+    markers: str | None
+    categories: list[str]
+    unverifiable: list[str] = field(default_factory=list)
 
 
 @dataclass
 class Inventory:
-    entries: List[InventoryEntry]
-    target: Dict[str, object]
-    selected_groups: List[str] = field(default_factory=list)
-    skipped_groups: List[str] = field(default_factory=list)
+    entries: list[InventoryEntry]
+    target: dict[str, object]
+    selected_groups: list[str] = field(default_factory=list)
+    skipped_groups: list[str] = field(default_factory=list)
 
     @property
     def has_gaps(self) -> bool:
         return any(entry.unverifiable for entry in self.entries)
 
-    def gap_report(self) -> List[str]:
+    def gap_report(self) -> list[str]:
         """One human-readable line per entry with unverifiable reasons."""
         lines = []
         for entry in self.entries:
@@ -144,7 +143,7 @@ class Inventory:
         return lines
 
 
-def probe_environment() -> Dict[str, str]:
+def probe_environment() -> dict[str, str]:
     """Marker variables for the running interpreter via the pep508checker probe."""
     try:
         probe = subprocess.run(
@@ -166,7 +165,7 @@ def _resolve_environment(environment):
     return dict(environment) if environment is not None else probe_environment()
 
 
-def _requested_categories(categories) -> List[str]:
+def _requested_categories(categories) -> list[str]:
     if categories is None:
         return []
     if isinstance(categories, str):
@@ -223,8 +222,8 @@ def _classify_digest(algorithm, digest):
 
 def _entry_digests(pairs):
     """Fold (algorithm, digest) pairs into ``{algo: [digests]}`` plus notes."""
-    digests: Dict[str, List[str]] = {}
-    notes: List[str] = []
+    digests: dict[str, list[str]] = {}
+    notes: list[str] = []
     for algorithm, digest in pairs:
         algo, value, usable = _classify_digest(algorithm, digest)
         if value:
@@ -403,7 +402,7 @@ def _artifact(ref, kind, notes):
     sanitized = _sanitize_url(url) if isinstance(url, str) and url else None
     if sanitized is None and isinstance(path, str) and path:
         sanitized = path
-    hashes: Dict[str, str] = {}
+    hashes: dict[str, str] = {}
     raw_hashes = ref.get("hashes")
     if raw_hashes is not None:
         if isinstance(raw_hashes, dict):
@@ -433,7 +432,7 @@ def _artifact(ref, kind, notes):
 
 def _pylock_entries(pylock, selected, statuses, categories):
     requested = _requested_categories(categories)
-    entries: List[InventoryEntry] = []
+    entries: list[InventoryEntry] = []
     for package, status in zip(selected, statuses, strict=True):
         if not isinstance(package, dict):
             raise SupplyChainError(f"Package entry must be a table: {package!r}")
@@ -444,8 +443,8 @@ def _pylock_entries(pylock, selected, statuses, categories):
         version = package.get("version")
         version = str(version) if version is not None else ""
 
-        notes: List[str] = []
-        digest_pairs: List[Tuple[str, str]] = []
+        notes: list[str] = []
+        digest_pairs: list[tuple[str, str]] = []
 
         vcs = package.get("vcs")
         directory = package.get("directory")
@@ -481,9 +480,9 @@ def _pylock_entries(pylock, selected, statuses, categories):
             source_kind = "index"
             source_ref = _sanitize_url(package.get("index") or "")
 
-        wheels: List[ArtifactRef] = []
+        wheels: list[ArtifactRef] = []
         raw_wheels = package.get("wheels")
-        artifact_notes: List[str] = []
+        artifact_notes: list[str] = []
         if raw_wheels is not None:
             if not isinstance(raw_wheels, list):
                 artifact_notes.append("unparseable-artifact")
@@ -609,7 +608,7 @@ def _select_pylock(pylock, environment, categories, extras, skip_editable):
     if environ_error is not None:
         _manual_environment_check(pylock, environment, selected)
 
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for package in selected:
         name = package.get("name")
         if isinstance(name, str):
@@ -813,7 +812,7 @@ def _pipfile_inventory(lock, pins, categories_requested, environment):
     entries = []
     for name, pin in pins.items():
         raw = pin["raw"][0] if pin["raw"] else {}
-        notes: List[str] = []
+        notes: list[str] = []
 
         source_kind, source_ref = _pipfile_source(lock, raw)
 

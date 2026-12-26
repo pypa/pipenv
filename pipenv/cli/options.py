@@ -300,7 +300,11 @@ def _add_all_categories_option(p):
 
 def _add_pre_option(p):
     p.add_argument(
-        "--pre", dest="pre", action="store_true", default=None, help="Allow pre-releases."
+        "--pre",
+        dest="pre",
+        action="store_true",
+        default=None,
+        help="Allow pre-releases.",
     )
 
 
@@ -656,6 +660,89 @@ class _PipenvArgumentParser(argparse.ArgumentParser):
         super().error(message)
 
 
+def _add_audit_subparser(subs):
+    # ── audit ─────────────────────────────────────────────────────────────────
+    p = subs.add_parser(
+        "audit",
+        add_help=False,
+        help="Audit packages for security vulnerabilities using pip-audit.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "--output",
+        "-f",
+        dest="output",
+        choices=["columns", "json", "cyclonedx-json", "cyclonedx-xml", "markdown"],
+        default="columns",
+    )
+    p.add_argument(
+        "--vulnerability-service",
+        "-s",
+        dest="vulnerability_service",
+        choices=["pypi", "osv"],
+        default="pypi",
+    )
+    p.add_argument(
+        "--ignore",
+        "--ignore-vuln",
+        "-i",
+        dest="ignore",
+        action="append",
+        help="Ignore an advisory ID or alias (repeatable).",
+    )
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Fix installed packages, or re-lock and verify the full lock with --locked.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview remediation without applying it (requires --fix).",
+    )
+    p.add_argument("--strict", dest="strict", action="store_true", default=False)
+    p.add_argument(
+        "--skip-editable", dest="skip_editable", action="store_true", default=False
+    )
+    p.add_argument(
+        "--no-deps",
+        "--disable-pip",
+        dest="no_deps",
+        action="store_true",
+        help="With --locked, omit hashes unless --require-hashes is set.",
+    )
+    p.add_argument(
+        "--require-hashes",
+        action="store_true",
+        help="Require hashes for every selected lock entry.",
+    )
+    p.add_argument(
+        "--lockfile",
+        dest="lockfile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Audit this lock file (Pipfile.lock or pylock.toml) instead of the "
+            "project lock. Works without a project and takes precedence over "
+            "--locked; pip-audit is probed with this interpreter and is not "
+            "auto-installed; the pipenv audit-ignore config is not read "
+            "when no project exists. " + _EXIT_CODES_HELP
+        ),
+    )
+    _add_categories_option(p)
+    p.add_argument("--local", dest="local", action="store_true", default=False)
+    p.add_argument("--desc", dest="desc", action="store_true", default=False)
+    p.add_argument("--aliases", dest="aliases", action="store_true", default=False)
+    p.add_argument("--output-file", "-o", dest="output_file", default=None)
+    p.add_argument(
+        "--locked",
+        action="store_true",
+        help="Audit all lock categories or the ones selected by --categories.",
+    )
+    _add_common_options(p)
+    _add_system_option(p)
+
+
 def build_parser():
     """Build and return the top-level ArgumentParser for pipenv.
 
@@ -872,7 +959,11 @@ def build_parser():
     # command name — including flags that happen to collide with pipenv's own
     # options like ``-h`` — is captured verbatim and passed through unchanged.
     p.add_argument(
-        "run_command", metavar="command", nargs="?", default=None, help="Command to run."
+        "run_command",
+        metavar="command",
+        nargs="?",
+        default=None,
+        help="Command to run.",
     )
     p.add_argument("run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
@@ -909,7 +1000,10 @@ def build_parser():
     p.add_argument("--exit-code", dest="exit_code", action="store_true", default=True)
     p.add_argument("--continue-on-error", dest="exit_code", action="store_false")
     p.add_argument(
-        "--audit-and-monitor", dest="audit_and_monitor", action="store_true", default=True
+        "--audit-and-monitor",
+        dest="audit_and_monitor",
+        action="store_true",
+        default=True,
     )
     p.add_argument(
         "--disable-audit-and-monitor", dest="audit_and_monitor", action="store_false"
@@ -936,86 +1030,7 @@ def build_parser():
     _add_common_options(p)
     _add_system_option(p)
 
-    # ── audit ─────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "audit",
-        add_help=False,
-        help="Audit packages for security vulnerabilities using pip-audit.",
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument(
-        "--output",
-        "-f",
-        dest="output",
-        choices=["columns", "json", "cyclonedx-json", "cyclonedx-xml", "markdown"],
-        default="columns",
-    )
-    p.add_argument(
-        "--vulnerability-service",
-        "-s",
-        dest="vulnerability_service",
-        choices=["pypi", "osv"],
-        default="pypi",
-    )
-    p.add_argument(
-        "--ignore",
-        "--ignore-vuln",
-        "-i",
-        dest="ignore",
-        action="append",
-        help="Ignore an advisory ID or alias (repeatable).",
-    )
-    p.add_argument(
-        "--fix",
-        action="store_true",
-        help="Fix installed packages, or re-lock and verify the full lock with --locked.",
-    )
-    p.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview remediation without applying it (requires --fix).",
-    )
-    p.add_argument("--strict", dest="strict", action="store_true", default=False)
-    p.add_argument(
-        "--skip-editable", dest="skip_editable", action="store_true", default=False
-    )
-    p.add_argument(
-        "--no-deps",
-        "--disable-pip",
-        dest="no_deps",
-        action="store_true",
-        help="With --locked, omit hashes unless --require-hashes is set.",
-    )
-    p.add_argument(
-        "--require-hashes",
-        action="store_true",
-        help="Require hashes for every selected lock entry.",
-    )
-    p.add_argument(
-        "--lockfile",
-        dest="lockfile",
-        default=None,
-        metavar="PATH",
-        help=(
-            "Audit this lock file (Pipfile.lock or pylock.toml) instead of the "
-            "project lock. Works without a project and takes precedence over "
-            "--locked; pip-audit is probed with this interpreter and is not "
-            "auto-installed; the pipenv audit-ignore config is not read "
-            "when no project exists. " + _EXIT_CODES_HELP
-        ),
-    )
-    _add_categories_option(p)
-    p.add_argument("--local", dest="local", action="store_true", default=False)
-    p.add_argument("--desc", dest="desc", action="store_true", default=False)
-    p.add_argument("--aliases", dest="aliases", action="store_true", default=False)
-    p.add_argument("--output-file", "-o", dest="output_file", default=None)
-    p.add_argument(
-        "--locked",
-        action="store_true",
-        help="Audit all lock categories or the ones selected by --categories.",
-    )
-    _add_common_options(p)
-    _add_system_option(p)
+    _add_audit_subparser(subs)
 
     # ── update ────────────────────────────────────────────────────────────────
     p = subs.add_parser("update", add_help=False, help="Run lock, then sync.")

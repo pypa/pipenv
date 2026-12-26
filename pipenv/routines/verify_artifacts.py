@@ -40,7 +40,6 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List
 
 from pipenv.patched.pip._vendor.packaging.tags import sys_tags
 from pipenv.utils import console, err
@@ -117,11 +116,11 @@ class VerificationReport:
     the shared exit-code mapping and :meth:`summarize` the one-line summary.
     """
 
-    entries: List[EntryResult]
-    files: List[FileResult]
+    entries: list[EntryResult]
+    files: list[FileResult]
     strict: bool = False
 
-    def counts(self) -> Dict[str, int]:
+    def counts(self) -> dict[str, int]:
         counts = dict.fromkeys(_BUCKET_ORDER, 0)
         for result in self.entries:
             counts[result.bucket] = counts.get(result.bucket, 0) + 1
@@ -169,9 +168,9 @@ def _hex_ok(value) -> bool:
     return isinstance(value, str) and bool(_HEX_RE.fullmatch(value.strip()))
 
 
-def _usable_digests(hashes) -> Dict[str, List[str]]:
+def _usable_digests(hashes) -> dict[str, list[str]]:
     """Filter recorded digests to supported, well-formed algorithms."""
-    usable: Dict[str, List[str]] = {}
+    usable: dict[str, list[str]] = {}
     for algo, value in (hashes or {}).items():
         algo = str(algo).strip().lower()
         if algo not in SUPPORTED_DIGEST_ALGORITHMS:
@@ -184,7 +183,7 @@ def _usable_digests(hashes) -> Dict[str, List[str]]:
     return usable
 
 
-def _file_digests(path) -> Dict[str, str]:
+def _file_digests(path) -> dict[str, str]:
     digests = {algo: hashlib.new(algo) for algo in sorted(SUPPORTED_DIGEST_ALGORITHMS)}
     try:
         with open(path, "rb") as handle:
@@ -229,7 +228,7 @@ def _contained(root_real: str, candidate: str) -> bool:
         return False
 
 
-def _hard_reasons(entry) -> List[str]:
+def _hard_reasons(entry) -> list[str]:
     """Inventory unverifiable reasons, ignoring unusable-algorithm notes."""
     return [
         reason
@@ -249,12 +248,14 @@ def _scan_top_level(root_real: str):
     Subdirectories are ignored entirely.  ``files`` maps the base name to
     the resolved absolute path.
     """
-    files: Dict[str, str] = {}
-    rejected: List[FileResult] = []
+    files: dict[str, str] = {}
+    rejected: list[FileResult] = []
     try:
         children = list(os.scandir(root_real))
     except OSError as error:
-        raise SupplyChainError(f"Could not scan wheelhouse {root_real}: {error}")
+        raise SupplyChainError(
+            f"Could not scan wheelhouse {root_real}: {error}"
+        ) from error
     for child in children:
         resolved = os.path.realpath(child.path)
         if not _contained(root_real, resolved):
@@ -311,8 +312,8 @@ def verify_artifacts(
 
     compatible_tags = set(sys_tags())
     files, rejected = _scan_top_level(root_real)
-    file_digests: Dict[str, Dict[str, str]] = {}
-    file_status: Dict[str, FileResult] = {}
+    file_digests: dict[str, dict[str, str]] = {}
+    file_status: dict[str, FileResult] = {}
 
     def digests_of(name):
         if name not in file_digests:
@@ -323,13 +324,13 @@ def verify_artifacts(
         file_status[name] = FileResult(name, status, detail)
 
     # Filenames recorded by any selected entry (wheels and sdists).
-    recorded_names: Dict[str, list] = {}
+    recorded_names: dict[str, list] = {}
     for entry in inventory.entries:
         for artifact in [*entry.wheels, getattr(entry, "sdist", None)]:
             if artifact is not None and artifact.filename:
                 recorded_names.setdefault(artifact.filename, []).append(entry)
 
-    entry_results: List[EntryResult] = []
+    entry_results: list[EntryResult] = []
 
     for entry in inventory.entries:
         artifacts = list(entry.wheels)
