@@ -104,6 +104,28 @@ config, and no license or author metadata is written. See
 | `--requires-python SPEC` | `requires-python` specifier (default: `>=3.11`) |
 | `-y`, `--yes` | Accept all defaults without prompting. Implied when stdin is not a terminal. |
 
+## version
+
+The `version` command shows or sets the `[project].version` in `pyproject.toml`.
+
+### Basic Usage
+
+```bash
+$ pipenv version           # print the current version
+$ pipenv version patch     # bump 0.1.0 -> 0.1.1
+$ pipenv version minor     # bump 0.1.0 -> 0.2.0
+$ pipenv version major     # bump 0.1.0 -> 1.0.0
+$ pipenv version 1.4.2     # set an explicit version (normalized per PEP 440)
+```
+
+### Behavior
+
+- Only `./pyproject.toml` is read/written; nothing else is located or modified, and no build backend is run.
+- `patch`/`minor`/`major` require a plain three-part version (no epoch, pre/post/dev segment, or local part); anything else exits with an error — pass an explicit version instead.
+- If the version is dynamic (`[project] dynamic = ["version"]`), the read form prints `version: dynamic (provider: ...)` and all write forms are refused with an error naming the provider.
+- A `pyproject.toml` with no `[project]` table, or a `Pipfile`-only project, is an error.
+- Does not tag, commit, or upload anything. See [authoring](authoring.md).
+
 ## install
 
 The `install` command is used for installing packages into the Pipenv virtual environment and updating your Pipfile and Pipfile.lock.
@@ -672,25 +694,3 @@ $ pipenv open requests
 ```
 
 **Note**: This command uses the `EDITOR` environment variable to determine which editor to use.
-
-## version
-
-The `version` command shows or sets the `[project].version` in `pyproject.toml`.
-
-### Basic Usage
-
-```bash
-$ pipenv version           # print the current version
-$ pipenv version patch     # bump 0.1.0 -> 0.1.1
-$ pipenv version minor     # bump 0.1.0 -> 0.2.0
-$ pipenv version major     # bump 0.1.0 -> 1.0.0
-$ pipenv version 1.4.2     # set an explicit version (normalized per PEP 440)
-```
-
-### Behavior
-
-- Only `./pyproject.toml` is read/written; nothing else is located or modified, and no build backend is run.
-- `patch`/`minor`/`major` require a plain three-part version (no epoch, pre/post/dev segment, or local part); anything else exits with an error — pass an explicit version instead.
-- If the version is dynamic (`[project] dynamic = ["version"]`), the read form prints `version: dynamic (provider: ...)` and all write forms are refused with an error naming the provider.
-- A `pyproject.toml` with no `[project]` table, or a `Pipfile`-only project, is an error.
-- Does not tag, commit, or upload anything. See [authoring](authoring.md).
