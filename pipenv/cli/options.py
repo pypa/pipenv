@@ -488,6 +488,11 @@ def apply_env_vars(namespace):
         if getattr(namespace, dest) is not None:
             continue  # CLI value takes precedence
 
+        if dest == "python":
+            # PIPENV_PYTHON selects the Python of new virtualenvs, see
+            # ensure_python(). Given as --python, it would replace existing ones.
+            continue
+
         env_key = _EXPLICIT_ENV_VARS.get(dest, f"PIPENV_{dest.upper()}")
         raw = os.environ.get(env_key)
         if raw is None:
