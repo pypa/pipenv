@@ -117,11 +117,13 @@ def test_pipenv_cache_dir_is_absolute(monkeypatch, tmp_path, value):
 
 
 @pytest.mark.environments
-def test_empty_pipenv_cache_dir_is_the_default(monkeypatch):
+@pytest.mark.parametrize("value", ["", "$EMPTY", "${EMPTY}"])
+def test_empty_pipenv_cache_dir_is_the_default(monkeypatch, value):
     """It isn't the current directory."""
     monkeypatch.delenv("PIPENV_CACHE_DIR", raising=False)
     default = environments.Setting().PIPENV_CACHE_DIR
-    monkeypatch.setenv("PIPENV_CACHE_DIR", "")
+    monkeypatch.setenv("EMPTY", "")
+    monkeypatch.setenv("PIPENV_CACHE_DIR", value)
     assert environments.Setting().PIPENV_CACHE_DIR == default
 
 
