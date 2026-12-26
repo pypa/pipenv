@@ -311,6 +311,36 @@ Use the new scan command:
 $ pipenv check --scan
 ```
 
+### sbom
+
+Emits a CycloneDX 1.6 JSON document of the locked dependencies for the current
+interpreter. Diagnostics go to stderr; the document goes to stdout, or to
+`--output-file` (written atomically). The SBOM describes the *planned*
+environment recorded in the lock — never an attestation of origin. See
+[Supply Chain Security](supply-chain.md) for the full picture.
+
+```bash
+pipenv sbom
+pipenv sbom --lockfile pylock.toml
+pipenv sbom --lockfile pylock.toml --output-file sbom.json
+pipenv sbom --strict
+```
+
+#### Options
+
+| Option | Description |
+|--------|-------------|
+| `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--categories CATEGORIES` | Space/comma-separated list of dependency categories to include. |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select. |
+| `--output-file PATH` | Write the SBOM to `PATH` atomically instead of stdout; on any failure no file is created or overwritten. |
+| `--strict` | Emit nothing and exit 2 when any locked entry has unverifiable evidence. |
+| `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
+| `--require-immutable-refs` | Require VCS references to be full commit SHAs; branch and tag refs are treated as mutable. |
+| `--require-hashes` | Require a usable recorded digest (sha256/sha384/sha512) for every recorded artifact. |
+
+Exit codes: `0` ok, `1` policy violation, `2` usage error or incomplete evaluation.
+
 ### audit
 
 Run pip-audit against the installed environment, or use `--locked` to check
@@ -322,7 +352,18 @@ target environment ahead of time.
 pipenv audit
 pipenv audit --locked --strict --output json > audit.json
 pipenv audit --locked --categories packages,docs --require-hashes
+pipenv audit --locked --lockfile pylock.toml
 ```
+
+`--lockfile PATH` audits an explicit lock file (`Pipfile.lock` or
+`pylock.toml`) instead of the project lock and works **without a project**.
+It takes precedence over `--locked`. Outside a project pip-audit is probed
+with the current interpreter and is never auto-installed; if it is missing
+the command exits with code 2 and a message naming pip-audit. Without a
+project, the `[pipenv] audit-ignore` configuration is ignored and only CLI
+`--ignore` applies. `--fix` is rejected with `--lockfile` (exit code 2).
+Exit codes: `0` ok, `1` vulnerabilities found, `2` usage error or incomplete
+evaluation.
 
 #### Lockfile coverage
 
@@ -594,6 +635,40 @@ Verify lock file integrity:
 ```bash
 $ pipenv verify
 ```
+
+#### Verifying a wheelhouse
+
+`--artifacts DIR` verifies every recorded artifact of the selected locked
+dependencies against the wheels in the top level of `DIR`, instead of checking
+the lock freshness. The check is wheel-only: an sdist never satisfies a
+requirement. Foreign-platform wheels are hash-checked but do not satisfy an
+entry; entries whose recorded wheels are all foreign-platform report
+`not-applicable`. Legacy `Pipfile.lock` entries report package-level
+digest membership (the lock records no filenames). The directory itself is
+never modified.
+
+```bash
+$ pipenv verify --artifacts dist/wheels --lockfile pylock.toml
+```
+
+#### Options
+
+| Option | Description |
+|--------|-------------|
+| `--artifacts DIR` | Verify the wheelhouse directory `DIR` (top level only) against the lock instead of checking the `Pipfile.lock` hash. Requires `--lockfile` outside a project. |
+| `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--categories CATEGORIES` | Space/comma-separated list of dependency categories. |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select. |
+| `--strict` | Exit 2 when any locked entry has unverifiable evidence; unrelated/invalid wheelhouse files also fail (exit 1). |
+| `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
+| `--require-immutable-refs` | Require VCS references to be full commit SHAs; branch and tag refs are treated as mutable. |
+| `--require-hashes` | Require a usable recorded digest (sha256/sha384/sha512) for every recorded artifact. |
+
+Bare `pipenv verify` (no `--artifacts`) is unchanged. Note that with no
+`--artifacts`, the other supply-chain flags exit with code 2. Exit codes:
+`0` ok, `1` a check failed (missing, mismatch, filename-mismatch, rejected
+file, or unrelated/invalid file under `--strict`), `2` usage error or
+incomplete evaluation.
 
 ## Environment Variables
 
