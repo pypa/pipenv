@@ -442,6 +442,30 @@ def test_ensure_python_installer_messages_preserve_brackets(capsys, python_proje
         assert "failed in /tmp/[/x]/build" in _plain(capsys.readouterr().err)
 
 
+@pytest.mark.parametrize("fails", [True, False])
+def test_python_installer_output_is_not_changed(capsys, python_project, fails):
+    from pipenv import installers
+    from pipenv.utils import virtualenv
+
+    python_project.s.PIPENV_DONT_USE_PYENV = False
+    text = f"{COMPILER_ERROR}\n{TRAILING_BACKSLASH}"
+    installer = mock.MagicMock(cmd="pyenv")
+    installer.find_version_to_install.return_value = "3.12.1"
+    if fails:
+        failure = SimpleNamespace(stdout="", stderr=text)
+        installer.install.side_effect = installers.InstallerError("failed", failure)
+    else:
+        installer.install.return_value = SimpleNamespace(stdout=text)
+    with (
+        mock.patch.object(installers, "Pyenv", return_value=installer),
+        mock.patch.object(virtualenv, "find_a_system_python", return_value=None),
+        mock.patch.object(virtualenv, "python_version", return_value="3.12.1"),
+    ):
+        virtualenv.ensure_python(python_project, "3.12")
+
+    assert f"{text}\n" in _plain(capsys.readouterr().err)
+
+
 def test_wrong_python_warning_preserves_brackets(capsys, python_project, monkeypatch):
     from pipenv.utils import project as project_utils
 

@@ -461,11 +461,11 @@ def ensure_python(project, python=None):
                 except InstallerError as e:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
                     err.print("Something went wrong...")
-                    err.print(f"[cyan]{rich_escape(e.err)}[/cyan]")
+                    err.print(e.err, style="cyan", markup=False, emoji=False)
                 else:
                     console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
                     # Print the results, in a beautiful blue...
-                    err.print(f"[cyan]{rich_escape(c.stdout)}[/cyan]")
+                    err.print(c.stdout, style="cyan", markup=False, emoji=False)
             # Find the newly installed Python, hopefully.
             version = str(version)
             path_to_python = find_a_system_python(
