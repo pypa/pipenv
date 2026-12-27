@@ -23,6 +23,8 @@ Behavioural divergence from upstream pip that these tests pin:
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from pipenv.patched.pip._internal.operations.prepare import File
 
 # ---------------------------------------------------------------------------
@@ -224,3 +226,67 @@ def test_get_http_url_constructs_tempdir_with_globally_managed_false():
     assert isinstance(result, File)
     assert result.path == "/tmp/downloaded-file"
     assert result.content_type == "application/zip"
+
+
+def test_remote_git_retries_verbose_checkout_failure(monkeypatch, tmp_path):
+    import logging
+
+    from pipenv.patched.pip._internal.exceptions import InstallationSubprocessError
+    from pipenv.patched.pip._internal.models.link import Link
+    from pipenv.utils import unpack
+
+    monkeypatch.setattr("pipenv.environments.PIPENV_IS_CI", True)
+    monkeypatch.setenv("PIPENV_MAX_RETRIES", "1")
+    logger = logging.getLogger("pip.subprocessor")
+    filters = logger.filters.copy()
+    failure = InstallationSubprocessError(
+        command_description="git checkout", exit_code=128, output_lines=None
+    )
+
+    def checkout(*args, **kwargs):
+        if checkout_mock.call_count == 1:
+            logger.warning("fatal: Failed to connect to github.com port 443")
+            raise failure
+
+    with (
+        patch.object(unpack, "unpack_vcs_link", side_effect=checkout) as checkout_mock,
+        patch.object(unpack.time, "sleep") as sleep,
+    ):
+        link = Link("git+https://example.org/demo.git")
+        result = unpack.unpack_url(link, str(tmp_path), MagicMock(), verbosity=1)
+    assert result.path == str(tmp_path)
+    assert checkout_mock.call_count == 2
+    sleep.assert_called_once_with(1)
+    assert logger.filters == filters
+
+
+@pytest.mark.parametrize(
+    ("scheme", "diagnostic", "retries", "delays"),
+    [
+        ("git+https", "Could not resolve host: github.com", 2, [1, 2]),
+        ("git+https", "Connection timed out", 0, []),
+        ("git+https", "Authentication failed", 1, []),
+        ("git+https", "invalid reference: main", 1, []),
+        ("git+file", "Connection timed out", 1, []),
+    ],
+)
+def test_git_retry_limits(monkeypatch, tmp_path, scheme, diagnostic, retries, delays):
+    from pipenv.patched.pip._internal.exceptions import InstallationSubprocessError
+    from pipenv.patched.pip._internal.models.link import Link
+    from pipenv.utils import unpack
+
+    monkeypatch.setattr("pipenv.environments.PIPENV_IS_CI", True)
+    monkeypatch.setenv("PIPENV_MAX_RETRIES", str(retries))
+    failure = InstallationSubprocessError(
+        command_description="git clone", exit_code=128, output_lines=[diagnostic]
+    )
+    link = Link(f"{scheme}://example.org/demo.git")
+    with (
+        patch.object(unpack, "unpack_vcs_link", side_effect=failure) as checkout,
+        patch.object(unpack.time, "sleep") as sleep,
+        pytest.raises(InstallationSubprocessError) as exc,
+    ):
+        unpack.unpack_url(link, str(tmp_path), MagicMock(), verbosity=0)
+    assert exc.value is failure
+    assert checkout.call_count == len(delays) + 1
+    assert [call.args[0] for call in sleep.call_args_list] == delays

@@ -78,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Disable Windows Defender for Python paths
+        continue-on-error: true  # Optional optimization on hosted runners.
         if: contains(matrix.os, 'Windows')
         shell: powershell
         run: |
@@ -144,6 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Disable Windows Defender for Python paths
+        continue-on-error: true  # Optional optimization on hosted runners.
         if: contains(matrix.os, 'Windows')
         shell: powershell
         run: |
