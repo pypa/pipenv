@@ -59,3 +59,18 @@ def test_partial_removal_stops_recreation(monkeypatch, tmp_path):
     assert exit_info.value.code == 1
     assert not project.venv_locator.exists
     create.assert_not_called()
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("leftovers, removed", [([], True), (["lib"], False)])
+def test_empty_mounted_volume_counts_as_removed(
+    monkeypatch, tmp_path, leftovers, removed
+):
+    for name in leftovers:
+        (tmp_path / name).mkdir()
+    rmtree = mock.Mock(side_effect=OSError(16, "Device or resource busy"))
+    monkeypatch.setattr(virtualenv.shutil, "rmtree", rmtree)
+    project = mock.MagicMock()
+    project.venv_locator.location = tmp_path
+
+    assert virtualenv.cleanup_virtualenv(project) is removed

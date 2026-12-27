@@ -295,8 +295,17 @@ def cleanup_virtualenv(project, bare=True) -> bool:
             f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
         )
         err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
-        return False
+        # A mounted volume stays, but a new virtualenv can be created in it once
+        # everything in it is removed.
+        return _is_empty_dir(project.venv_locator.location)
     return True
+
+
+def _is_empty_dir(path):
+    try:
+        return not os.listdir(path)
+    except OSError:
+        return False
 
 
 def ensure_python(project, python=None):
