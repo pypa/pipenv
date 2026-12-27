@@ -54,6 +54,7 @@ from urllib.parse import urljoin, urlsplit
 
 from pipenv.patched.pip._vendor import urllib3
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.urllib3 import exceptions as urllib3_exceptions
 from pipenv.resolver.auth import (
     client_cert_from_env,
@@ -674,6 +675,105 @@ _HTML_CT_PREFIXES = (
     "text/html",
 )
 
+#: Content-Type media type for RFC 9457 / PEP 847 problem details.
+_PROBLEM_JSON_MEDIA_TYPE = "application/problem+json"
+
+#: Upper bound on raw problem-details response bytes decoded and parsed.
+_MAX_PROBLEM_BODY_BYTES = 64 * 1024
+
+#: Upper bound on sanitized problem-details text included in a FetchError.
+_MAX_PROBLEM_DISPLAY_CHARS = 512
+
+#: ANSI escape sequences (CSI, OSC, and 2-byte ESC sequences), C0/C1
+#: control characters, whitespace runs, and embedded URL credentials.
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_WHITESPACE_RE = re.compile(r"\s+")
+_URL_CREDS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s?#]+)@")
+
+
+def _sanitize_problem_text(value: str) -> str:
+    """Strip terminal control characters, collapse whitespace, and redact URL creds."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", value)
+    cleaned = cleaned.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    return _URL_CREDS_RE.sub(r"\1", cleaned)
+
+
+def _parse_problem_details(response: Any) -> str | None:
+    """Parse an RFC 9457 / PEP 847 ``application/problem+json`` error body.
+
+    Returns a bounded, terminal-safe, Rich-escaped summary of ``title`` and
+    ``detail``, or ``None`` if the response is not ``application/problem+json``,
+    exceeds :data:`_MAX_PROBLEM_BODY_BYTES`, is malformed, or carries neither
+    ``title`` nor ``detail``.
+    """
+    content_type = _get_header(response.headers, "Content-Type") or ""
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type != _PROBLEM_JSON_MEDIA_TYPE:
+        return None
+
+    content_length = _get_header(response.headers, "Content-Length")
+    if content_length is not None:
+        try:
+            if int(content_length.strip()) > _MAX_PROBLEM_BODY_BYTES:
+                return None
+        except ValueError:
+            pass
+
+    if hasattr(response, "data"):
+        body = response.data
+    elif getattr(response, "raw", None) is not None:
+        # PipSession streams requests responses. Probe one extra byte so
+        # an oversized document cannot be mistaken for a valid prefix.
+        try:
+            body = response.raw.read(_MAX_PROBLEM_BODY_BYTES + 1, decode_content=True)
+        except (OSError, urllib3_exceptions.HTTPError):
+            return None
+    elif hasattr(response, "content"):
+        body = response.content
+    else:
+        return None
+
+    if body is None:
+        return None
+    if isinstance(body, (bytes, bytearray)):
+        if len(body) > _MAX_PROBLEM_BODY_BYTES:
+            return None
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    elif isinstance(body, str):
+        if len(body.encode("utf-8")) > _MAX_PROBLEM_BODY_BYTES:
+            return None
+        text = body
+    else:
+        return None
+
+    try:
+        payload = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    raw_title = payload.get("title")
+    raw_detail = payload.get("detail")
+    title = _sanitize_problem_text(raw_title) if isinstance(raw_title, str) else ""
+    detail = _sanitize_problem_text(raw_detail) if isinstance(raw_detail, str) else ""
+    if not title and not detail:
+        return None
+
+    combined = f"{title}: {detail}" if (title and detail) else (title or detail)
+    if len(combined) > _MAX_PROBLEM_DISPLAY_CHARS:
+        combined = combined[:_MAX_PROBLEM_DISPLAY_CHARS].rstrip() + "..."
+    return rich_escape(combined)
+
 
 # Match pip's Simple API preferences exactly. A response with Vary: Accept
 # is reusable only when the resolver and pylock writer send the same value.
@@ -864,6 +964,7 @@ class PEP691Client:
                 timeout=timeout,
                 verify=self._verify,
                 cert=self._cert,
+                stream=True,
             )
         except urllib3_exceptions.HTTPError as exc:
             # MaxRetryError / ProtocolError / TimeoutError / SSLError /
@@ -891,8 +992,15 @@ class PEP691Client:
             return self._dispatch_response(
                 response, target_url=page_url, if_none_match=if_none_match
             )
+        except (OSError, urllib3_exceptions.HTTPError) as exc:
+            # With streaming, a network failure can occur while reading a 200.
+            return FetchError(
+                kind="transient", url=target_url, message=str(exc), original=exc
+            )
         finally:
-            release = getattr(response, "release_conn", None)
+            release = getattr(response, "release_conn", None) or getattr(
+                response, "close", None
+            )
             if callable(release):
                 try:
                     release()
@@ -1032,11 +1140,15 @@ class PEP691Client:
                 status="missing",
             )
 
+        problem = _parse_problem_details(response)
+        message = f"HTTP {status}: {problem}" if problem else f"HTTP {status}"
+
         if status in (401, 403):
             return FetchError(
                 kind="auth",
                 url=target_url,
-                message=f"HTTP {status}",
+                message=message,
+                has_problem_details=problem is not None,
                 original=None,
             )
 
@@ -1045,7 +1157,8 @@ class PEP691Client:
         return FetchError(
             kind="transient",
             url=target_url,
-            message=f"HTTP {status}",
+            message=message,
+            has_problem_details=problem is not None,
             original=None,
         )
 

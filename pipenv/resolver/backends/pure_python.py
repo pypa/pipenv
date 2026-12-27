@@ -69,6 +69,7 @@ from pipenv.resolver.direct_refs import (
     parse_direct_reference,
     prepare_direct_reference,
 )
+from pipenv.resolver.pep691_types import FetchError
 from pipenv.resolver.pure_python_metadata import (
     MetadataCache,
     fetch_metadata,
@@ -312,11 +313,12 @@ class PurePythonBackend:
         # Skip the pre-fetch entirely when every top-level requirement is
         # a direct reference — there is nothing to populate from the
         # index for them.
-        if not targets:
-            pass
-        else:
+        problems = {}
+        if targets:
             try:
-                self._fetcher.populate(targets)
+                for package, outcome in self._fetcher.populate(targets).items():
+                    if isinstance(outcome, FetchError) and outcome.has_problem_details:
+                        problems[package] = outcome.message
             except Exception:  # noqa: BLE001
                 # Pre-fetch failures are non-fatal in production (Q-B
                 # says the provider falls through to lazy ``populate``
@@ -345,6 +347,7 @@ class PurePythonBackend:
         # removed in T_S4 — sdist-only top-levels now resolve
         # normally.
         empty_top_level: list[str] = []
+        problem_details = []
         for name in top_level_names:
             saw_any = False
             for idx in restricted.get(canonicalize_name(name), request_index_urls):
@@ -356,6 +359,8 @@ class PurePythonBackend:
                     break
             if not saw_any:
                 empty_top_level.append(name)
+                if name in problems:
+                    problem_details.append(f"{name}: {problems[name]}")
 
         if empty_top_level:
             names = sorted(empty_top_level)
@@ -372,7 +377,12 @@ class PurePythonBackend:
                 result=ResolutionError(
                     kind="resolution_error",
                     conflicts=(),
-                    pip_message=pip_message,
+                    pip_message=(
+                        f"Pure-python backend cannot resolve {names!r}:\n"
+                        + "\n".join(problem_details)
+                        if problem_details
+                        else pip_message
+                    ),
                 ),
                 diagnostics=Diagnostics(),
             )
