@@ -2072,6 +2072,9 @@ def venv_resolve_deps(
         if pypi_mirror:
             os.environ["PIPENV_PYPI_MIRROR"] = str(pypi_mirror)
         os.environ["PIP_NO_INPUT"] = "1"
+        # The pure-python backend takes its cache directory from here. It has
+        # to be the one that ``--clear`` removes.
+        os.environ["PIPENV_CACHE_DIR"] = str(project.s.PIPENV_CACHE_DIR)
         # Pass through keyring provider so that credential managers
         # (e.g. Windows Credential Manager) work during resolution.
         # See https://github.com/pypa/pipenv/issues/5715

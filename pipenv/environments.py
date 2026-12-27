@@ -137,8 +137,11 @@ class Setting:
 
         #: Location for Pipenv to store its package cache.
         #: Default is to use appdir's user cache directory.
-        self.PIPENV_CACHE_DIR = get_from_env(
-            "CACHE_DIR", check_for_negation=False, default=user_cache_dir("pipenv")
+        cache_dir = os.path.expandvars(os.environ.get("PIPENV_CACHE_DIR", ""))
+        # pip only accepts an absolute path here. An empty one would become the
+        # current directory, which ``--clear`` must not remove.
+        self.PIPENV_CACHE_DIR = os.path.abspath(
+            os.path.expanduser(cache_dir or user_cache_dir("pipenv"))
         )
 
         # Tells Pipenv which Python to default to, when none is provided.

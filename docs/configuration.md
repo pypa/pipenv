@@ -249,6 +249,8 @@ The default cache location is `~/.cache/pipenv` on Unix/Linux/macOS and `%LOCALA
 export PIPENV_CACHE_DIR=/path/to/custom/cache
 ```
 
+The path can also start with `~`, contain environment variables or be relative to the current directory. `pipenv --clear` removes the whole directory, so choose one that nothing else uses.
+
 This is useful when:
 - You have limited space in your home directory
 - You want to share the cache across users
