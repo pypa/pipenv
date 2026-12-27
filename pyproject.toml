@@ -41,7 +41,7 @@ optional-dependencies.dev = [
   "invoke",
   "parver",
   "ruff==0.17.8",
-  "sphinx",
+  "sphinx>=9.2; python_version>='3.13'",
   "towncrier",
 ]
 optional-dependencies.safety = [
