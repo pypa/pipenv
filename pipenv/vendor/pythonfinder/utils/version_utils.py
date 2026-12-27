@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from ..exceptions import InvalidPythonVersion
+from .path_utils import is_store_placeholder
 
 # Regular expression for parsing Python version strings
 version_re_str = (
@@ -35,6 +36,10 @@ def get_python_version(path: str | Path) -> str:
     Raises:
         InvalidPythonVersion: If the path is not a valid Python executable.
     """
+    if is_store_placeholder(path):
+        # Windows can hang when it starts one, and then no timeout helps.
+        raise InvalidPythonVersion(f"{path} is not a valid python path")
+
     version_cmd = [
         str(path),
         "-c",

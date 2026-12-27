@@ -23,6 +23,7 @@ from pipenv.utils.dependencies import (
     get_canonical_names,
     python_version,
 )
+from pipenv.utils.indexes import is_trusted_host
 from pipenv.utils.internet import is_pypi_url, url_scheme
 from pipenv.utils.pipfile import DEFAULT_NEWLINES, Pipfile
 from pipenv.utils.settings import Settings
@@ -116,6 +117,10 @@ def _parse_pip_conf_indexes(
                 trusted_hosts = trusted_hosts_raw.split()
             else:
                 trusted_hosts = list(trusted_hosts_raw) if trusted_hosts_raw else []
+            # Hostnames are case-insensitive and the URL host is
+            # lower-cased before matching; an entry carrying an
+            # ${ENV_VAR} placeholder keeps its case.
+            trusted_hosts = [th if "$" in th else th.lower() for th in trusted_hosts]
         except ConfigurationError:
             trusted_hosts = []
 
@@ -123,7 +128,10 @@ def _parse_pip_conf_indexes(
             pip_conf_indexes.append(
                 {
                     "url": value,
-                    "verify_ssl": not any(th in value for th in trusted_hosts)
+                    # Exact host (and port, when given) match: a substring
+                    # check would also trust private.repo.evil.example or
+                    # a URL that merely carries the name in its path.
+                    "verify_ssl": not is_trusted_host(value, trusted_hosts)
                     and url_scheme(value) == "https",
                     "name": f"pip_conf_index_{section}",
                 }
@@ -137,7 +145,7 @@ def _parse_pip_conf_indexes(
                 pip_conf_extra_indexes.append(
                     {
                         "url": url,
-                        "verify_ssl": not any(th in url for th in trusted_hosts)
+                        "verify_ssl": not is_trusted_host(url, trusted_hosts)
                         and url_scheme(url) == "https",
                         "name": f"pip_conf_extra_index_{section}{name_suffix}",
                     }

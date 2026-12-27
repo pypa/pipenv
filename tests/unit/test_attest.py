@@ -581,7 +581,7 @@ def test_invalid_json_index_response_exits_2(tmp_path, capsys, transport):
 
     _, err = capsys.readouterr()
     assert code == 2
-    assert "invalid JSON" in err
+    assert "invalid JSON" in " ".join(err.split())
 
 
 def test_missing_publisher_exits_2(tmp_path, capsys):
@@ -609,7 +609,7 @@ def test_nonexistent_file_exits_2(tmp_path, capsys):
 
     _, err = capsys.readouterr()
     assert code == 2
-    assert "no such file" in err
+    assert "no such file" in " ".join(err.split())
 
 
 def test_non_http_repository_exits_2(tmp_path, capsys):
@@ -858,7 +858,7 @@ def test_path_to_directory_is_rejected(tmp_path, capsys, transport):
 
     _, err = capsys.readouterr()
     assert code == 2
-    assert "no such file" in err
+    assert "no such file" in " ".join(err.split())
 
 
 # ---------------------------------------------------------------------------

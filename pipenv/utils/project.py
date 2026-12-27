@@ -33,7 +33,7 @@ def _python_version_matches_required(actual_ver_str, required_ver_str):
 
     # If the required string contains a PEP 440 operator, treat it as a
     # SpecifierSet (e.g. ">=3.8", ">=3.9,<4").
-    if any(op in required_ver_str for op in (">=", "<=", "!=", "~=", ">", "<")):
+    if any(op in required_ver_str for op in ("==", ">=", "<=", "!=", "~=", ">", "<")):
         try:
             spec = SpecifierSet(required_ver_str)
             return actual_ver_str in spec
@@ -82,6 +82,11 @@ def ensure_project(
         system_or_exists = system  # default to False
     if not project.pipfile.exists and deploy:
         raise exceptions.PipfileNotFound
+
+    # There is no virtualenv to keep with --system, so PIPENV_PYTHON counts like
+    # --python.
+    if system and not python:
+        python = project.s.PIPENV_PYTHON
 
     # When --system is used with --python, validate that the Python can be found
     # and store the resolved path so pip uses the correct interpreter.

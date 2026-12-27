@@ -348,7 +348,7 @@ Exit codes: `0` ok, `1` policy violation, `2` usage error or incomplete evaluati
 Run pip-audit against the installed environment, or use `--locked` to check
 the versions recorded in the primary `Pipfile.lock` or `pylock.toml`.
 Pipenv offers to install pip-audit if it is missing. In CI, install it in the
-target environment ahead of time.
+target environment ahead of time, or set `PIPENV_YES=1`.
 
 ```bash
 pipenv audit
