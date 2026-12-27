@@ -581,6 +581,56 @@ twine = "*"
 
     @pytest.mark.utils
     @pytest.mark.parametrize(
+        "toml_data, expected_msg",
+        [
+            # Blank lines inside a multiline basic string are content.
+            (
+                '[scripts]\nmsg = """line1\n\n\nline2"""\n',
+                "line1\n\n\nline2",
+            ),
+            # Same for a multiline literal string.
+            ("[scripts]\nmsg = '''line1\n\n\nline2'''\n", "line1\n\n\nline2"),
+            # A line starting with "[" inside the string is not a header:
+            # no blank line may be inserted before it.
+            (
+                '[scripts]\nmsg = """line1\n[not-a-header]\nline2"""\n',
+                "line1\n[not-a-header]\nline2",
+            ),
+            # Escaped quotes do not end a multiline basic string early.
+            (
+                '[scripts]\nmsg = """say \\"hi\\"\n\n\nbye"""\n',
+                'say "hi"\n\n\nbye',
+            ),
+        ],
+    )
+    def test_cleanup_toml_preserves_multiline_string_content(
+        self, toml_data, expected_msg
+    ):
+        import tomllib
+
+        result = toml.cleanup_toml(toml_data)
+        assert tomllib.loads(result)["scripts"]["msg"] == expected_msg
+
+    @pytest.mark.utils
+    def test_cleanup_toml_still_normalises_around_multiline_strings(self):
+        # A triple quote in a comment or an escaped triple quote in a
+        # single-line string must not switch cleanup into string mode:
+        # blank-line collapsing and header spacing still apply after them.
+        toml_data = (
+            "[scripts]\n"
+            '# a comment mentioning """ is not a string\n'
+            'msg = "escaped \\"\\"\\" quotes"\n'
+            "\n\n\n"
+            "[packages]\n"
+            'requests = "*"\n'
+        )
+        result = toml.cleanup_toml(toml_data)
+        assert "\n\n\n" not in result
+        lines = result.split("\n")
+        assert lines[lines.index("[packages]") - 1] == ""
+
+    @pytest.mark.utils
+    @pytest.mark.parametrize(
         "input_path, expected",
         [
             (
