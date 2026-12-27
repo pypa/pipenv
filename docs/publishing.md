@@ -191,9 +191,10 @@ username = __token__
 password = <your-internal-token>
 ```
 
-A legacy config with a single `[pypi]` section and a `repository =` key (no
-`[distutils]` block) is also accepted. A section declared in
-`index-servers` but missing from the file, or a section without a
+The `[pypi]` and `[testpypi]` sections can contain just credentials.
+An omitted `repository` uses the built-in URL. An explicitly empty URL is
+an error. These built-in sections also work without a `[distutils]` block.
+A section declared in `index-servers` but missing from the file, or a custom section without a
 `repository` key, is a hard error that names the file and the section. A
 config file that exists but cannot be parsed is a hard error too — pipenv
 never silently falls back to PyPI. A name that resolves nowhere is an error

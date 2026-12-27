@@ -20,7 +20,7 @@ Resolution rules for a requested repository ``NAME``:
    index-servers``, ``NAME`` must appear in that list; otherwise the named
    section alone is consulted (legacy fallback).  A config that declares the
    name in ``index-servers`` but has no matching ``[NAME]`` section, or a
-   section without a ``repository`` key, is a hard error (raised as
+   custom section without a ``repository`` key, is a hard error (raised as
    :class:`PypircError`).
 2. If the config file does not exist, it simply contributes nothing and the
    built-in table is consulted.
@@ -139,7 +139,7 @@ def find_repository(
     anywhere (callers report that as “repository not found … consulted
     <path>“).  Raises :class:`PypircError` when the config is structurally
     invalid (index-servers declares the name but the section is missing, or
-    the section defines no ``repository``).
+    a custom section defines no ``repository``).
     """
     target = name
 
@@ -163,7 +163,10 @@ def find_repository(
 
     if servers is None and name not in BUILTIN_REPOSITORIES:
         raise PypircError(f"{path}: list {name!r} in [distutils] index-servers for Twine")
-    url = section.get("repository")
+    # Twine supplies URLs for its two built-ins. Keep the section as the
+    # source so Twine also receives the configured credentials. An explicit
+    # empty URL is still an error, even for a built-in.
+    url = section.get("repository", BUILTIN_REPOSITORIES.get(target))
     if not url:
         raise PypircError(f"{path}: section [{name}] does not define a 'repository' key")
     return url

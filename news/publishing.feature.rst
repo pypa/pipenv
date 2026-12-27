@@ -7,3 +7,5 @@ build backend and records the artifacts in a saved selection under
 HTTPS enforcement, and credential handling via keyring, ``.pypirc``,
 or ``TWINE_*`` environment variables. See ``docs/publishing.md`` for the
 full guide (PR #7025).
+Publishing keeps long artifact names intact in upload reports and accepts
+credentials-only PyPI and TestPyPI sections in ``.pypirc``.

@@ -486,6 +486,9 @@ def _run(cmd):
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        # Twine uses Rich even on pipes. Keep each upload/skip message on
+        # one line for _classify_uploads, independent of the caller's TTY.
+        env={**os.environ, "COLUMNS": "512"},
         text=True,
         errors="replace",
         check=False,

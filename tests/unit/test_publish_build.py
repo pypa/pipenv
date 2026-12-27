@@ -324,6 +324,7 @@ def test_non_build_prompt_does_not_mention_project_controlled_code(
 
 
 def test_upload_subprocess_inherits_process_environment(monkeypatch, state):
+    monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("TWINE_PASSWORD", "super-secret-value")
     _fake_build_success(monkeypatch)
 
@@ -347,10 +348,11 @@ def test_upload_subprocess_inherits_process_environment(monkeypatch, state):
     args = make_args()
     assert do_publish(args, state) == 0
     assert [c[0][1] for c in captured] == ["check", "upload"]
-    # No explicit env= → the upload inherits the process environment,
-    # including TWINE_* credentials for twine to consume.
+    # Only the display width changes. In particular Twine must still see
+    # TWINE_PASSWORD, while the build backend must not.
     for _cmd, kwargs in captured:
-        assert kwargs.get("env") is None
+        assert kwargs["env"]["TWINE_PASSWORD"] == "super-secret-value"
+        assert kwargs["env"]["COLUMNS"] == "512"
 
 
 def test_build_env_scrubs_twine_variables(monkeypatch):

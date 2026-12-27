@@ -441,3 +441,32 @@ def test_publish_uses_config_from_environment(
     assert "supersecret" not in _output(result)
     assert recording_upload_repository.count == 2
     assert all(r["authorization"] for r in recording_upload_repository.records)
+
+
+def test_long_wheel_upload_at_normal_terminal_width(
+    tmp_path, recording_upload_repository
+):
+    _require_module("twine")
+    _require_module("build")
+    project = _copy_fixture("setuptools_project", tmp_path)
+    manifest = project / "pyproject.toml"
+    manifest.write_text(manifest.read_text().replace("samplepkg", "samplepkg" * 9))
+    result = _run_pipenv(["build", "--no-isolation", "--wheel-only"], project, tmp_path)
+    assert result.returncode == 0, _output(result)
+    [wheel] = _dist_files(project)
+    assert len(wheel.name) > 80
+    result = _run_pipenv(
+        [
+            "publish",
+            "--non-interactive",
+            "--repository-url",
+            recording_upload_repository.url,
+            str(wheel),
+        ],
+        project,
+        tmp_path,
+        extra_env={**_twine_env(), "COLUMNS": "80"},
+    )
+    assert recording_upload_repository.filenames() == [wheel.name]
+    assert result.returncode == 0, _output(result)
+    assert "Uploaded (1)" in _output(result)

@@ -403,3 +403,24 @@ def test_malformed_config_does_not_print_offending_line(tmp_path):
 def test_empty_explicit_destination_never_defaults_to_pypi(flag):
     with pytest.raises(PublishUsageError, match="empty"):
         resolve_repository(make_args(**{flag: ""}))
+
+
+@pytest.mark.parametrize(
+    "name, url",
+    [
+        ("pypi", "https://upload.pypi.org/legacy/"),
+        ("testpypi", "https://test.pypi.org/legacy/"),
+    ],
+)
+def test_credentials_only_builtin_keeps_named_config(tmp_path, name, url):
+    config = write_pypirc(
+        tmp_path, f"[{name}]\nusername = __token__\npassword = example\n"
+    )
+    repo = resolve_repository(make_args(repository=name, config_file=str(config)))
+    assert (repo.url, repo.name, repo.source) == (url, name, "pypirc")
+
+
+def test_explicit_blank_builtin_url_is_rejected(tmp_path):
+    config = write_pypirc(tmp_path, "[pypi]\nrepository =\n")
+    with pytest.raises(PublishUsageError, match="repository"):
+        resolve_repository(make_args(repository="pypi", config_file=str(config)))
