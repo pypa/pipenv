@@ -5,6 +5,7 @@
 of the groups it includes, too.
 """
 
+from itertools import permutations
 from unittest import mock
 
 import pytest
@@ -88,6 +89,39 @@ def test_nested_and_differently_spelled_includes():
             "six",
             {"file": "https://example.com/six.whl"},
         ),
+        # An extra or a URL that is wanted wherever the package is.
+        (
+            "coverage[toml]",
+            "coverage[TOML]; sys_platform == 'win32'",
+            "coverage",
+            {"version": "*", "extras": ["toml"]},
+        ),
+        (
+            "coverage[toml]; sys_platform=='win32'",
+            "coverage[extra] ; sys_platform == 'win32'",
+            "coverage",
+            {
+                "version": "*",
+                "extras": ["extra", "toml"],
+                "markers": "sys_platform == 'win32'",
+            },
+        ),
+        (
+            "coverage[toml]; sys_platform == 'win32'",
+            "coverage[toml]; sys_platform == 'linux'",
+            "coverage",
+            {
+                "version": "*",
+                "extras": ["toml"],
+                "markers": "sys_platform == 'win32' or sys_platform == 'linux'",
+            },
+        ),
+        (
+            "six @ https://example.com/six.whl",
+            "six; sys_platform == 'win32'",
+            "six",
+            {"file": "https://example.com/six.whl"},
+        ),
     ],
 )
 def test_requirements_of_a_package_are_combined(direct, included, name, entry):
@@ -111,6 +145,42 @@ def test_conflict_names_the_package_and_the_groups(direct, included):
     assert "Cannot combine the requirements for six" in message
     assert f"{direct} (group dev)" in message
     assert f"{included} (group test)" in message
+    assert "Pipenv locks one version of a package" in message
+
+
+@pytest.mark.parametrize(
+    "direct,included",
+    [
+        ("demo", 'demo[windows]; sys_platform == "win32"'),
+        ('demo[windows]; sys_platform == "win32"', "demo"),
+        ("demo[toml]", 'demo[windows]; sys_platform == "win32"'),
+        ('demo[windows]; sys_platform == "win32"', 'demo; sys_platform == "linux"'),
+        ('demo @ https://example.com/demo.whl ; sys_platform == "win32"', "demo"),
+    ],
+)
+def test_extra_or_url_with_a_narrower_marker_than_the_package(direct, included):
+    """The lock can't say that only some platforms need the extra or the URL."""
+    with pytest.raises(PipenvUsageError) as error:
+        _expand(f"test = ['{included}']\ndev = ['{direct}', {{include-group = 'test'}}]")
+    message = str(error.value).replace("\\[", "[")  # escaped for Rich
+    assert "Cannot combine the requirements for demo" in message
+    assert f"{direct} (group dev)" in message
+    assert f"{included} (group test)" in message
+    assert "Pipenv locks one marker for a package" in message
+
+
+def test_extra_that_another_group_wants_without_a_marker():
+    # Which group comes first makes no difference.
+    groups = {
+        "a": "demo",
+        "b": "demo[windows]; sys_platform == 'win32'",
+        "c": "demo[windows]",
+    }
+    lists = "\n".join(f'{name} = ["{line}"]' for name, line in groups.items())
+    for order in permutations(groups):
+        includes = ", ".join(f'{{include-group = "{name}"}}' for name in order)
+        data = _expand(f"{lists}\ndev = [{includes}]")
+        assert data["dev-packages"] == {"demo": {"version": "*", "extras": ["windows"]}}
 
 
 def test_index_of_an_included_package():

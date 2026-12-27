@@ -208,6 +208,10 @@ def test_edits_of_an_included_group(pipenv_instance_file_pypi):
             f'{INCLUDE}, "idna>=2.7"',
             "Cannot combine the requirements for idna: idna>=2.7 (group dev); idna<2.7 (group test-tools).",
         ),
+        (
+            f"""{INCLUDE}, 'idna[windows]; sys_platform == "win32"'""",
+            'for idna: idna[windows]; sys_platform == "win32" (group dev); idna<2.7 (group test-tools).',
+        ),
         ('{include-group = "nope"}', "Dependency group 'nope' not found"),
     ],
 )

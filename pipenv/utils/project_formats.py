@@ -338,6 +338,8 @@ def _combine_entries(found):
 
     A category locks one version of a package. So this version has to satisfy
     every group, with the extras of all of them, wherever one of them needs it.
+    The lock has one marker for all of that. So an extra or a URL which only
+    some of the groups ask for must not have a narrower marker than the package.
     ``found`` is a list of ``(category, name, entry)``.
     """
     from pipenv.patched.pip._vendor.packaging.markers import Marker
@@ -347,9 +349,10 @@ def _combine_entries(found):
     if len(found) == 1:
         return found[0][2]
     versions = SpecifierSet()
-    extras = set()
     markers = {}
+    extras = {}  # the markers each extra is wanted with
     sources = []
+    source_markers = set()
     combined = {}
     conflict = False
     for _category, _name, entry in found:
@@ -357,21 +360,39 @@ def _combine_entries(found):
         version = spec.pop("version", "*")
         if version != "*":
             versions &= SpecifierSet(version)
-        extras.update(spec.pop("extras", ()))
-        markers[spec.pop("markers", None)] = None
+        marker = spec.pop("markers", None)
+        markers[marker] = None
+        for extra in spec.pop("extras", ()):
+            extras.setdefault(canonicalize_name(extra), set()).add(marker)
         source = {key: spec.pop(key) for key in _SOURCE_KEYS if key in spec}
-        if source and source not in sources:
-            sources.append(source)
+        if source:
+            source_markers.add(marker)
+            if source not in sources:
+                sources.append(source)
         # Whatever is left, such as an index, must not contradict another group.
         for key, value in spec.items():
             conflict |= combined.setdefault(key, value) != value
+    reason = None
     if (
         conflict
         or len(sources) > 1
         or (sources and len(versions))
         or versions.is_unsatisfiable()
     ):
-        raise PipenvUsageError(_conflict_message(found))
+        reason = (
+            "Pipenv locks one version of a package for a group and the groups it "
+            "includes."
+        )
+    elif any(
+        wanted and None not in wanted and wanted != set(markers)
+        for wanted in (source_markers, *extras.values())
+    ):
+        reason = (
+            "Pipenv locks one marker for a package, so an extra or a URL cannot have "
+            "a narrower one."
+        )
+    if reason:
+        raise PipenvUsageError(_conflict_message(found, reason))
     if sources:
         combined.update(sources[0])
     else:
@@ -384,7 +405,7 @@ def _combine_entries(found):
     return combined["version"] if set(combined) == {"version"} else combined
 
 
-def _conflict_message(found):
+def _conflict_message(found, reason):
     requirements = []
     for category, name, entry in found:
         line, extra = _render(name, entry)
@@ -393,8 +414,7 @@ def _conflict_message(found):
         requirements.append(f"{line}{options} (group {group})")
     return (
         f"Cannot combine the requirements for {found[0][1]}: "
-        f"{'; '.join(requirements)}. Pipenv locks one version of a package for a "
-        "group and the groups it includes."
+        f"{'; '.join(requirements)}. {reason}"
     )
 
 

@@ -287,6 +287,11 @@ requirements. Pipenv locks one version of a package for a group and the groups
 it includes. If the requirements can't all be met, or if a group is unknown or
 includes itself, `pipenv lock` fails and names the groups.
 
+A package also has one marker in the lock. So `demo` in one group and
+`demo[windows]; sys_platform == 'win32'` in the other can't be combined: the
+extra would be installed on every platform. The same applies to a URL that is
+only wanted on some platforms.
+
 An edit of a group also updates the lock for the groups that include it.
 
 ### Lock freshness
