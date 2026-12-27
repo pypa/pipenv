@@ -391,6 +391,9 @@ def do_lock(project, ctx: RoutineContext):
     # transitive deps) to pass as constraints to subsequent categories.
     resolved_default_deps = None
 
+    from pipenv.utils.resolver import _get_cool_down_cutoff, venv_resolve_deps
+
+    cool_down_cutoff = _get_cool_down_cutoff(project)
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
@@ -437,8 +440,6 @@ def do_lock(project, ctx: RoutineContext):
             # with) and unchanged for non-default categories.
             continue
 
-        from pipenv.utils.resolver import venv_resolve_deps
-
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
@@ -474,6 +475,7 @@ def do_lock(project, ctx: RoutineContext):
                 # default ``--backend pip``-or-unset path is
                 # byte-identical to today.
                 resolver_backend=resolver_backend,
+                cool_down_cutoff=cool_down_cutoff,
             )
         except RuntimeError:
             sys.exit(1)
