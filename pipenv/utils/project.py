@@ -83,6 +83,11 @@ def ensure_project(
     if not project.pipfile.exists and deploy:
         raise exceptions.PipfileNotFound
 
+    # There is no virtualenv to keep with --system, so PIPENV_PYTHON counts like
+    # --python.
+    if system and not python:
+        python = project.s.PIPENV_PYTHON
+
     # When --system is used with --python, validate that the Python can be found
     # and store the resolved path so pip uses the correct interpreter.
     if system and python:

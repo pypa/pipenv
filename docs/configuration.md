@@ -49,7 +49,7 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 | `PIPENV_VENV_IN_PROJECT` | Create virtualenv in project directory | `0` |
 | `PIPENV_IGNORE_VIRTUALENVS` | Ignore active virtualenvs | `0` |
 | `PIPENV_CUSTOM_VENV_NAME` | Use custom virtualenv name | None |
-| `PIPENV_PYTHON` | Path to Python executable | Detected from system |
+| `PIPENV_PYTHON` | Python for new virtualenvs (version or path) | Detected from system |
 | `PIPENV_DEFAULT_PYTHON_VERSION` | Default Python version to use | System default |
 | `VIRTUAL_ENV` | Current active virtualenv | None |
 
