@@ -108,3 +108,118 @@ def test_clean_sync_and_export_application_group(pipenv_instance_file_pypi):
         result = p.pipenv('run python -c "import six; print(six.__version__)"')
         assert "1.16.0" in result.stdout
         assert before == lock.read_bytes()
+
+
+INCLUDE = '{include-group = "Test_Tools"}'
+
+
+def _write_including_manifest(root, index_url, dev):
+    manifest = root / "pyproject.toml"
+    manifest.write_text(
+        '[dependency-groups]\ntest-tools = ["idna<2.7"]\nempty = []\n'
+        f"dev = [{dev}] # keep\n"
+        f'[[tool.pipenv.source]]\nname="local"\nurl="{index_url}"\nverify_ssl=true\n',
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _locked_packages(root):
+    """Map each package to its version and to the groups that need it."""
+    return {
+        package["name"]: (
+            package["version"],
+            [
+                group
+                for group in ("dev", "test-tools")
+                if f"'{group}'" in package["marker"]
+            ],
+        )
+        for package in PylockFile.from_path(root / "pylock.toml").packages
+    }
+
+
+@pytest.mark.install
+def test_included_group_is_installed_and_part_of_the_hash(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        _write_including_manifest(root, p.index_url, f'{INCLUDE}, "idna", "six==1.16.0"')
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert _locked_packages(root) == {
+            "idna": ("2.6", ["dev", "test-tools"]),
+            "six": ("1.16.0", ["dev"]),
+        }
+        result = p.pipenv("sync --dev")
+        assert result.returncode == 0, result.stdout + result.stderr
+        result = p.pipenv('run python -c "import idna, six; print(idna.__version__)"')
+        assert "2.6" in result.stdout, result.stdout + result.stderr
+        assert p.pipenv("verify").returncode == 0
+
+        for include in (
+            "",
+            '{include-group = "empty"},',
+            INCLUDE + ', {include-group = "empty"},',
+        ):
+            _write_including_manifest(
+                root, p.index_url, f'{include} "idna", "six==1.16.0"'
+            )
+            assert p.pipenv("verify").returncode == 1
+            result = p.pipenv("install --deploy")
+            assert result.returncode != 0
+            assert "out of date" in " ".join((result.stdout + result.stderr).split())
+
+
+@pytest.mark.install
+def test_edits_of_an_included_group(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        dev = f'{INCLUDE}, "colorama==0.3.9"'
+        manifest = _write_including_manifest(root, p.index_url, dev)
+        for command, version in (
+            ("install --group test-tools six==1.16.0", "1.16.0"),
+            ("upgrade --group test-tools six==1.17.0", "1.17.0"),
+            ("uninstall --group test-tools six", None),
+        ):
+            result = p.pipenv(command)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert f"dev = [{dev}] # keep\n" in manifest.read_text(encoding="utf-8")
+            expected = {
+                "idna": ("2.6", ["dev", "test-tools"]),
+                "colorama": ("0.3.9", ["dev"]),
+            }
+            if version:
+                expected["six"] = (version, ["dev", "test-tools"])
+            assert _locked_packages(root) == expected
+
+        before = manifest.read_bytes(), (root / "pylock.toml").read_bytes()
+        result = p.pipenv('install --dev "idna>=2.7"')
+        assert result.returncode != 0
+        assert "Cannot combine the requirements for idna" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert before == (manifest.read_bytes(), (root / "pylock.toml").read_bytes())
+
+
+@pytest.mark.install
+@pytest.mark.parametrize(
+    "dev,message",
+    [
+        (
+            f'{INCLUDE}, "idna>=2.7"',
+            "Cannot combine the requirements for idna: idna>=2.7 (group dev); idna<2.7 (group test-tools).",
+        ),
+        (
+            f"""{INCLUDE}, 'idna[windows]; sys_platform == "win32"'""",
+            'for idna: idna[windows]; sys_platform == "win32" (group dev); idna<2.7 (group test-tools).',
+        ),
+        ('{include-group = "nope"}', "Dependency group 'nope' not found"),
+    ],
+)
+def test_include_that_cannot_be_locked(pipenv_instance_file_pypi, dev, message):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        _write_including_manifest(root, p.index_url, dev)
+        result = p.pipenv("lock")
+        assert result.returncode != 0
+        assert message in " ".join((result.stdout + result.stderr).split())
+        assert not (root / "pylock.toml").exists()

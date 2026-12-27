@@ -91,8 +91,11 @@ under `tool.pipenv`. Its `overrides` table stores per-package index selection,
 editable flags and local paths. Other installers may ignore these extensions.
 Use `pipenv sync` to reproduce the complete environment.
 
-This version requires static dependency lists. Dynamic dependencies, group
-includes and duplicate package requirements within a group require manual
+A dependency group is locked and installed with the packages of the groups it
+includes. See [authoring](authoring.md).
+
+This version requires static dependency lists. Dynamic dependencies and
+duplicate package requirements within a group's own list require manual
 conversion. Keep using the Pipfile workflow if the standard representation
 cannot express your project yet.
 

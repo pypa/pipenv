@@ -704,6 +704,7 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
             "requests": "==2.31.0",
         }
     }
+    project.pipfile.get_section.side_effect = lambda name: project.pipfile.parsed[name]
     project.lockfile.as_dict.return_value = {
         "default": {
             "django": {"version": "==4.2.1"},

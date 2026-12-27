@@ -287,7 +287,7 @@ def get_modified_pipfile_entries(project, pipfile_categories):
 
     for pipfile_category in pipfile_categories:
         lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
-        pipfile_packages = project.pipfile.parsed.get(pipfile_category, {})
+        pipfile_packages = project.pipfile.get_section(pipfile_category)
         locked_packages = lockfile.get(lockfile_category, {})
         # Lockfile keys are normalized, Pipfile keys may not be (e.g. "Django").
         normalized_locked = {canonicalize_name(name): name for name in locked_packages}
@@ -668,6 +668,9 @@ def _resolve_and_update_lockfile(
         f"in \\[{category}] dependencies."
     )
 
+    # Groups which can't be combined should fail here, not in the resolver process.
+    complete_packages = project.pipfile.get_section(pipfile_category)
+
     # Resolve package to generate constraints of new package data
     upgrade_lock_data = venv_resolve_deps(
         requested_packages[pipfile_category],
@@ -686,8 +689,6 @@ def _resolve_and_update_lockfile(
     if not upgrade_lock_data:
         err.print("Nothing to upgrade!")
         return None
-
-    complete_packages = project.pipfile.parsed.get(pipfile_category, {})
 
     # Upgrade a subset of packages
     full_lock_resolution = venv_resolve_deps(
@@ -901,12 +902,17 @@ def upgrade(
 
     # Find additional categories where packages exist (Pipfile-era behaviour;
     # pyproject.toml-backed projects target explicit --group/--optional
-    # selections only).
-    additional_categories = (
-        []
-        if pyproject_backed
-        else _find_additional_categories(packages, lockfile, categories)
-    )
+    # selections and the groups that include them).
+    if pyproject_backed:
+        selected = [get_pipfile_category_using_lockfile_section(c) for c in categories]
+        additional_categories = [
+            get_lockfile_section_using_pipfile_category(category)
+            for category in project.pipfile.get_including_categories(selected)
+        ]
+    else:
+        additional_categories = _find_additional_categories(
+            packages, lockfile, categories
+        )
     categories.extend(additional_categories)
 
     # Installed requirements can change when dependents are upgraded together.
@@ -969,7 +975,7 @@ def upgrade(
 
         # Store the full resolution for this category
         if upgrade_lock_data:
-            complete_packages = project.pipfile.parsed.get(pipfile_category, {})
+            complete_packages = project.pipfile.get_section(pipfile_category)
             full_lock_resolution = venv_resolve_deps(
                 complete_packages,
                 which=project.venv_locator._which,

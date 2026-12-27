@@ -272,6 +272,28 @@ requirement line is inserted or replaced in place, and comments, formatting,
 and unrelated tables in `pyproject.toml` are left byte-identical. Nothing is
 rewritten beyond the targeted array.
 
+### Included groups
+
+A group is locked and installed with the packages of all groups it includes:
+
+```toml
+[dependency-groups]
+test = ["pytest>=8"]
+dev = [{include-group = "test"}, "pytest<9", "ruff"]
+```
+
+`pipenv sync --dev` installs `ruff` and a version of `pytest` that meets both
+requirements. Pipenv locks one version of a package for a group and the groups
+it includes. If the requirements can't all be met, or if a group is unknown or
+includes itself, `pipenv lock` fails and names the groups.
+
+A package also has one marker in the lock. So `demo` in one group and
+`demo[windows]; sys_platform == 'win32'` in the other can't be combined: the
+extra would be installed on every platform. The same applies to a URL that is
+only wanted on some platforms.
+
+An edit of a group also updates the lock for the groups that include it.
+
 ### Lock freshness
 
 When `pipenv uninstall` removes a direct project or group dependency, it
@@ -280,8 +302,8 @@ Use `--skip-lock` to leave the lock unchanged. If resolution fails,
 Pipenv restores the original manifest and lock.
 
 Edits made with `--skip-lock` can leave the lock out of date. Run
-`pipenv lock` before `pipenv install --deploy`. The content hash currently
-excludes `[project.optional-dependencies]` and PEP 735 include lines.
+`pipenv lock` before `pipenv install --deploy`. The content hash covers PEP 735
+include lines, but currently excludes `[project.optional-dependencies]`.
 
 ### Per-command behaviour
 
