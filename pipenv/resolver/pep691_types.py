@@ -129,6 +129,7 @@ class FetchError:
     url: str
     message: str
     original: BaseException | None = None
+    has_problem_details: bool = False
 
 
 __all__ = [

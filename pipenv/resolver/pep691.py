@@ -727,6 +727,13 @@ def _parse_problem_details(response: Any) -> str | None:
 
     if hasattr(response, "data"):
         body = response.data
+    elif getattr(response, "raw", None) is not None:
+        # PipSession streams requests responses. Probe one extra byte so
+        # an oversized document cannot be mistaken for a valid prefix.
+        try:
+            body = response.raw.read(_MAX_PROBLEM_BODY_BYTES + 1, decode_content=True)
+        except (OSError, urllib3_exceptions.HTTPError):
+            return None
     elif hasattr(response, "content"):
         body = response.content
     else:
@@ -750,7 +757,7 @@ def _parse_problem_details(response: Any) -> str | None:
 
     try:
         payload = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -957,6 +964,7 @@ class PEP691Client:
                 timeout=timeout,
                 verify=self._verify,
                 cert=self._cert,
+                stream=True,
             )
         except urllib3_exceptions.HTTPError as exc:
             # MaxRetryError / ProtocolError / TimeoutError / SSLError /
@@ -984,8 +992,15 @@ class PEP691Client:
             return self._dispatch_response(
                 response, target_url=page_url, if_none_match=if_none_match
             )
+        except (OSError, urllib3_exceptions.HTTPError) as exc:
+            # With streaming, a network failure can occur while reading a 200.
+            return FetchError(
+                kind="transient", url=target_url, message=str(exc), original=exc
+            )
         finally:
-            release = getattr(response, "release_conn", None)
+            release = getattr(response, "release_conn", None) or getattr(
+                response, "close", None
+            )
             if callable(release):
                 try:
                     release()
@@ -1133,6 +1148,7 @@ class PEP691Client:
                 kind="auth",
                 url=target_url,
                 message=message,
+                has_problem_details=problem is not None,
                 original=None,
             )
 
@@ -1142,6 +1158,7 @@ class PEP691Client:
             kind="transient",
             url=target_url,
             message=message,
+            has_problem_details=problem is not None,
             original=None,
         )
 

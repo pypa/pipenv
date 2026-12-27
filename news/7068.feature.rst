@@ -1,2 +1,2 @@
-Parse PEP 847 ``application/problem+json`` error responses in ``PEP691Client._dispatch_response``
-so index error explanations (``title`` and ``detail``) are surfaced safely in resolver errors.
+Show the sanitized title and detail from PEP 847 index errors when
+the pure-Python resolver cannot find a top-level package (#7068).

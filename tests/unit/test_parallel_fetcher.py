@@ -342,6 +342,26 @@ class TestStatusBranches:
         # No cache entry created.
         assert cache.get("https://idx.test/simple", "nope") is None
 
+    @pytest.mark.parametrize("missing_first", [True, False])
+    def test_missing_index_does_not_hide_problem_details(self, tmp_path, missing_first):
+        problem = FetchError(
+            kind="auth",
+            url="https://blocked.test",
+            message="HTTP 403: Denied",
+            has_problem_details=True,
+        )
+        missing = _make_response(status="missing", candidates=())
+        outcomes = [missing, problem] if missing_first else [problem, missing]
+        fetcher = ParallelFetcher(
+            _make_client(side_effect=outcomes),
+            ParsedManifestCache(tmp_path),
+            max_workers=1,
+        )
+        result = fetcher.populate(
+            [("https://one.test", "pkg"), ("https://two.test", "pkg")]
+        )
+        assert result["pkg"] == problem
+
     def test_not_modified_with_prior_cache_refreshes_ttl(self, tmp_path: Path) -> None:
         cache = ParsedManifestCache(tmp_path)
         prior_cand = _make_candidate(name="numpy", version="1.0.0")

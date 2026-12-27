@@ -1527,3 +1527,23 @@ class TestPEP847ProblemDetails:
         assert "31m" not in result.message
         assert "2J" not in result.message
         assert "Blocked: Policy violation" in result.message
+
+    def test_streamed_problem_without_content_length_is_bounded(self):
+        from io import BytesIO
+
+        from pipenv.patched.pip._vendor.requests import Response
+        from pipenv.patched.pip._vendor.urllib3.response import HTTPResponse
+
+        response = Response()
+        response.status_code = 403
+        response.headers["Content-Type"] = "application/problem+json"
+        response.raw = HTTPResponse(
+            body=BytesIO(b'{"title":"Denied"}' + b" " * 100000), preload_content=False
+        )
+        session = _make_session(response)
+        result = PEP691Client(session).fetch("https://index.example/simple/", "pkg")
+
+        assert session.request.call_args.kwargs["stream"] is True
+        assert response.raw.tell() == 64 * 1024 + 1
+        assert response.raw.closed
+        assert result.message == "HTTP 403"

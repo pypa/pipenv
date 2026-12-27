@@ -178,8 +178,8 @@ class ParallelFetcher:
         -------
         ``dict`` keyed by ``package_name``.  When a name appears in
         multiple ``(index_url, package_name)`` targets, the value is
-        whichever worker completed last (non-deterministic with
-        parallel workers).
+        the first sanitized problem report, if present, otherwise
+        whichever worker completed last. Candidates live in the per-index cache.
         """
         # Empty targets list: skip the executor altogether so we don't
         # pay its thread-startup cost for a no-op.
@@ -235,17 +235,19 @@ class ParallelFetcher:
                         package_name,
                         exc,
                     )
-                    result[package_name] = FetchError(
+                    fetch_result = FetchError(
                         kind="transient",
                         url=idx_url,
                         message=str(exc),
                         original=exc,
                     )
-                    continue
 
-                result[package_name] = self._dispatch_fetch_result(
-                    idx_url, package_name, fetch_result
-                )
+                outcome = self._dispatch_fetch_result(idx_url, package_name, fetch_result)
+                previous = result.get(package_name)
+                if not (
+                    isinstance(previous, FetchError) and previous.has_problem_details
+                ):
+                    result[package_name] = outcome
 
         return result
 
