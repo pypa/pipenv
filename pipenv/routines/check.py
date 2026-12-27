@@ -189,6 +189,7 @@ def install_safety(project, system=False, auto_install=False, quiet=False):
         try:
             install = project.s.PIPENV_YES or (
                 sys.stdin is not None
+                and not sys.stdin.closed
                 and Confirm.ask(
                     "Would you like to install safety? This will not modify your Pipfile/lockfile.",
                     default=True,

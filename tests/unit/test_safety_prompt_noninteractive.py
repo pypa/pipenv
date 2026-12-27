@@ -15,12 +15,15 @@ def routine(request):
     return request.param
 
 
-@pytest.mark.parametrize("stdin", [io.StringIO(), None], ids=["empty", "closed"])
+@pytest.mark.parametrize("stdin_state", ["empty", "missing", "closed"])
 @pytest.mark.parametrize("yes", [True, False])
-def test_install_safety_when_nobody_can_answer(monkeypatch, routine, stdin, yes):
+def test_install_safety_when_nobody_can_answer(monkeypatch, routine, stdin_state, yes):
     project = mock.MagicMock()
     project.s.PIPENV_YES = yes
     project.s.is_quiet.return_value = True
+    stdin = None if stdin_state == "missing" else io.StringIO()
+    if stdin_state == "closed":
+        stdin.close()
     monkeypatch.setattr("sys.stdin", stdin)
     monkeypatch.setattr(routine, "project_python", lambda *a, **kw: "python")
     run = mock.Mock(return_value=mock.Mock(returncode=0))
