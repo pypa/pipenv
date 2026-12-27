@@ -137,7 +137,9 @@ def cmd_remove(args, state):
             f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])..."
         )
         with console.status("Running..."):
-            cleanup_virtualenv(state.project, bare=True)
+            removed = cleanup_virtualenv(state.project, bare=True)
+        if not removed:
+            sys.exit(1)
         return 0
     else:
         err.print(
