@@ -2345,7 +2345,6 @@ class TestCreateBuiltinVenvCmd:
         project.s.PIPENV_VIRTUALENV_CREATOR = ""
         project.s.PIPENV_VIRTUALENV_COPIES = False
         venv_dest = str(tmp_path / "myproject-venv")
-        project.venv_locator.get_location.return_value = venv_dest
         return project, venv_dest
 
     @pytest.mark.utils
@@ -2353,9 +2352,9 @@ class TestCreateBuiltinVenvCmd:
         """The first element of the command must be the *target* python, not sys.executable."""
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
-        project, _ = self._make_project(tmp_path)
+        project, venv_dest = self._make_project(tmp_path)
         python = "/home/user/rustpython/target/release/rustpython"
-        cmd = _create_builtin_venv_cmd(project, python)
+        cmd = _create_builtin_venv_cmd(project, python, venv_dest)
         assert cmd[0] == python, (
             f"Expected target interpreter {python!r} as first arg, got {cmd[0]!r}"
         )
@@ -2365,8 +2364,8 @@ class TestCreateBuiltinVenvCmd:
         """The command must use ``-m venv``, not ``-m virtualenv``."""
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
-        project, _ = self._make_project(tmp_path)
-        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3")
+        project, venv_dest = self._make_project(tmp_path)
+        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3", venv_dest)
         assert "-m" in cmd
         assert "venv" in cmd
         assert "virtualenv" not in cmd
@@ -2376,8 +2375,8 @@ class TestCreateBuiltinVenvCmd:
         """The --prompt flag should be set to the project name."""
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
-        project, _ = self._make_project(tmp_path)
-        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3")
+        project, venv_dest = self._make_project(tmp_path)
+        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3", venv_dest)
         assert any("--prompt=myproject" == arg for arg in cmd)
 
     @pytest.mark.utils
@@ -2386,7 +2385,7 @@ class TestCreateBuiltinVenvCmd:
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
         project, venv_dest = self._make_project(tmp_path)
-        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3")
+        cmd = _create_builtin_venv_cmd(project, "/usr/bin/python3", venv_dest)
         assert cmd[-1] == venv_dest
 
     @pytest.mark.utils
@@ -2394,12 +2393,12 @@ class TestCreateBuiltinVenvCmd:
         """--system-site-packages is included only when site_packages=True."""
         from pipenv.utils.virtualenv import _create_builtin_venv_cmd
 
-        project, _ = self._make_project(tmp_path)
+        project, venv_dest = self._make_project(tmp_path)
         cmd_no = _create_builtin_venv_cmd(
-            project, "/usr/bin/python3", site_packages=False
+            project, "/usr/bin/python3", venv_dest, site_packages=False
         )
         cmd_yes = _create_builtin_venv_cmd(
-            project, "/usr/bin/python3", site_packages=True
+            project, "/usr/bin/python3", venv_dest, site_packages=True
         )
         assert "--system-site-packages" not in cmd_no
         assert "--system-site-packages" in cmd_yes
