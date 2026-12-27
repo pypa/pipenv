@@ -642,3 +642,71 @@ class TestResolve:
         # Never on the command line, where credentials would be visible.
         assert _PYPI not in run.call_args.args[0]
         assert env["UV_KEYRING_PROVIDER"] == "subprocess"
+
+    def test_uploaded_prior_to_passed_as_exclude_newer(self):
+        req = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="packages",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(
+                backend="uv", uploaded_prior_to="2026-01-15T12:00:00+00:00"
+            ),
+            sources=(Source(name="pypi", url=_PYPI),),
+        )
+        _, run = _run_resolve(req)
+        cmd = run.call_args.args[0]
+        idx = cmd.index("--exclude-newer")
+        assert cmd[idx + 1] == "2026-01-15T12:00:00Z"
+
+    def test_invalid_uploaded_prior_to_returns_resolution_error(self):
+        req = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="packages",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(backend="uv", uploaded_prior_to="not-a-date"),
+            sources=(Source(name="pypi", url=_PYPI),),
+        )
+        with mock.patch.object(uv_backend.shutil, "which", return_value="/bin/uv"):
+            response = UvBackend().resolve(req)
+        assert isinstance(response.result, ResolutionError)
+        assert "cool-down-period" in response.result.pip_message
+
+    def test_exclude_newer_missing_upload_date_warns_and_annotates_error(self):
+        req = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="packages",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(
+                backend="uv", uploaded_prior_to="2026-01-15T00:00:00+00:00"
+            ),
+            sources=(Source(name="pypi", url=_PYPI),),
+        )
+        stderr = (
+            "warning: `six-1.0.0-py3-none-any.whl` is missing an upload date, "
+            "but user provided: 2026-01-15T00:00:00Z\n"
+            "hint: `six` was filtered by `exclude-newer`"
+        )
+        response, _ = _run_resolve(req, returncode=1, stderr=stderr)
+        assert isinstance(response.result, ResolutionError)
+        assert "cool-down-period" in response.result.pip_message
+        assert "upload-time metadata" in response.result.pip_message
+        assert any("upload-time metadata" in w for w in response.diagnostics.warnings)
+
+    def test_exclude_newer_missing_upload_date_warns_on_success(self):
+        req = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="packages",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(
+                backend="uv", uploaded_prior_to="2026-01-15T00:00:00+00:00"
+            ),
+            sources=(Source(name="pypi", url=_PYPI),),
+        )
+        stdout = "six==1.16.0\n    # via your-pipfile (pyproject.toml)\n"
+        stderr = (
+            "warning: `six-1.17.0-py3-none-any.whl` is missing an upload date, "
+            "but user provided: 2026-01-15T00:00:00Z"
+        )
+        response, _ = _run_resolve(req, stdout=stdout, stderr=stderr)
+        assert isinstance(response.result, ResolverSuccess)
+        assert any("upload-time metadata" in w for w in response.diagnostics.warnings)

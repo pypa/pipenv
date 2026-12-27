@@ -79,6 +79,7 @@ from pipenv.resolver.schema import (
     ResolverSuccess,
     Source,
     VCSPin,
+    parse_uploaded_prior_to,
 )
 
 # Name of the throwaway project uv compiles.  uv reports it in
@@ -96,6 +97,8 @@ _VCS_SCHEMES = ("git", "hg", "svn", "bzr")
 _SCRUBBED_UV_ENV = (
     "UV_CONSTRAINT",
     "UV_DEFAULT_INDEX",
+    "UV_EXCLUDE_NEWER",
+    "UV_EXCLUDE_NEWER_PACKAGE",
     "UV_EXTRA_INDEX_URL",
     "UV_FIND_LINKS",
     "UV_INDEX",
@@ -248,6 +251,25 @@ class UvBackend:
         ]
         if request.python_marker_override:
             cmd += ["--python-version", request.python_marker_override]
+        cutoff_str: str | None = None
+        try:
+            cutoff = parse_uploaded_prior_to(request.options.uploaded_prior_to)
+        except ValueError as exc:
+            return ResolverResponse(
+                schema_version=SCHEMA_VERSION,
+                result=ResolutionError(
+                    kind="resolution_error",
+                    conflicts=(),
+                    pip_message=f"Invalid cool-down-period cutoff: {exc}",
+                ),
+                diagnostics=Diagnostics(
+                    warnings=tuple(warnings),
+                    elapsed_seconds=time.monotonic() - started,
+                ),
+            )
+        if cutoff is not None:
+            cutoff_str = cutoff.isoformat().replace("+00:00", "Z")
+            cmd += ["--exclude-newer", cutoff_str]
         if request.options.clear:
             cmd.append("--refresh")
         if request.options.verbose:
@@ -274,6 +296,16 @@ class UvBackend:
             errors="replace",
             timeout=request.metadata.deadline_seconds,
         )
+        stderr_lower = proc.stderr.lower()
+        missing_upload_date = (
+            cutoff_str is not None and "missing an upload date" in stderr_lower
+        )
+        if missing_upload_date:
+            warnings.append(
+                "The uv resolver backend excludes index files that lack "
+                "upload-time metadata when cool-down-period is set, unlike the "
+                "pip and pure-python backends (which keep them eligible)."
+            )
         log = [" ".join(cmd)]
         if request.options.verbose:
             log.extend(proc.stderr.splitlines())
@@ -288,12 +320,26 @@ class UvBackend:
         if proc.returncode == 1:
             # uv exits 1 for unsatisfiable requirements and for packages
             # that can't be found — both user-actionable.
+            pip_message = proc.stderr.strip()
+            if cutoff_str is not None and (
+                "exclude-newer" in stderr_lower or missing_upload_date
+            ):
+                pip_message += (
+                    f"\nNote: releases uploaded on or after {cutoff_str} were "
+                    "excluded by cool-down-period."
+                )
+                if missing_upload_date:
+                    pip_message += (
+                        " uv's --exclude-newer also excludes files without "
+                        "upload-time metadata, unlike the pip and pure-python "
+                        "backends."
+                    )
             return ResolverResponse(
                 schema_version=SCHEMA_VERSION,
                 result=ResolutionError(
                     kind="resolution_error",
                     conflicts=(),
-                    pip_message=proc.stderr.strip(),
+                    pip_message=pip_message,
                 ),
                 diagnostics=diagnostics,
             )

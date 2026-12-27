@@ -1,0 +1,10 @@
+Applied ``[pipenv] cool-down-period`` across all resolver backends by computing
+the UTC cutoff once per request in the parent process and passing it through
+``ResolverOptions.uploaded_prior_to``.
+The ``pure-python`` backend now skips candidates uploaded on or after the cutoff
+(keeping candidates without upload times and pre-cutoff sdists eligible).
+The ``uv`` backend passes ``--exclude-newer``, scrubs ``UV_EXCLUDE_NEWER`` and
+``UV_EXCLUDE_NEWER_PACKAGE`` from the environment, and warns when uv excludes
+files that lack upload-time metadata.
+All three backends mention ``cool-down-period`` when filtering prevents
+resolution and reject malformed cutoff values as resolution errors.

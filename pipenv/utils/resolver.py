@@ -49,6 +49,7 @@ from pipenv.resolver.schema import (
     ResolverRequest,
     ResolverResponse,
     ResolverSuccess,
+    parse_uploaded_prior_to,
 )
 from pipenv.resolver.schema import Source as ResolverSource
 from pipenv.utils import console, err
@@ -335,6 +336,7 @@ class Resolver:
         # ``Resolver.create`` (in-process path).  See
         # ``prepare_pip_args`` below.
         self.extra_pip_args = list(extra_pip_args or [])
+        self.uploaded_prior_to = None
         self._retry_attempts = 0
         self._hash_session = None
         self._constraint_file = None
@@ -391,6 +393,7 @@ class Resolver:
         pipfile_category: str | None = None,
         resolved_default_deps: dict[str, Any] | None = None,
         extra_pip_args: list[str] | None = None,
+        uploaded_prior_to=None,
     ) -> "Resolver":
         if not req_dir:
             req_dir = create_tracked_tempdir(suffix="-requirements", prefix="pipenv-")
@@ -488,6 +491,7 @@ class Resolver:
         resolver.initial_constraints = constraints
         resolver.index_lookup = index_lookup
         resolver.markers_lookup = markers_lookup
+        resolver.uploaded_prior_to = uploaded_prior_to
         return resolver
 
     @property
@@ -576,6 +580,19 @@ class Resolver:
             return tuple(int(part) for part in parts)
         return None
 
+    def _effective_uploaded_prior_to(self):
+        try:
+            uploaded_prior_to = parse_uploaded_prior_to(
+                getattr(self, "uploaded_prior_to", None)
+            )
+        except ValueError as exc:
+            raise ResolutionFailure(
+                message=f"Invalid cool-down-period cutoff: {exc}"
+            ) from exc
+        if uploaded_prior_to is None:
+            uploaded_prior_to = _get_cool_down_cutoff(self.project)
+        return uploaded_prior_to
+
     @property  # cached_property breaks authenticated private indexes
     def pip_options(self):
         pip_options, _ = self.pip_command.parser.parse_args(self.pip_args)
@@ -602,13 +619,12 @@ class Resolver:
         # but pipenv bypasses those entry points, so we must call it here.
         check_release_control_exclusive(pip_options)
         # Apply cool-down-period from [pipenv] section as --uploaded-prior-to.
-        # Set directly on pip_options (rather than via pip_args) so it works
-        # for both the subprocess and the in-process resolver paths.
-        cool_down = _get_cool_down_timedelta(self.project)
-        if cool_down is not None:
-            import datetime as _dt
-
-            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.UTC) - cool_down
+        # Prefer the parent-computed cutoff stamped onto the ResolverRequest so
+        # every backend evaluates the exact same timestamp; fall back to reading
+        # project settings directly when called standalone.
+        uploaded_prior_to = self._effective_uploaded_prior_to()
+        if uploaded_prior_to is not None:
+            pip_options.uploaded_prior_to = uploaded_prior_to
         return pip_options
 
     @property  # Remove cached_property to prevent stale sessions and authentication issues
@@ -798,7 +814,14 @@ class Resolver:
             try:
                 results = resolver.resolve(self.constraints, check_supported_wheels=False)
             except InstallationError as e:
-                raise ResolutionFailure(message=_format_resolution_error(e)) from e
+                message = _format_resolution_error(e)
+                cutoff = self._effective_uploaded_prior_to()
+                if cutoff is not None:
+                    message += (
+                        "\nNote: releases uploaded on or after "
+                        f"{cutoff.isoformat()} were excluded by cool-down-period."
+                    )
+                raise ResolutionFailure(message=message) from e
             else:
                 self.results = set(results.all_requirements)
                 self.resolved_tree.update(self.results)
@@ -1294,6 +1317,7 @@ def actually_resolve_deps(
     req_dir,
     resolved_default_deps=None,
     extra_pip_args=None,
+    uploaded_prior_to=None,
 ):
     with warnings.catch_warnings(record=True) as warning_list:
         resolver = Resolver.create(
@@ -1308,6 +1332,7 @@ def actually_resolve_deps(
             pipfile_category,
             resolved_default_deps=resolved_default_deps,
             extra_pip_args=extra_pip_args,
+            uploaded_prior_to=uploaded_prior_to,
         )
         resolver.resolve()
         hashes = resolver.resolve_hashes
@@ -1623,6 +1648,7 @@ def _build_resolver_request(
                 continue
         typed_resolved = ResolvedDeps(entries=tuple(entries))
 
+    cool_down_cutoff = _get_cool_down_cutoff(project)
     return ResolverRequest(
         schema_version=SCHEMA_VERSION,
         category=category or "default",
@@ -1636,6 +1662,9 @@ def _build_resolver_request(
             # the wire request so the subprocess can dispatch without
             # rediscovering env / Pipfile state.
             backend=_selected_backend_for_request(project, resolver_backend),
+            uploaded_prior_to=(
+                cool_down_cutoff.isoformat() if cool_down_cutoff is not None else None
+            ),
         ),
         sources=typed_sources,
         python_marker_override=python_marker_override,
@@ -1906,7 +1935,7 @@ def _normalize_resolver_results(results):
 def _get_cool_down_timedelta(project):
     """Return a timedelta from the Pipfile cool-down-period setting, or None."""
     raw = project.settings.get("cool-down-period")
-    if not raw:
+    if not isinstance(raw, str) or not raw:
         return None
     import datetime as _dt
     import re as _re
@@ -1915,6 +1944,16 @@ def _get_cool_down_timedelta(project):
     if not m:
         return None
     return _dt.timedelta(days=int(m.group(1)))
+
+
+def _get_cool_down_cutoff(project):
+    """Return the UTC cutoff datetime for ``cool-down-period``, or None."""
+    cool_down = _get_cool_down_timedelta(project)
+    if cool_down is None:
+        return None
+    import datetime as _dt
+
+    return _dt.datetime.now(_dt.UTC) - cool_down
 
 
 def _resolve_in_process(request, st, project=None):
@@ -2187,6 +2226,7 @@ def resolve_deps(
     req_dir=None,
     resolved_default_deps=None,
     extra_pip_args=None,
+    uploaded_prior_to=None,
 ):
     """Given a list of dependencies, return a resolved list of dependencies,
     and their hashes, using the warehouse API / pip.
@@ -2220,6 +2260,7 @@ def resolve_deps(
                     req_dir=req_dir,
                     resolved_default_deps=resolved_default_deps,
                     extra_pip_args=extra_pip_args,
+                    uploaded_prior_to=uploaded_prior_to,
                 )
             except RuntimeError:
                 # Don't exit here, like usual.
@@ -2250,6 +2291,7 @@ def resolve_deps(
                         req_dir=req_dir,
                         resolved_default_deps=resolved_default_deps,
                         extra_pip_args=extra_pip_args,
+                        uploaded_prior_to=uploaded_prior_to,
                     )
                 except RuntimeError:
                     sys.exit(1)

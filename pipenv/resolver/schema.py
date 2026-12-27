@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from datetime import UTC, datetime
 from typing import Any
 
 # Bump on any breaking field rename or semantics change.  Additive fields
@@ -98,6 +99,7 @@ class ResolverOptions:
     system: bool = False
     verbose: bool = False
     backend: str = ""
+    uploaded_prior_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -723,6 +725,8 @@ class ResolverRequest:
         # stay byte-identical when the user hasn't selected a backend.
         if options_dict.get("backend", "") == "":
             options_dict.pop("backend", None)
+        if options_dict.get("uploaded_prior_to") is None:
+            options_dict.pop("uploaded_prior_to", None)
         out: dict = {
             "schema_version": self.schema_version,
             "category": self.category,
@@ -955,6 +959,26 @@ def _merge_markers(entry: dict, markers: Any) -> None:
             entry["markers"] = f"({entry['markers']}) and ({marker})"
 
 
+def parse_uploaded_prior_to(value: str | datetime | None) -> datetime | None:
+    """Parse an ISO 8601 ``uploaded_prior_to`` cutoff into an aware UTC datetime.
+
+    Returns ``None`` when ``value`` is ``None`` or empty.  Naive datetimes are
+    assumed to be UTC so comparisons against PEP 691 ``upload-time`` values
+    never raise ``TypeError``.  Raises ``ValueError`` for malformed strings.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        dt = datetime.fromisoformat(value)
+    else:
+        raise ValueError(f"invalid uploaded_prior_to value: {value!r}")
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
 __all__ = [
     "SCHEMA_VERSION",
     "ConflictRecord",
@@ -973,4 +997,5 @@ __all__ = [
     "ResolverSuccess",
     "Source",
     "VCSPin",
+    "parse_uploaded_prior_to",
 ]

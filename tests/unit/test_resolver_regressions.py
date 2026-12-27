@@ -611,6 +611,71 @@ def test_pip_options_sets_uploaded_prior_to_from_cool_down_period(monkeypatch):
     )
 
 
+@pytest.mark.utils
+def test_pip_options_prefers_parent_uploaded_prior_to_cutoff(monkeypatch):
+    """Resolver.pip_options uses the request-stamped cutoff instead of recomputing now()."""
+    import datetime
+
+    project = _make_project("30d")
+    project.s.PIPENV_CACHE_DIR = "/tmp/cache"
+    project.s.PIPENV_KEYRING_PROVIDER = None
+    fake_options = SimpleNamespace(pre=False, force_reinstall=False)
+    pip_cmd = mock.MagicMock()
+    pip_cmd.parser.parse_args.return_value = (fake_options, [])
+
+    fixed = datetime.datetime(2025, 6, 1, 12, 0, 0, tzinfo=datetime.UTC)
+    resolver = Resolver.__new__(Resolver)
+    resolver.project = project
+    resolver.pre = False
+    resolver.uploaded_prior_to = fixed.isoformat()
+
+    monkeypatch.setattr(Resolver, "pip_command", property(lambda self: pip_cmd))
+    monkeypatch.setattr(Resolver, "pip_args", property(lambda self: []))
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.check_release_control_exclusive", lambda opts: None
+    )
+
+    assert resolver.pip_options.uploaded_prior_to == fixed
+
+
+@pytest.mark.utils
+def test_build_resolver_request_stamps_uploaded_prior_to():
+    """_build_resolver_request computes cool-down-period cutoff once on the request."""
+    import datetime
+
+    from pipenv.utils.resolver import _build_resolver_request
+
+    project = _make_project("10d")
+    project.s.PIPENV_RESOLVER_BACKEND = "pip"
+    project.pipfile.get_section.return_value = {}
+    project.pipfile.parsed = {}
+    project.settings = {"cool-down-period": "10d"}
+
+    before = datetime.datetime.now(datetime.UTC)
+    req = _build_resolver_request(
+        deps={"six": "six"},
+        sources=[{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}],
+        category="default",
+        pre=False,
+        clear=False,
+        allow_global=False,
+        verbose=False,
+        python_marker_override=None,
+        extra_pip_args=[],
+        resolved_default_deps=None,
+        project=project,
+    )
+    after = datetime.datetime.now(datetime.UTC)
+
+    assert req.options.uploaded_prior_to is not None
+    cutoff = datetime.datetime.fromisoformat(req.options.uploaded_prior_to)
+    assert (
+        before - datetime.timedelta(days=10, seconds=1)
+        < cutoff
+        < after - datetime.timedelta(days=10) + datetime.timedelta(seconds=1)
+    )
+
+
 # ---------------------------------------------------------------------------
 # PIPENV_RESOLVER_TIMEOUT_S subprocess hang protection
 # ---------------------------------------------------------------------------

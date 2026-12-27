@@ -246,6 +246,7 @@ def resolve_packages(request):
         req_dir=None,
         resolved_default_deps=resolved_default_deps,
         extra_pip_args=list(request.extra_pip_args) if request.extra_pip_args else None,
+        uploaded_prior_to=request.options.uploaded_prior_to,
     )
 
     # ``clean_results`` may return either ``LockedRequirement`` instances

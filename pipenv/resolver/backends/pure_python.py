@@ -89,6 +89,7 @@ from pipenv.resolver.schema import (
     ResolverResponse,
     ResolverSuccess,
     VCSPin,
+    parse_uploaded_prior_to,
 )
 
 
@@ -167,6 +168,19 @@ class PurePythonBackend:
         translated to structured ``result`` variants rather than raised
         out of the backend (per the Initiative F ``Backend`` contract).
         """
+        try:
+            uploaded_prior_to = parse_uploaded_prior_to(request.options.uploaded_prior_to)
+        except ValueError as exc:
+            return ResolverResponse(
+                schema_version=SCHEMA_VERSION,
+                result=ResolutionError(
+                    kind="resolution_error",
+                    conflicts=(),
+                    pip_message=f"Invalid cool-down-period cutoff: {exc}",
+                ),
+                diagnostics=Diagnostics(),
+            )
+
         # Bootstrap collaborators from the request when not pre-injected
         # (T9b, 2026-05-12).  Production code arrives here via the
         # Initiative F registry's ``get_backend("pure-python")`` helper
@@ -397,6 +411,7 @@ class PurePythonBackend:
             constraints=self._default_constraints(request),
             direct_refs=direct_prepared,
             direct_prepare=self._prepare_transitive_direct,
+            uploaded_prior_to=uploaded_prior_to,
         )
 
         # ---- Step 5: drive resolvelib ----------------------------------
@@ -407,7 +422,11 @@ class PurePythonBackend:
         try:
             result = _drive_resolver(requirements, provider)
         except ResolutionImpossible as exc:
-            pip_message = self._format_resolution_impossible(exc)
+            pip_message = self._format_resolution_impossible(
+                exc,
+                cool_down_skipped=getattr(provider, "_cool_down_skipped", ()),
+                uploaded_prior_to=uploaded_prior_to,
+            )
             return ResolverResponse(
                 schema_version=SCHEMA_VERSION,
                 result=ResolutionError(
@@ -746,7 +765,12 @@ class PurePythonBackend:
         )
 
     @staticmethod
-    def _format_resolution_impossible(exc: Any) -> str:
+    def _format_resolution_impossible(
+        exc: Any,
+        *,
+        cool_down_skipped: Any = (),
+        uploaded_prior_to: datetime | None = None,
+    ) -> str:
         """Render a :class:`ResolutionImpossible` as a multi-line
         ``pip_message`` body.
 
@@ -756,6 +780,7 @@ class PurePythonBackend:
         """
         lines = ["Resolution impossible — conflicting constraints:"]
         causes = getattr(exc, "causes", None) or ()
+        cause_names: set[str] = set()
         for info in causes:
             req = getattr(info, "requirement", None)
             parent = getattr(info, "parent", None)
@@ -770,8 +795,17 @@ class PurePythonBackend:
                 else:
                     parent_label = str(parent)
             req_name = getattr(req, "name", "<unknown>")
+            cause_names.add(req_name)
             req_spec = getattr(req, "specifier", "")
             lines.append(f"  - {parent_label} requires {req_name}{req_spec}")
+        skipped = set(cool_down_skipped or ())
+        if skipped and uploaded_prior_to is not None:
+            affected = sorted(cause_names & skipped)
+            if affected:
+                lines.append(
+                    f"Note: releases of {', '.join(affected)} uploaded on or after "
+                    f"{uploaded_prior_to.isoformat()} were excluded by cool-down-period."
+                )
         return "\n".join(lines)
 
     def _translate_mapping(

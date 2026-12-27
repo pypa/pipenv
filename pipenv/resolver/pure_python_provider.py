@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace as _dataclass_replace
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
@@ -242,6 +243,7 @@ class PurePythonProvider(AbstractProvider):
         # session / network); ``None`` means transitive direct references
         # are unsupported and raise :class:`DirectRefError`.
         direct_prepare: Any = None,
+        uploaded_prior_to: datetime | None = None,
     ) -> None:
         # ``Any`` rather than concrete types so unit tests can pass
         # plain object sentinels for the fields T3 doesn't touch.  T4–T7
@@ -266,6 +268,12 @@ class PurePythonProvider(AbstractProvider):
         # specifier itself opts in (e.g. ``>=2.0a1``) — same semantics
         # as pip's ``--pre``.
         self._allow_prereleases: bool = bool(allow_prereleases)
+        if uploaded_prior_to is not None and uploaded_prior_to.tzinfo is None:
+            uploaded_prior_to = uploaded_prior_to.replace(tzinfo=UTC)
+        self._uploaded_prior_to: datetime | None = (
+            uploaded_prior_to.astimezone(UTC) if uploaded_prior_to is not None else None
+        )
+        self._cool_down_skipped: set[str] = set()
         # T_PARITY_REAL extras-work follow-up (2026-05-13): track
         # conflict-promotion state across :meth:`narrow_requirement_selection`
         # calls.  Mirrors pip's ``_conflict_counts`` /
@@ -482,6 +490,19 @@ class PurePythonProvider(AbstractProvider):
             seen.add(key)
             unique.append(cand)
 
+        # Step 5a: apply cool-down-period BEFORE per-version sdist suppression
+        # so an sdist uploaded before the cutoff is not dropped solely because
+        # a wheel for the same version was uploaded on or after the cutoff.
+        saw_too_late = False
+        if self._uploaded_prior_to is not None:
+            eligible: list[Any] = []
+            for cand in unique:
+                if self._candidate_uploaded_too_late(cand):
+                    saw_too_late = True
+                else:
+                    eligible.append(cand)
+            unique = eligible
+
         # Step 5b: per-version sdist suppression.  When a release has a
         # wheel anywhere in the cache (even if that wheel later gets
         # rejected by ``rejected`` / requires_python / yanked filters),
@@ -540,6 +561,8 @@ class PurePythonProvider(AbstractProvider):
         if not filtered and not self._allow_prereleases:
             # PEP-440 fallback: no stables matched, admit prereleases.
             filtered = _filter_pass(strict_prereleases=False)
+        if not filtered and saw_too_late:
+            self._cool_down_skipped.add(name)
 
         # Step 8: sort by ``(Version, is_wheel)`` descending.  Highest
         # version wins; within a version, wheel beats sdist
@@ -794,6 +817,22 @@ class PurePythonProvider(AbstractProvider):
                 except InvalidVersion:
                     continue
         return True
+
+    def _candidate_uploaded_too_late(self, candidate: Any) -> bool:
+        """Return ``True`` when ``candidate.upload_time`` is at or after the cutoff.
+
+        Mirrors pip's ``PackageFinder`` check: candidates without an
+        ``upload_time`` stay eligible so indexes lacking upload-time metadata
+        still resolve (gh-6691).
+        """
+        if self._uploaded_prior_to is None:
+            return False
+        upload_time = getattr(candidate, "upload_time", None)
+        if upload_time is None:
+            return False
+        if upload_time.tzinfo is None:
+            upload_time = upload_time.replace(tzinfo=UTC)
+        return upload_time.astimezone(UTC) >= self._uploaded_prior_to
 
     def _filter_direct_matches(
         self,

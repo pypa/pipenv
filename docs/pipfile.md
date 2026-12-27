@@ -225,13 +225,16 @@ the specified number of days ago.  This gives newly-published releases time to b
 vetted by the community before they are automatically pulled into your project.
 
 The value must be a string in `<int>d` format (e.g. `"30d"` for 30 days).  Internally,
-pipenv computes a cutoff datetime in UTC (`now - N days`) and passes that cutoff to
-pip's uploaded-prior-to filtering.  Pip also supports duration-style values such as
-`P30D`, but pipenv's behavior here is based on a concrete cutoff timestamp.  This is
-only effective against indexes that expose upload-time metadata as described in the
+pipenv computes a single cutoff datetime in UTC (`now - N days`) in the parent process
+and passes it to every resolver backend: `pip` (via `uploaded_prior_to`), `pure-python`
+(candidate `upload_time` filtering), and `uv` (`--exclude-newer`).  This is only
+effective against indexes that expose upload-time metadata as described in the
 [Simple Repository API](https://packaging.python.org/en/latest/specifications/simple-repository-api/).
-When the index does not provide upload-time metadata (e.g. most private mirrors) the
-setting is accepted but has no filtering effect.
+With the `pip` and `pure-python` backends, when the index does not provide upload-time
+metadata (e.g. most private mirrors) the setting is accepted and files without an
+upload time remain eligible.  With the `uv` backend, `--exclude-newer` excludes files
+that lack an upload date; pipenv emits a warning whenever uv reports missing upload
+dates so the difference is explicit.
 
 ```toml
 [pipenv]

@@ -673,3 +673,38 @@ class TestCommaInMarkerRegression:
         round = LockedRequirement.from_json_dict(wire)
         assert round.markers == self.COMMAFUL_MARKER
         assert round == lr
+
+    def test_uploaded_prior_to_omitted_when_none_and_roundtrips_when_set(self):
+        from pipenv.resolver.schema import (
+            SCHEMA_VERSION,
+            PackageSpecs,
+            ResolverOptions,
+            ResolverRequest,
+            Source,
+            parse_uploaded_prior_to,
+        )
+
+        unset = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="default",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(),
+            sources=(Source(name="pypi", url="https://pypi.org/simple"),),
+        )
+        assert "uploaded_prior_to" not in unset.to_json_dict()["options"]
+
+        cutoff = "2026-01-15T12:00:00+00:00"
+        req = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="default",
+            packages=PackageSpecs(specs={"six": "six"}),
+            options=ResolverOptions(uploaded_prior_to=cutoff),
+            sources=(Source(name="pypi", url="https://pypi.org/simple"),),
+        )
+        wire = req.to_json_dict()
+        assert wire["options"]["uploaded_prior_to"] == cutoff
+        assert ResolverRequest.from_json_dict(wire) == req
+        assert parse_uploaded_prior_to(cutoff).isoformat() == cutoff
+        assert parse_uploaded_prior_to("2026-01-15T12:00:00Z").isoformat() == cutoff
+        assert parse_uploaded_prior_to("2026-01-15T12:00:00").isoformat() == cutoff
+        assert parse_uploaded_prior_to(None) is None
