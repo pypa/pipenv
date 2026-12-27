@@ -395,6 +395,7 @@ def cmd_audit(args, state):
             use_lockfile=args.locked,
             categories=args.categories,
             require_hashes=args.require_hashes,
+            lockfile=args.lockfile,
         )
 
 
@@ -554,7 +555,93 @@ def cmd_scripts(args, state):
     console.print("\n".join(lines), markup=False, highlight=False, soft_wrap=True)
 
 
+def cmd_sbom(args, state):
+    from pipenv.routines.sbom import do_sbom
+
+    do_sbom(
+        state.project,
+        target_python=args.target_python,
+        all_groups=args.all_groups,
+        lockfile=args.lockfile,
+        categories=args.categories,
+        extras=args.extras,
+        output_file=args.output_file,
+        strict=args.strict,
+        allow_source=args.allow_source,
+        require_immutable_refs=args.require_immutable_refs,
+        require_hashes=args.require_hashes,
+    )
+
+
+def _cmd_verify_artifacts(args, state, artifacts):
+    from pipenv.routines.sbom import (
+        enforce_policy,
+        load_supply_chain_policy,
+        resolve_inventory,
+    )
+    from pipenv.routines.verify_artifacts import verify_artifacts
+    from pipenv.utils import err
+    from pipenv.utils.supply_chain import SupplyChainError
+
+    project = state.project
+    inventory, target_python = resolve_inventory(
+        project,
+        lockfile=args.lockfile,
+        categories=args.categories,
+        extras=args.extras,
+        target_python=args.target_python,
+        all_groups=args.all_groups,
+    )
+    policy = load_supply_chain_policy(
+        project,
+        allow_source=args.allow_source,
+        require_immutable_refs=args.require_immutable_refs,
+        require_hashes=args.require_hashes,
+    )
+    enforce_policy(policy, inventory)
+
+    try:
+        report = verify_artifacts(
+            artifacts,
+            inventory=inventory,
+            target_python=target_python,
+            strict=args.strict,
+        )
+    except SupplyChainError as error:
+        err.print(f"verify: {error}", markup=False)
+        sys.exit(2)
+    report.render()
+    sys.exit(report.exit_code())
+
+
 def cmd_verify(args, state):
+    artifacts = getattr(args, "artifacts", None)
+    if artifacts is not None:
+        _cmd_verify_artifacts(args, state, artifacts)
+        return
+    # Bare ``pipenv verify``: unchanged behavior, but the supply-chain
+    # flags only make sense with --artifacts.
+    stray = [
+        flag
+        for flag, value in (
+            ("--lockfile", args.lockfile),
+            ("--target-python", args.target_python),
+            ("--all-groups", args.all_groups),
+            ("--categories", args.categories),
+            ("--extras", args.extras),
+            ("--strict", args.strict),
+            ("--allow-source", args.allow_source),
+            ("--require-immutable-refs", args.require_immutable_refs),
+            ("--require-hashes", args.require_hashes),
+        )
+        if value
+    ]
+    if stray:
+        err.print(
+            f"{', '.join(stray)} only apply together with --artifacts.",
+            markup=False,
+        )
+        sys.exit(2)
     if not state.project.pipfile.exists:
         err.print("No Pipfile present at project home.")
         sys.exit(1)
@@ -776,6 +863,26 @@ def cmd_pylock(args, state):
             )
 
 
+def cmd_build(args, state):
+    from pipenv.routines.build import do_build
+
+    if args.wheel_only and args.sdist_only:
+        err.print("[red]--wheel-only and --sdist-only are mutually exclusive.[/red]")
+        sys.exit(2)
+
+    sys.exit(do_build(args, state))
+
+
+def cmd_publish(args, state):
+    from pipenv.routines.publish import do_publish
+
+    if args.repository and args.repository_url:
+        err.print("[red]--repository and --repository-url are mutually exclusive.[/red]")
+        sys.exit(2)
+
+    sys.exit(do_publish(args, state))
+
+
 _DISPATCH = {
     "init": cmd_init,
     "install": cmd_install,
@@ -788,6 +895,7 @@ _DISPATCH = {
     "run": cmd_run,
     "check": cmd_check,
     "audit": cmd_audit,
+    "sbom": cmd_sbom,
     "update": cmd_update,
     "graph": cmd_graph,
     "open": cmd_open,
@@ -797,6 +905,8 @@ _DISPATCH = {
     "verify": cmd_verify,
     "requirements": cmd_requirements,
     "pylock": cmd_pylock,
+    "build": cmd_build,
+    "publish": cmd_publish,
 }
 
 
@@ -864,13 +974,13 @@ def cli():
         if not hasattr(args, _attr):
             setattr(args, _attr, None)
 
-    # Overlay PIPENV_* env vars for any attribute still at its sentinel (None).
-    apply_env_vars(args)
-
-    # Build the State object (validates python path, pypi mirror, verbosity).
-    state = build_state(args)
-
-    load_dot_env(state.project, quiet=state.quiet)
+    # Distribution commands operate in the caller's directory. Discovering a
+    # parent Pipfile can change cwd, and a project .env can redirect an upload.
+    state = None
+    if args.command not in {"build", "publish"}:
+        apply_env_vars(args)
+        state = build_state(args)
+        load_dot_env(state.project, quiet=state.quiet)
 
     if "PIPENV_COLORBLIND" in os.environ:
         err.print(
@@ -878,7 +988,8 @@ def cli():
             " per https://no-color.org/ instead",
         )
 
-    warn_in_virtualenv(state.project)
+    if state is not None:
+        warn_in_virtualenv(state.project)
 
     cmd = args.command
 

@@ -30,6 +30,7 @@ dynamic = [
 ]
 dependencies = [
   "certifi",
+  "cyclonedx-python-lib>=11,<12",
   "filelock>=4.2.1",
   "virtualenv>=21.14.9",
 ]
@@ -48,6 +49,7 @@ optional-dependencies.safety = [
   "safety>=3.0.0",
 ]
 optional-dependencies.tests = [
+  "cyclonedx-python-lib[json-validation]>=11,<12",
   "mock",
   "pytest>=5",
   "pytest-rerunfailures",

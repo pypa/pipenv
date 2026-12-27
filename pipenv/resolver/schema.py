@@ -77,7 +77,7 @@ class Source:
 
 @dataclass(frozen=True)
 class ResolverOptions:
-    """Boolean / verbosity options that today are argv flags.
+    """Resolver flags and settings passed to the selected backend.
 
     Today: ``--pre`` / ``--clear`` / ``--system`` / ``--verbose``
     (F.1 §3.1).  Verbosity translates on the child side to the
@@ -98,6 +98,8 @@ class ResolverOptions:
     system: bool = False
     verbose: bool = False
     backend: str = ""
+    # UTC instant shared by all categories in a lock, in ISO 8601 format.
+    cool_down_cutoff: str | None = None
 
 
 @dataclass(frozen=True)
@@ -719,6 +721,8 @@ class ResolverRequest:
     def to_json_dict(self) -> dict:
         """Return a deterministic JSON-ready dict (no None values)."""
         options_dict = _dataclass_to_dict(self.options)
+        if self.options.cool_down_cutoff is None:
+            options_dict.pop("cool_down_cutoff")
         # T_F.5: ``backend`` is an additive field defaulting to the empty
         # string (the "unset / use default" sentinel).  Suppress it on
         # the wire when empty so older fixtures and wire-shape goldens

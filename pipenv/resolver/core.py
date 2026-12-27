@@ -54,6 +54,7 @@ import os
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
@@ -745,7 +746,17 @@ def resolve_for_pipenv(request: ResolverRequest) -> ResolverResponse:
             ),
         )
 
-    return backend.resolve(request)
+    response = backend.resolve(request)
+    cutoff = request.options.cool_down_cutoff
+    if cutoff is not None and isinstance(response.result, ResolutionError):
+        message = (
+            f"{response.result.pip_message}\n"
+            f"cool-down-period restricts resolution to files uploaded before {cutoff}."
+        )
+        if backend_name == "uv":
+            message += " uv also excludes files without an upload time."
+        return replace(response, result=replace(response.result, pip_message=message))
+    return response
 
 
 __all__ = [
