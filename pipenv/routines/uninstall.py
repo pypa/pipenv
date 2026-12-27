@@ -28,6 +28,7 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.manifest_edits import EditRefusedError, remove_requirement
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
@@ -79,8 +80,9 @@ def _remove_from_pipfile_sections(
 ):
     """Remove named packages from the Pipfile and their stale lock entries.
 
-    Returns a mapping of the raw CLI package argument to the normalized name.
+    Return normalized package names and whether the lock lost any entries.
     """
+    shortened = False
     package_names = {}
     for category in categories:
         category = get_lockfile_section_using_pipfile_category(
@@ -129,10 +131,11 @@ def _remove_from_pipfile_sections(
                 for dep in deps_to_remove:
                     if category in lockfile_content and dep in lockfile_content[category]:
                         del lockfile_content[category][dep]
+                        shortened = True
         except KeyError:
             pass  # No lockfile data for this category
 
-    return package_names
+    return package_names, shortened
 
 
 def _remove_from_pyproject(manifest_path, pyproject_targets, package_args):
@@ -153,6 +156,59 @@ def _remove_from_pyproject(manifest_path, pyproject_targets, package_args):
         if any(result.changed for result in results):
             package_names[package] = name
     return package_names
+
+
+def _read_pylock(project: Project):
+    # load_primary synthesizes _meta from today's Pipfile. Use the recorded
+    # hash and packages from the same file instead.
+    path = project.lockfile.pylock_location
+    if path is None:
+        raise FileNotFoundError("No pylock.toml found")
+    pylock = PylockFile.from_path(path)
+    content = project.lockfile.load_pylock(validate=True, pylock_file=pylock)
+    return content, pylock.pipfile_hash
+
+
+def _read_pipfile_lock(project: Project):
+    content = project.lockfile.load_primary(repair=False)
+    if not content and project.lockfile.exists:
+        content = {"default": {}}  # an empty lock is not a missing one
+    meta = content.get("_meta") or {}
+    return content, (meta.get("hash") or {}).get("sha256")
+
+
+def _read_lock(project: Project, all_dev: bool):
+    """Return the lock to update, empty if there is none, and its recorded hash.
+
+    ``lockfile.content`` could import an unrelated ``pylock.toml``, and would
+    write a missing ``Pipfile.lock`` with no packages in it.
+    """
+    lockfile = project.lockfile
+    if lockfile.pylock_is_primary is True:
+        return _read_pylock(project)
+    if all_dev or lockfile.uses_pylock is not True:
+        return _read_pipfile_lock(project)
+    # With both formats, install reads pylock.toml. Do the same, unless it is
+    # another tool's (no hash) or older than a Pipfile.lock that is current.
+    try:
+        pylock = _read_pylock(project)
+    except (OSError, PylockError) as exc:
+        err.print(
+            f"Error loading pylock.toml: {exc}\n"
+            "Using Pipfile.lock. pylock.toml will be written again from it.",
+            style="bold yellow",
+            markup=False,
+            emoji=False,
+        )
+        return _read_pipfile_lock(project)
+    current = project.pipfile.calculate_hash()
+    if pylock[1] == current:
+        return pylock
+    try:
+        pipfile_lock = _read_pipfile_lock(project)
+    except LockfileCorruptException:
+        return pylock
+    return pipfile_lock if pylock[1] is None or pipfile_lock[1] == current else pylock
 
 
 def do_uninstall(project: Project, ctx: RoutineContext):
@@ -205,33 +261,27 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     if not any([packages, editable_packages, all_dev, all]):
         raise exceptions.PipenvUsageError("No package provided!")
 
-    lockfile_content = None
-    stale_hash = None
-    if all_dev:
-        if not project.pipfile.exists:
-            raise exceptions.PipfileNotFound
-        # Use the same primary lock for the check and both writes. Reading
-        # lockfile.content here could import an unrelated pylock.toml.
+    if pyproject_backed and all_dev:
+        err.print(
+            "pipenv uninstall --all-dev is a Pipfile-era flag; on "
+            "pyproject.toml-backed projects, remove dev packages with "
+            "'pipenv uninstall --group dev <package>' instead."
+        )
+        sys.exit(2)
+
+    lockfile_content = {}
+    if all_dev and not project.pipfile.exists:
+        raise exceptions.PipfileNotFound
+    if not pyproject_backed and (all_dev or not all):
+        # Use the same primary lock for the check and both writes.
         try:
-            if project.lockfile.pylock_is_primary is True:
-                # load_primary synthesizes _meta from today's Pipfile. Use
-                # the recorded hash and packages from the same file instead.
-                path = project.lockfile.pylock_location
-                if path is None:
-                    raise FileNotFoundError("No pylock.toml found")
-                pylock = PylockFile.from_path(path)
-                lockfile_content = project.lockfile.load_pylock(
-                    validate=True, pylock_file=pylock
-                )
-                recorded = pylock.pipfile_hash
-            else:
-                lockfile_content = project.lockfile.load_primary(repair=False)
-                recorded = lockfile_content.get("_meta", {}).get("hash", {}).get("sha256")
+            lockfile_content, recorded = _read_lock(project, all_dev)
         except (OSError, PylockError) as exc:
             raise exceptions.PipenvException(
                 f"Cannot read the lockfile for uninstall: {exc}"
             ) from exc
 
+    if all_dev:
         dev_packages = project.pipfile.get_section("dev-packages")
         if not dev_packages and not lockfile_content.get("develop"):
             console.print("No \\[dev-packages] to uninstall.")
@@ -239,18 +289,25 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             if not any([packages, editable_packages, all]):
                 return
 
-        # Removing dev packages cannot verify unrelated edits to the Pipfile.
-        # A combined named uninstall also resolves only the selected categories.
-        if recorded != project.pipfile.calculate_hash():
-            stale_hash = recorded or ""
-            err.print(
-                "Lockfile is out of date. Run pipenv lock to refresh it.", style="yellow"
-            )
+    # Removing packages cannot verify unrelated edits to the Pipfile: a named
+    # uninstall resolves only the selected categories and adds nothing to the lock.
+    stale = bool(lockfile_content) and (
+        not project.pipfile.exists or recorded != project.pipfile.calculate_hash()
+    )
+    if stale:
+        err.print(
+            "Lockfile is out of date. Run pipenv lock to refresh it.", style="yellow"
+        )
+
+    shortened = False
 
     def write_lock(content):
         meta = project.lockfile.meta()
-        if stale_hash is not None:
-            meta["hash"] = {"sha256": stale_hash}
+        if stale:
+            # The recorded hash matches again if the edits to the Pipfile are
+            # undone, so a lock that lost packages must not keep it.
+            kept = "stale" if recorded and shortened else recorded
+            meta["hash"] = {"sha256": kept or ""}
         content["_meta"] = meta
         try:
             project.lockfile.write(content)
@@ -260,25 +317,14 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     if not categories:
         categories = ["default"]
 
-    # Reading a missing Pipfile.lock creates it, so take the snapshots first.
+    # Setup can create the Pipfile and its lock, so take the snapshots first.
     pipfile_snapshot = project.pipfile.snapshot()
     lock_snapshots = snapshot_locks(project)
     can_restore = True
     failure = False
 
     try:
-        if not pyproject_backed and lockfile_content is None:
-            lockfile_content = project.lockfile.content
-
         if all_dev:
-            if pyproject_backed:
-                err.print(
-                    "pipenv uninstall --all-dev is a Pipfile-era flag; on "
-                    "pyproject.toml-backed projects, remove dev packages with "
-                    "'pipenv uninstall --group dev <package>' instead."
-                )
-                sys.exit(2)
-            assert lockfile_content is not None
             console.print(
                 "Un-installing all [yellow]\\[dev-packages][/yellow]...",
                 style="bold",
@@ -292,6 +338,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 console.print("Removed \\[dev-packages] from Pipfile.")
             # Finalize changes to lockfile
             if lockfile_content:
+                shortened = bool(lockfile_content.get("develop"))
                 lockfile_content["develop"] = {}
                 write_lock(lockfile_content)
             # The dev packages are now gone from the environment and from both files,
@@ -342,8 +389,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 )
                 lock = False
         else:
-            assert lockfile_content is not None
-            package_names = _remove_from_pipfile_sections(
+            package_names, removed_from_lock = _remove_from_pipfile_sections(
                 project,
                 lockfile_content,
                 package_args,
@@ -354,9 +400,9 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 resolver=resolver,
             )
 
-        # The dev-only path already committed the lock above via write_lock.
-        if lockfile_content is not None and package_args:
-            write_lock(lockfile_content)
+            shortened |= removed_from_lock
+            if package_args and lockfile_content:
+                write_lock(lockfile_content)
     except BaseException:
         if can_restore:
             # A failed diagnostic read or write must not prevent rollback. Rich raises

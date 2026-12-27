@@ -45,15 +45,36 @@ def get_requests_session(max_retries=1, verify_ssl=True, cache_dir=None, source=
     return requests_session
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def is_valid_url(url):
     """Checks if a given string is an url"""
-    pieces = urlparse(url)
+    if not isinstance(url, str) or not url:
+        return False
+    # urlparse strips leading spaces and embedded tabs and newlines.
+    if url.startswith(" ") or any(c.isspace() and c != " " for c in url):
+        return False
+    try:
+        pieces = urlparse(url)
+        # Accessing .port/.hostname raises ValueError for a malformed
+        # port or bracketed host; a validator must report those as
+        # invalid instead of crashing its callers.
+        port = pieces.port
+        hostname = pieces.hostname
+    except ValueError:
+        return False
+    if port is not None and not 0 < port <= 65535:
+        return False
     if pieces.scheme == "file":
         # file:// URLs have no netloc (no host), but are otherwise valid
         # index/source locations - pip's own file:// index support relies
         # on exactly this (see pip._internal.index.collector).
-        return bool(pieces.path)
-    return all([pieces.scheme, pieces.netloc])
+        # Local paths may contain literal spaces as well as encoded %20.
+        return bool(pieces.path) and all(
+            " " not in part for part in (pieces.netloc, pieces.query, pieces.fragment)
+        )
+    return bool(pieces.scheme and hostname) and " " not in url
 
 
 def url_scheme(url):
@@ -78,10 +99,22 @@ def is_pypi_url(url):
     if not isinstance(url, str):
         return False
     # Keep semicolon parameters in the path for the exact match below.
-    pieces = urlsplit(url)
+    try:
+        pieces = urlsplit(url)
+        hostname = pieces.hostname
+        port = pieces.port
+    except ValueError:
+        return False
+    scheme = pieces.scheme.lower()
+    # Compare the hostname, not the raw netloc: userinfo, an explicit
+    # default port (https://pypi.org:443/simple/) and a trailing-dot
+    # FQDN (pypi.org.) all name the same index, so mirror replacement
+    # must recognise them. A non-default port is a different endpoint.
     return (
-        pieces.scheme.lower() in {"http", "https"}
-        and pieces.netloc.lower() in {"pypi.org", "pypi.python.org"}
+        scheme in _DEFAULT_PORTS
+        and hostname is not None
+        and hostname.removesuffix(".") in {"pypi.org", "pypi.python.org"}
+        and port in {None, _DEFAULT_PORTS[scheme]}
         and pieces.path in {"/simple", "/simple/"}
         and not pieces.query
         and not pieces.fragment
@@ -180,11 +213,25 @@ def is_url_equal(url: str, other_url: str) -> bool:
     if not isinstance(other_url, str):
         raise TypeError(f"Expected string for url, received {other_url!r}")
     urllib3_util = _urllib3_util()
-    parsed_url = urllib3_util.parse_url(url)
-    parsed_other_url = urllib3_util.parse_url(other_url)
-    unparsed = parsed_url._replace(auth=None, query=None, fragment=None).url
-    unparsed_other = parsed_other_url._replace(auth=None, query=None, fragment=None).url
-    return unparsed == unparsed_other
+
+    def normalize(value):
+        parsed = urllib3_util.parse_url(value)
+        host = parsed.host
+        if host and host.endswith(".") and not host.endswith("]."):
+            # A trailing-dot FQDN names the same host as the bare form.
+            host = host[:-1]
+        port = parsed.port
+        if port is not None and _DEFAULT_PORTS.get(parsed.scheme) == port:
+            # An explicit default port names the same endpoint.
+            port = None
+        return (parsed.scheme, host, port, parsed.path)
+
+    try:
+        return normalize(url) == normalize(other_url)
+    except Exception:
+        # An unparseable URL is only equal to itself verbatim; source
+        # lookup must not crash on a malformed stored URL.
+        return url == other_url
 
 
 def proper_case(package_name):

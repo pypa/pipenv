@@ -1,14 +1,44 @@
+import os
 import shutil
 import sys
+from pathlib import Path
 
 from pipenv import environments
+from pipenv.exceptions import PipenvUsageError
 from pipenv.utils import console
 from pipenv.utils.funktools import handle_remove_readonly
+
+
+def _contains(directory, path):
+    """Whether *path* is *directory* itself or lies in it."""
+    path = Path(path).resolve()
+    return any(
+        os.path.exists(p) and os.path.samefile(p, directory)
+        for p in (path, *path.parents)
+    )
+
+
+def _check_cache_dir(project):
+    """Refuse to remove a ``PIPENV_CACHE_DIR`` that holds more than a cache."""
+    cache_dir = Path(project.s.PIPENV_CACHE_DIR).resolve()
+    if not cache_dir.exists():
+        return
+    needed = (
+        os.path.expanduser("~"),
+        os.getcwd(),
+        project.pipfile.project_directory,
+    )
+    if cache_dir == cache_dir.parent or any(_contains(cache_dir, p) for p in needed):
+        raise PipenvUsageError(
+            message=f"Refusing to remove {cache_dir}, which holds more than a cache. "
+            "Set PIPENV_CACHE_DIR to a directory that nothing else uses."
+        )
 
 
 def do_clear(project):
     from pipenv.patched.pip._internal import locations
 
+    _check_cache_dir(project)
     console.print("Clearing caches...", style="bold")
     try:
         # Use onexc for Python 3.12+ and onerror for earlier versions

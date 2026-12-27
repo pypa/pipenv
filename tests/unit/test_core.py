@@ -426,6 +426,49 @@ class TestParsePipConfIndexes:
         assert indexes == []
         assert extras == []
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            # The trusted host is only a suffix of the real host.
+            "https://private.repo.evil.example/simple",
+            # The trusted host appears in the path, not the authority.
+            "https://evil.example/private.repo/simple",
+            # The trusted host appears in the userinfo, not the authority.
+            "https://user:private.repo@evil.example/simple",
+        ],
+    )
+    def test_trusted_host_substring_elsewhere_keeps_verify_ssl(self, url):
+        """trusted-host matches the URL host exactly, not any substring.
+
+        A substring check would disable SSL verification for a different
+        host that merely contains the trusted name.
+        """
+        indexes, extras = self._call(
+            {"global.index-url": url, "global.extra-index-url": url},
+            trusted_host_map={"global.trusted-host": "private.repo"},
+        )
+        assert indexes[0]["verify_ssl"] is True
+        assert extras[0]["verify_ssl"] is True
+
+    def test_trusted_host_case_insensitive(self):
+        indexes, _ = self._call(
+            {"global.index-url": "https://private.repo/simple"},
+            trusted_host_map={"global.trusted-host": "PRIVATE.Repo"},
+        )
+        assert indexes[0]["verify_ssl"] is False
+
+    def test_trusted_host_with_port_matches_only_that_port(self):
+        indexes, _ = self._call(
+            {"global.index-url": "https://private.repo:9999/simple"},
+            trusted_host_map={"global.trusted-host": "private.repo:8443"},
+        )
+        assert indexes[0]["verify_ssl"] is True
+        indexes, _ = self._call(
+            {"global.index-url": "https://private.repo:8443/simple"},
+            trusted_host_map={"global.trusted-host": "private.repo:8443"},
+        )
+        assert indexes[0]["verify_ssl"] is False
+
 
 @pytest.mark.core
 def test_get_activate_script_windows_full_path():

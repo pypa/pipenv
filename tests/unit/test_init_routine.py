@@ -89,6 +89,18 @@ def test_refuses_existing_pipfile(project, tmp_path):
     assert exc.value.code == 1
 
 
+def test_closed_stdin_uses_defaults(project, monkeypatch):
+    monkeypatch.setattr("sys.stdin", None)
+    proj = project()
+    with mock.patch("pipenv.routines.install.do_install") as do_install:
+        do_project_init(proj, _ctx())
+
+    parsed = proj.pipfile.parsed
+    assert parsed["packages"] == {}
+    assert parsed["source"][0]["url"] == proj.default_source["url"]
+    do_install.assert_not_called()
+
+
 def test_parent_pipfile_does_not_block(project, tmp_path, monkeypatch):
     (tmp_path / "Pipfile").write_text("[packages]\n")
     sub = tmp_path / "sub"

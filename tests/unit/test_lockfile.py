@@ -295,7 +295,10 @@ def test_conflicting_dev_pin_preserves_existing_locks(tmp_path, monkeypatch, loc
     original = {path: path.read_bytes() for path in paths if path.exists()}
 
     content["develop"]["shared-lib"]["version"] = "==1.0"
-    with pytest.raises(PylockGenerationError, match="shared-lib.*pipenv lock"):
+    # A failed `pipenv install` has put the Pipfile back when the user reads this.
+    with pytest.raises(
+        PylockGenerationError, match="shared-lib.*Pipfile has your change.*pipenv lock"
+    ):
         project.lockfile.write(content)
     assert {path: path.read_bytes() for path in paths if path.exists()} == original
 

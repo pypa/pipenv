@@ -35,16 +35,6 @@ $ pipenv install --verbose
 
 This shows detailed information about what Pipenv is doing, which can help identify where issues are occurring.
 
-### Debug Mode
-
-For even more detailed debugging information, set the `PIPENV_DEBUG` environment variable:
-
-```bash
-$ PIPENV_DEBUG=1 pipenv install
-```
-
-This enables debug-level logging, showing internal operations that can help diagnose complex issues.
-
 ## Common Issues and Solutions
 
 ### Dependency Resolution Problems
@@ -267,7 +257,7 @@ If you're having authentication issues with private repositories:
 For complex dependency resolution issues:
 
 ```bash
-$ PIPENV_RESOLVER_DEBUG=1 pipenv install
+$ pipenv install --verbose
 ```
 
 This shows detailed information about the dependency resolution process, including which packages are being considered and why certain versions are being selected or rejected.
@@ -379,7 +369,7 @@ When reporting issues to the Pipenv maintainers:
    - Expected vs. actual behavior
 
 3. **Include relevant logs**:
-   - Use `--verbose` or `PIPENV_DEBUG=1`
+   - Use `--verbose`
    - Include complete error messages
 
 4. **Specify your environment**:
