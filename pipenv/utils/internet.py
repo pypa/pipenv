@@ -50,7 +50,10 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 def is_valid_url(url):
     """Checks if a given string is an url"""
-    if not isinstance(url, str) or not url or any(c.isspace() for c in url):
+    if not isinstance(url, str) or not url:
+        return False
+    # urlparse strips leading spaces and embedded tabs and newlines.
+    if url.startswith(" ") or any(c.isspace() and c != " " for c in url):
         return False
     try:
         pieces = urlparse(url)
@@ -67,8 +70,11 @@ def is_valid_url(url):
         # file:// URLs have no netloc (no host), but are otherwise valid
         # index/source locations - pip's own file:// index support relies
         # on exactly this (see pip._internal.index.collector).
-        return bool(pieces.path)
-    return bool(pieces.scheme and hostname)
+        # Local paths may contain literal spaces as well as encoded %20.
+        return bool(pieces.path) and all(
+            " " not in part for part in (pieces.netloc, pieces.query, pieces.fragment)
+        )
+    return bool(pieces.scheme and hostname) and " " not in url
 
 
 def url_scheme(url):

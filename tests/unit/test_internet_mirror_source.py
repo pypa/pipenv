@@ -144,3 +144,16 @@ def test_is_valid_url_rejects_malformed_urls_without_raising():
     assert not is_valid_url("https://host:abc/simple")
     assert not is_valid_url("https://exa mple.com/simple")
     assert not is_valid_url("https://:443/simple")
+
+
+def test_file_mirror_accepts_spaces_only_in_the_path():
+    from pipenv.cli.options import validate_pypi_mirror
+    from pipenv.utils.internet import is_valid_url
+
+    for url in ("file:///tmp/my index/simple", "file:///tmp/my%20index/simple"):
+        assert validate_pypi_mirror(url) == url
+
+    assert not is_valid_url("file://bad host/simple")
+    assert not is_valid_url("file:///tmp/my\tindex/simple")
+    assert not is_valid_url("file:///tmp/simple?bad query")
+    assert not is_valid_url("https://example.org/my index/simple")
