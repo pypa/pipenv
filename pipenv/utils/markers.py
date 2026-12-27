@@ -174,7 +174,7 @@ def _get_specs(specset):
             result += [(op, _tuplize_version(ver.strip())) for ver in versions]
         else:
             result.append((spec.operator, _tuplize_version(spec.version)))
-    return sorted(result, key=operator.itemgetter(1))
+    return sorted(result, key=lambda item: _version_sort_key(item[1]))
 
 
 def _group_specifier_sets_by_op(specs: Set[Specifier] | SpecifierSet) -> Iterator:
@@ -182,7 +182,7 @@ def _group_specifier_sets_by_op(specs: Set[Specifier] | SpecifierSet) -> Iterato
     flattened = [
         ((op, len(version) > 2), version) for spec in specs for op, version in spec
     ]
-    specs = sorted(flattened)
+    specs = sorted(flattened, key=lambda item: (item[0], _version_sort_key(item[1])))
     grouping = itertools.groupby(specs, key=operator.itemgetter(0))
     return grouping
 
@@ -260,14 +260,14 @@ def reduce_specifier_specs(specs, joiner="or"):
         # this way OR(>=2.6, >=2.7, >=3.6) picks >=2.6
         # if we do an AND operation we need to use MAX to be more selective
         (">", ">="): {
-            "or": lambda x: _format_version(min(x)),
-            "and": lambda x: _format_version(max(x)),
+            "or": lambda x: _format_version(min(x, key=_version_sort_key)),
+            "and": lambda x: _format_version(max(x, key=_version_sort_key)),
         },
         # we use inverse logic here so we will take the max value if we are
         # using OR but the min value if we are using AND
         ("<", "<="): {
-            "or": lambda x: _format_version(max(x)),
-            "and": lambda x: _format_version(min(x)),
+            "or": lambda x: _format_version(max(x, key=_version_sort_key)),
+            "and": lambda x: _format_version(min(x, key=_version_sort_key)),
         },
         # leave these the same no matter what operator we use
         ("==", "~=", "==="): {
@@ -287,7 +287,7 @@ def reduce_specifier_specs(specs, joiner="or"):
     for op_and_version_type, versions in _group_specifier_sets_by_op(tuple(specs or ())):
         op = op_and_version_type[0]
         versions = [version[1] for version in versions]
-        versions = sorted(dict.fromkeys(versions))  # remove duplicate entries
+        versions = sorted(dict.fromkeys(versions), key=_version_sort_key)
         if op == "!=" or (op == "==" and joiner == "and"):
             for version in versions:
                 value = _format_version(version)
@@ -310,8 +310,8 @@ def _version_sort_key(value: str | tuple) -> tuple:
     value = _format_version(value)
     first = value.split(",")[0].strip()
     try:
-        return (0, tuple(int(part) for part in first.split(".")), value)
-    except ValueError:
+        return (0, Version(first), value)
+    except InvalidVersion:
         return (1, (), value)
 
 
