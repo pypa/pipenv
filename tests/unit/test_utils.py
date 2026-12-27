@@ -2915,6 +2915,22 @@ def test_is_virtual_environment_returns_false_for_directory_without_bindir(tmp_p
 
 
 @pytest.mark.utils
+def test_is_virtual_environment_handles_disappearing_scripts(tmp_path, monkeypatch):
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+
+    def disappearing_glob(path, pattern):
+        assert path == scripts
+        scripts.rmdir()
+        raise FileNotFoundError(path)
+        yield  # Raise during iteration, as Path.glob does on Windows.
+
+    monkeypatch.setattr(type(tmp_path), "glob", disappearing_glob)
+    assert shell.is_virtual_environment(tmp_path) is False
+    assert not scripts.exists()
+
+
+@pytest.mark.utils
 def test_is_virtual_environment_returns_true_for_real_venv_layout(tmp_path):
     """Sanity: when ``bin`` exists with a ``python`` executable, return True."""
     bindir = tmp_path / "bin"
