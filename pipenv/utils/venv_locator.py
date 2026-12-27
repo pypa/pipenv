@@ -43,7 +43,6 @@ from pipenv.utils.shell import (
     find_windows_executable,
     get_workon_home,
     is_virtual_environment,
-    looks_like_dir,
     system_which,
 )
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
@@ -154,19 +153,33 @@ class VenvLocator:
                 return dot_venv
             return get_workon_home().joinpath(self.name)
 
-        # Now we assume .venv in project root is a file. Use its content.
-        name = dot_venv.read_text().strip()
+        # PEP 832 resolves paths from the physical redirect file, which
+        # may itself be a symlink. Preserve whitespace in the path.
+        from pipenv.exceptions import VirtualenvException
 
-        # If .venv file is empty, set location based on config.
-        if not name:
-            return get_workon_home().joinpath(self.name)
+        redirect = dot_venv.resolve()
+        try:
+            name = redirect.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise VirtualenvException("Expected UTF-8 in the .venv file.") from exc
+        if name.endswith("\n"):
+            name = name[:-1].removesuffix("\r")
+        if (
+            not name.strip()
+            or name.startswith("\ufeff")
+            or any(c in name for c in "\r\n\x00")
+        ):
+            raise VirtualenvException(
+                "Expected a single non-empty path in the .venv file (UTF-8 without BOM)."
+            )
 
-        # If content looks like a path, use it as a relative path.
-        # Otherwise, use directory named after content in WORKON_HOME.
-        if looks_like_dir(name):
-            path = Path(project.pipfile.project_directory) / name
-            return path.absolute()
-        return get_workon_home().joinpath(name)
+        # Only a bare name can denote a legacy WORKON_HOME environment.
+        # Check the original spelling because Path normalizes away "./".
+        target = redirect.parent / name
+        bare_name = name not in {".", ".."} and Path(name).name == name
+        if bare_name and not (target / "pyvenv.cfg").is_file():
+            return get_workon_home() / name
+        return target
 
     # ---- venv naming / hashing -------------------------------------------
 
