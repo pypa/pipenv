@@ -33,7 +33,7 @@ def _python_version_matches_required(actual_ver_str, required_ver_str):
 
     # If the required string contains a PEP 440 operator, treat it as a
     # SpecifierSet (e.g. ">=3.8", ">=3.9,<4").
-    if any(op in required_ver_str for op in (">=", "<=", "!=", "~=", ">", "<")):
+    if any(op in required_ver_str for op in ("==", ">=", "<=", "!=", "~=", ">", "<")):
         try:
             spec = SpecifierSet(required_ver_str)
             return actual_ver_str in spec
