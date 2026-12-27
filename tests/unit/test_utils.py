@@ -1258,6 +1258,20 @@ class TestPythonVersionMatchesRequired:
             ("2.7.18", "3", False),
             ("4.0.0", "3", False),
             ("2.7.18", "2", True),
+            # --- PEP 440 specifier cases ---
+            # "==" and "===" contain none of the range operators, so they
+            # used to fall through to the plain-version comparison and
+            # never match.
+            ("3.12.4", "==3.12.*", True),
+            ("3.13.0", "==3.12.*", False),
+            ("3.12.4", "==3.12.4", True),
+            ("3.12.5", "==3.12.4", False),
+            ("3.12.4", "===3.12.4", True),
+            ("3.12.4", "== 3.12.*", True),
+            ("3.12.4", ">=3.8,==3.12.*", True),
+            ("3.12.4", "~=3.12", True),
+            ("3.12.4", ">=3.8", True),
+            ("3.7.9", ">=3.8", False),
             # --- Edge / guard cases ---
             ("", "3.11", False),
             ("3.11.0", "", False),
@@ -1268,6 +1282,21 @@ class TestPythonVersionMatchesRequired:
         from pipenv.utils.project import _python_version_matches_required
 
         assert _python_version_matches_required(actual, required) is expected
+
+    @pytest.mark.parametrize("required", ["==3.12.*", "===3.12.4", "~=3.12", " >=3.8"])
+    def test_ensure_python_routes_specifier_to_finder(self, required):
+        # ensure_python must recognise every PEP 440 operator, not only
+        # the range ones, or it hands the specifier to the plain
+        # interpreter lookup, which cannot resolve it.
+        project = mock.MagicMock()
+        project.s.PIPENV_PYTHON = None
+        project.s.is_verbose.return_value = False
+        project.pipfile.required_python_version = required
+        with mock.patch.object(
+            virtualenv, "_find_python_for_specifier", return_value="/usr/bin/python3.12"
+        ) as finder:
+            assert virtualenv.ensure_python(project) == "/usr/bin/python3.12"
+        finder.assert_called_once()
 
 
 class TestPipfileVenvInProject:
