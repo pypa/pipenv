@@ -1,0 +1,2 @@
+Lock and install the packages of included dependency groups (``{include-group = "name"}`` in ``pyproject.toml``, PEP 735).
+Changing an include makes the lock stale (#7065).

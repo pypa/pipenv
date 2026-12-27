@@ -4,6 +4,10 @@ import re
 from pathlib import Path
 
 from pipenv.exceptions import PipenvUsageError
+from pipenv.patched.pip._vendor.packaging.dependency_groups import (
+    DependencyGroupInclude,
+    DependencyGroupResolver,
+)
 from pipenv.patched.pip._vendor.packaging.requirements import (
     InvalidRequirement,
     Requirement,
@@ -17,6 +21,9 @@ from pipenv.vendor import tomlkit
 # installs route here instead of to [project.dependencies]. The name must not
 # be one of the reserved group names rejected by read_manifest().
 APPLICATION_GROUP = "app"
+
+# The keys that say where a direct reference comes from.
+_SOURCE_KEYS = ("path", "file", "git", "hg", "svn", "bzr", "ref", "subdirectory")
 
 _INCLUDE_KEY = "include-group"
 _INCLUDE_NAME_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -157,11 +164,9 @@ def _dependencies(lines, *, group=False):
                 raise PipenvUsageError(
                     "project.dependencies must contain requirement strings."
                 )
-            # PEP 735 {include-group = "name"}: resolved at the lock layer
-            # (pipenv/utils/pylock.py uses DependencyGroupResolver). Includes
-            # are invisible to the requirement view and to the content hash,
-            # which does not cover include lines (accepted limitation).
-            # Invalid includes raise PipenvUsageError.
+            # PEP 735 {include-group = "name"}: an edit of this group must not
+            # see the packages of the other one. expand_includes() adds them
+            # for locking. Invalid includes raise PipenvUsageError.
             _include_group_name(line)
             continue
         name, spec = _entry(line)
@@ -174,7 +179,11 @@ def _dependencies(lines, *, group=False):
 
 
 def read_manifest(doc):
-    """Present standard dependencies to existing lock and installation code."""
+    """Present standard dependencies to existing code.
+
+    A group has only the packages it lists itself, so that it can be edited.
+    See :func:`expand_includes` for the packages to lock and install.
+    """
     project = doc.get("project", {})
     if not isinstance(project, dict) or not isinstance(
         doc.get("dependency-groups", {}), dict
@@ -261,6 +270,132 @@ def read_manifest(doc):
     result = tomlkit.document()
     result.update(data)
     return result
+
+
+def included_categories(doc):
+    """Map each category to the categories it includes (PEP 735).
+
+    Nested includes count, too. Categories without includes are left out.
+    Unknown groups and cycles raise PipenvUsageError.
+    """
+    from pipenv.utils.manifest_edits import _resolver_error_message
+
+    groups = doc.get("dependency-groups", {})
+    categories = {canonicalize_name(name): name for name in groups}
+    if "dev" in categories:
+        categories["dev"] = "dev-packages"
+    resolver = DependencyGroupResolver(groups)
+    result = {}
+    for group, category in categories.items():
+        try:
+            resolver.resolve(group)
+        except Exception as exc:  # ExceptionGroup and the underlying ValueErrors
+            raise PipenvUsageError(
+                f"Cannot resolve dependency group {group!r}: "
+                f"{_resolver_error_message(exc)}"
+            ) from exc
+        included = {}
+        remaining = [group]
+        while remaining:
+            for item in resolver.lookup(remaining.pop()):
+                if not isinstance(item, DependencyGroupInclude):
+                    continue
+                name = canonicalize_name(item.include_group)
+                if categories[name] not in included:
+                    included[categories[name]] = None
+                    remaining.append(name)
+        if included:
+            result[category] = list(included)
+    return result
+
+
+def expand_includes(doc):
+    """Like :func:`read_manifest`, with the packages of all included groups.
+
+    This is the view to lock and install. Never write it back: that would copy
+    the included packages into the group.
+    """
+    data = read_manifest(doc)
+    listed = data.unwrap()
+    expanded = {}
+    for category, included in included_categories(doc).items():
+        packages = {}
+        for source in (category, *included):
+            for name, entry in listed[source].items():
+                packages.setdefault(canonicalize_name(name), []).append(
+                    (source, name, entry)
+                )
+        # The first one is the direct entry, if there is one: keep its spelling.
+        expanded[category] = {
+            found[0][1]: _combine_entries(found) for found in packages.values()
+        }
+    data.update(expanded)
+    return data
+
+
+def _combine_entries(found):
+    """Combine the entries that several groups have for the same package.
+
+    A category locks one version of a package. So this version has to satisfy
+    every group, with the extras of all of them, wherever one of them needs it.
+    ``found`` is a list of ``(category, name, entry)``.
+    """
+    from pipenv.patched.pip._vendor.packaging.markers import Marker
+    from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+    from pipenv.utils.dependencies import translate_markers
+
+    if len(found) == 1:
+        return found[0][2]
+    versions = SpecifierSet()
+    extras = set()
+    markers = {}
+    sources = []
+    combined = {}
+    conflict = False
+    for _category, _name, entry in found:
+        spec = translate_markers({"version": entry} if isinstance(entry, str) else entry)
+        version = spec.pop("version", "*")
+        if version != "*":
+            versions &= SpecifierSet(version)
+        extras.update(spec.pop("extras", ()))
+        markers[spec.pop("markers", None)] = None
+        source = {key: spec.pop(key) for key in _SOURCE_KEYS if key in spec}
+        if source and source not in sources:
+            sources.append(source)
+        # Whatever is left, such as an index, must not contradict another group.
+        for key, value in spec.items():
+            conflict |= combined.setdefault(key, value) != value
+    if (
+        conflict
+        or len(sources) > 1
+        or (sources and len(versions))
+        or versions.is_unsatisfiable()
+    ):
+        raise PipenvUsageError(_conflict_message(found))
+    if sources:
+        combined.update(sources[0])
+    else:
+        combined["version"] = str(versions) or "*"
+    if extras:
+        combined["extras"] = sorted(extras)
+    if None not in markers:
+        marker = " or ".join(f"({marker})" for marker in markers)
+        combined["markers"] = str(Marker(marker)).replace('"', "'")
+    return combined["version"] if set(combined) == {"version"} else combined
+
+
+def _conflict_message(found):
+    requirements = []
+    for category, name, entry in found:
+        line, extra = _render(name, entry)
+        options = "".join(f", {key}={value!r}" for key, value in extra.items())
+        group = "dev" if category == "dev-packages" else category
+        requirements.append(f"{line}{options} (group {group})")
+    return (
+        f"Cannot combine the requirements for {found[0][1]}: "
+        f"{'; '.join(requirements)}. Pipenv locks one version of a package for a "
+        "group and the groups it includes."
+    )
 
 
 def _python_spec(requires):

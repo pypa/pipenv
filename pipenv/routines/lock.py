@@ -394,10 +394,7 @@ def do_lock(project, ctx: RoutineContext):
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
-        if project.pipfile.exists:
-            packages = project.pipfile.parsed.get(pipfile_category, {})
-        else:
-            packages = project.pipfile.get_section(pipfile_category)
+        packages = project.pipfile.get_section(pipfile_category)
 
         if write:
             if not quiet:  # Alert the user of progress.

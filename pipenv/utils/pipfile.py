@@ -592,6 +592,7 @@ class Pipfile:
         self._newlines = DEFAULT_NEWLINES
         self._parsed_cache = None
         self._parsed_mtime_ns = None
+        self._expanded_cache = None
         # What the snapshot or a later write of pipenv left in the file.
         self._known_content = None
         self.guard_writes = False
@@ -708,7 +709,25 @@ class Pipfile:
             parsed = read_manifest(parsed)
         self._parsed_cache = parsed
         self._parsed_mtime_ns = mtime_ns
+        self._expanded_cache = None
         return parsed
+
+    @property
+    def expanded(self) -> tomlkit.toml_document.TOMLDocument | dict:
+        """:attr:`parsed`, with the packages of included groups (PEP 735).
+
+        This is the view to lock and install. Edits have to use
+        :attr:`parsed`: otherwise the included packages would be written
+        into the group.
+        """
+        parsed = self.parsed
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return parsed
+        if self._expanded_cache is None:
+            from pipenv.utils.project_formats import expand_includes
+
+            self._expanded_cache = expand_includes(self._parse(self.read()))
+        return self._expanded_cache
 
     def read(self) -> str:
         """Return raw Pipfile contents (empty string if absent).
@@ -746,8 +765,27 @@ class Pipfile:
     # ---- section / category accessors ------------------------------------
 
     def get_section(self, section):
-        """Returns the details from the named section of the Pipfile."""
-        return self.parsed.get(section, {})
+        """Returns the details from the named section of the Pipfile.
+
+        A dependency group has the packages of the groups it includes, too.
+        """
+        return self.expanded.get(section, {})
+
+    def _get_included_categories(self):
+        """Map each category to the categories it includes (PEP 735)."""
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return {}
+        from pipenv.utils.project_formats import included_categories
+
+        return included_categories(self._parse(self.read()))
+
+    def get_including_categories(self, categories):
+        """Other categories that include one of ``categories`` (PEP 735)."""
+        return [
+            category
+            for category, included in self._get_included_categories().items()
+            if category not in categories and not set(categories).isdisjoint(included)
+        ]
 
     def get_package_categories(self, for_lockfile=False):
         """Ensure we get only package categories and that the default
@@ -1477,6 +1515,13 @@ class Pipfile:
 
         if Path(self.location).name == "pyproject.toml":
             raw = self.parsed
+            includes = self._get_included_categories()
+            if includes:
+                # An include counts even if it doesn't add a package.
+                raw = {
+                    **raw,
+                    "_includes": {name: sorted(includes[name]) for name in includes},
+                }
         else:
             with open(self.location, encoding="utf-8-sig") as pf:
                 raw = pipfile_models.Pipfile.load(pf)._data
