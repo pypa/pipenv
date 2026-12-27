@@ -689,6 +689,8 @@ class Diagnostics:
     elapsed_seconds: float = 0.0
     pip_version: str = ""
     resolver_log: Sequence[str] = ()
+    # PEP 792 diagnostics are keyed by canonical name across lock categories.
+    project_statuses: Mapping[str, str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -846,6 +848,7 @@ class ResolverResponse:
                 elapsed_seconds=float(diag_data.get("elapsed_seconds", 0.0)),
                 pip_version=diag_data.get("pip_version", ""),
                 resolver_log=tuple(diag_data.get("resolver_log", ())),
+                project_statuses=diag_data.get("project_statuses"),
             )
         else:
             diagnostics = Diagnostics()

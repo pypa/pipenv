@@ -390,6 +390,7 @@ def do_lock(project, ctx: RoutineContext):
     # After resolving "default", we collect the resolved pins (including
     # transitive deps) to pass as constraints to subsequent categories.
     resolved_default_deps = None
+    category_statuses: dict[str, dict[str, str]] = {}
 
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
@@ -474,6 +475,7 @@ def do_lock(project, ctx: RoutineContext):
                 # default ``--backend pip``-or-unset path is
                 # byte-identical to today.
                 resolver_backend=resolver_backend,
+                lock_statuses=category_statuses.setdefault(category, {}),
             )
         except RuntimeError:
             sys.exit(1)
@@ -501,9 +503,20 @@ def do_lock(project, ctx: RoutineContext):
             if lockfile.get(category):
                 lockfile[category].update(
                     overwrite_with_default(
-                        lockfile.get("default", {}), lockfile[category]
+                        lockfile.get("default", {}),
+                        lockfile[category],
+                        dev_statuses=category_statuses.get(category),
                     )
                 )
+    # Several categories can lock the same project. Keep stdout machine-readable.
+    lock_statuses = {
+        name: status
+        for category, statuses in category_statuses.items()
+        for name, status in statuses.items()
+        if name in lockfile.get(category, {})
+    }
+    for name, status in sorted(lock_statuses.items()):
+        err.print(f"Warning: {name} is {status}.", markup=False, emoji=False)
     if write:
         lockfile.update({"_meta": project.lockfile.meta()})
         from pipenv.utils.pylock import PylockError
@@ -527,8 +540,11 @@ def do_lock(project, ctx: RoutineContext):
     return None
 
 
-def overwrite_with_default(default, dev):
+def overwrite_with_default(default, dev, *, dev_statuses=None):
     for pkg in set(dev) & set(default):
         if not disjoint_platforms(default[pkg], dev[pkg]):
             dev[pkg] = default[pkg]
+            # The replaced source's status no longer applies to this pin.
+            if dev_statuses is not None:
+                dev_statuses.pop(pkg, None)
     return dev

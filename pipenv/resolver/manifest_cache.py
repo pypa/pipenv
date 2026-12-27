@@ -49,6 +49,7 @@ from typing import Any
 from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate, Hash
+from pipenv.resolver.project_status import ProjectStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +70,7 @@ class CachedManifest:
     etag: str | None
     cached_at: datetime
     expires_at: datetime
+    project_status: ProjectStatus | None = None
 
 
 class ParsedManifestCache:
@@ -97,7 +99,8 @@ class ParsedManifestCache:
     # Bump on incompatible disk-format change.  v2 (GH-6909) stores each
     # candidate's ``size``; v1 payloads lack it, so they are re-fetched
     # rather than read as "the index supplied no size".
-    SCHEMA_VERSION = 2
+    # v3 re-fetches pages whose project status was discarded by v2.
+    SCHEMA_VERSION = 3
 
     def __init__(self, root: Path, schema_version: int = SCHEMA_VERSION) -> None:
         self._root = Path(root)
@@ -204,6 +207,7 @@ class ParsedManifestCache:
             etag=etag,
             cached_at=cached_at,
             expires_at=expires_at,
+            project_status=ProjectStatus.parse(payload.get("project_status")),
         )
         self._parsed[target] = (identity, manifest)
         return manifest
@@ -265,6 +269,8 @@ class ParsedManifestCache:
         candidates: Sequence[Candidate],
         etag: str | None,
         ttl_seconds: int = 600,
+        *,
+        project_status: ProjectStatus | None = None,
     ) -> None:
         """Atomically write a manifest payload to disk.
 
@@ -289,6 +295,11 @@ class ParsedManifestCache:
             "cached_at": _datetime_to_iso(cached_at),
             "expires_at": _datetime_to_iso(expires_at),
             "etag": etag,
+            "project_status": (
+                {"status": project_status.status, "reason": project_status.reason}
+                if project_status
+                else None
+            ),
             "candidates": [_candidate_to_json(c) for c in candidates],
         }
 
@@ -327,6 +338,7 @@ class ParsedManifestCache:
                 etag=etag,
                 cached_at=cached_at,
                 expires_at=expires_at,
+                project_status=project_status,
             )
             try:
                 target_stat = target.stat()

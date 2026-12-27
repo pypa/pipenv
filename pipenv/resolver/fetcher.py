@@ -336,6 +336,7 @@ class ParallelFetcher:
                 package_name,
                 response.candidates,
                 etag=response.etag,
+                project_status=response.project_status,
                 ttl_seconds=self._default_ttl,
             )
         except OSError as exc:
@@ -367,6 +368,7 @@ class ParallelFetcher:
         now = datetime.now(UTC)
         return CachedManifest(
             candidates=tuple(response.candidates),
+            project_status=response.project_status,
             etag=response.etag,
             cached_at=now,
             expires_at=now + timedelta(seconds=self._default_ttl),
@@ -437,6 +439,7 @@ class ParallelFetcher:
                 package_name,
                 candidates,
                 etag=etag,
+                project_status=existing.project_status,
                 ttl_seconds=self._default_ttl,
             )
         except OSError as exc:
