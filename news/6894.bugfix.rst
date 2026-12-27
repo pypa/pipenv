@@ -1,0 +1,2 @@
+Keep hashes for all platforms when the pure-Python resolver's cache
+is cleared during locking (#6894).
