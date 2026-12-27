@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from pipenv.project import Project
-from pipenv.utils.virtualenv import _create_virtualenv_cmd, ensure_virtualenv
+from pipenv.utils.virtualenv import _virtualenv_dest, ensure_virtualenv
 
 pytestmark = pytest.mark.utils
 
@@ -74,6 +74,48 @@ def test_empty_directory(workon_home, tmp_path, monkeypatch):
 def test_directory_that_is_not_a_virtualenv(workon_home, tmp_path, monkeypatch):
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path))
 
-    cmd = _create_virtualenv_cmd(Project(), sys.executable)
+    dest = _virtualenv_dest(Project())
 
-    assert cmd[-1].parent == workon_home
+    assert dest.parent == workon_home
+
+
+def test_fallback_reuses_partially_created_directory(workon_home, tmp_path, monkeypatch):
+    from pipenv.utils import virtualenv
+
+    place = tmp_path / "active"
+    monkeypatch.setenv("VIRTUAL_ENV", str(place))
+    monkeypatch.delenv("PIPENV_VIRTUALENV_CREATOR", raising=False)
+    run = virtualenv.subprocess_run
+
+    def fail_after_mkdir(cmd, **kwargs):
+        if cmd[1:3] == ["-m", "virtualenv"]:
+            (place / "bin").mkdir(parents=True)
+            return subprocess.CompletedProcess(cmd, 1, "", "creation failed")
+        if cmd[1:3] == ["-m", "venv"]:
+            assert str(cmd[-1]) == str(place)
+            cmd.insert(3, "--without-pip")
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(virtualenv, "subprocess_run", fail_after_mkdir)
+    ensure_virtualenv(Project(), python=sys.executable)
+
+    assert (place / "pyvenv.cfg").is_file()
+    assert (place / ".project").is_file()
+    assert not list(workon_home.iterdir())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink traversal")
+def test_parent_after_symlink(workon_home, tmp_path, monkeypatch):
+    target = tmp_path / "other" / "subdir"
+    target.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+    unrelated = tmp_path / "env"
+    unrelated.mkdir()
+    (unrelated / "keep").touch()
+    monkeypatch.setenv("VIRTUAL_ENV", str(link / ".." / "env"))
+
+    ensure_virtualenv(Project(), python=sys.executable)
+
+    assert (target.parent / "env" / "pyvenv.cfg").is_file()
+    assert list(unrelated.iterdir()) == [unrelated / "keep"]

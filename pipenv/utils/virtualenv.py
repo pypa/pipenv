@@ -80,7 +80,9 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
     with console.status(
         "Creating virtual environment...", spinner=project.s.PIPENV_SPINNER
     ):
-        cmd = _create_virtualenv_cmd(project, python, site_packages=site_packages)
+        # A failed creator can leave files behind, changing the emptiness check.
+        dest = _virtualenv_dest(project)
+        cmd = _create_virtualenv_cmd(project, python, dest, site_packages=site_packages)
 
         # Issue: https://github.com/pypa/pipenv/issues/6568
         # Run virtualenv from an empty temporary directory so modules in the
@@ -107,7 +109,7 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
                     "built-in venv module...[/yellow]"
                 )
                 fallback_cmd = _create_builtin_venv_cmd(
-                    project, python, site_packages=site_packages
+                    project, python, dest, site_packages=site_packages
                 )
                 c2 = subprocess_run(fallback_cmd, env=pip_config, cwd=temp_dir)
                 err.print(f"[cyan]{rich_escape(c2.stdout)}[/cyan]")
@@ -183,14 +185,15 @@ def _virtualenv_dest(project):
     ``.venv`` that was just removed. It's only right if ``VIRTUAL_ENV`` points
     to something that isn't a virtualenv, e.g. to /usr/local in a container.
     """
-    location = project.venv_locator.location
-    if os.path.exists(location) and not _is_empty_dir(location):
+    # Resolve symlinks before ".." so the creator uses the directory we checked,
+    # even when started from a temporary working directory.
+    location = Path(project.venv_locator.location).resolve()
+    if location.exists() and not _is_empty_dir(location):
         return project.venv_locator.get_location()
-    # VIRTUAL_ENV can be relative, and virtualenv is started in another directory.
-    return os.path.abspath(location)
+    return location
 
 
-def _create_virtualenv_cmd(project, python, site_packages=False):
+def _create_virtualenv_cmd(project, python, dest, site_packages=False):
     cmd = [
         Path(sys.executable).absolute().as_posix(),
         "-m",
@@ -200,7 +203,7 @@ def _create_virtualenv_cmd(project, python, site_packages=False):
         cmd.append(f"--creator={project.s.PIPENV_VIRTUALENV_CREATOR}")
     cmd.append(f"--prompt={project.pipfile.name}")
     cmd.append(f"--python={python}")
-    cmd.append(_virtualenv_dest(project))
+    cmd.append(dest)
     if project.s.PIPENV_VIRTUALENV_COPIES:
         cmd.append("--copies")
 
@@ -211,7 +214,7 @@ def _create_virtualenv_cmd(project, python, site_packages=False):
     return cmd
 
 
-def _create_builtin_venv_cmd(project, python, site_packages=False):
+def _create_builtin_venv_cmd(project, python, dest, site_packages=False):
     """Build a command that uses the *target* interpreter's own built-in venv
     module (``python -m venv``).
 
@@ -228,7 +231,7 @@ def _create_builtin_venv_cmd(project, python, site_packages=False):
     ]
     if site_packages:
         cmd.append("--system-site-packages")
-    cmd.append(_virtualenv_dest(project))
+    cmd.append(dest)
     return cmd
 
 
