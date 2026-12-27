@@ -443,18 +443,21 @@ def test_publish_uses_config_from_environment(
     assert all(r["authorization"] for r in recording_upload_repository.records)
 
 
-def test_long_wheel_upload_at_normal_terminal_width(
-    tmp_path, recording_upload_repository
+@pytest.mark.parametrize("name", ["samplepkg" * 9, "distributions"])
+def test_wheel_upload_report_at_normal_terminal_width(
+    tmp_path, recording_upload_repository, name
 ):
     _require_module("twine")
     _require_module("build")
     project = _copy_fixture("setuptools_project", tmp_path)
     manifest = project / "pyproject.toml"
-    manifest.write_text(manifest.read_text().replace("samplepkg", "samplepkg" * 9))
+    manifest.write_text(manifest.read_text().replace("samplepkg", name))
     result = _run_pipenv(["build", "--no-isolation", "--wheel-only"], project, tmp_path)
     assert result.returncode == 0, _output(result)
     [wheel] = _dist_files(project)
-    assert len(wheel.name) > 80
+    assert wheel.name.startswith(f"{name}-")
+    if name != "distributions":
+        assert len(wheel.name) > 80
     result = _run_pipenv(
         [
             "publish",
@@ -470,3 +473,56 @@ def test_long_wheel_upload_at_normal_terminal_width(
     assert recording_upload_repository.filenames() == [wheel.name]
     assert result.returncode == 0, _output(result)
     assert "Uploaded (1)" in _output(result)
+
+
+def test_empty_destination_stops_before_twine(tmp_path):
+    project = _copy_fixture("setuptools_project", tmp_path)
+    _require_module("build")
+    result = _run_pipenv(["build", "--no-isolation", "--wheel-only"], project, tmp_path)
+    assert result.returncode == 0, _output(result)
+    result = _run_pipenv(
+        ["publish", "--dry-run"],
+        project,
+        tmp_path,
+        extra_env={"TWINE_REPOSITORY_URL": ""},
+    )
+    assert result.returncode == 2, _output(result)
+    assert "TWINE_REPOSITORY_URL" in result.stderr
+    assert "upload.pypi.org" not in _output(result)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires a POSIX pseudo-terminal")
+def test_publish_prompts_before_reading_username(
+    tmp_path, recording_upload_repository, local_pypi_index_root
+):
+    from pipenv.vendor import pexpect
+
+    _require_module("twine")
+    project = _build_fixture(tmp_path, local_pypi_index_root)
+    env = _pipenv_env(
+        tmp_path,
+        {
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+            "TWINE_PASSWORD": "supersecret",
+            "NO_COLOR": "1",
+        },
+    )
+    with pexpect.spawn(
+        sys.executable,
+        ["-m", "pipenv", "publish", "--repository-url", recording_upload_repository.url],
+        cwd=str(project),
+        env=env,
+        encoding="utf-8",
+        timeout=15,
+    ) as child:
+        child.expect_exact("[y/N] ")
+        child.sendline("y")
+        child.expect_exact("Enter your username: ")
+        assert recording_upload_repository.count == 0
+        child.sendline("testuser")
+        child.expect(pexpect.EOF)
+        assert "Enter your username:" not in child.before
+        assert "supersecret" not in child.before
+        assert "Uploaded (2)" in child.before
+    assert child.exitstatus == 0
+    assert recording_upload_repository.count == 2

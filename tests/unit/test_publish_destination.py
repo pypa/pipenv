@@ -182,11 +182,14 @@ def test_flag_url_wins_over_env_url(monkeypatch):
     assert repo.source == "flag"
 
 
-def test_empty_env_vars_are_treated_as_unset(monkeypatch):
-    monkeypatch.setenv("TWINE_REPOSITORY", "")
-    monkeypatch.setenv("TWINE_REPOSITORY_URL", "")
-    repo = resolve_repository(make_args())
-    assert repo.source == "default"
+@pytest.mark.parametrize("variable", ["TWINE_REPOSITORY", "TWINE_REPOSITORY_URL"])
+@pytest.mark.parametrize("value", ["", "  "])
+def test_blank_destination_never_defaults_to_pypi(monkeypatch, variable, value):
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(PublishUsageError, match=variable):
+        resolve_repository(make_args())
+    with pytest.raises(PublishUsageError, match=variable):
+        resolve_repository(make_args(repository="testpypi"))
 
 
 # ── pypirc: modern format ──────────────────────────────────────────────────

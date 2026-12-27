@@ -364,8 +364,13 @@ def resolve_repository(args) -> ResolvedRepository:
         raise PublishUsageError("An explicit repository name or URL cannot be empty")
     flag_name = getattr(args, "repository", None) or None
     flag_url = getattr(args, "repository_url", None) or None
-    env_name = os.environ.get("TWINE_REPOSITORY") or None
-    env_url = os.environ.get("TWINE_REPOSITORY_URL") or None
+    for variable in ("TWINE_REPOSITORY", "TWINE_REPOSITORY_URL"):
+        if variable in os.environ and not os.environ[variable].strip():
+            raise PublishUsageError(
+                f"{variable} is blank. Set a destination or unset the variable."
+            )
+    env_name = os.environ.get("TWINE_REPOSITORY")
+    env_url = os.environ.get("TWINE_REPOSITORY_URL")
 
     if flag_name and flag_url:
         raise PublishUsageError(
@@ -472,8 +477,36 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # "Skipping <filename> because it appears to already exist" (warning) for
 # files skipped via --skip-existing. "Uploading distributions to <url>" is
 # the banner, not a file — exclude it.
-_UPLOADING_RE = re.compile(r"Uploading\s+(?!distributions\b)(.+?)\s*$")
+_UPLOADING_RE = re.compile(r"Uploading\s+(?!distributions\s+to\s)(.+?)\s*$")
 _SKIPPING_RE = re.compile(r"Skipping\s+(.+?)(?:\s+because|\s*$)")
+
+
+_TWINE_PROMPTS = (
+    "Enter your username: ",
+    "Enter your password: ",
+    "Enter your API token: ",
+)
+
+
+def _capture_upload(stream):
+    """Show only known prompts live. Buffer everything else for redaction."""
+    output = []
+    # Twine flushes prompts without a newline and waits for terminal input.
+    # Reading a whole line here would block until the user answered.
+    prefix = ""
+    while char := stream.read(1):
+        prefix += char
+        if prefix in _TWINE_PROMPTS:
+            sys.stderr.write(prefix)
+            sys.stderr.flush()
+        elif any(prompt.startswith(prefix) for prompt in _TWINE_PROMPTS):
+            continue
+        else:
+            output.append(prefix)
+            if char != "\n":
+                output.append(stream.readline())
+        prefix = ""
+    return "".join(output) + prefix
 
 
 def _run(cmd):
@@ -482,7 +515,7 @@ def _run(cmd):
     Module-level so tests can monkeypatch it. Never raises for a non-zero
     exit code; raises ``OSError`` if the process cannot be started.
     """
-    return subprocess.run(
+    with subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -491,8 +524,12 @@ def _run(cmd):
         env={**os.environ, "COLUMNS": "512"},
         text=True,
         errors="replace",
-        check=False,
-    )
+    ) as process:
+        if "upload" in cmd and "--non-interactive" not in cmd:
+            output = _capture_upload(process.stdout)
+        else:
+            output = process.stdout.read()
+        return subprocess.CompletedProcess(cmd, process.wait(), stdout=output)
 
 
 def _redact_output(text):

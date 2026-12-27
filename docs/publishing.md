@@ -162,6 +162,11 @@ Destination resolution, in order of precedence:
    then `~/.pypirc`.
 4. **Default**: `https://upload.pypi.org/legacy/`.
 
+Leave both destination variables unset to use the default PyPI destination.
+If either variable is set to an empty or whitespace-only value, Pipenv exits
+with code 2 before uploading, even when a destination flag is present.
+This prevents an empty CI setting from sending a private release to PyPI.
+
 Supported names with no configuration: `pypi` →
 `https://upload.pypi.org/legacy/`, `testpypi` → `https://test.pypi.org/legacy/`.
 
@@ -220,7 +225,11 @@ The upload target is independent of the configured package index and
 
 ### Credentials
 
-Twine resolves credentials. Select a named repository with `--repository`
+Twine resolves credentials. After you confirm an interactive upload, answer
+any credential prompts in the terminal. For automated releases, use
+`--non-interactive` and configure credentials in advance.
+
+Select a named repository with `--repository`
 to use its `.pypirc` credentials. Direct URLs and the default destination
 bypass named sections. Twine supports the following credential sources.
 
@@ -257,8 +266,10 @@ file already on the index, and it is never reported as "uploaded" or
 
 On upload failure the batch stops at the first failed file. Files already
 attempted are reported **uploaded**, the failing file as **failed**, and the
-files after it as **unattempted**. The batch is never retried and never
-rerouted to a different repository. If Twine's output cannot be parsed at
+files after it as **unattempted**. Pipenv never reruns the batch or
+switches repositories. Twine may retry an individual file when the server
+returns an HTTP 5xx error. A single file in the report can therefore
+correspond to several upload requests. If Twine's output cannot be parsed at
 all, every file is reported as failed.
 
 ### `--json` contract
@@ -391,6 +402,7 @@ There is no "skip" escape hatch elsewhere because silently skipping on an
 unknown index could mask a mistaken target.
 
 **Upload failed mid-batch.** Files before the failure are reported
-uploaded, the failing file as failed, and the rest as unattempted. Pipenv
-never retries or redirects the batch — fix the problem and re-run, or use
-`--skip-existing` on PyPI/TestPyPI to resume past already-uploaded files.
+uploaded, the failing file as failed, and the rest as unattempted.
+Twine may have retried the failed file. Check which artifacts reached
+the repository before resuming. On PyPI or TestPyPI, use `--skip-existing`
+to skip files already present.
