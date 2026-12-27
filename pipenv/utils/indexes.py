@@ -6,10 +6,14 @@ import shlex
 from collections.abc import Mapping
 
 from pipenv.exceptions import PipenvUsageError
-from pipenv.patched.pip._vendor.urllib3.util import parse_url
 from pipenv.utils.constants import MYPY_RUNNING
 
-from .internet import _strip_credentials_from_url, create_mirror_source, is_pypi_url
+from .internet import (
+    _strip_credentials_from_url,
+    _urllib3_util,
+    create_mirror_source,
+    is_pypi_url,
+)
 
 if MYPY_RUNNING:
     from pipenv.project import Project, TSource  # noqa
@@ -39,7 +43,7 @@ def get_insecure_source_host(url, verify_ssl):
 
 
 def _source_host_port(url):
-    url_parts = parse_url(url)
+    url_parts = _urllib3_util().parse_url(url)
     host = url_parts.host
     if not host:
         return None, None

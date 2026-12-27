@@ -1,5 +1,17 @@
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
+from pipenv.utils import console
+
+
+def print_help(parser):
+    """Prints the help of a parser in the layout that argparse gave it."""
+    # Rich must not wrap the lines again: with Python 3.14, they contain color codes.
+    console.print(format_help(parser.format_help()), soft_wrap=True)
+
+
 def format_help(help):
     """Formats the help string."""
+    # Brackets like in "[packages ...]" are part of the text, not markup.
+    help = rich_escape(help)
     help = help.replace("Options:", "[bold]Options:[/bold]")
     help = help.replace("Usage: pipenv", "Usage: [bold]pipenv[/bold]")
     help = help.replace("  check", "[bold red]  check[/red bold]")

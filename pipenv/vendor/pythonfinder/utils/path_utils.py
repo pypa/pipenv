@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Iterator
 
@@ -43,6 +44,7 @@ RULES_BASE = [
     "*{0}",
     "*{0}?",
     "*{0}?.?",
+    "*{0}?.[0-9][0-9]",
     "*{0}?.?m",
     "{0}?-?.?",
     "{0}?-?.?.?",
@@ -201,6 +203,78 @@ def path_is_python(path: Path) -> bool:
         Whether the provided path is an executable path to python.
     """
     return path_is_known_executable(path) and looks_like_python(path.name)
+
+
+def _read_reparse_point(path: str | Path) -> bytes:
+    """
+    Read the data of a reparse point, for example of an app execution alias.
+
+    Args:
+        path: The path to the reparse point.
+
+    Returns:
+        The data as Windows stores it.
+
+    Raises:
+        OSError: If the data can't be read.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    handle = kernel32.CreateFileW(
+        str(path),
+        0,  # No access to the content is needed.
+        0x7,  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        None,
+        3,  # OPEN_EXISTING
+        0x00200000,  # FILE_FLAG_OPEN_REPARSE_POINT
+        None,
+    )
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        data = ctypes.create_string_buffer(16 * 1024)  # The maximum size.
+        size = wintypes.DWORD()
+        if not kernel32.DeviceIoControl(
+            wintypes.HANDLE(handle),
+            0x000900A8,  # FSCTL_GET_REPARSE_POINT
+            None,
+            0,
+            data,
+            len(data),
+            ctypes.byref(size),
+            None,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+    return data.raw[: size.value]
+
+
+def is_store_placeholder(path: str | Path) -> bool:
+    """
+    Determine whether the supplied path only offers to install Python.
+
+    Windows has a ``python.exe`` and a ``python3.exe`` in the directory ``WindowsApps``
+    that lead to the Microsoft Store. They get replaced if a Python from the Store or
+    the Python install manager is installed.
+
+    Args:
+        path: The path to an executable.
+
+    Returns:
+        Whether the provided path is such a placeholder.
+    """
+    try:
+        if os.lstat(path).st_reparse_tag != stat.IO_REPARSE_TAG_APPEXECLINK:
+            return False
+        data = _read_reparse_point(path)
+    except (AttributeError, OSError):  # Other systems have no reparse points.
+        return False
+
+    return "AppInstallerPythonRedirector.exe".encode("utf-16-le") in data
 
 
 def filter_pythons(path: str | Path) -> Iterator[Path]:

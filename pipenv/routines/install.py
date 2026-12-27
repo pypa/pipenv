@@ -5,6 +5,7 @@ import shutil
 import sys
 import warnings
 from collections import defaultdict
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -561,7 +562,9 @@ def snapshot_locks(project) -> dict[Path, bytes | None]:
     return {path: _read_lock_bytes(path) for path in lock_paths}
 
 
-def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
+def restore_project_files(
+    project, pipfile_snapshot, lock_snapshots, *, published=None
+) -> None:
     """Put the Pipfile and the lock files back after a failed command."""
     try:
         project.pipfile.restore(pipfile_snapshot)
@@ -569,7 +572,12 @@ def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
         _LOGGER.warning("Could not restore the Pipfile: %s", error)
     for path, content in lock_snapshots.items():
         try:
-            if _read_lock_bytes(path) == content:
+            current = _read_lock_bytes(path)
+            if published is not None and (
+                path not in published or current != published[path]
+            ):
+                continue
+            if current == content:
                 continue
             if content is None:
                 path.unlink(missing_ok=True)
@@ -578,6 +586,48 @@ def restore_project_files(project, pipfile_snapshot, lock_snapshots) -> None:
                     f.write(content)
         except OSError as error:
             _LOGGER.warning("Could not restore %s: %s", path, error)
+
+
+@contextmanager
+def restore_files_on_failure(project):
+    """Put the Pipfile and the lock files back if the block does not finish.
+
+    If something else saved the Pipfile meanwhile, leave all of them: the snapshot
+    does not have that edit. Leave them too if pylock.toml could not be generated or
+    written: the error can say to run `pipenv lock`, which needs the new entry.
+    """
+    pipfile_snapshot = project.pipfile.snapshot()
+    lock_snapshots = snapshot_locks(project)
+    project.lockfile.published = {}
+    project.pipfile.guard_writes = True
+    project.pipfile.keeps_edit = False
+    try:
+        yield
+    except BaseException as error:
+        if isinstance(error, SystemExit) and isinstance(error.__context__, PylockError):
+            raise
+        edited = False
+        # A failed read must not prevent the rollback.
+        with suppress(OSError):
+            edited = project.pipfile.edited_since_snapshot()
+        if edited:
+            project.pipfile.keeps_edit = True
+            _LOGGER.warning(
+                "The Pipfile was edited while pipenv was running, so pipenv did not "
+                "restore it or the lock file. Check the Pipfile before you run "
+                "pipenv lock."
+            )
+        else:
+            restore_project_files(
+                project,
+                pipfile_snapshot,
+                lock_snapshots,
+                published=project.lockfile.published,
+            )
+        raise
+    finally:
+        project.pipfile.guard_writes = False
+        project.lockfile.published = None
 
 
 def do_install(project, ctx: RoutineContext) -> None:
@@ -672,7 +722,8 @@ def do_install(project, ctx: RoutineContext) -> None:
     except BaseException as exc:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
-        if restore_pipfile:
+        # do_update leaves the files alone when the Pipfile was edited meanwhile.
+        if restore_pipfile and project.pipfile.keeps_edit is not True:
             restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
@@ -760,6 +811,8 @@ def do_install_validations(
             err.print(
                 f"Unable to find requirements file at {requirements_url}.",
                 style="red",
+                markup=False,
+                emoji=False,
             )
             sys.exit(1)
         # Replace the url with the temporary requirements file
@@ -790,8 +843,8 @@ def do_install_validations(
             traceback = e
         finally:
             if error and traceback:
-                console.print(error, style="red")
-                err.print(str(traceback), style="yellow")
+                console.print(error, style="red", markup=False, emoji=False)
+                err.print(str(traceback), style="yellow", markup=False, emoji=False)
                 sys.exit(1)
 
 
@@ -1263,6 +1316,8 @@ def batch_install(
                     console.print(
                         f"Unable to find {index_name} in sources, please check dependencies: {missing_dependencies}",
                         style="bold red",
+                        markup=False,
+                        emoji=False,
                     )
                     sys.exit(1)
     finally:
@@ -1282,7 +1337,9 @@ def _cleanup_procs(project, procs):
             out, err = c.stdout, c.stderr
         failed = c.returncode != 0
         if project.s.is_verbose():
-            console.print(out.strip() or err.strip(), style="yellow")
+            console.print(
+                out.strip() or err.strip(), style="yellow", markup=False, emoji=False
+            )
         # The Installation failed...
         if failed:
             # The Installation failed...
@@ -1292,7 +1349,13 @@ def _cleanup_procs(project, procs):
             err_lines = [line for message in [out, err] for line in message]
             deps = getattr(c, "deps", {}).copy()
             # Return the subprocess' return code.
-            raise exceptions.InstallError(deps, extra=err_lines)
+            raise exceptions.InstallError(
+                deps,
+                extra=[
+                    console.render_str(line, markup=False, emoji=False)
+                    for line in err_lines
+                ],
+            )
 
 
 def do_init(project, ctx: RoutineContext):
