@@ -12,10 +12,6 @@ permissions:
 jobs:
   changelog:
     runs-on: ubuntu-latest
-    outputs:
-      changelog: ${{ steps.generate.outputs.result }}
-      from_tag: ${{ steps.generate.outputs.from_tag }}
-      to_tag: ${{ steps.generate.outputs.to_tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -24,24 +20,39 @@ jobs:
 
       - name: Generate Changelog
         id: generate
+        continue-on-error: true
+        timeout-minutes: 5
         uses: mistricky/ccc@v0.2.6
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           model: claude-sonnet-4-6
 
+      - name: Prepare release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.generate.outcome }}
+          CHANGELOG: ${{ steps.generate.outputs.result }}
+          FROM_TAG: ${{ steps.generate.outputs.from_tag }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          if [[ "$OUTCOME" == success && "$CHANGELOG" =~ [^[:space:]] && -n "$FROM_TAG" ]]; then
+            {
+              echo '## 🤖 AI-Generated Changelog'
+              printf '\n%s\n\n---\n\n' "$CHANGELOG"
+              echo "🔗 **Full Changelog**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$FROM_TAG...$GITHUB_REF_NAME"
+            } > "$notes"
+          else
+            echo "::warning::Claude changelog unavailable. Using GitHub release notes."
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" --jq '.body // empty' > "$notes"
+          fi
+          grep -q '[^[:space:]]' "$notes"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          body: |
-            ## 🤖 AI-Generated Changelog
-
-            ${{ steps.generate.outputs.result }}
-
-            ---
-
-            🔗 **Full Changelog**: https://github.com/${{ github.repository }}/compare/${{ steps.generate.outputs.from_tag }}...${{ steps.generate.outputs.to_tag }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          body_path: ${{ runner.temp }}/release-notes.md
