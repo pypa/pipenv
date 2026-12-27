@@ -9,8 +9,8 @@ from pipenv.exceptions import PipenvUsageError
 from pipenv.utils.constants import MYPY_RUNNING
 
 from .internet import (
+    _extract_host_port,
     _strip_credentials_from_url,
-    _urllib3_util,
     create_mirror_source,
     is_pypi_url,
 )
@@ -36,34 +36,25 @@ def get_insecure_source_host(url, verify_ssl):
     """
     if verify_ssl:
         return None
-    host, port = _source_host_port(url)
+    host, port = _extract_host_port(url)
     if not host:
         return None
     return f"{host}:{port}" if port is not None else host
-
-
-def _source_host_port(url):
-    url_parts = _urllib3_util().parse_url(url)
-    host = url_parts.host
-    if not host:
-        return None, None
-    if "$" in host:
-        # parse_url lowercases the host, which breaks a ${ENV_VAR} placeholder.
-        authority = url.partition("//")[2].partition("/")[0]
-        start = authority.lower().rfind(host)
-        if start != -1:
-            host = authority[start : start + len(host)]
-    return host, url_parts.port
 
 
 def is_trusted_host(url, trusted_hosts):
     """Match a complete hostname and, if specified, the exact port."""
     if not trusted_hosts:
         return False
-    host, port = _source_host_port(url)
-    return host is not None and (
-        host in trusted_hosts or (port is not None and f"{host}:{port}" in trusted_hosts)
-    )
+    host, port = _extract_host_port(url)
+    if host is None:
+        return False
+    normalized = {
+        th if "$" in th else th.lower()
+        for th in trusted_hosts
+        if isinstance(th, str) and th
+    }
+    return host in normalized or (port is not None and f"{host}:{port}" in normalized)
 
 
 def prepare_pip_source_args(sources, pip_args=None):
