@@ -1283,9 +1283,7 @@ class TestPythonVersionMatchesRequired:
 
         assert _python_version_matches_required(actual, required) is expected
 
-    @pytest.mark.parametrize(
-        "required", ["==3.12.*", "===3.12.4", "~=3.12", " >=3.8"]
-    )
+    @pytest.mark.parametrize("required", ["==3.12.*", "===3.12.4", "~=3.12", " >=3.8"])
     def test_ensure_python_routes_specifier_to_finder(self, required):
         # ensure_python must recognise every PEP 440 operator, not only
         # the range ones, or it hands the specifier to the plain
