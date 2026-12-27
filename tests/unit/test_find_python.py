@@ -29,12 +29,16 @@ def test_relative_path_becomes_absolute(python, monkeypatch):
 
 
 def test_relative_path_through_a_symlink(python, tmp_path, monkeypatch):
-    """After a symlink, ".." is the parent of the folder that it points to."""
+    """Keep the final symlink while resolving ".." as the platform does."""
+    # Windows normalizes ".." before following link. POSIX follows link first.
+    parent = tmp_path / ("project" if os.name == "nt" else "pythons")
     (tmp_path / "pythons" / "current").mkdir(parents=True)
     (tmp_path / "project").mkdir()
     try:
-        (tmp_path / "pythons" / "bin").symlink_to(python.parent)
-        (tmp_path / "project" / "link").symlink_to(tmp_path / "pythons" / "current")
+        (parent / "bin").symlink_to(python.parent, target_is_directory=True)
+        (tmp_path / "project" / "link").symlink_to(
+            tmp_path / "pythons" / "current", target_is_directory=True
+        )
     except OSError:
         pytest.skip("cannot create symlinks")
     monkeypatch.chdir(tmp_path / "project")
@@ -42,7 +46,7 @@ def test_relative_path_through_a_symlink(python, tmp_path, monkeypatch):
     found = find_a_system_python(os.path.join("link", os.pardir, "bin", python.name))
 
     # "bin" is a symlink too, but it doesn't have to be resolved.
-    assert found == str(tmp_path.resolve() / "pythons" / "bin" / python.name)
+    assert found == str(parent.resolve() / "bin" / python.name)
 
 
 def test_folder_with_the_name_of_a_python(python, tmp_path, monkeypatch):
