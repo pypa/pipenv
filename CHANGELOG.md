@@ -1,3 +1,78 @@
+2026.18.0 (2026-12-27)
+======================
+pipenv 2026.18.0 (2026-12-27)
+=============================
+
+
+Bug Fixes
+---------
+
+- A virtualenv that is recreated for another ``--python`` stays where it was, for example in ``.venv``.
+  Before, the old one was deleted, the new one was created in ``WORKON_HOME``, and pipenv stopped with a ``FileNotFoundError``.
+  The same error came up if ``VIRTUAL_ENV`` was set to a directory that doesn't exist or is empty, for example after deleting an active virtualenv (#7058).
+  The built-in venv fallback reuses the same destination even after a partial creation, and paths containing symlinks followed by ``..`` retain their intended destination.
+- Accept a ``PIPENV_CACHE_DIR`` that starts with ``~``, contains variables or is relative.
+  Locking failed with an ``AssertionError`` from pip.
+  ``--clear`` also clears the cache of the pure-python resolver on macOS and Windows,
+  which was in a different directory.
+  ``pipenv --clear`` refuses to remove a ``PIPENV_CACHE_DIR`` that is or contains the home,
+  project or current directory (#7040).
+- Fix Pipfile entries that use the user-less git SSH shorthand, such as ``{git = "example.test:org/repo.git", ref = "main"}``.
+  The user is optional in git's scp-like syntax, but only the ``git@host:path`` form was expanded, so the user-less form reached pip as ``git+example.test:org/repo.git``, which pip does not read as a VCS URL.
+  It is now passed on as ``git+ssh://example.test/~/org/repo.git``, preserving the home-relative path; an absolute shorthand path (``git@host:/srv/repo.git``) also keeps a single slash instead of ``//srv``.
+- Fix ``python_version`` specifiers using ``==``, ``===`` or ``~=`` being rejected by the version check and not routed to the installed-Python finder.
+- Fixed PyPI mirror replacement and source lookup missing indexes written with an explicit default port or trailing-dot host, and malformed index URLs raising instead of being rejected as invalid.
+- Fixed ``cleanup_toml`` corrupting multiline string values in the Pipfile:
+  blank lines inside ``"""..."""`` / ``'''...'''`` values are no longer
+  collapsed, and a ``[``-led line inside such a value no longer gets a blank
+  line inserted before it, when pipenv rewrites the Pipfile.
+- Generate new index source names from the hostname and any non-default HTTP or HTTPS port (#7051).
+  This keeps credentials out of generated names in the Pipfile and lockfile.
+  The source URL itself is unchanged, so use environment variable placeholders for credentials.
+- Match ``trusted-host`` entries from pip.conf against the index URL host exactly when deriving ``verify_ssl`` for a source.
+  The previous substring check also disabled SSL verification for a different host that merely contained the trusted name, such as ``private.repo.evil.example`` for ``trusted-host = private.repo``, or a URL carrying the name in its path or userinfo.
+- Show the complete help text of every command again, as before 2026.5.0.
+  Everything in square brackets was missing, such as ``[packages ...]`` in ``pipenv install --help``,
+  Python 3.14 got lines that were broken in the wrong places,
+  and ``pipenv open --help`` was an error (#7038).
+- When ``pylock.toml`` would get two versions of one package, the error now says to check that the Pipfile has the change before ``pipenv lock``.
+  A failed ``pipenv install <package>`` puts the Pipfile back, so ``pipenv lock`` alone kept the old version.
+- ``--python`` stops with an error if the existing virtualenv can't be removed, for example because ``.venv`` is a symbolic link.
+  Since 2026.2.0, pipenv tried it again and again until a ``RecursionError`` (#7052).
+- ``--python`` with a name such as ``python3``, ``python3.12`` or ``pypy3`` keeps the virtualenv if it already uses that Python.
+  Since 2026.2.0, every command with such a name deleted the virtualenv and created an empty one (#7056).
+- ``PIPENV_PYTHON`` selects the Python of new virtualenvs again and no longer replaces existing ones.
+  Since 2026.5.0, it counted as ``--python``:
+  every ``pipenv run`` deleted a virtualenv with another Python version,
+  and with a value such as ``python3``, any virtualenv (#7043).
+- ``pipenv audit`` installs pip-audit without asking if ``PIPENV_YES`` is set.
+  If nobody can answer the question, for example in CI, it says how to install pip-audit
+  instead of crashing (#7039).
+- ``pipenv check`` and ``pipenv check --scan`` no longer crash when safety is missing and
+  nobody can answer the prompt, such as in CI with a closed or empty stdin.
+  With ``PIPENV_YES`` set they install safety without asking; otherwise they skip the scan
+  instead of raising ``EOFError``.
+- ``pipenv init`` no longer raises ``AttributeError`` when stdin is closed (for example with
+  fd 0 closed or no console) and ``--yes`` is not passed. A closed stdin is treated as
+  non-interactive, so the dialog uses the default answers instead of trying to prompt.
+- ``pipenv remove`` and ``pipenv --rm`` exit with status 1 if the virtualenv can't be removed (#7054).
+- ``pipenv uninstall <package>`` no longer creates an empty lock file that looks up to date, and neither does ``pipenv uninstall --all``.
+  With a ``Pipfile.lock`` it does not replace the pins with those of another tool's ``pylock.toml``, or of an older one.
+  When the Pipfile has changes that are not locked yet, or the lock file has no Pipfile hash, the lock file is not marked as up to date and a warning says so.
+  This also holds when those changes are undone after ``pipenv uninstall <package>`` or ``pipenv uninstall --all-dev``.
+  If the only lock file is an unreadable ``pylock.toml``, it is reported and left as it is.
+
+Vendored Libraries
+------------------
+
+- Update Pythonfinder to 3.0.5 so interpreter discovery finds executables such as ``python3.11`` on ``PATH`` (#6944).
+  On Windows, discovery skips Microsoft Store placeholders that can hang concurrent searches.  `#6944 <https://github.com/pypa/pipenv/issues/6944>`_
+
+Improved Documentation
+----------------------
+
+- Use ``pipenv install --verbose`` in the diagnostic guide instead of unsupported debug variables (#7050).  `#7050 <https://github.com/pypa/pipenv/issues/7050>`_
+
 2026.17.4 (2026-12-26)
 ======================
 pipenv 2026.17.4 (2026-12-26)

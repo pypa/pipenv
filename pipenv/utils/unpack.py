@@ -21,6 +21,12 @@ it additionally needed the bare schemes; that gap is now closed in the
 shared constant instead of duplicated here.
 """
 
+import logging
+import threading
+import time
+
+from pipenv.environments import Setting
+from pipenv.patched.pip._internal.exceptions import InstallationSubprocessError
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.network.download import Downloader
 from pipenv.patched.pip._internal.operations.prepare import (
@@ -33,6 +39,52 @@ from pipenv.patched.pip._internal.utils.hashes import Hashes
 from pipenv.patched.pip._internal.utils.temp_dir import TempDirectory
 from pipenv.patched.pip._internal.utils.unpacking import unpack_file
 from pipenv.utils.constants import VCS_SCHEMES
+
+
+def _git_network_error(message: str) -> bool:
+    return any(
+        marker in message.lower()
+        for marker in (
+            "failed to connect to ",
+            "could not resolve host:",
+            "connection reset by peer",
+            "connection timed out",
+            "operation timed out",
+        )
+    )
+
+
+def _unpack_remote_git(link: Link, location: str, verbosity: int) -> None:
+    retries = Setting().PIPENV_MAX_RETRIES
+    logger = logging.getLogger("pip.subprocessor")
+    thread = threading.get_ident()
+    transient = False
+
+    # In verbose mode pip logs the diagnostic instead of including it in
+    # InstallationSubprocessError. Keep only a flag, never the URL or output.
+    def observe(record: logging.LogRecord) -> bool:
+        nonlocal transient
+        if record.thread == thread and _git_network_error(record.getMessage()):
+            transient = True
+        return True
+
+    attempt = 0
+    while attempt < retries:
+        transient = False
+        logger.addFilter(observe)
+        try:
+            unpack_vcs_link(link, location, verbosity=verbosity)
+            return
+        except InstallationSubprocessError as exc:
+            if not transient and not _git_network_error(str(exc.context)):
+                raise
+        finally:
+            logger.removeFilter(observe)
+        time.sleep(2 ** min(attempt, 3))
+        attempt += 1
+
+    # pip's VCS unpack removes the previous checkout before each attempt.
+    unpack_vcs_link(link, location, verbosity=verbosity)
 
 
 def unpack_url(
@@ -74,7 +126,10 @@ def unpack_url(
     """
     # non-editable vcs urls
     if link.scheme in VCS_SCHEMES:
-        unpack_vcs_link(link, location, verbosity=verbosity)
+        if link.scheme in ("git", "git+http", "git+https", "git+ssh", "git+git"):
+            _unpack_remote_git(link, location, verbosity)
+        else:
+            unpack_vcs_link(link, location, verbosity=verbosity)
         return File(location, content_type=None)
 
     assert not link.is_existing_dir()
