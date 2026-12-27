@@ -1,2 +1,0 @@
-Update Pythonfinder to 3.0.5 so interpreter discovery finds executables such as ``python3.11`` on ``PATH`` (#6944).
-On Windows, discovery skips Microsoft Store placeholders that can hang concurrent searches.
