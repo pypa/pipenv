@@ -205,6 +205,32 @@ def test_sources_src_name_from_url_synthesises_unique(project_single):
     assert isinstance(name, str)
 
 
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # Credentials in the authority must never reach the generated
+        # source name: it is written to the Pipfile and the lockfile.
+        ("https://user:s3cret@private.example.com:8443/simple", "privateexample8443"),
+        ("https://token@private.example.com/simple", "privateexample"),
+        # Hostnames are case-insensitive; a trailing root dot is the
+        # same host, not an extra label.
+        ("https://PRIVATE.Example.COM./simple", "privateexample"),
+        # IP literals keep every octet/group and carry no brackets.
+        ("https://192.168.1.10:8443/simple", "1921681108443"),
+        ("https://[2001:db8::1]:8443/simple", "2001db818443"),
+        ("http://localhost:8080/simple", "localhost8080"),
+        ("http://localhost:80/simple", "localhost"),
+        ("https://private.example.com:443/simple", "privateexample"),
+        ("https://private.example.com:80/simple", "privateexample80"),
+        ("http://localhost:443/simple", "localhost443"),
+        ("https://files.pythonhosted.org/simple", "filespythonhosted"),
+    ],
+)
+def test_sources_src_name_from_url_uses_hostname_only(project_single, url, expected):
+    assert project_single.sources.src_name_from_url(url) == expected
+
+
 def test_sources_src_name_from_url_file_url_with_dotted_basename(project_single):
     """A file:// URL's path-basename fallback must not be run through
     the hostname/TLD rpartition split - that would mis-split a dotted

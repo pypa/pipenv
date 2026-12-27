@@ -121,7 +121,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     """
     from pipenv.routines.install import do_install
 
-    interactive = not yes and sys.stdin.isatty()
+    interactive = not yes and sys.stdin is not None and sys.stdin.isatty()
 
     # Always initialise in the directory pipenv was invoked from: a Pipfile
     # found by the usual parent-directory walk (which Project() has already

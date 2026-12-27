@@ -426,7 +426,8 @@ class Lockfile:
                     if name in seen:
                         raise PylockGenerationError(
                             f"Conflicting entries for {name!r} in the default and "
-                            "development groups. Run pipenv lock to resolve them together."
+                            "development groups. Make sure that the Pipfile has your "
+                            "change, then run pipenv lock to resolve them together."
                         )
                     seen.add(name)
             if lock_format == "both":
