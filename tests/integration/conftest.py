@@ -532,6 +532,19 @@ def local_package_server(tmp_path, monkeypatch):
     root.mkdir()
 
     class PackageHandler(SimpleHTTPRequestHandler):
+        extensions_map = {
+            **SimpleHTTPRequestHandler.extensions_map,
+            ".json": "application/vnd.pypi.simple.v1+json",
+        }
+
+        def send_head(self):
+            if (
+                self.path.endswith("/")
+                and (Path(self.translate_path(self.path)) / "index.json").is_file()
+            ):
+                self.path += "index.json"
+            return super().send_head()
+
         def log_message(self, format, *args):
             pass
 

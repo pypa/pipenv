@@ -76,6 +76,7 @@ from pipenv.resolver.pure_python_metadata import (
 from pipenv.resolver.pure_python_provider import (
     PurePythonProvider,
     _drive_resolver,
+    _uploaded_too_recently,
 )
 from pipenv.resolver.pure_python_requirement import Requirement
 from pipenv.resolver.schema import (
@@ -386,7 +387,10 @@ class PurePythonBackend:
         def _metadata_fetcher(candidate: Any):
             return fetch_metadata(candidate, session, cache=metadata_cache)
 
+        cutoff = request.options.cool_down_cutoff
+        cool_down_cutoff = datetime.fromisoformat(cutoff) if cutoff else None
         provider = PurePythonProvider(
+            cool_down_cutoff=cool_down_cutoff,
             cache=self._cache,
             fetcher=self._fetcher,
             metadata_fetcher=_metadata_fetcher,
@@ -451,6 +455,7 @@ class PurePythonBackend:
                 url_to_name,
                 direct_refs=direct_prepared,
                 index_provenance=provider._provenance,
+                cool_down_cutoff=cool_down_cutoff,
             )
         except ResolutionFailure as exc:
             return ResolverResponse(
@@ -781,6 +786,7 @@ class PurePythonBackend:
         url_to_name: dict[str, str] | None = None,
         direct_refs: dict[tuple[str, frozenset], PreparedDirectRef] | None = None,
         index_provenance: dict[Any, str] | None = None,
+        cool_down_cutoff: datetime | None = None,
     ) -> tuple[LockedRequirement, ...]:
         """Translate the resolvelib ``Result`` into typed
         :class:`LockedRequirement` entries.
@@ -931,6 +937,10 @@ class PurePythonBackend:
             if source_url and manifest is not None:
                 for sibling in manifest.candidates:
                     if getattr(sibling, "version", None) != cand_version:
+                        continue
+                    if cool_down_cutoff and _uploaded_too_recently(
+                        sibling, cool_down_cutoff
+                    ):
                         continue
                     dist_file = _distribution_file(sibling, source_url, self._session)
                     if dist_file is not None:
