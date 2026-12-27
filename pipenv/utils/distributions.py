@@ -1,0 +1,295 @@
+"""Distribution metadata inspection and selection validation.
+
+Shared helpers for ``pipenv build`` and ``pipenv publish``: read metadata
+out of built wheels and sdists, cross-check it against the filename, and
+validate a user-supplied selection of artifacts before they are uploaded.
+
+Everything here uses the standard library plus the vendored ``packaging``
+(:mod:`pipenv.patched.pip._vendor.packaging`). Nothing in this module
+imports ``build`` or ``twine``.
+
+Archives are read member-by-member only; we never call ``extractall`` and
+never write the archives' contents to disk.
+"""
+
+import hashlib
+import tarfile
+import zipfile
+from collections.abc import Iterable
+from dataclasses import dataclass
+from email.parser import BytesParser
+from email.policy import default as email_policy
+from pathlib import Path, PurePosixPath
+
+from pipenv.patched.pip._vendor.packaging.utils import (
+    InvalidSdistFilename,
+    InvalidWheelFilename,
+    canonicalize_name,
+    parse_sdist_filename,
+    parse_wheel_filename,
+)
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
+
+__all__ = [
+    "DistributionError",
+    "DistributionInfo",
+    "inspect_distribution",
+    "validate_selection",
+    "sha256_file",
+]
+
+_CHUNK_SIZE = 64 * 1024
+
+
+class DistributionError(Exception):
+    """A distribution artifact is missing, corrupt, or inconsistent.
+
+    Raised for every hard failure: missing files, unparseable archives,
+    missing or invalid metadata, invalid filenames, and filename/metadata
+    mismatches. Callers are expected to render this as a user-facing error,
+    never as a traceback.
+    """
+
+
+@dataclass
+class DistributionInfo:
+    """Inspected metadata for a single distribution artifact."""
+
+    path: Path
+    filename: str
+    kind: str  # "wheel" | "sdist"
+    name: str  # name as it appears in the metadata
+    normalized_name: str  # canonicalize_name(name)
+    version: str  # normalized via packaging.version.Version
+    size: int
+    sha256: str
+
+
+def sha256_file(path) -> str:
+    """Return the SHA-256 hex digest of *path*, reading it in chunks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_CHUNK_SIZE), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _kind_for(filename: str) -> str:
+    lowered = filename.lower()
+    if lowered.endswith(".tgz"):
+        raise DistributionError(
+            f"Unsupported distribution format {filename!r}: '.tgz' is not "
+            "supported; use '.tar.gz' instead"
+        )
+    if lowered.endswith(".whl"):
+        return "wheel"
+    if lowered.endswith((".tar.gz", ".zip")):
+        return "sdist"
+    raise DistributionError(
+        f"Unsupported distribution format {filename!r}: "
+        "expected a '.whl', '.tar.gz', or '.zip' file"
+    )
+
+
+def _read_wheel_metadata(path: Path) -> bytes:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            matches = [
+                name
+                for name in archive.namelist()
+                if name.endswith(".dist-info/METADATA")
+                and len(PurePosixPath(name).parts) == 2
+            ]
+            if not matches:
+                raise DistributionError(
+                    f"{path.name}: no '<dist-info>/METADATA' entry found in wheel"
+                )
+            if len(matches) > 1:
+                raise DistributionError(
+                    f"{path.name}: multiple dist-info METADATA entries found: "
+                    + ", ".join(sorted(matches))
+                )
+            return archive.read(matches[0])
+    except zipfile.BadZipFile as exc:
+        raise DistributionError(
+            f"{path.name}: not a readable wheel (zip) archive: {exc}"
+        ) from exc
+
+
+def _sdist_member_candidates(names: Iterable[str]):
+    for name in names:
+        # Normalize away any "./" prefixes produced by some archivers.
+        parts = PurePosixPath(name).parts
+        parts = tuple(p for p in parts if p not in (".",))
+        if not parts or parts[-1] != "PKG-INFO":
+            continue
+        if len(parts) == 1:
+            # PKG-INFO at the archive root (some legacy zip sdists).
+            yield name, 1
+        elif len(parts) == 2 and parts[0] not in ("", "..", "/"):
+            # PKG-INFO inside the single top-level directory.
+            yield name, 2
+
+
+def _read_sdist_metadata(path: Path) -> bytes:
+    lowered = path.name.lower()
+    try:
+        if lowered.endswith(".tar.gz"):
+            with tarfile.open(path, mode="r:gz") as archive:
+                names = [member.name for member in archive]
+                for candidate, _depth in _sdist_member_candidates(names):
+                    member = archive.getmember(candidate)
+                    if not member.isreg():
+                        continue
+                    handle = archive.extractfile(member)
+                    if handle is None:
+                        continue
+                    return handle.read()
+                raise DistributionError(
+                    f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
+                )
+        elif lowered.endswith(".zip"):
+            with zipfile.ZipFile(path) as archive:
+                for candidate, _depth in _sdist_member_candidates(archive.namelist()):
+                    return archive.read(candidate)
+                raise DistributionError(
+                    f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
+                )
+        else:
+            # Unreachable: kind detection ran first, but stay defensive.
+            raise DistributionError(f"{path.name}: unsupported sdist extension")
+    except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as exc:
+        raise DistributionError(
+            f"{path.name}: not a readable sdist archive: {exc}"
+        ) from exc
+
+
+def _parse_metadata(path: Path, raw: bytes):
+    try:
+        message = BytesParser(policy=email_policy).parsebytes(raw)
+    except Exception as exc:  # email parser is lenient; guard anyway
+        raise DistributionError(f"{path.name}: unparseable metadata: {exc}") from exc
+    name = (message.get("Name") or "").strip()
+    version = (message.get("Version") or "").strip()
+    if not name:
+        raise DistributionError(f"{path.name}: metadata is missing the 'Name' field")
+    if not version:
+        raise DistributionError(f"{path.name}: metadata is missing the 'Version' field")
+    try:
+        normalized_version = str(Version(version))
+    except InvalidVersion as exc:
+        raise DistributionError(
+            f"{path.name}: metadata has an invalid version {version!r}: {exc}"
+        ) from exc
+    return name, canonicalize_name(name), normalized_version
+
+
+def _parse_filename(filename: str, kind: str):
+    try:
+        if kind == "wheel":
+            name, version, _build, _tags = parse_wheel_filename(filename)
+            return str(name), str(version)
+        name, version = parse_sdist_filename(filename)
+        return str(name), str(version)
+    except (InvalidWheelFilename, InvalidSdistFilename, InvalidVersion) as exc:
+        raise DistributionError(f"{filename}: invalid filename: {exc}") from exc
+
+
+def inspect_distribution(path) -> DistributionInfo:
+    """Inspect a wheel or sdist and return its parsed metadata.
+
+    :param path: path to the artifact (``.whl``, ``.tar.gz``, or ``.zip``)
+    :raises DistributionError: if the file is missing, unreadable, has
+        missing/invalid metadata, or the filename and metadata disagree
+    """
+    path = Path(path)
+    if not path.exists():
+        raise DistributionError(f"No such file: {path}")
+    if not path.is_file():
+        raise DistributionError(f"Not a file: {path}")
+
+    filename = path.name
+    kind = _kind_for(filename)
+
+    raw = _read_wheel_metadata(path) if kind == "wheel" else _read_sdist_metadata(path)
+    name, normalized_name, version = _parse_metadata(path, raw)
+
+    file_name, file_version = _parse_filename(filename, kind)
+    if file_name != normalized_name:
+        raise DistributionError(
+            f"{filename}: filename name {file_name!r} does not match metadata "
+            f"name {normalized_name!r}"
+        )
+    if file_version != version:
+        raise DistributionError(
+            f"{filename}: filename version {file_version!r} does not match metadata "
+            f"version {version!r}"
+        )
+
+    return DistributionInfo(
+        path=path,
+        filename=filename,
+        kind=kind,
+        name=name,
+        normalized_name=normalized_name,
+        version=version,
+        size=path.stat().st_size,
+        sha256=sha256_file(path),
+    )
+
+
+def validate_selection(files: list | None) -> list[DistributionInfo]:
+    """Validate a selection of distribution artifacts.
+
+    Enforces:
+
+    * the selection is non-empty;
+    * every file exists;
+    * no duplicate paths and no duplicate basenames;
+    * every artifact is a valid wheel or sdist;
+    * all artifacts share one normalized ``(name, version)``.
+
+    Returns the list of :class:`DistributionInfo` in selection order.
+
+    :raises DistributionError: on any violation.
+    """
+    if not files:
+        raise DistributionError("nothing selected: no distribution files were provided")
+
+    paths = [Path(f) for f in files]
+
+    for path in paths:
+        if not path.exists():
+            raise DistributionError(f"No such file: {path}")
+        if not path.is_file():
+            raise DistributionError(f"Not a file: {path}")
+
+    seen_paths: dict[Path, Path] = {}
+    seen_basenames: dict[str, Path] = {}
+    for path in paths:
+        resolved = path.resolve()
+        if resolved in seen_paths:
+            raise DistributionError(
+                f"duplicate file selected: {path} (same as {seen_paths[resolved]})"
+            )
+        seen_paths[resolved] = path
+        basename = path.name
+        if basename in seen_basenames:
+            raise DistributionError(
+                f"duplicate filename selected: {basename!r} "
+                f"({seen_basenames[basename]} and {path})"
+            )
+        seen_basenames[basename] = path
+
+    infos = [inspect_distribution(path) for path in paths]
+
+    releases = {(info.normalized_name, info.version) for info in infos}
+    if len(releases) > 1:
+        details = ", ".join(
+            f"{info.filename} ({info.normalized_name} {info.version})" for info in infos
+        )
+        raise DistributionError(
+            f"mixed releases selected; all artifacts must belong to one release: {details}"
+        )
+
+    return infos
