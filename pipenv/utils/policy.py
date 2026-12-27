@@ -63,9 +63,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from pipenv.utils.supply_chain import (
-    SUPPORTED_DIGEST_ALGORITHMS,
     InventoryEntry,
     SupplyChainError,
+    usable_digests,
 )
 from pipenv.utils.toml import tomlkit_value_to_python
 
@@ -79,7 +79,6 @@ __all__ = [
 
 VALID_POLICY_KEYS = ("allow-source", "require-immutable-refs", "require-hashes")
 
-_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 # scp-like git refs, e.g. git@github.com:owner/repo.git (no scheme).
 _SCP_STYLE_RE = re.compile(r"^(?P<user>[^@/\s]+)@(?P<host>[^:/\s]+):(?P<path>\S.*)$")
 
@@ -198,26 +197,13 @@ def _source_allowed(entry: InventoryEntry, allow_sources: Sequence[str]) -> bool
 # ---------------------------------------------------------------------------
 
 
-def _usable_digest_present(hashes) -> bool:
-    if not hashes:
-        return False
-    for algo, value in hashes.items():
-        if str(algo).strip().lower() not in SUPPORTED_DIGEST_ALGORITHMS:
-            continue
-        values = value if isinstance(value, list) else [value]
-        for item in values:
-            if isinstance(item, str) and _HEX_RE.fullmatch(item.strip()):
-                return True
-    return False
-
-
 def _digest_violations(entry: InventoryEntry):
     artifacts = list(entry.wheels)
     if entry.sdist is not None:
         artifacts.append(entry.sdist)
     if artifacts:
         for artifact in artifacts:
-            if not _usable_digest_present(artifact.hashes):
+            if not usable_digests(artifact.hashes):
                 label = artifact.filename or "<unnamed artifact>"
                 yield PolicyViolation(
                     entry.name,
@@ -226,7 +212,7 @@ def _digest_violations(entry: InventoryEntry):
                     "(need sha256, sha384 or sha512, hex-encoded)",
                 )
         return
-    if not _usable_digest_present(entry.hashes):
+    if not usable_digests(entry.hashes):
         yield PolicyViolation(
             entry.name,
             "missing-digest",

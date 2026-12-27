@@ -686,3 +686,32 @@ def test_unknown_marker_takes_precedence_over_absent_wheel(tmp_path):
     report = verify_artifacts(house, lock_path=path, environment=PY312, strict=True)
     assert report.entries[0].bucket == "unverifiable"
     assert report.exit_code() == 2
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "other-1.0-py3-none-any.whl",
+        "demo-2.0-py3-none-any.whl",
+        "demo-1.0.0-py3-none-any.whl",
+    ],
+)
+def test_wheel_identity_must_match_pin(tmp_path, legacy, filename):
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    data = wheel_bytes()
+    (house / filename).write_bytes(data)
+    if legacy:
+        pin = {"version": "==1.0", "hashes": ["sha256:" + digest(data, "sha256")]}
+        lock = write_pipfile_lock(tmp_path, {"default": {"demo": pin}})
+    else:
+        lock = write_pylock(
+            tmp_path, [pylock_entry("demo", "1.0", [wheel_record(filename, data)])]
+        )
+    report = verify_artifacts(house, lock_path=lock, environment=PY312)
+    if filename.startswith("demo-1.0.0-"):
+        assert report.exit_code() == 0
+    else:
+        assert report.exit_code() == 1
+        assert report.entries[0].bucket == ("missing" if legacy else "mismatch")

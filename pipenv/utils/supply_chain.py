@@ -58,6 +58,7 @@ __all__ = [
     "requirement_lines",
     "select_from_lockfile",
     "select_inventory",
+    "usable_digests",
 ]
 
 # Marker evaluation failure family.  Anything here means the marker cannot be
@@ -73,7 +74,8 @@ _MARKER_FAILURES = (
 
 # Algorithms pip can use for hash checking.  Anything else is kept in the
 # inventory (digests are never dropped) but flagged as unusable.
-SUPPORTED_DIGEST_ALGORITHMS = frozenset({"sha256", "sha384", "sha512"})
+_DIGEST_LENGTHS = {"sha256": 64, "sha384": 96, "sha512": 128}
+SUPPORTED_DIGEST_ALGORITHMS = frozenset(_DIGEST_LENGTHS)
 
 _JSON_OPEN_BRACE = b"{"
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
@@ -197,6 +199,8 @@ def _sanitize_url(url) -> str:
 
 
 def _digest_note(algo: str) -> str:
+    if algo in SUPPORTED_DIGEST_ALGORITHMS:
+        return f"invalid-digest-{algo}"
     return f"unsupported-digest-{algo}"
 
 
@@ -217,8 +221,19 @@ def _classify_digest(algorithm, digest):
         algo = "unknown"
     value = digest.strip() if isinstance(digest, str) else ""
     hex_ok = bool(_HEX_RE.fullmatch(value)) if value else False
-    usable = bool(value) and hex_ok and algo in SUPPORTED_DIGEST_ALGORITHMS
+    usable = hex_ok and len(value) == _DIGEST_LENGTHS.get(algo)
     return algo, value, usable
+
+
+def usable_digests(hashes) -> dict[str, list[str]]:
+    """Filter artifact or package hashes to complete, supported hex digests."""
+    result: dict[str, list[str]] = {}
+    for algorithm, values in (hashes or {}).items():
+        for item in values if isinstance(values, list) else [values]:
+            algo, value, usable = _classify_digest(algorithm, item)
+            if usable:
+                result.setdefault(algo, []).append(value.lower())
+    return result
 
 
 def _entry_digests(pairs):
@@ -786,13 +801,6 @@ def _parse_pipfile_hashes(raw_hashes):
 
 
 def _pipfile_source(lock, raw):
-    if raw.get("editable"):
-        ref = raw.get("path") or ""
-        for vcs in VCS_LIST:
-            if raw.get(vcs):
-                ref = _sanitize_url(raw[vcs])
-                break
-        return "editable", ref
     for vcs in VCS_LIST:
         if raw.get(vcs):
             return "vcs", _sanitize_url(str(raw[vcs]))
@@ -800,7 +808,9 @@ def _pipfile_source(lock, raw):
     if path:
         if isinstance(path, str) and "://" in path:
             return "url", _sanitize_url(path)
-        return "path", str(path)
+        return ("editable" if raw.get("editable") else "path"), str(path)
+    if raw.get("editable"):
+        return "editable", ""
     meta = lock.get("_meta")
     meta = meta if isinstance(meta, dict) else {}
     sources = meta.get("sources")
@@ -829,7 +839,7 @@ def _pipfile_inventory(lock, pins, categories_requested, environment):
 
         source_kind, source_ref = _pipfile_source(lock, raw)
 
-        if source_kind == "editable":
+        if raw.get("editable"):
             notes.append("editable")
         if source_kind == "vcs":
             ref = raw.get("ref")

@@ -37,7 +37,6 @@ to the CLI by the caller):
 
 import hashlib
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -45,16 +44,16 @@ from pathlib import Path
 
 from pipenv.patched.pip._vendor import packaging
 from pipenv.patched.pip._vendor.packaging.tags import Tag, sys_tags
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.utils import console, err
 from pipenv.utils.supply_chain import (
     SUPPORTED_DIGEST_ALGORITHMS,
     InventoryEntry,
     SupplyChainError,
     select_inventory,
+    usable_digests,
 )
 from pipenv.utils.wheel_filename import parse_wheel_filename
-
-_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 
 # Entry buckets
 VERIFIED = "verified"
@@ -167,25 +166,6 @@ class VerificationReport:
         console.print(self.summarize(), markup=False)
 
 
-def _hex_ok(value) -> bool:
-    return isinstance(value, str) and bool(_HEX_RE.fullmatch(value.strip()))
-
-
-def _usable_digests(hashes) -> dict[str, list[str]]:
-    """Filter recorded digests to supported, well-formed algorithms."""
-    usable: dict[str, list[str]] = {}
-    for algo, value in (hashes or {}).items():
-        algo = str(algo).strip().lower()
-        if algo not in SUPPORTED_DIGEST_ALGORITHMS:
-            continue
-        values = value if isinstance(value, list) else [value]
-        for item in values:
-            if not _hex_ok(item):
-                continue
-            usable.setdefault(algo, []).append(str(item).strip().lower())
-    return usable
-
-
 def _file_digests(path) -> dict[str, str]:
     digests = {algo: hashlib.new(algo) for algo in sorted(SUPPORTED_DIGEST_ALGORITHMS)}
     try:
@@ -240,9 +220,32 @@ def _hard_reasons(entry) -> list[str]:
     ]
 
 
-def _wheel_tags(name):
-    parsed = parse_wheel_filename(name)
-    return parsed.tags if parsed else None
+def _matches_pin(wheel, entry):
+    # Both distribution names are already canonicalized. A direct archive
+    # may omit its version, but a recorded version must match under PEP 440.
+    if wheel.name != entry.name:
+        return False
+    if not entry.version:
+        return True
+    try:
+        return Version(wheel.version) == Version(entry.version)
+    except InvalidVersion:
+        return False
+
+
+def _classify_wheels(entry, compatible_tags):
+    """Separate identity errors from valid wheels for other platforms."""
+    compatible = []
+    mismatches = []
+    for wheel in entry.wheels:
+        parsed = parse_wheel_filename(wheel.filename)
+        if parsed is None:
+            continue
+        if not _matches_pin(parsed, entry):
+            mismatches.append(wheel.filename)
+        elif parsed.tags & compatible_tags:
+            compatible.append(wheel)
+    return compatible, mismatches
 
 
 def _scan_top_level(root_real: str):
@@ -388,7 +391,7 @@ def verify_artifacts(
                 continue
             if artifact.filename not in files:
                 continue
-            usable = _usable_digests(artifact.hashes)
+            usable = usable_digests(artifact.hashes)
             if not usable:
                 mark(artifact.filename, CHECKED, "no usable digest recorded")
                 continue
@@ -410,18 +413,24 @@ def verify_artifacts(
             )
             continue
 
-        compatible_wheels = []
-        for wheel in entry.wheels:
-            if not wheel.filename:
-                continue
-            tags = _wheel_tags(wheel.filename)
-            if tags is not None and tags & compatible_tags:
-                compatible_wheels.append(wheel)
+        compatible_wheels, mismatches = _classify_wheels(entry, compatible_tags)
+        if mismatches:
+            for name in mismatches:
+                if name in files:
+                    mark(name, MISMATCH, "wheel identity differs from lock")
+            entry_results.append(
+                EntryResult(
+                    entry,
+                    MISMATCH,
+                    ", ".join(mismatches) + " does not match the locked name or version",
+                )
+            )
+            continue
 
         # An unrelated artifact's evidence gap cannot hide a known absence.
         # An undecidable marker still leaves applicability unknown.
         hard = _hard_reasons(entry)
-        absent = any(_usable_digests(w.hashes) for w in compatible_wheels) and not any(
+        absent = any(usable_digests(w.hashes) for w in compatible_wheels) and not any(
             w.filename in files for w in compatible_wheels
         )
         if hard and ("marker-unevaluatable" in hard or not absent):
@@ -463,7 +472,7 @@ def verify_artifacts(
                     )
                 )
                 continue
-            if any(_usable_digests(w.hashes) for w in compatible_wheels):
+            if any(usable_digests(w.hashes) for w in compatible_wheels):
                 entry_results.append(
                     EntryResult(
                         entry,
@@ -516,7 +525,7 @@ def _find_renamed(compatible_wheels, files, digests_of, recorded_names, file_sta
         recorded = wheel.filename
         if recorded in files:
             continue
-        usable = _usable_digests(wheel.hashes)
+        usable = usable_digests(wheel.hashes)
         if not usable:
             continue
         for name in sorted(files):
@@ -534,7 +543,7 @@ def _find_renamed(compatible_wheels, files, digests_of, recorded_names, file_sta
 def _verify_legacy(entry, files, digests_of, compatible_tags):
     """Verify a legacy (no recorded filenames) entry by digest membership."""
     hard_reasons = _hard_reasons(entry)
-    usable = _usable_digests(entry.hashes)
+    usable = usable_digests(entry.hashes)
     if hard_reasons:
         return EntryResult(entry, UNVERIFIABLE, ", ".join(hard_reasons)), []
     if not usable:
@@ -542,10 +551,17 @@ def _verify_legacy(entry, files, digests_of, compatible_tags):
             EntryResult(entry, UNVERIFIABLE, "no usable digest recorded for the entry"),
             [],
         )
-    matched = [
-        name for name in sorted(files) if _digest_overlap(usable, digests_of(name))
-    ]
-    if any((_wheel_tags(name) or frozenset()) & compatible_tags for name in matched):
+    matched = []
+    compatible = False
+    for name in sorted(files):
+        wheel = parse_wheel_filename(name)
+        if wheel is not None and not _matches_pin(wheel, entry):
+            continue
+        if _digest_overlap(usable, digests_of(name)):
+            matched.append(name)
+            if wheel is not None and wheel.tags & compatible_tags:
+                compatible = True
+    if compatible:
         return (
             EntryResult(entry, HASH_MEMBERSHIP, "matched " + ", ".join(matched)),
             matched,

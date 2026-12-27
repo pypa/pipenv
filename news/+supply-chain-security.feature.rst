@@ -16,3 +16,6 @@ Verification requires a compatible wheel even for digest-only entries
 and infers omitted pylock filenames from URLs or paths.
 Inventory checks preserve distinct sources across lock sections
 and recognize direct file URLs (#7035).
+Wheel identities must match the locked package and version.
+Source and revision policies also cover editable VCS dependencies.
+Malformed SHA digests no longer count as usable evidence.

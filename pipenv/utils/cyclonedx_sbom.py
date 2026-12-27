@@ -46,7 +46,7 @@ from cyclonedx.output import make_outputter
 from cyclonedx.schema import OutputFormat, SchemaVersion
 from packageurl import PackageURL
 
-from pipenv.utils.supply_chain import Inventory, InventoryEntry
+from pipenv.utils.supply_chain import Inventory, InventoryEntry, usable_digests
 
 __all__ = [
     "SbomError",
@@ -122,11 +122,10 @@ def _source_property(entry: InventoryEntry) -> str:
 
 def _entry_hashes(entry: InventoryEntry) -> list[HashType]:
     hashes: list[HashType] = []
-    for algo in sorted(SUPPORTED_HASH_ALGORITHMS):
+    for algo, values in sorted(usable_digests(entry.hashes).items()):
         algorithm = SUPPORTED_HASH_ALGORITHMS[algo]
         hashes.extend(
-            HashType(alg=algorithm, content=digest)
-            for digest in sorted(set(entry.hashes.get(algo, ())))
+            HashType(alg=algorithm, content=digest) for digest in sorted(set(values))
         )
     return hashes
 
