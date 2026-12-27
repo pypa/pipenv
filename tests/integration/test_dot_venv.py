@@ -136,32 +136,18 @@ def test_venv_file(venv_name, pipenv_instance_file_pypi):
 
 
 @pytest.mark.dotvenv
-def test_empty_venv_file(pipenv_instance_file_pypi):
-    """Tests virtualenv creation when an empty .venv file exists at the project root"""
+@pytest.mark.parametrize("data", [b"", b"one\ntwo", b"\xff"])
+def test_invalid_venv_file(data, pipenv_instance_file_pypi, tmp_path, monkeypatch):
+    """A broken redirect must not silently select or create a different environment."""
     with pipenv_instance_file_pypi() as p:
-        file_path = os.path.join(p.path, ".venv")
-        with open(file_path, "w"):
-            pass
-
-        with (
-            temp_environ(),
-            TemporaryDirectory(
-                prefix="pipenv-", suffix="temp_workon_home"
-            ) as workon_home,
-        ):
-            os.environ["WORKON_HOME"] = workon_home
-
-            c = p.pipenv("install")
-            assert c.returncode == 0
-
-            c = p.pipenv("--venv")
-            assert c.returncode == 0
-            venv_loc = Path(c.stdout.strip()).absolute()
-            assert venv_loc.exists()
-            assert venv_loc.joinpath(".project").exists()
-            venv_path = Path(venv_loc)
-            venv_path_parent = Path(venv_path.parent)
-            assert venv_path_parent == Path(workon_home)
+        home = tmp_path / "central"
+        monkeypatch.setenv("WORKON_HOME", str(home))
+        (Path(p.path) / ".venv").write_bytes(data)
+        c = p.pipenv("install")
+        assert c.returncode != 0
+        assert ".venv" in c.stderr
+        assert "Traceback" not in c.stderr
+        assert not home.exists() or not list(home.iterdir())
 
 
 @pytest.mark.dotvenv
