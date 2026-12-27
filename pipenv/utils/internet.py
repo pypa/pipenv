@@ -1,7 +1,7 @@
 import os
 import re
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlparse, urlunsplit
+from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 
 
 # Lazy-imported on first use to keep ``pipenv`` CLI startup off the
@@ -45,19 +45,80 @@ def get_requests_session(max_retries=1, verify_ssl=True, cache_dir=None, source=
     return requests_session
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def is_valid_url(url):
     """Checks if a given string is an url"""
-    pieces = urlparse(url)
+    if not isinstance(url, str) or not url:
+        return False
+    # urlparse strips leading spaces and embedded tabs and newlines.
+    if url.startswith(" ") or any(c.isspace() and c != " " for c in url):
+        return False
+    try:
+        pieces = urlparse(url)
+        # Accessing .port/.hostname raises ValueError for a malformed
+        # port or bracketed host; a validator must report those as
+        # invalid instead of crashing its callers.
+        port = pieces.port
+        hostname = pieces.hostname
+    except ValueError:
+        return False
+    if port is not None and not 0 < port <= 65535:
+        return False
     if pieces.scheme == "file":
         # file:// URLs have no netloc (no host), but are otherwise valid
         # index/source locations - pip's own file:// index support relies
         # on exactly this (see pip._internal.index.collector).
-        return bool(pieces.path)
-    return all([pieces.scheme, pieces.netloc])
+        # Local paths may contain literal spaces as well as encoded %20.
+        return bool(pieces.path) and all(
+            " " not in part for part in (pieces.netloc, pieces.query, pieces.fragment)
+        )
+    return bool(pieces.scheme and hostname) and " " not in url
+
+
+def url_scheme(url):
+    """Return the lowercase scheme of ``url`` (``""`` if it has none).
+
+    URL schemes are case-insensitive, so classification must go through
+    the parsed scheme: a substring/startswith check on the raw string
+    marks ``HTTPS://`` sources insecure (emitting ``--trusted-host`` and
+    disabling TLS verification) and an ``http://`` URL whose path merely
+    contains ``https://`` secure.
+    """
+    if not isinstance(url, str):
+        return ""
+    return urlparse(url).scheme.lower()
 
 
 def is_pypi_url(url):
-    return bool(re.match(r"^http[s]?:\/\/pypi(?:\.python)?\.org\/simple[\/]?$", url))
+    # Only the scheme and ASCII hostname are case-insensitive; the path
+    # stays case-sensitive. A blanket re.IGNORECASE would also fold
+    # non-ASCII lookalikes (e.g. the dotless i in "pyp\u0131.org") and
+    # "/SIMPLE", letting a mirror replace a different index.
+    if not isinstance(url, str):
+        return False
+    # Keep semicolon parameters in the path for the exact match below.
+    try:
+        pieces = urlsplit(url)
+        hostname = pieces.hostname
+        port = pieces.port
+    except ValueError:
+        return False
+    scheme = pieces.scheme.lower()
+    # Compare the hostname, not the raw netloc: userinfo, an explicit
+    # default port (https://pypi.org:443/simple/) and a trailing-dot
+    # FQDN (pypi.org.) all name the same index, so mirror replacement
+    # must recognise them. A non-default port is a different endpoint.
+    return (
+        scheme in _DEFAULT_PORTS
+        and hostname is not None
+        and hostname.removesuffix(".") in {"pypi.org", "pypi.python.org"}
+        and port in {None, _DEFAULT_PORTS[scheme]}
+        and pieces.path in {"/simple", "/simple/"}
+        and not pieces.query
+        and not pieces.fragment
+    )
 
 
 def replace_pypi_sources(sources, pypi_replacement_source):
@@ -77,7 +138,7 @@ def create_mirror_source(url, name):
         # (plain http://, ftp://, ...) keeps the original insecure
         # classification so prepare_pip_source_args still supplies
         # --trusted-host for it.
-        "verify_ssl": url.startswith(("https://", "file://")),
+        "verify_ssl": url_scheme(url) in {"https", "file"},
         "name": name,
     }
 
@@ -152,11 +213,25 @@ def is_url_equal(url: str, other_url: str) -> bool:
     if not isinstance(other_url, str):
         raise TypeError(f"Expected string for url, received {other_url!r}")
     urllib3_util = _urllib3_util()
-    parsed_url = urllib3_util.parse_url(url)
-    parsed_other_url = urllib3_util.parse_url(other_url)
-    unparsed = parsed_url._replace(auth=None, query=None, fragment=None).url
-    unparsed_other = parsed_other_url._replace(auth=None, query=None, fragment=None).url
-    return unparsed == unparsed_other
+
+    def normalize(value):
+        parsed = urllib3_util.parse_url(value)
+        host = parsed.host
+        if host and host.endswith(".") and not host.endswith("]."):
+            # A trailing-dot FQDN names the same host as the bare form.
+            host = host[:-1]
+        port = parsed.port
+        if port is not None and _DEFAULT_PORTS.get(parsed.scheme) == port:
+            # An explicit default port names the same endpoint.
+            port = None
+        return (parsed.scheme, host, port, parsed.path)
+
+    try:
+        return normalize(url) == normalize(other_url)
+    except Exception:
+        # An unparseable URL is only equal to itself verbatim; source
+        # lookup must not crash on a malformed stored URL.
+        return url == other_url
 
 
 def proper_case(package_name):

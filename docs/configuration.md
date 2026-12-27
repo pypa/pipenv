@@ -49,7 +49,7 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 | `PIPENV_VENV_IN_PROJECT` | Create virtualenv in project directory | `0` |
 | `PIPENV_IGNORE_VIRTUALENVS` | Ignore active virtualenvs | `0` |
 | `PIPENV_CUSTOM_VENV_NAME` | Use custom virtualenv name | None |
-| `PIPENV_PYTHON` | Path to Python executable | Detected from system |
+| `PIPENV_PYTHON` | Python for new virtualenvs (version or path) | Detected from system |
 | `PIPENV_DEFAULT_PYTHON_VERSION` | Default Python version to use | System default |
 | `VIRTUAL_ENV` | Current active virtualenv | None |
 
@@ -248,6 +248,8 @@ The default cache location is `~/.cache/pipenv` on Unix/Linux/macOS and `%LOCALA
 ```bash
 export PIPENV_CACHE_DIR=/path/to/custom/cache
 ```
+
+The path can also start with `~`, contain environment variables or be relative to the current directory. `pipenv --clear` removes the whole directory, so choose one that nothing else uses.
 
 This is useful when:
 - You have limited space in your home directory

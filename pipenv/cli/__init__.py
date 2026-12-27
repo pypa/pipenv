@@ -1,6 +1,5 @@
 import os
 import sys
-import warnings
 
 
 def cli():
@@ -13,15 +12,11 @@ def cli():
             return 0
         if sys.argv[1:] in (["-h"], ["--help"]):
             from pipenv.cli.options import build_parser
-            from pipenv.utils import console
-            from pipenv.utils.display import format_help
+            from pipenv.utils.display import print_help
 
-            console.print(format_help(build_parser().format_help()))
+            print_help(build_parser())
             return 0
 
-    from pipenv.patched.pip._vendor.urllib3.exceptions import DependencyWarning
-
-    warnings.filterwarnings("ignore", category=DependencyWarning)
     from .command import cli as dispatch
 
     return dispatch()

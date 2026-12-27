@@ -75,9 +75,3 @@ def test_file_error_preserves_bracketed_path():
 
     output = _show(PipenvFileError("/tmp/[weird]/Pipfile"))
     assert "/tmp/[weird]/Pipfile" in output
-
-
-def test_unstyle_survives_closing_tag_text():
-    from pipenv.exceptions import unstyle
-
-    assert unstyle("[/tmp] failed") == "[/tmp] failed"

@@ -31,7 +31,6 @@ from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 # function-scope-only and lazy-imported inside their callers so
 # ``import pipenv.utils.dependencies`` does not force the heavy
 # pip-internal chain.
-from pipenv.patched.pip._vendor.distlib.util import COMPARE_OP
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
     Marker,
@@ -69,6 +68,11 @@ from .constants import (
 from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
+
+# Same pattern as ``COMPARE_OP`` in ``distlib.util``.  Importing it from
+# there would load ``ssl``, ``http.client`` and ``xmlrpc`` on every
+# ``pipenv`` startup.
+COMPARE_OP = re.compile(r"^(<=?|>=?|={2,3}|[~!]=)\s*")
 
 
 def get_version(pipfile_entry):
@@ -500,9 +504,53 @@ def add_ssh_scheme_to_git_uri(uri: str | bytes | None) -> str | bytes | None:
             parsed = urlparse(uri)
             if ":" in parsed.netloc:
                 netloc, _, path_start = parsed.netloc.rpartition(":")
-                path = f"/{path_start}{parsed.path}"
-                uri = urlunparse(parsed._replace(netloc=netloc, path=path))
+                # An absolute shorthand path (``git@host:/srv/repo.git``)
+                # leaves path_start empty and the path already absolute;
+                # prefixing another "/" would double it.
+                if not path_start:
+                    path = parsed.path
+                elif "@" not in netloc and not path_start.startswith("~"):
+                    # User-less ``host:org/repo.git`` is relative to the
+                    # ssh user's home directory, unlike ``host:/org/...``;
+                    # ``/~/`` is how an ssh URL spells that, so the two do
+                    # not collapse into the same absolute path.  The
+                    # ``git@host:org/repo.git`` form keeps ``/org/...``:
+                    # hosted services read that as a repository identifier.
+                    path = f"/~/{path_start}{parsed.path}"
+                else:
+                    path = f"/{path_start}{parsed.path}"
+                uri = urlunparse(parsed._replace(netloc=netloc, path=path or "/"))
     return uri
+
+
+# ``[user@]host:path``, the shorthand git accepts for ssh.  It has no scheme.
+# The user is optional in git's scp-like syntax (and in pip's own SCP_REGEX),
+# so ``host:path`` counts too; a one-letter host without a user is left alone
+# so a Windows drive path such as ``C:/srv/repo.git`` is not read as ssh.
+_GIT_SSH_SHORTHAND = re.compile(r"(?:[^@/\s]+@[^@:/\s]+|[^@:/\s]{2,}):")
+
+
+def _expand_git_ssh_shorthand(vcs_url: str) -> str:
+    """Write ``git@host:org/repo.git`` as ``ssh://git@host/org/repo.git``.
+
+    pip reads neither ``name @ git+git@host:path`` nor the editable form, and
+    ``urlparse`` takes the whole shorthand for a path, so its "@" looks like the
+    start of a ref.  The user-less ``host:org/repo.git`` form is expanded the
+    same way.  Any other URL, and a ``git+`` prefix, is kept.
+    """
+    # Strip the optional ``git+`` once, before matching: leaving it in the
+    # pattern lets the regex backtrack over it and read ``git+C:`` as a host
+    # named ``git+C``, bypassing the one-letter drive guard.  A ``file:`` URI
+    # is a local path however many slashes follow it, not an ssh host.
+    bare = vcs_url.removeprefix("git+")
+    if (
+        "://" in vcs_url
+        or bare.lower().startswith("file:")
+        or not _GIT_SSH_SHORTHAND.match(bare)
+    ):
+        return vcs_url
+    expanded = add_ssh_scheme_to_git_uri(f"git+{bare}")
+    return expanded if vcs_url.startswith("git+") else expanded.removeprefix("git+")
 
 
 def is_vcs(
@@ -863,21 +911,14 @@ def dependency_as_pip_install_line(
             line.extend(index_list)
     elif vcs and vcs in dep:  # VCS Requirements
         extras = ""
-        ref = ""
-        if dep.get("ref"):
-            ref = f"@{dep['ref']}"
         if "extras" in dep:
             extras = f"[{','.join(dep['extras'])}]"
-        include_vcs = "" if f"{vcs}+" in dep[vcs] else f"{vcs}+"
-        vcs_url = dep[vcs]
+        vcs_url = _vcs_url_with_ref(vcs, dep[vcs], dep.get("ref", ""))
+        include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
-        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(vcs_url)):
-            # The ref belongs to the URL path, before any fragment the URL
-            # already carries (``#egg=``); appended after it, it ends up in
-            # the egg name and pip rejects the line with InvalidEggFragment.
-            url, fragment_sep, fragment = dep[vcs].partition("#")
-            editable_url = f"{include_vcs}{url}{ref}{fragment_sep}{fragment}"
-            if "#egg=" not in dep[vcs]:
+        if dep.get("editable") and ("file://" in vcs_url or is_editable_path(dep[vcs])):
+            editable_url = f"{include_vcs}{vcs_url}"
+            if "#egg=" not in vcs_url:
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
                 git_req = f"-e {editable_url}#egg={dep_name}"
@@ -891,7 +932,7 @@ def dependency_as_pip_install_line(
         else:
             if "#egg=" in vcs_url:
                 vcs_url = vcs_url.split("#egg=")[0]
-            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}{ref}"
+            git_req = f"{dep_name}{extras} @ {include_vcs}{vcs_url}"
             git_req = _vcs_url_with_subdirectory(git_req, dep.get("subdirectory", ""))
             # Add markers for VCS dependencies (PEP 508 format supports this)
             if include_markers and dep.get("markers"):
@@ -1283,7 +1324,9 @@ def determine_vcs_revision_hash(
         return repo_backend.get_revision(checkout_directory)
     except Exception as e:
         err.print(
-            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}."
+            f"Error {e} obtaining {vcs_type} revision hash for {package}; falling back to {revision}.",
+            markup=False,
+            emoji=False,
         )
         return revision
 
@@ -1703,19 +1746,23 @@ def normalize_vcs_url(vcs_url):
     return vcs_url, vcs_ref
 
 
-def _vcs_url_with_ref(vcs_url, ref=""):
+def _vcs_url_with_ref(vcs, vcs_url, ref=""):
     """Put ``ref`` at the end of the URL path, before any query or fragment.
 
     A ref already in the path is replaced by ``ref``, or kept when ``ref`` is
     empty. An "@" in the netloc (credentials, ssh user) is not a ref.
     """
-    parsed_url = urlparse(vcs_url)
-    repository_path, separator, inline_ref = parsed_url.path.rpartition("@")
-    if not separator:
-        repository_path, inline_ref = parsed_url.path, ""
-    ref = ref or inline_ref
-    path = f"{repository_path}@{ref}" if ref else repository_path
-    return parsed_url._replace(path=path).geturl()
+    if vcs == "git":
+        vcs_url = _expand_git_ssh_shorthand(vcs_url)
+    if not ref:
+        return vcs_url
+
+    # Parse the transport alone so git+file:/// retains all three slashes.
+    prefix = f"{vcs}+" if vcs_url.startswith(f"{vcs}+") else ""
+    parsed_url = urlparse(vcs_url.removeprefix(prefix))
+    repository_path = parsed_url.path.rsplit("@", 1)[0]
+    path = f"{repository_path}@{ref}"
+    return prefix + parsed_url._replace(path=path).geturl()
 
 
 def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
@@ -1856,7 +1903,7 @@ def install_req_from_pipfile(
             # "name[extras] @ url" form — appending them to the URL would
             # make pip read the revision as "<ref>[extras]", which git
             # cannot check out because brackets are invalid in refnames.
-            req_str = _vcs_url_with_ref(vcs_url, ref)
+            req_str = _vcs_url_with_ref(vcs, vcs_url, ref)
             if not req_str.startswith(f"{vcs}+"):
                 req_str = f"{vcs}+{req_str}"
             req_str = _vcs_url_with_subdirectory(req_str, subdirectory)
@@ -2327,7 +2374,7 @@ def requirement_from_lockfile(
     for vcs in VCS_LIST:
         if vcs in package_info:
             vcs_url = package_info[vcs]
-            vcs_url = _vcs_url_with_ref(vcs_url, package_info.get("ref", ""))
+            vcs_url = _vcs_url_with_ref(vcs, vcs_url, package_info.get("ref", ""))
             extras = (
                 "[{}]".format(",".join(package_info.get("extras", [])))
                 if "extras" in package_info
@@ -2477,8 +2524,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             )
 
             # Build the VCS URL
-            if ref:
-                vcs_url = _vcs_url_with_ref(vcs_url, ref)
+            vcs_url = _vcs_url_with_ref(vcs_type, vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
             egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""

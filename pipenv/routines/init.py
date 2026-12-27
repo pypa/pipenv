@@ -19,6 +19,7 @@ from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
+from pipenv.utils.internet import url_scheme
 
 
 def parse_package_list(text):
@@ -77,7 +78,7 @@ def _ask_packages(question, interactive):
         if not rejected:
             return entries
         err.print(
-            f"[yellow]Not a plain requirement: {', '.join(rejected)}.[/yellow] "
+            f"[yellow]Not a plain requirement: {rich_escape(', '.join(rejected))}.[/yellow] "
             "Add those afterwards with [bold]pipenv install[/bold]."
         )
 
@@ -120,7 +121,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     """
     from pipenv.routines.install import do_install
 
-    interactive = not yes and sys.stdin.isatty()
+    interactive = not yes and sys.stdin is not None and sys.stdin.isatty()
 
     # Always initialise in the directory pipenv was invoked from: a Pipfile
     # found by the usual parent-directory walk (which Project() has already
@@ -167,7 +168,7 @@ def do_project_init(project, ctx, yes=False, install=None):
     url = _ask("Package index URL", source["url"], interactive).strip()
     if url and url != source["url"]:
         source["url"] = url
-        source["verify_ssl"] = url.startswith("https")
+        source["verify_ssl"] = url_scheme(url) == "https"
 
     for category, label in (("packages", "Packages"), ("dev-packages", "Dev packages")):
         entries = _ask_packages(

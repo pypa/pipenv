@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from pipenv import environments
@@ -16,11 +17,6 @@ from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
 from pipenv.utils.environment import load_dot_env
 from pipenv.utils.processes import subprocess_run
-
-with console.capture() as capture:
-    console.print("[bold]pipenv[/bold]", end="")
-
-prog_name = capture.get()
 
 LOCK_HEADER = """\
 #
@@ -141,7 +137,9 @@ def cmd_remove(args, state):
             f"[bold]Removing virtualenv[/bold] ([green]{rich_escape(str(loc))}[/green])..."
         )
         with console.status("Running..."):
-            cleanup_virtualenv(state.project, bare=True)
+            removed = cleanup_virtualenv(state.project, bare=True)
+        if not removed:
+            sys.exit(1)
         return 0
     else:
         err.print(
@@ -152,6 +150,7 @@ def cmd_remove(args, state):
 
 
 def cmd_upgrade(args, state):
+    from pipenv.routines.install import restore_files_on_failure
     from pipenv.routines.update import upgrade
     from pipenv.utils.project import ensure_project
 
@@ -160,28 +159,34 @@ def cmd_upgrade(args, state):
     else:
         apply_default_categories(args, state)
 
-    ensure_project(
-        state.project,
-        python=state.python,
-        pypi_mirror=state.pypi_mirror,
-        warn=(not state.quiet),
-        site_packages=state.site_packages,
-        clear=state.clear,
-    )
+    # Otherwise the upgrade adds nothing to the Pipfile, so there is no entry to undo.
+    # Setup can create the Pipfile, so it runs after the snapshots.
+    installstate = state.installstate
+    named = installstate.packages or installstate.editables
+    changes_pipfile = state.index or (named and not installstate.lock_only)
+    with restore_files_on_failure(state.project) if changes_pipfile else nullcontext():
+        ensure_project(
+            state.project,
+            python=state.python,
+            pypi_mirror=state.pypi_mirror,
+            warn=(not state.quiet),
+            site_packages=state.site_packages,
+            clear=state.clear,
+        )
 
-    upgrade(
-        state.project,
-        pre=state.installstate.pre,
-        packages=state.installstate.packages,
-        editable_packages=state.installstate.editables,
-        categories=state.installstate.categories,
-        index_url=state.index,
-        dev=state.installstate.dev,
-        system=state.system,
-        lock_only=state.installstate.lock_only,
-        extra_pip_args=state.installstate.extra_pip_args,
-        resolver=state.resolver,
-    )
+        upgrade(
+            state.project,
+            pre=state.installstate.pre,
+            packages=state.installstate.packages,
+            editable_packages=state.installstate.editables,
+            categories=state.installstate.categories,
+            index_url=state.index,
+            dev=state.installstate.dev,
+            system=state.system,
+            lock_only=state.installstate.lock_only,
+            extra_pip_args=state.installstate.extra_pip_args,
+            resolver=state.resolver,
+        )
 
 
 def cmd_uninstall(args, state):
@@ -255,7 +260,7 @@ def cmd_shell(args, state):
         venv_name = os.environ.get("VIRTUAL_ENV", "UNKNOWN_VIRTUAL_ENVIRONMENT")
         if not args.anyway:
             err.print(
-                f"Shell for [green bold]{venv_name}[/green bold] "
+                f"Shell for [green bold]{rich_escape(venv_name)}[/green bold] "
                 "[bold]already activated[/bold].\n"
                 "New shell not activated to avoid nested environments."
             )
@@ -827,7 +832,7 @@ def _get_subparser(parser, name):
 
 def cli():
     """Main argparse-based entry point for pipenv."""
-    from pipenv.utils.display import format_help
+    from pipenv.utils.display import print_help
     from pipenv.utils.shell import system_which
     from pipenv.utils.virtualenv import do_where, warn_in_virtualenv
 
@@ -903,7 +908,7 @@ def cli():
     # ── Root-level (no subcommand) ────────────────────────────────────────────
     if cmd is None:
         if getattr(args, "help", False):
-            console.print(format_help(parser.format_help()))
+            print_help(parser)
             return 0
 
         if args.man:
@@ -984,16 +989,16 @@ def cli():
             return 0
 
         # No flags: show help
-        console.print(format_help(parser.format_help()))
+        print_help(parser)
         return 0
 
     # ── Subcommand --help ─────────────────────────────────────────────────────
     if getattr(args, "help", False):
         sub = _get_subparser(parser, cmd)
         if sub is not None:
-            console.print(format_help(sub.format_help()))
+            print_help(sub)
         else:
-            console.print(format_help(parser.format_help()))
+            print_help(parser)
         return 0
 
     # ── Unrecognised arguments (except for 'run' which passes them through) ──

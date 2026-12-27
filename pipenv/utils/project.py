@@ -3,6 +3,7 @@ import os
 from pipenv import exceptions
 from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pipenv.patched.pip._vendor.packaging.version import parse as parse_version
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import err
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.pipfile import ensure_pipfile
@@ -32,7 +33,7 @@ def _python_version_matches_required(actual_ver_str, required_ver_str):
 
     # If the required string contains a PEP 440 operator, treat it as a
     # SpecifierSet (e.g. ">=3.8", ">=3.9,<4").
-    if any(op in required_ver_str for op in (">=", "<=", "!=", "~=", ">", "<")):
+    if any(op in required_ver_str for op in ("==", ">=", "<=", "!=", "~=", ">", "<")):
         try:
             spec = SpecifierSet(required_ver_str)
             return actual_ver_str in spec
@@ -81,6 +82,11 @@ def ensure_project(
         system_or_exists = system  # default to False
     if not project.pipfile.exists and deploy:
         raise exceptions.PipfileNotFound
+
+    # There is no virtualenv to keep with --system, so PIPENV_PYTHON counts like
+    # --python.
+    if system and not python:
+        python = project.s.PIPENV_PYTHON
 
     # When --system is used with --python, validate that the Python can be found
     # and store the resolved path so pip uses the correct interpreter.
@@ -165,7 +171,7 @@ def ensure_project(
                 f"[red][bold]Warning[/bold][/red]: Your Pipfile requires "
                 f'[bold]"python_version"[/bold] [cyan]{project.pipfile.required_python_version}[/cyan], '
                 f"but you are using [cyan]{python_version(path_to_python)}[/cyan] "
-                f"from [green]{shorten_path(path_to_python)}[/green]."
+                f"from [green]{rich_escape(shorten_path(path_to_python))}[/green]."
             )
             if not (system or project.s.PIPENV_USE_SYSTEM):
                 err.print(

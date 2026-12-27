@@ -809,8 +809,8 @@ class PylockFile:
                 return {"name": match.group(1).lower()}
             return None
 
-    def write(self) -> None:
-        """Write the pylock.toml file to disk.
+    def write(self) -> bytes:
+        """Write pylock.toml and return the published bytes.
 
         Raises:
             OSError: If there is an error writing the file
@@ -937,11 +937,13 @@ class PylockFile:
                 doc["tool"] = tool_table
 
             # Write the document to the file with proper formatting
-            with atomic_open_for_write(self.path, encoding="utf-8") as f:
+            with atomic_open_for_write(self.path, binary=True) as f:
                 content = tomlkit.dumps(doc)
                 # Ensure there's a blank line between package entries for readability
                 content = content.replace("[[packages]]\n", "\n[[packages]]\n")
-                f.write(content)
+                output = content.replace("\n", os.linesep).encode("utf-8")
+                f.write(output)
+            return output
 
         except Exception as e:
             err.print(

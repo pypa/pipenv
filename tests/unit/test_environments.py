@@ -105,6 +105,28 @@ def test_pipenv_venv_in_project_unset(monkeypatch):
     assert environments.Setting().PIPENV_VENV_IN_PROJECT is None
 
 
+@pytest.mark.environments
+@pytest.mark.parametrize("value", ["~/cache", "$MY_FOLDER/cache", "cache"])
+def test_pipenv_cache_dir_is_absolute(monkeypatch, tmp_path, value):
+    """pip stops with an AssertionError if it isn't."""
+    for name in ("HOME", "USERPROFILE", "MY_FOLDER"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PIPENV_CACHE_DIR", value)
+    assert environments.Setting().PIPENV_CACHE_DIR == str(tmp_path / "cache")
+
+
+@pytest.mark.environments
+@pytest.mark.parametrize("value", ["", "$EMPTY", "${EMPTY}"])
+def test_empty_pipenv_cache_dir_is_the_default(monkeypatch, value):
+    """It isn't the current directory."""
+    monkeypatch.delenv("PIPENV_CACHE_DIR", raising=False)
+    default = environments.Setting().PIPENV_CACHE_DIR
+    monkeypatch.setenv("EMPTY", "")
+    monkeypatch.setenv("PIPENV_CACHE_DIR", value)
+    assert environments.Setting().PIPENV_CACHE_DIR == default
+
+
 def test_pipenv_default_categories_set(monkeypatch):
     monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "packages,dev-packages")
     assert environments.Setting().PIPENV_DEFAULT_CATEGORIES == "packages,dev-packages"

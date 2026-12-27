@@ -30,6 +30,7 @@ The parent-side machine under test is:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,7 @@ from unittest import mock
 import pytest
 
 from pipenv.exceptions import ResolutionFailure
+from pipenv.resolver.backends.pure_python import PurePythonBackend
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
     LockedRequirement,
@@ -413,6 +415,33 @@ class TestSubprocessInvocationArgv:
         # Required new argv flags.
         assert "--request-file" in cmd
         assert "--response-file" in cmd
+
+
+def test_backend_uses_the_cache_dir_of_the_project(tmp_path, monkeypatch):
+    """``--clear`` only removes the cache directory of the project."""
+    monkeypatch.delenv("PIPENV_CACHE_DIR", raising=False)
+    project = _stub_project(tmp_path)
+    project.s.PIPENV_CACHE_DIR = str(tmp_path / "cache")
+    used = []
+
+    def fake_run(*, request, **_kwargs):
+        used.append(PurePythonBackend._cache_dir_from_request(request))
+        return []
+
+    monkeypatch.setattr(resolver_mod, "_run_resolver_subprocess", fake_run)
+    monkeypatch.setattr(resolver_mod, "prepare_lockfile", lambda *_a, **_k: {})
+    resolver_mod.venv_resolve_deps(
+        deps={"requests": "*"},
+        which=lambda *_a, **_k: "python",
+        project=project,
+        pipfile_category="packages",
+        pipfile={},
+        lockfile={"default": {}},
+        old_lock_data={},
+    )
+
+    assert used == [tmp_path / "cache"]
+    assert "PIPENV_CACHE_DIR" not in os.environ
 
 
 # ---------------------------------------------------------------------------

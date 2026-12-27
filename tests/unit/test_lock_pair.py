@@ -53,3 +53,25 @@ def test_failed_pair_write(tmp_path, monkeypatch, existing_json, existing_toml, 
     with pytest.raises(PylockGenerationError, match=failure):
         project.lockfile.write(candidate)
     assert snapshot() == before
+
+
+def test_failed_second_rename_preserves_concurrent_json_edit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pipfile").write_text('[packages]\n[pipenv]\nlock_format = "both"\n')
+    project = Project(chdir=False)
+    target = tmp_path / "Pipfile.lock"
+    target.write_bytes(b"original")
+    external = b"external"
+    candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+    replace = Path.replace
+
+    def fail_second(source, destination):
+        if destination == tmp_path / "pylock.toml":
+            target.write_bytes(external)
+            raise OSError("second rename failed")
+        return replace(source, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_second)
+    with pytest.raises(PylockGenerationError, match="second rename failed"):
+        project.lockfile.write(candidate)
+    assert target.read_bytes() == external
