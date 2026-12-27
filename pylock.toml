@@ -686,13 +686,13 @@ sdist = {name = "defusedxml-0.8.0rc2.tar.gz", upload-time = 2023-09-29T08:01:27.
 
 [[packages]]
 name = "docutils"
-version = "0.22.4"
+version = "0.23.2"
 marker = "('dev' in dependency_groups) and (python_version >= '3.9')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "docutils-0.22.4-py3-none-any.whl", upload-time = 2025-12-18T19:00:18.077803Z, url = "https://files.pythonhosted.org/packages/02/10/5da547df7a391dcde17f59520a231527b8571e6f46fc8efb02ccb370ab12/docutils-0.22.4-py3-none-any.whl", size = 633196, hashes = {sha256 = "d0013f540772d1420576855455d050a2180186c91c15779301ac2ccb3eeb68de"}},
+    {name = "docutils-0.23.2-py3-none-any.whl", upload-time = 2026-12-17T21:28:13.770652Z, url = "https://files.pythonhosted.org/packages/47/c2/147f3302953496a8cd6e4ae53f51b8d1633e684f3bf2f298507a7e9cf5eb/docutils-0.23.2-py3-none-any.whl", size = 635073, hashes = {sha256 = "6a1fd7a2f948c0f79c004e7667a1e33a7bd201c3eacdcdede797bf5d5ac23d57"}},
 ]
-sdist = {name = "docutils-0.22.4.tar.gz", upload-time = 2025-12-18T19:00:26.443107Z, url = "https://files.pythonhosted.org/packages/ae/b6/03bb70946330e88ffec97aefd3ea75ba575cb2e762061e0e62a213befee8/docutils-0.22.4.tar.gz", size = 2291750, hashes = {sha256 = "4db53b1fde9abecbb74d91230d32ab626d94f6badfc575d6db9194a49df29968"}}
+sdist = {name = "docutils-0.23.2.tar.gz", upload-time = 2026-12-17T21:28:22.487079Z, url = "https://files.pythonhosted.org/packages/7b/23/ea3a45c92502f5ce03735e02bbd9ce2f140817a0768f728cfa7307f7acc5/docutils-0.23.2.tar.gz", size = 2305517, hashes = {sha256 = "fec9e0c783ddf63dd47727924e28382f5ba2ceae089eb68f150781cd8c4a8bee"}}
 
 
 [[packages]]
@@ -873,24 +873,24 @@ sdist = {name = "legacy_cgi-2.6.4.tar.gz", upload-time = 2025-10-27T05:20:05.395
 
 [[packages]]
 name = "linkify-it-py"
-version = "2.2.0"
+version = "2.2.3"
 marker = "('dev' in dependency_groups) and (python_version >= '3.10')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "linkify_it_py-2.2.0-py3-none-any.whl", upload-time = 2026-08-29T07:07:07.164840Z, url = "https://files.pythonhosted.org/packages/13/d4/1152d1c7ab42d8b908be64fd200ddc870dc9d4925e951198702084aa1a7d/linkify_it_py-2.2.0-py3-none-any.whl", size = 21971, hashes = {sha256 = "3adc40eb5af300b2605fcfdb968c24e1d780a90f1f2221af7c15e5111e94d443"}},
+    {name = "linkify_it_py-2.2.3-py3-none-any.whl", upload-time = 2026-12-19T07:01:37.207155Z, url = "https://files.pythonhosted.org/packages/fe/e2/e26daa8172ea1ca04bb6e1f54985f3089b5b1a565de84a0a1b7e28a91c3d/linkify_it_py-2.2.3-py3-none-any.whl", size = 23805, hashes = {sha256 = "6f559c39c0a40dcb935f3b1e98c7ee6c82d9f1fe6da4d17bdc7be6276b1a647f"}},
 ]
-sdist = {name = "linkify_it_py-2.2.0.tar.gz", upload-time = 2026-08-29T07:07:08.305745Z, url = "https://files.pythonhosted.org/packages/45/98/7a1a5f31fd5c7ba93e963b168e244b8e3dd705b3d2a718e3c3307583bf57/linkify_it_py-2.2.0.tar.gz", size = 32939, hashes = {sha256 = "907acd2d17ac1fbb9ddb62c8957ccbd6158cac602231a15c3b0cd1e215f03cee"}}
+sdist = {name = "linkify_it_py-2.2.3.tar.gz", upload-time = 2026-12-19T07:01:38.234640Z, url = "https://files.pythonhosted.org/packages/eb/8a/96f4a7347bf753e2b383d4b6234ad3a913549015472884c85ff3705b6663/linkify_it_py-2.2.3.tar.gz", size = 39782, hashes = {sha256 = "a0b0f5a80780d0898e414976c3f1aebba64247f2cdcefaa3f9565a8e1af7a767"}}
 
 
 [[packages]]
 name = "markdown-it-py"
-version = "4.2.0"
+version = "4.4.0"
 marker = "('dev' in dependency_groups) and (python_version >= '3.10')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "markdown_it_py-4.2.0-py3-none-any.whl", upload-time = 2026-05-07T12:08:27.182789Z, url = "https://files.pythonhosted.org/packages/b3/81/4da04ced5a082363ecfa159c010d200ecbd959ae410c10c0264a38cac0f5/markdown_it_py-4.2.0-py3-none-any.whl", size = 91687, hashes = {sha256 = "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a"}},
+    {name = "markdown_it_py-4.4.0-py3-none-any.whl", upload-time = 2026-12-16T14:30:17.970676Z, url = "https://files.pythonhosted.org/packages/18/9e/fe8e0e95757f448e97099819bdfcd0efeea28b85abb4944c13fa9165fe16/markdown_it_py-4.4.0-py3-none-any.whl", size = 100181, hashes = {sha256 = "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad"}},
 ]
-sdist = {name = "markdown_it_py-4.2.0.tar.gz", upload-time = 2026-05-07T12:08:28.360612Z, url = "https://files.pythonhosted.org/packages/06/ff/7841249c247aa650a76b9ee4bbaeae59370dc8bfd2f6c01f3630c35eb134/markdown_it_py-4.2.0.tar.gz", size = 82454, hashes = {sha256 = "04a21681d6fbb623de53f6f364d352309d4094dd4194040a10fd51833e418d49"}}
+sdist = {name = "markdown_it_py-4.4.0.tar.gz", upload-time = 2026-12-16T14:30:19.294132Z, url = "https://files.pythonhosted.org/packages/d6/42/7307c420a8571c10f5a10ecc9f5cccbb433093f4ba69e03f32efb09e05e6/markdown_it_py-4.4.0.tar.gz", size = 266697, hashes = {sha256 = "fd3818d620986c906b06e15cd8d2013a55fe58c948ce1fe6f2ebf926145a0503"}}
 
 
 [[packages]]
@@ -1055,13 +1055,13 @@ sdist = {name = "markupsafe-3.0.4.tar.gz", upload-time = 2026-10-02T23:07:22.290
 
 [[packages]]
 name = "mdit-py-plugins"
-version = "0.6.1"
+version = "0.8.0"
 marker = "('dev' in dependency_groups) and (python_version >= '3.10')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "mdit_py_plugins-0.6.1-py3-none-any.whl", upload-time = 2026-05-13T09:03:37.760000Z, url = "https://files.pythonhosted.org/packages/a5/69/6da5581c6a7fede7dc261bf4e67d6adca4196f176b43288b55b3db395b6e/mdit_py_plugins-0.6.1-py3-none-any.whl", size = 66663, hashes = {sha256 = "214c82fb2ac524472ab6a5bcab1de80f73b50443e187f401bfd77efbc7c6481d"}},
+    {name = "mdit_py_plugins-0.8.0-py3-none-any.whl", upload-time = 2026-12-16T17:23:37.525657Z, url = "https://files.pythonhosted.org/packages/14/48/4e237c2bdf843b527a6f5ef23681974335ff92653b5729290d9d44539916/mdit_py_plugins-0.8.0-py3-none-any.whl", size = 78930, hashes = {sha256 = "f8a0ef23a46fd7f647512f9df77b66aefeabd9909ac0fa384ccfa5619c06f31d"}},
 ]
-sdist = {name = "mdit_py_plugins-0.6.1.tar.gz", upload-time = 2026-05-13T09:03:38.910230Z, url = "https://files.pythonhosted.org/packages/59/fc/f8d0863f8862f25602c0404d75568e89fb6b4109804645e5cdfb1be5cf56/mdit_py_plugins-0.6.1.tar.gz", size = 56114, hashes = {sha256 = "a2bca0f039f39dbd35fb74ae1b5f998608c437463371f0ff7f49a19a17a114d0"}}
+sdist = {name = "mdit_py_plugins-0.8.0.tar.gz", upload-time = 2026-12-16T17:23:38.819265Z, url = "https://files.pythonhosted.org/packages/29/89/fdbd5e6b47375564709eacb00d1c546e5f707d2a4e834e40ba8e7f77460d/mdit_py_plugins-0.8.0.tar.gz", size = 56997, hashes = {sha256 = "7a6e8cfb7e01906ea60ac6d81b2375090a06e32484fcf2f6aa55dd56b00c3c26"}}
 
 
 [[packages]]
@@ -1088,13 +1088,13 @@ sdist = {name = "more_itertools-11.2.1.tar.gz", upload-time = 2026-10-14T18:50:3
 
 [[packages]]
 name = "myst-parser"
-version = "5.1.0"
-marker = "('dev' in dependency_groups) and (python_version >= '3.11')"
+version = "5.2.1"
+marker = "('dev' in dependency_groups) and (python_version >= '3.13')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "myst_parser-5.1.0-py3-none-any.whl", upload-time = 2026-05-13T09:38:17.904023Z, url = "https://files.pythonhosted.org/packages/09/dc/f3dfb7488b770f3f67e6545085bf2abea5172e88f57b8ad25ef860ca704c/myst_parser-5.1.0-py3-none-any.whl", size = 85817, hashes = {sha256 = "9c91c52b3cdb4d94a6506e4fab4e2f296c7623a0da0dcbe6de1565c3dad67a8a"}},
+    {name = "myst_parser-5.2.1-py3-none-any.whl", upload-time = 2026-12-17T15:23:56.573086Z, url = "https://files.pythonhosted.org/packages/fa/5c/cea001df25d444919aa4eadc5c4a81fe2f921af73ae91639e5e254f3f2a3/myst_parser-5.2.1-py3-none-any.whl", size = 107059, hashes = {sha256 = "7fa3531303efc8f8818d0f9fddc3dc0b674979ecade48d7de4ff11e8390ea077"}},
 ]
-sdist = {name = "myst_parser-5.1.0.tar.gz", upload-time = 2026-05-13T09:38:19.361589Z, url = "https://files.pythonhosted.org/packages/21/dc/603751677fff302f34396e206b610f556a59d7fe58b9a2145f54e96b48e8/myst_parser-5.1.0.tar.gz", size = 101182, hashes = {sha256 = "ab69322dc6719dcc7f296479dbb70181b66df6ed315064f92dbc85c0e1bf2f02"}}
+sdist = {name = "myst_parser-5.2.1.tar.gz", upload-time = 2026-12-17T15:23:57.958463Z, url = "https://files.pythonhosted.org/packages/17/10/972ea332ed342ca106eb492a4d540beb92d4e19f47e64626f4bbd4657f31/myst_parser-5.2.1.tar.gz", size = 95994, hashes = {sha256 = "abafc07e5ed7f78f1fe4d47281bbae5a0fcce28adeb5ba751203a0f38214fc09"}}
 
 
 [[packages]]
@@ -1439,19 +1439,19 @@ sdist = {name = "snowballstemmer-3.1.1.tar.gz", upload-time = 2026-06-03T00:56:4
 
 [[packages]]
 name = "sphinx"
-version = "9.0.4"
-marker = "('dev' in dependency_groups) and (python_version >= '3.11')"
+version = "9.2.0"
+marker = "('dev' in dependency_groups) and (python_version >= '3.13')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "sphinx-9.0.4-py3-none-any.whl", upload-time = 2025-12-04T07:45:24.944611Z, url = "https://files.pythonhosted.org/packages/c6/3f/4bbd76424c393caead2e1eb89777f575dee5c8653e2d4b6afd7a564f5974/sphinx-9.0.4-py3-none-any.whl", size = 3917713, hashes = {sha256 = "5bebc595a5e943ea248b99c13814c1c5e10b3ece718976824ffa7959ff95fffb"}},
+    {name = "sphinx-9.2.0-py3-none-any.whl", upload-time = 2026-10-21T00:05:12.241734Z, url = "https://files.pythonhosted.org/packages/c4/28/a0c50761cd215b7042f4bc617a6bc5c0cd7be62f75bc908e169e28a4d21e/sphinx-9.2.0-py3-none-any.whl", size = 3925388, hashes = {sha256 = "4c3ec13b612712c0d3ce4cbdd9e3eb91e68577e07a8e31f32f21cf178453578c"}},
 ]
-sdist = {name = "sphinx-9.0.4.tar.gz", upload-time = 2025-12-04T07:45:27.343269Z, url = "https://files.pythonhosted.org/packages/42/50/a8c6ccc36d5eacdfd7913ddccd15a9cee03ecafc5ee2bc40e1f168d85022/sphinx-9.0.4.tar.gz", size = 8710502, hashes = {sha256 = "594ef59d042972abbc581d8baa577404abe4e6c3b04ef61bd7fc2acbd51f3fa3"}}
+sdist = {name = "sphinx-9.2.0.tar.gz", upload-time = 2026-10-21T00:05:15.019079Z, url = "https://files.pythonhosted.org/packages/64/d4/413466f0be8b1cb0e3e43893a148b96d7462d0923d82b4166b21afc5f30c/sphinx-9.2.0.tar.gz", size = 8782438, hashes = {sha256 = "90470459f3cab15d9dfed146c71cf77694b0445df17b2e0e69059cb9f7fc9ee4"}}
 
 
 [[packages]]
 name = "sphinx-click"
 version = "4.4.0"
-marker = "('dev' in dependency_groups) and (python_version >= '3.7')"
+marker = "('dev' in dependency_groups) and (python_version >= '3.13')"
 index = "https://pypi.org/simple/"
 wheels = [
     {name = "sphinx_click-4.4.0-py3-none-any.whl", upload-time = 2022-12-06T13:00:56.496089Z, url = "https://files.pythonhosted.org/packages/ce/cd/00689d6d6e20159509499c79b76c143a2ac5fdcd5c44089119e47e3d674d/sphinx_click-4.4.0-py3-none-any.whl", size = 9289, hashes = {sha256 = "2821c10a68fc9ee6ce7c92fad26540d8d8c8f45e6d7258f0e4fb7529ae8fab49"}},
@@ -1528,7 +1528,7 @@ sdist = {name = "sphinxcontrib_serializinghtml-2.0.0.tar.gz", upload-time = 2024
 [[packages]]
 name = "sphinxcontrib-spelling"
 version = "7.7.0"
-marker = "('dev' in dependency_groups) and (python_version >= '3.6')"
+marker = "('dev' in dependency_groups) and (python_version >= '3.13')"
 index = "https://pypi.org/simple/"
 wheels = [
     {name = "sphinxcontrib_spelling-7.7.0-py3-none-any.whl", upload-time = 2022-11-13T15:36:48.849697Z, url = "https://files.pythonhosted.org/packages/10/4d/40a1114984c285df9a4650c784b482d83c209eb99eda28fa287e3c87c0b7/sphinxcontrib_spelling-7.7.0-py3-none-any.whl", size = 15039, hashes = {sha256 = "95a0defef8ffec6526f9e83b20cc24b08c9179298729d87976891840e3aa3064"}},
@@ -1604,7 +1604,7 @@ sdist = {name = "zipp-4.1.2.tar.gz", upload-time = 2026-10-21T18:57:04.743529Z, 
 [tool.pipenv]
 generated_from = "Pipfile.lock"
 generation_date = "2026-12-25T11:45:41.154891+00:00"
-pipfile_hash = "d83f6c22ccee4609fab3e20dec78d8dd76804a917c80718e0cd603029021c914"
+pipfile_hash = "4aecc26e6719f4b396cb877cf98bcf93724fdf10d80e201a00e34d743397f9a0"
 
 [tool.pipenv.categories]
 dev = "develop"

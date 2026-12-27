@@ -97,6 +97,7 @@ virtualenv
 workflows
 best_practices
 security
+supply-chain
 troubleshooting
 specifiers
 indexes

@@ -31,26 +31,17 @@ When you run `pipenv install`, Pipenv verifies that the downloaded packages matc
 
 ### Vulnerability Scanning
 
-Pipenv includes the [safety](https://github.com/pyupio/safety) package, which scans your dependencies for known security vulnerabilities.
+Pipenv audits your dependencies for known vulnerabilities with [`pip-audit`](https://github.com/pypa/pip-audit).
 
 ```bash
-$ pipenv check --scan
+$ pipenv audit
 ```
 
-This command checks your dependencies against the PyUp Safety database of known vulnerabilities and alerts you to any issues.
+This command checks your dependencies against the [OSV](https://osv.dev/) and PyPI advisory databases and reports any known vulnerabilities. To audit the exact versions recorded in the lock file rather than the installed environment, use `pipenv audit --locked`; to audit an explicit lock file (for example in CI, without a project), pass `--lockfile`:
 
-Example output:
-
-```
-Scanning dependencies for security vulnerabilities...
-Vulnerability found in django version 2.2.0
-Vulnerability ID: 38449
-Affected spec: <2.2.24
-ADVISORY: Django 2.2.x before 2.2.24 allows QuerySet.order_by SQL injection if order_by is untrusted input.
-CVE-2021-33203
-For more information, please visit https://pyup.io/v/38449/742
-
-Scan was completed. 1 vulnerability was found.
+```bash
+$ pipenv audit --locked
+$ pipenv audit --locked --lockfile pylock.toml
 ```
 
 ### Deterministic Builds
@@ -88,7 +79,7 @@ This ensures that your `Pipfile.lock` is up-to-date and fails if it isn't, preve
 Make vulnerability scanning a regular part of your development workflow:
 
 ```bash
-$ pipenv check --scan
+$ pipenv audit --locked
 ```
 
 Consider integrating this into your CI/CD pipeline to catch vulnerabilities automatically.
@@ -150,7 +141,7 @@ $ pipenv install --deploy
 
 ### Understanding Vulnerability Reports
 
-When `pipenv check --scan` identifies vulnerabilities, it provides information to help you assess the risk:
+When `pipenv audit` identifies vulnerabilities, it provides information to help you assess the risk:
 
 - **Vulnerability ID**: A unique identifier for the vulnerability
 - **Affected spec**: The version range affected by the vulnerability
@@ -175,7 +166,7 @@ When vulnerabilities are found, you have several options:
 
 3. **Ignore specific vulnerabilities** (use with caution):
    ```bash
-   $ pipenv check --scan --ignore 38449
+   $ pipenv audit --ignore GHSA-xxxx-xxxx-xxxx
    ```
 
 4. **Apply patches or workarounds** as recommended in the vulnerability advisory.
@@ -184,9 +175,9 @@ When vulnerabilities are found, you have several options:
 
 For automated vulnerability notifications:
 
-1. Set up [PyUp.io](https://pyup.io/) to monitor your dependencies.
-2. Configure GitHub's Dependabot alerts if your code is hosted on GitHub.
-3. Use a third-party security scanning service like Snyk or Sonatype.
+1. Configure GitHub's Dependabot alerts if your code is hosted on GitHub.
+2. Use a third-party security scanning service like Snyk or Sonatype.
+3. See [Supply Chain Security](supply-chain.md) for lock-file verification, SBOM generation, and policy checks.
 
 ## Supply Chain Security
 
@@ -216,6 +207,9 @@ Supply chain attacks target the dependencies your project relies on. These can i
 
 4. **Use a private package index**:
    For high-security environments, maintain a private package index with vetted packages.
+
+5. **Verify artifacts and policies in CI**:
+   Use [`pipenv verify --artifacts`](supply-chain.md) to check a wheelhouse against the lock, and `pipenv sbom` to capture the locked dependency set. See [Supply Chain Security](supply-chain.md) for the full guide.
 
 ## Security in CI/CD Pipelines
 
@@ -250,7 +244,7 @@ jobs:
       - name: Verify Pipfile.lock
         run: pipenv verify
       - name: Security scan
-        run: pipenv check --scan
+        run: pipenv audit --locked
 ```
 
 ### Preventing Lock File Tampering
@@ -370,7 +364,7 @@ For organizations with specific security requirements:
 
 2. Implement custom checks in your CI/CD pipeline.
 
-3. Consider using tools like `pip-audit` or `safety` with custom vulnerability databases.
+3. Consider additional tooling, such as `pip-audit` (built into `pipenv audit`), with custom advisory sources.
 
 ### Air-Gapped Environments
 

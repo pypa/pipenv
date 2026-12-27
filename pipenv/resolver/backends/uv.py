@@ -246,6 +246,8 @@ class UvBackend:
             "--prerelease",
             "allow" if request.options.pre else "explicit",
         ]
+        if request.options.cool_down_cutoff is not None:
+            cmd += ["--exclude-newer", request.options.cool_down_cutoff]
         if request.python_marker_override:
             cmd += ["--python-version", request.python_marker_override]
         if request.options.clear:
@@ -274,6 +276,17 @@ class UvBackend:
             errors="replace",
             timeout=request.metadata.deadline_seconds,
         )
+        # uv may still find a solution after dropping undated files. Its
+        # warning would otherwise be hidden outside verbose mode.
+        if (
+            request.options.cool_down_cutoff is not None
+            and proc.returncode == 0
+            and "missing an upload date" in proc.stderr
+        ):
+            warnings.append(
+                "With cool-down-period enabled, uv excludes files without an "
+                "upload time. Use the pip or pure-python backend to allow them."
+            )
         log = [" ".join(cmd)]
         if request.options.verbose:
             log.extend(proc.stderr.splitlines())

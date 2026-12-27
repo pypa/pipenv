@@ -66,6 +66,22 @@ Benefits of project-local virtual environments:
 - Better for version control (though you should still add `.venv` to your `.gitignore`)
 - Useful for containerized environments
 
+### Pointing to an environment with a .venv file
+
+A project can use a [PEP 832](https://peps.python.org/pep-0832/) redirect file
+in place of a `.venv` directory. Put one path in the file, encoded as UTF-8
+without a byte order mark. A final LF or CRLF is optional. Pipenv reports an
+error for an empty file or multiple lines.
+
+For example, `./myenv` points to a directory next to the redirect file. If
+`.venv` is a symlink, relative paths start from the directory of the real
+file. Pipenv also accepts absolute paths and treats the text literally.
+
+A bare name such as `myenv` selects the adjacent directory if it contains
+`pyvenv.cfg`. Otherwise Pipenv looks under `WORKON_HOME` for compatibility
+with existing named environments. Use `./myenv` to specify a relative path
+even before the environment exists.
+
 ### Custom Virtual Environment Directory
 
 You can specify a custom location for all virtual environments by setting the `WORKON_HOME` environment variable:

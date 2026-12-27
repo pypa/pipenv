@@ -2309,7 +2309,8 @@ def import_requirements(
                 package.index = primary_index_name
             if package.link is not None:
                 if package.editable:
-                    package_string = f"-e {package.link}"
+                    # str(link) would use pip's redaction, which also hides "git@".
+                    package_string = f"-e {redact_auth_from_url(package.link.url)}"
                 else:
                     package_string = unquote(
                         redact_auth_from_url(package.original_link.url)

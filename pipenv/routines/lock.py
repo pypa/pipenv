@@ -283,7 +283,7 @@ def do_lock(project, ctx: RoutineContext):
     ``write`` / ``quiet`` / ``pypi_mirror`` / ``categories`` /
     ``extra_pip_args``).
     """
-    from pipenv.utils.resolver import _selected_backend_for_request, venv_resolve_deps
+    from pipenv.utils.resolver import _selected_backend_for_request
 
     target = ctx.target_env
     policy = ctx.install_policy
@@ -360,6 +360,9 @@ def do_lock(project, ctx: RoutineContext):
     # transitive deps) to pass as constraints to subsequent categories.
     resolved_default_deps = None
 
+    from pipenv.utils.resolver import _get_cool_down_cutoff, venv_resolve_deps
+
+    cool_down_cutoff = _get_cool_down_cutoff(project)
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
@@ -435,6 +438,7 @@ def do_lock(project, ctx: RoutineContext):
                 extra_pip_args=extra_pip_args,
                 resolved_default_deps=category_default_deps,
                 resolver_backend=resolver_backend,
+                cool_down_cutoff=cool_down_cutoff,
             )
         except RuntimeError:
             sys.exit(1)
