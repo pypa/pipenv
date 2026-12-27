@@ -410,7 +410,8 @@ class Sources:
                 name = hostname.rpartition(".")[0].replace(".", "")
             else:
                 name = hostname
-            if port is not None:
+            default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+            if port is not None and port != default_port:
                 name = f"{name}{port}"
         elif parsed.scheme == "file":
             # file:// URLs have no netloc; derive a name from the last

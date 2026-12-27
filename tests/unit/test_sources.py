@@ -220,6 +220,10 @@ def test_sources_src_name_from_url_synthesises_unique(project_single):
         ("https://192.168.1.10:8443/simple", "1921681108443"),
         ("https://[2001:db8::1]:8443/simple", "2001db818443"),
         ("http://localhost:8080/simple", "localhost8080"),
+        ("http://localhost:80/simple", "localhost"),
+        ("https://private.example.com:443/simple", "privateexample"),
+        ("https://private.example.com:80/simple", "privateexample80"),
+        ("http://localhost:443/simple", "localhost443"),
         ("https://files.pythonhosted.org/simple", "filespythonhosted"),
     ],
 )
