@@ -356,7 +356,7 @@ def ensure_python(project, python=None):
     if not python:
         python = project.pipfile.required_python_version
         if python:
-            range_pattern = r"^[<>]=?|!="
+            range_pattern = r"^\s*(?:===|==|!=|<=|>=|~=|<|>)"
             if re.search(range_pattern, python):
                 # PEP 440 specifier like ">=3.8" — find the best installed match.
                 path_to_python = _find_python_for_specifier(
