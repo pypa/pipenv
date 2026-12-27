@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from pipenv.routines.publish import do_publish
+from pipenv.routines.publish import _capture_upload, do_publish
 
 WHEEL_METADATA = """\
 Metadata-Version: 2.1
@@ -439,6 +439,17 @@ def test_skipped_files_are_not_counted_as_uploaded(monkeypatch, tmp_path, state,
 
 
 # ── redaction ─────────────────────────────────────────────────────────────
+
+
+def test_capture_only_displays_credential_prompts_live(capsys):
+    prompts = "Enter your username: Enter your password: Enter your API token: "
+    log = "Uploading distributions to https://example.org/\n"
+    diagnostic = "Error: token=private\nEnter"
+    output = _capture_upload(io.StringIO(log + prompts + diagnostic))
+    assert output == log + diagnostic
+    captured = capsys.readouterr()
+    assert captured.err == prompts
+    assert captured.out == ""
 
 
 def test_output_is_redacted(monkeypatch, tmp_path, state, capsys):

@@ -20,9 +20,11 @@ Covers the interaction between the build routine (T4) and the publish flow
 from __future__ import annotations
 
 import argparse
+import io
 import subprocess
 import zipfile
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -330,15 +332,20 @@ def test_upload_subprocess_inherits_process_environment(monkeypatch, state):
 
     captured = []
 
-    def spy_run(cmd, **kwargs):
+    def spy_popen(cmd, **kwargs):
         captured.append((cmd, kwargs))
-        if cmd[1] == "check":
-            return subprocess.CompletedProcess(cmd, 0, stdout="Checking: PASSED\n")
-        return subprocess.CompletedProcess(
-            cmd, 0, stdout="Uploading demo_pkg-9.9.9-py3-none-any.whl\n"
+        output = (
+            "Checking: PASSED\n"
+            if cmd[1] == "check"
+            else "Uploading demo_pkg-9.9.9-py3-none-any.whl\n"
         )
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.stdout = io.StringIO(output)
+        process.wait.return_value = 0
+        return process
 
-    monkeypatch.setattr("pipenv.routines.publish.subprocess.run", spy_run)
+    monkeypatch.setattr("pipenv.routines.publish.subprocess.Popen", spy_popen)
     monkeypatch.setattr(
         "pipenv.routines.publish.require_tool",
         lambda module, purpose: ["twine"],
