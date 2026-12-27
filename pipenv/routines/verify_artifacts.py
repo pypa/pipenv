@@ -373,9 +373,7 @@ def verify_artifacts(
         has_filenames = any(a.filename for a in artifacts)
 
         if not has_filenames:
-            result, consumed = _verify_legacy(
-                entry, files, digests_of, _hard_reasons(entry)
-            )
+            result, consumed = _verify_legacy(entry, files, digests_of, compatible_tags)
             for name in consumed:
                 mark(name, "hash-membership", "matches recorded digests")
             entry_results.append(result)
@@ -412,8 +410,21 @@ def verify_artifacts(
             )
             continue
 
+        compatible_wheels = []
+        for wheel in entry.wheels:
+            if not wheel.filename:
+                continue
+            tags = _wheel_tags(wheel.filename)
+            if tags is not None and tags & compatible_tags:
+                compatible_wheels.append(wheel)
+
+        # An unrelated artifact's evidence gap cannot hide a known absence.
+        # An undecidable marker still leaves applicability unknown.
         hard = _hard_reasons(entry)
-        if hard:
+        absent = any(_usable_digests(w.hashes) for w in compatible_wheels) and not any(
+            w.filename in files for w in compatible_wheels
+        )
+        if hard and ("marker-unevaluatable" in hard or not absent):
             entry_results.append(EntryResult(entry, UNVERIFIABLE, ", ".join(hard)))
             continue
 
@@ -425,14 +436,6 @@ def verify_artifacts(
             else:
                 entry_results.append(EntryResult(entry, MISSING, "no wheel recorded"))
             continue
-
-        compatible_wheels = []
-        for wheel in entry.wheels:
-            if not wheel.filename:
-                continue
-            tags = _wheel_tags(wheel.filename)
-            if tags is not None and tags & compatible_tags:
-                compatible_wheels.append(wheel)
 
         matched_compatible = [w for w in compatible_wheels if id(w) in matched_wheel_ids]
         if matched_compatible:
@@ -528,8 +531,9 @@ def _find_renamed(compatible_wheels, files, digests_of, recorded_names, file_sta
     return None
 
 
-def _verify_legacy(entry, files, digests_of, hard_reasons):
+def _verify_legacy(entry, files, digests_of, compatible_tags):
     """Verify a legacy (no recorded filenames) entry by digest membership."""
+    hard_reasons = _hard_reasons(entry)
     usable = _usable_digests(entry.hashes)
     if hard_reasons:
         return EntryResult(entry, UNVERIFIABLE, ", ".join(hard_reasons)), []
@@ -541,9 +545,11 @@ def _verify_legacy(entry, files, digests_of, hard_reasons):
     matched = [
         name for name in sorted(files) if _digest_overlap(usable, digests_of(name))
     ]
-    if matched:
+    if any((_wheel_tags(name) or frozenset()) & compatible_tags for name in matched):
         return (
             EntryResult(entry, HASH_MEMBERSHIP, "matched " + ", ".join(matched)),
             matched,
         )
-    return EntryResult(entry, MISSING, "no file matches a recorded digest"), []
+    return EntryResult(
+        entry, MISSING, "no compatible wheel matches a recorded digest"
+    ), matched

@@ -23,7 +23,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from pipenv import pep508checker
 from pipenv.patched.pip._vendor.packaging.markers import (
@@ -403,6 +403,11 @@ def _artifact(ref, kind, notes):
     sanitized = _sanitize_url(url) if isinstance(url, str) and url else None
     if sanitized is None and isinstance(path, str) and path:
         sanitized = path
+    if filename is None and sanitized:
+        if url:
+            filename = unquote(urlsplit(sanitized).path.rsplit("/", 1)[-1]) or None
+        else:
+            filename = sanitized.replace("\\", "/").rsplit("/", 1)[-1] or None
     hashes: dict[str, str] = {}
     raw_hashes = ref.get("hashes")
     if raw_hashes is not None:
@@ -658,7 +663,7 @@ def _sections(lock, categories):
 def _merged_pipfile_pins(
     lock, categories, environment, skip_editable, require_hashes, strict_versions=True
 ):
-    """Merge same-name entries across sections into one pin per name.
+    """Merge matching pins across sections, preserving inventory source identity.
 
     Hash validation and version equality rules are identical to the
     historical audit selection so behavior is preserved byte-for-byte.
@@ -704,7 +709,13 @@ def _merged_pipfile_pins(
             else:
                 version_str = version[2:]
                 pin = Version(version_str)
-            key = canonicalize_name(name, validate=True)
+            normalized = canonicalize_name(name, validate=True)
+            key = normalized
+            if not strict_versions:
+                # Audit historically merges by name. Inventory must keep distinct
+                # sources, revisions, versions and marker conditions separate.
+                identity = {k: v for k, v in entry.items() if k != "hashes"}
+                key = (normalized, json.dumps(identity, sort_keys=True))
             existing = pins.get(key)
             if existing is not None and pin is not None:
                 if existing["version"] is not None and existing["version"] != pin:
@@ -719,7 +730,8 @@ def _merged_pipfile_pins(
                     "version_str": version_str,
                     "hashes": set(),
                     "sections": [],
-                    "raw": [],
+                    "name": normalized,
+                    "raw": entry,
                     "marker_unevaluatable": False,
                 },
             )
@@ -728,7 +740,6 @@ def _merged_pipfile_pins(
                 merged["version_str"] = version_str
             if section_name not in merged["sections"]:
                 merged["sections"].append(section_name)
-            merged["raw"].append(entry)
             if marker_status is None:
                 merged["marker_unevaluatable"] = True
             values = entry.get("hashes", [])
@@ -785,7 +796,7 @@ def _pipfile_source(lock, raw):
     for vcs in VCS_LIST:
         if raw.get(vcs):
             return "vcs", _sanitize_url(str(raw[vcs]))
-    path = raw.get("path")
+    path = raw.get("path") or raw.get("file")
     if path:
         if isinstance(path, str) and "://" in path:
             return "url", _sanitize_url(path)
@@ -811,8 +822,9 @@ def _vcs_ref_ok(ref) -> bool:
 
 def _pipfile_inventory(lock, pins, categories_requested, environment):
     entries = []
-    for name, pin in pins.items():
-        raw = pin["raw"][0] if pin["raw"] else {}
+    for pin in pins.values():
+        name = pin["name"]
+        raw = pin["raw"]
         notes: list[str] = []
 
         source_kind, source_ref = _pipfile_source(lock, raw)

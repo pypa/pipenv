@@ -32,12 +32,21 @@ exit with code 2.
 
 A `Pipfile.lock` records **package-level digests only** — no filenames.
 Verification against a `Pipfile.lock` therefore establishes *package-level
-digest membership* only: a wheel matches if its bytes match one of the
-recorded digests for that package. It can never report filename
-verification. `pylock.toml` records filenames, so entries from a pylock are
-verified per recorded file. The output says which one you got.
+digest membership* only. At least one wheel compatible with the target must
+match a recorded digest. A matching sdist or foreign wheel alone gives
+`missing` (exit 1). The same rule applies to digest-only `pylock.toml` archives.
+
+For `pylock.toml` wheels and sdists, Pipenv checks the recorded filename.
+If the lock omits `name`, Pipenv uses the last component of the URL or path.
+A missing compatible wheel with a usable digest still gives `missing` if
+another artifact lacks hashes. An unevaluatable marker keeps the entry
+`unverifiable` because its applicability is unknown.
 
 ## Target selection
+
+When selected `Pipfile.lock` sections specify different sources, revisions or
+markers for the same package, the inventory keeps those entries separate.
+For a direct `file` URL, source policies and the SBOM use the file host.
 
 `sbom` and `verify --artifacts` select the default groups recorded in pylock.toml
 or the default section of Pipfile.lock. Pass `--all-groups` for a whole-lock

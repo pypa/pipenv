@@ -149,13 +149,16 @@ def _component_properties(entry: InventoryEntry) -> list[Property]:
     return properties
 
 
-def _build_component(entry: InventoryEntry) -> Component:
+def _build_component(entry: InventoryEntry, occurrence: int = 1) -> Component:
     purl = _purl(entry)
+    ref = str(purl) if purl else f"pipenv:{entry.name}@{entry.version}"
+    if occurrence > 1:
+        ref = f"{ref}#{occurrence}"
     component = Component(
         name=entry.name,
         type=ComponentType.LIBRARY,
         version=entry.version or None,
-        bom_ref=str(purl) if purl else f"pipenv:{entry.name}@{entry.version}",
+        bom_ref=ref,
         purl=purl,
         hashes=_entry_hashes(entry),
         properties=_component_properties(entry),
@@ -176,7 +179,12 @@ def build_bom(inventory: Inventory) -> Bom:
             Property(name="pipenv:evidence-gaps", value=str(gap_count))
         ]
     bom.metadata = metadata
-    bom.components = [_build_component(entry) for entry in inventory.entries]
+    # Different sources may share a package URL, but bom-ref must be unique.
+    occurrences: dict[tuple[str, str], int] = {}
+    for entry in inventory.entries:
+        key = (entry.name, entry.version)
+        occurrences[key] = occurrences.get(key, 0) + 1
+        bom.components.add(_build_component(entry, occurrences[key]))
     return bom
 
 

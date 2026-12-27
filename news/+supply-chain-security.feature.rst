@@ -12,3 +12,7 @@ table: 0 for success, 1 for check failures, 2 for usage errors or
 incomplete evaluation.
 SBOMs and artifact checks use the default lock groups and project interpreter.
 Use ``--all-groups`` or ``--target-python PATH`` to override the selection (#7035).
+Verification requires a compatible wheel even for digest-only entries
+and infers omitted pylock filenames from URLs or paths.
+Inventory checks preserve distinct sources across lock sections
+and recognize direct file URLs (#7035).
