@@ -269,10 +269,9 @@ def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None
             or Confirm.ask("Recreate existing virtualenv?", default=True)
         ):
             sys.exit(1)
-        # Remove the virtualenv.
-        cleanup_virtualenv(project, bare=True)
-        if project.venv_locator.exists:
-            # It can't be removed, and the reason was printed. Don't try forever.
+        # Partial removal can delete the activation script, making exists
+        # false even though files from the old environment remain.
+        if not cleanup_virtualenv(project, bare=True):
             sys.exit(1)
         # Call this function again.
         ensure_virtualenv(
@@ -283,8 +282,8 @@ def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None
         )
 
 
-def cleanup_virtualenv(project, bare=True):
-    """Removes the virtualenv directory from the system."""
+def cleanup_virtualenv(project, bare=True) -> bool:
+    """Remove the virtualenv directory and report whether removal succeeded."""
     if not bare:
         console.print("[red]Environment creation aborted.[/red]")
     try:
@@ -296,6 +295,8 @@ def cleanup_virtualenv(project, bare=True):
             f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
         )
         err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
+        return False
+    return True
 
 
 def ensure_python(project, python=None):
