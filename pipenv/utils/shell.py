@@ -443,8 +443,13 @@ def find_python(finder, line=None):
             modified_line += ".exe"
             path_obj = Path(modified_line)
 
-        if path_obj.exists() and shutil.which(modified_line):
-            return str(path_obj)
+        if path_obj.exists() and (executable := shutil.which(modified_line)):
+            # virtualenv is started in another folder, so make the path absolute.
+            # Only resolve it up to the last "..", to keep the names of symlinks
+            # like "3.12" that point to the newest 3.12.x.
+            parts = Path(executable).parts
+            after = len(parts) - parts[::-1].index("..") if ".." in parts else 0
+            return str(Path(*parts[:after]).resolve().joinpath(*parts[after:]))
 
     if not finder:
         from pipenv.vendor.pythonfinder import Finder
