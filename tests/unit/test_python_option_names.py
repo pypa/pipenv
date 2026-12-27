@@ -71,7 +71,7 @@ def test_another_python_of_the_same_version(project, monkeypatch):
 
     def run(cmd, **kwargs):
         if cmd[0] == "another-python":
-            return SimpleNamespace(stdout=f"{sys.version} [PyPy]\n")
+            return SimpleNamespace(returncode=0, stdout=f"{sys.version} [PyPy]\n")
         return subprocess_run(cmd, **kwargs)
 
     monkeypatch.setattr(virtualenv, "subprocess_run", run)
@@ -85,3 +85,24 @@ def test_python_that_does_not_start(tmp_path):
 
     assert not virtualenv._is_same_python(missing, sys.executable)
     assert not virtualenv._is_same_python(missing, missing)
+
+
+def test_virtualenv_startup_output_does_not_trigger_removal(
+    project, monkeypatch, tmp_path
+):
+    find(monkeypatch, sys.executable)
+    packages = next((tmp_path / ".venv").rglob("site-packages"))
+    (packages / "sitecustomize.py").write_text(
+        'print("startup message")\n', encoding="utf-8"
+    )
+
+    ensure_project(project, python="python3")
+
+
+@pytest.mark.parametrize("failed", ["requested", "existing"])
+def test_failed_probe_cannot_confirm_a_match(monkeypatch, failed):
+    def run(cmd):
+        return SimpleNamespace(returncode=int(cmd[0] == failed), stdout="same output\n")
+
+    monkeypatch.setattr(virtualenv, "subprocess_run", run)
+    assert not virtualenv._is_same_python("requested", "existing")

@@ -224,13 +224,19 @@ def _is_same_python(path, other):
     free-threaded Python isn't mistaken for a CPython of the same version.
     """
     try:
+        # Ignore Python environment settings and site startup hooks. Their
+        # output could make identical interpreters look different.
         first, second = (
-            subprocess_run([python, "-c", "import sys; print(sys.version)"]).stdout
+            subprocess_run([python, "-I", "-S", "-c", "import sys; print(sys.version)"])
             for python in (path, other)
         )
     except OSError:
         return False
-    return bool(first) and first == second
+    return (
+        first.returncode == second.returncode == 0
+        and bool(first.stdout)
+        and first.stdout == second.stdout
+    )
 
 
 def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
