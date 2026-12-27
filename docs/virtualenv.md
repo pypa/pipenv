@@ -241,7 +241,7 @@ Several environment variables affect how Pipenv manages virtual environments:
 | `PIPENV_VENV_IN_PROJECT` | Create virtualenv in project directory | `0` (disabled) |
 | `WORKON_HOME` | Custom directory for virtual environments | Platform-specific |
 | `PIPENV_CUSTOM_VENV_NAME` | Custom name for the virtual environment | None |
-| `PIPENV_PYTHON` | Path to Python executable to use | System default |
+| `PIPENV_PYTHON` | Python for new virtual environments (version or path) | System default |
 | `PIPENV_IGNORE_VIRTUALENVS` | Ignore active virtual environments | `0` (disabled) |
 
 ### Shell Configuration

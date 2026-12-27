@@ -271,10 +271,18 @@ def install_safety(project, system=False, auto_install=False):
 
     install = auto_install
     if not auto_install:
-        install = Confirm.ask(
-            "Would you like to install safety? This will not modify your Pipfile/lockfile.",
-            default=True,
-        )
+        try:
+            install = project.s.PIPENV_YES or (
+                sys.stdin is not None
+                and not sys.stdin.closed
+                and Confirm.ask(
+                    "Would you like to install safety? This will not modify your Pipfile/lockfile.",
+                    default=True,
+                )
+            )
+        except EOFError:
+            console.print()
+            install = False
 
     if not install:
         console.print(

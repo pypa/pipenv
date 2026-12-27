@@ -388,14 +388,31 @@ class Sources:
 
     def src_name_from_url(self, index_url):
         parsed = parse.urlsplit(index_url)
-        location = parsed.netloc
-        if location:
-            # Hostname/TLD split (e.g. "pypi.org" -> "pypi") - only
-            # meaningful for a real netloc.
-            if "." in location:
-                name, _, _tld_guess = location.rpartition(".")
+        # Derive the name from the hostname alone: the netloc also
+        # carries any userinfo, and the generated name is written to
+        # the Pipfile and the lockfile, so credentials embedded in the
+        # index URL must never reach it. ``hostname`` also lower-cases
+        # the host and strips the port and IPv6 brackets.
+        hostname = parsed.hostname
+        if hostname:
+            # A trailing root dot names the same host, not a label.
+            hostname = hostname.rstrip(".")
+            try:
+                port = parsed.port
+            except ValueError:
+                port = None
+            if ":" in hostname or hostname.replace(".", "").isdigit():
+                # IP literal: keep every octet/group, there is no TLD
+                # label to drop.
+                name = hostname.replace(".", "").replace(":", "")
+            elif "." in hostname:
+                # Hostname/TLD split (e.g. "pypi.org" -> "pypi").
+                name = hostname.rpartition(".")[0].replace(".", "")
             else:
-                name = location
+                name = hostname
+            default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+            if port is not None and port != default_port:
+                name = f"{name}{port}"
         elif parsed.scheme == "file":
             # file:// URLs have no netloc; derive a name from the last
             # path segment instead so we don't end up with an empty
@@ -406,7 +423,7 @@ class Sources:
             # outright for a dotfile basename (e.g. ".index" -> "").
             name = os.path.basename(parsed.path.rstrip("/")) or "local"
         else:
-            name = location
+            name = "index"
         src_name = name.replace(".", "").replace(":", "")
         try:
             self.get_source(name=src_name)

@@ -109,3 +109,51 @@ def test_create_pipfile_uppercase_extra_index_is_secure():
     pip_args = prepare_pip_source_args(written["source"])
     assert "--trusted-host" not in pip_args
     assert "HTTPS://example.org/simple" in pip_args
+
+
+def test_is_pypi_url_default_port_and_trailing_dot_are_same_index():
+    # An explicit default port or a trailing-dot FQDN names the exact
+    # same endpoint as the bare host; mirror replacement must still
+    # recognise (and replace) it instead of keeping both indexes.
+    assert is_pypi_url("https://pypi.org:443/simple/")
+    assert is_pypi_url("http://pypi.org:80/simple/")
+    assert is_pypi_url("https://pypi.org./simple/")
+    # A non-default port is a different endpoint.
+    assert not is_pypi_url("https://pypi.org:8443/simple/")
+    assert not is_pypi_url("http://pypi.org:443/simple/")
+
+
+def test_is_url_equal_ignores_default_port_and_trailing_dot():
+    from pipenv.utils.internet import is_url_equal
+
+    assert is_url_equal("https://example.com:443/simple/", "https://example.com/simple/")
+    assert is_url_equal("http://example.com:80/simple/", "http://example.com/simple/")
+    assert is_url_equal("https://example.com./simple/", "https://example.com/simple/")
+    assert not is_url_equal(
+        "https://example.com:8443/simple/", "https://example.com/simple/"
+    )
+
+
+def test_is_valid_url_rejects_malformed_urls_without_raising():
+    from pipenv.utils.internet import is_valid_url
+
+    assert is_valid_url("https://pypi.org/simple")
+    assert is_valid_url("https://user:pass@example.com:8443/simple")
+    assert not is_valid_url("https://[::1/simple")
+    assert not is_valid_url("https://host:99999/simple")
+    assert not is_valid_url("https://host:abc/simple")
+    assert not is_valid_url("https://exa mple.com/simple")
+    assert not is_valid_url("https://:443/simple")
+
+
+def test_file_mirror_accepts_spaces_only_in_the_path():
+    from pipenv.cli.options import validate_pypi_mirror
+    from pipenv.utils.internet import is_valid_url
+
+    for url in ("file:///tmp/my index/simple", "file:///tmp/my%20index/simple"):
+        assert validate_pypi_mirror(url) == url
+
+    assert not is_valid_url("file://bad host/simple")
+    assert not is_valid_url("file:///tmp/my\tindex/simple")
+    assert not is_valid_url("file:///tmp/simple?bad query")
+    assert not is_valid_url("https://example.org/my index/simple")

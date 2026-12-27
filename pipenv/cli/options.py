@@ -488,6 +488,11 @@ def apply_env_vars(namespace):
         if getattr(namespace, dest) is not None:
             continue  # CLI value takes precedence
 
+        if dest == "python":
+            # PIPENV_PYTHON selects the Python of new virtualenvs, see
+            # ensure_python(). Given as --python, it would replace existing ones.
+            continue
+
         env_key = _EXPLICIT_ENV_VARS.get(dest, f"PIPENV_{dest.upper()}")
         raw = os.environ.get(env_key)
         if raw is None:
@@ -929,10 +934,8 @@ def build_parser():
     p.add_argument("--reverse", action="store_true", default=False)
 
     # ── open ──────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "open", add_help=False, help="View a given module in your editor."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    # argparse's own ``--help`` also works while the required module is missing.
+    p = subs.add_parser("open", help="View a given module in your editor.")
     _add_common_options(p)
     p.add_argument("module", help="Module to open.")
 
