@@ -403,13 +403,17 @@ def is_virtual_environment(path):
         # is treated as "not a virtualenv" instead of crashing the caller.
         if not bindir.is_dir():
             continue
-        for python in bindir.glob("python*"):
-            try:
-                exeness = python.is_file() and os.access(str(python), os.X_OK)
-            except OSError:
-                exeness = False
-            if exeness:
-                return True
+        # A sibling may disappear between is_dir() and scandir() in glob.
+        try:
+            for python in bindir.glob("python*"):
+                try:
+                    exeness = python.is_file() and os.access(str(python), os.X_OK)
+                except OSError:
+                    exeness = False
+                if exeness:
+                    return True
+        except FileNotFoundError:
+            continue
     return False
 
 
