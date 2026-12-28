@@ -209,6 +209,22 @@ def test_wheel_without_metadata_rejected(tmp_path):
         inspect_distribution(wheel)
 
 
+@pytest.mark.parametrize("member", ["other-2.0.dist-info/WHEEL", "other-2.0.dist-info/"])
+def test_wheel_with_extra_dist_info_without_metadata_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(member, "")
+    with pytest.raises(DistributionError, match=r"multiple \.dist-info directories"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_with_nested_dist_info_allowed(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/vendor/other-2.0.dist-info/METADATA", "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
 def test_sdist_without_pkg_info_rejected(tmp_path):
     sdist = tmp_path / "demo_pkg-1.0.0.tar.gz"
     import io
