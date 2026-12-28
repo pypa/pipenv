@@ -194,6 +194,43 @@ def test_shorthand_marker_keys_group_or_in_markers():
 
 @pytest.mark.utils
 @pytest.mark.parametrize(
+    "entry",
+    [
+        # Alternatives without spaces around "or" are valid marker grammar.
+        {
+            "version": "*",
+            "python_version": ">= '3.12'",
+            "markers": "sys_platform=='linux'or platform_machine=='arm64'",
+        },
+        # Tab-separated alternatives are valid marker grammar too.
+        {
+            "version": "*",
+            "python_version": ">= '3.12'",
+            "markers": "sys_platform == 'linux'\tor\tplatform_machine == 'arm64'",
+        },
+        # Alternatives can also ride on a shorthand marker key.
+        {
+            "version": "*",
+            "python_version": ">= '3.12'",
+            "sys_platform": "== 'linux'\tor\tsys_platform == 'darwin'",
+        },
+    ],
+)
+def test_shorthand_marker_keys_group_or_spellings(entry):
+    marker = PipenvMarkers.from_pipfile("demo", entry)
+    assert marker is not None
+    env = {
+        "python_version": "3.11",
+        "sys_platform": "darwin",
+        "platform_machine": "arm64",
+    }
+    # The python_version bound must apply to every alternative.
+    assert marker.evaluate(env) is False
+    assert marker.evaluate({**env, "python_version": "3.12"}) is True
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
     ("specifier", "expected_marker", "admitted", "excluded"),
     [
         (">=3.10.2, >=3.10.10", 'python_full_version >= "3.10.10"', "3.10.10", "3.10.5"),
