@@ -265,6 +265,21 @@ def test_filename_metadata_version_mismatch_rejected(tmp_path):
         inspect_distribution(wheel)
 
 
+@pytest.mark.parametrize(
+    "dist_info_name",
+    ["other_pkg-1.0.0.dist-info", "demo_pkg-9.9.dist-info", "demo_pkg.dist-info"],
+)
+def test_wheel_dist_info_identity_mismatch_rejected(tmp_path, dist_info_name):
+    wheel = _make_wheel(tmp_path, dist_info_name=dist_info_name)
+    with pytest.raises(DistributionError, match="dist-info directory"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_dist_info_escaped_name_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path, dist_info_name="Demo_Pkg-1.0.dist-info")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
 def test_sdist_filename_metadata_version_mismatch_rejected(tmp_path):
     sdist = _make_sdist_tarball(
         tmp_path,

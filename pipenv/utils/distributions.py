@@ -92,7 +92,7 @@ def _kind_for(filename: str) -> str:
     )
 
 
-def _read_wheel_metadata(path: Path) -> bytes:
+def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
     try:
         with zipfile.ZipFile(path) as archive:
             matches = [
@@ -110,7 +110,7 @@ def _read_wheel_metadata(path: Path) -> bytes:
                     f"{path.name}: multiple dist-info METADATA entries found: "
                     + ", ".join(sorted(matches))
                 )
-            return archive.read(matches[0])
+            return archive.read(matches[0]), PurePosixPath(matches[0]).parts[0]
     except (
         zipfile.BadZipFile,
         RuntimeError,  # encrypted members
@@ -248,7 +248,11 @@ def inspect_distribution(path) -> DistributionInfo:
     filename = path.name
     kind = _kind_for(filename)
 
-    raw = _read_wheel_metadata(path) if kind == "wheel" else _read_sdist_metadata(path)
+    dist_info = None
+    if kind == "wheel":
+        raw, dist_info = _read_wheel_metadata(path)
+    else:
+        raw = _read_sdist_metadata(path)
     name, normalized_name, version = _parse_metadata(path, raw)
 
     file_name, file_version = _parse_filename(filename, kind)
@@ -262,6 +266,27 @@ def inspect_distribution(path) -> DistributionInfo:
             f"{filename}: filename version {file_version!r} does not match metadata "
             f"version {version!r}"
         )
+
+    if dist_info is not None:
+        # PEP 427: the .dist-info directory is "{distribution}-{version}".
+        # Installers key the installed distribution off that directory, so a
+        # wheel whose directory names a different project or version than
+        # its METADATA (and filename) must not pass as the latter.
+        stem = dist_info[: -len(".dist-info")]
+        dist_name, sep, dist_version = stem.rpartition("-")
+        try:
+            dist_matches = (
+                bool(sep)
+                and canonicalize_name(dist_name) == normalized_name
+                and Version(dist_version) == Version(version)
+            )
+        except InvalidVersion:
+            dist_matches = False
+        if not dist_matches:
+            raise DistributionError(
+                f"{filename}: dist-info directory {dist_info!r} does not match "
+                f"metadata name {normalized_name!r} and version {version!r}"
+            )
 
     return DistributionInfo(
         path=path,
