@@ -90,19 +90,22 @@ def do_graph(project, bare=False, json=False, json_tree=False, reverse=False):
                 )
                 sys.exit(0)
         else:
+            skip = False
             for line in c.stdout.strip().split("\n"):
-                # Ignore bad packages as top level.
-                if line.split("==")[0] in BAD_PACKAGES and not reverse:
+                is_top_level = line[:1] not in " │├└"
+                if is_top_level:
+                    # Ignore bad packages as top level, together with their
+                    # dependencies: these would look like part of the tree above.
+                    skip = line.split("==")[0] in BAD_PACKAGES and not reverse
+                if skip:
                     continue
 
                 # Bold top-level packages.
                 # Escape brackets to prevent Rich from interpreting them as markup
                 escaped_line = rich_escape(line)
-                if not line.startswith(" "):
-                    console.print(f"[bold]{escaped_line}[/bold]")
-                # Echo the rest.
-                else:
-                    console.print(escaped_line)
+                if is_top_level:
+                    escaped_line = f"[bold]{escaped_line}[/bold]"
+                console.print(escaped_line, soft_wrap=True)
     else:
         console.print(c.stdout, markup=False, highlight=False, soft_wrap=True)
 
