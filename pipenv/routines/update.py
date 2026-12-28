@@ -874,6 +874,38 @@ def upgrade(
         resolver=resolver,
     )
 
+    if pyproject_targets and any(t.kind == "optional" for t in pyproject_targets):
+        package_args = list(packages or []) + [
+            f"-e {pkg}" for pkg in (editable_packages or [])
+        ]
+        if package_args and not lock_only:
+            for pkg_arg in package_args:
+                try:
+                    name, line = split_requirement_arg(pkg_arg)
+                except EditRefusedError as exc:
+                    err.print(str(exc))
+                    sys.exit(2)
+
+                def edit(target, preview, name=name, line=line):
+                    return upgrade_requirement(
+                        manifest_path, name, line, target, preview=preview
+                    )
+
+                results = run_edit(lambda: apply_edits(pyproject_targets, edit))
+                print_results(results)
+        do_lock(
+            project,
+            replace(
+                helper_ctx,
+                execution_options=replace(
+                    helper_ctx.execution_options,
+                    extra_pip_args=tuple(extra_pip_args or ()),
+                    write=True,
+                ),
+            ),
+        )
+        return
+
     if pyproject_targets:
         categories = group_categories(pyproject_targets) or categories
     categories = _prepare_categories(categories, dev, packages)

@@ -124,6 +124,7 @@ DEFAULT_NEWLINES = "\n"
 
 # Sections that are not package categories (used by ``get_package_categories``).
 NON_CATEGORY_SECTIONS = {
+    "_optional_dependencies",
     "build-system",
     "pipenv",
     "requires",
@@ -593,6 +594,7 @@ class Pipfile:
         self._parsed_cache = None
         self._parsed_mtime_ns = None
         self._expanded_cache = None
+        self._optional_deps_cache = None
         # What the snapshot or a later write of pipenv left in the file.
         self._known_content = None
         self.guard_writes = False
@@ -710,6 +712,7 @@ class Pipfile:
         self._parsed_cache = parsed
         self._parsed_mtime_ns = mtime_ns
         self._expanded_cache = None
+        self._optional_deps_cache = None
         return parsed
 
     @property
@@ -770,6 +773,30 @@ class Pipfile:
         A dependency group has the packages of the groups it includes, too.
         """
         return self.expanded.get(section, {})
+
+    def get_optional_dependencies(self):
+        """Return ``[project.optional-dependencies]`` with self-references expanded.
+
+        Returns an empty dict for Pipfile projects or manifests without extras.
+        """
+        _ = self.parsed
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return {}
+        if self._optional_deps_cache is None:
+            from pipenv.utils.project_formats import expand_optional_dependencies
+
+            self._optional_deps_cache = expand_optional_dependencies(
+                self._parse(self.read())
+            )
+        return self._optional_deps_cache
+
+    def get_optional_dependency_names(self) -> list[str]:
+        """Return declared optional-dependency extra names (canonicalized)."""
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return []
+        from pipenv.utils.project_formats import OPTIONAL_DEPENDENCIES
+
+        return list(self.parsed.get(OPTIONAL_DEPENDENCIES, {}))
 
     def _get_included_categories(self):
         """Map each category to the categories it includes (PEP 735)."""
@@ -1514,14 +1541,20 @@ class Pipfile:
             return ""
 
         if Path(self.location).name == "pyproject.toml":
+            from pipenv.utils.project_formats import optional_dependency_refs
+
             raw = self.parsed
+            doc = self._parse(self.read())
             includes = self._get_included_categories()
-            if includes:
-                # An include counts even if it doesn't add a package.
-                raw = {
-                    **raw,
-                    "_includes": {name: sorted(includes[name]) for name in includes},
-                }
+            extra_refs = optional_dependency_refs(doc)
+            if includes or extra_refs:
+                raw = dict(raw)
+                if includes:
+                    # An include counts even if it doesn't add a package.
+                    raw["_includes"] = {name: sorted(includes[name]) for name in includes}
+                if extra_refs:
+                    # Self-references count even when the referenced extra is empty.
+                    raw["_optional_refs"] = extra_refs
         else:
             with open(self.location, encoding="utf-8-sig") as pf:
                 raw = pipfile_models.Pipfile.load(pf)._data
@@ -1534,6 +1567,7 @@ class Pipfile:
         import json
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+        from pipenv.utils.project_formats import OPTIONAL_DEPENDENCIES
 
         def _normalize_section(section):
             """Return a new dict with all keys canonicalized (PEP 503)."""
@@ -1550,7 +1584,13 @@ class Pipfile:
         for category, values in raw.items():
             if category in pipfile_models.HASH_EXCLUDED_SECTIONS:
                 continue
-            data[category] = _normalize_section(values)
+            if category == OPTIONAL_DEPENDENCIES:
+                data[category] = {
+                    canonicalize_name(extra): _normalize_section(deps)
+                    for extra, deps in values.items()
+                }
+            else:
+                data[category] = _normalize_section(values)
 
         content = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(content.encode("utf-8")).hexdigest()

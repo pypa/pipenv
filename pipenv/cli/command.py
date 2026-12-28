@@ -562,6 +562,7 @@ def cmd_sync(args, state):
         # package_selection
         categories=state.installstate.categories,
         dev=state.installstate.dev,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         bare=args.bare,

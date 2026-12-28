@@ -201,6 +201,78 @@ def test_edits_of_an_included_group(pipenv_instance_file_pypi):
 
 
 @pytest.mark.install
+def test_optional_dependencies_lock_sync_and_staleness(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        source = f'[[tool.pipenv.source]]\nname="local"\nurl="{p.index_url}"\nverify_ssl=true\n'
+        manifest = root / "pyproject.toml"
+        manifest.write_text(
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            'dependencies = ["six==1.16.0"]\n\n'
+            "[project.optional-dependencies]\n"
+            'cli = ["idna==2.6"]\n'
+            'all = ["demo[cli]"]\n' + source,
+            encoding="utf-8",
+        )
+
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stdout + result.stderr
+
+        lock = root / "pylock.toml"
+        pylock = PylockFile.from_path(lock)
+        assert pylock.extras == ["all", "cli"]
+        by_name = {pkg["name"]: pkg for pkg in pylock.packages}
+        assert by_name["six"]["marker"] == "'default' in dependency_groups"
+        assert "'cli' in extras" in by_name["idna"]["marker"]
+        assert "'all' in extras" in by_name["idna"]["marker"]
+
+        # Plain sync installs only six, not idna.
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert p.pipenv('run python -c "import six"').returncode == 0
+        assert p.pipenv('run python -c "import idna"').returncode != 0
+
+        # Unknown extra fails cleanly.
+        unknown = p.pipenv("sync --extras nope")
+        assert unknown.returncode != 0
+        assert "nope" in (unknown.stdout + unknown.stderr)
+
+        # Selecting cli installs both six and idna.
+        result = p.pipenv("sync --extras cli")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert p.pipenv('run python -c "import six, idna"').returncode == 0
+
+        # Conflicting extras fail naming both extras and leave pylock.toml untouched.
+        before = lock.read_bytes()
+        manifest.write_text(
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            'dependencies = ["six==1.16.0"]\n\n'
+            "[project.optional-dependencies]\n"
+            'alpha = ["idna>=2.7"]\n'
+            'beta = ["idna<2.7"]\n' + source,
+            encoding="utf-8",
+        )
+        conflict = p.pipenv("lock")
+        assert conflict.returncode != 0
+        assert "alpha" in conflict.stderr and "beta" in conflict.stderr
+        assert lock.read_bytes() == before
+
+        # Changing an extra makes the lock stale for verify and install --deploy.
+        manifest.write_text(
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            'dependencies = ["six==1.16.0"]\n\n'
+            "[project.optional-dependencies]\n"
+            'cli = ["idna==2.7"]\n'
+            'all = ["demo[cli]"]\n' + source,
+            encoding="utf-8",
+        )
+        assert p.pipenv("verify").returncode == 1
+        deploy = p.pipenv("install --deploy --extras cli")
+        assert deploy.returncode != 0
+        assert "out of date" in " ".join((deploy.stdout + deploy.stderr).split())
+
+
+@pytest.mark.install
 @pytest.mark.parametrize(
     "dev,message",
     [

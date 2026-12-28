@@ -213,7 +213,13 @@ class Lockfile:
         )
 
     def load_pylock(
-        self, categories=None, validate=False, pylock_file=None, *, environment=None
+        self,
+        categories=None,
+        validate=False,
+        pylock_file=None,
+        *,
+        environment=None,
+        extras=None,
     ):
         """Read pylock entries for the target interpreter and category selection.
 
@@ -240,6 +246,7 @@ class Lockfile:
                     expand_vars=False, apply_mirror=False
                 )
             ],
+            extras=extras,
         )
 
     @property
@@ -413,7 +420,13 @@ class Lockfile:
         # Resolver files belong to the lock being written now; take them so a
         # later write() in the same process cannot reuse them (GH-6909).
         resolver_files, self._resolver_files = self._resolver_files, {}
-        s = project._lockfile_encoder.encode(content)
+        extras_data = content.get("_extras")
+        pipfile_lock_content = (
+            {k: v for k, v in content.items() if k != "_extras"}
+            if "_extras" in content
+            else content
+        )
+        s = project._lockfile_encoder.encode(pipfile_lock_content)
         if lock_format == "pipfile":
             target = Path(self.location)
             written = self._write_json(target, s)
@@ -421,12 +434,18 @@ class Lockfile:
                 self.published[target] = written
             return
         try:
+            encoded_extras = (
+                json.loads(project._lockfile_encoder.encode(extras_data))
+                if extras_data
+                else None
+            )
             pylock = PylockFile.from_lockfile(
                 lockfile_path=self.location,
                 pylock_path=self.pylock_output_path,
                 resolver_files=resolver_files,
                 # The JSON just encoded, so the data matches Pipfile.lock.
                 lockfile_data=json.loads(s),
+                extras_data=encoded_extras,
             )
             if Path(project.pipfile.location).name == "pyproject.toml":
                 from pipenv.utils.project_formats import (

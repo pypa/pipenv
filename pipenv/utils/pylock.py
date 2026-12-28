@@ -64,6 +64,7 @@ class PylockFile:
         dev_groups: list[str] | None = None,
         resolver_files: Mapping[Any, Sequence[Any]] | None = None,
         lockfile_data: Mapping[str, Any] | None = None,
+        extras_data: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -110,11 +111,13 @@ class PylockFile:
 
         # Group names are PEP 735 normalized; category names are not, so
         # record which category each group came from for the way back.
+        if extras_data is None and isinstance(lockfile_data.get("_extras"), Mapping):
+            extras_data = lockfile_data["_extras"]
         dev_groups = list(dict.fromkeys(canonicalize_name(group) for group in dev_groups))
         category_groups = {"default": ["default"], "develop": dev_groups}
         group_categories = {"default": "default"}
         for section in dict.fromkeys(["develop", *lockfile_data]):
-            if section in {"_meta", "default"}:
+            if section in {"_meta", "_extras", "default"}:
                 continue
             groups = category_groups.setdefault(section, [canonicalize_name(section)])
             for group in groups:
@@ -126,6 +129,12 @@ class PylockFile:
                         "category or choose different --dev-groups"
                     )
         del group_categories["default"]
+
+        normalized_extras: dict[str, Mapping[str, Any]] = {}
+        if extras_data:
+            for extra_name, extra_packages in extras_data.items():
+                normalized_extra = canonicalize_name(extra_name)
+                normalized_extras[normalized_extra] = extra_packages or {}
 
         # Create the basic pylock.toml structure.  ``environments`` and
         # ``extras`` are only written when they have content: an empty
@@ -145,6 +154,8 @@ class PylockFile:
             "created-by": "pipenv",
             "packages": [],
         }
+        if normalized_extras:
+            pylock_data["extras"] = list(normalized_extras)
 
         # Add Python version requirement if present
         meta = lockfile_data.get("_meta", {})
@@ -181,109 +192,30 @@ class PylockFile:
             group_marker = " or ".join(
                 f"'{group}' in dependency_groups" for group in groups
             )
-            packages = lockfile_data.get(section, {})
-            for name, package_data in packages.items():
-                marker = package_data.get("markers")
-                marker = f"({group_marker}) and ({marker})" if marker else group_marker
-                # Pipfile.lock keys keep dots; PEP 751 names must be normalized.
-                normalized_name = canonicalize_name(name)
-                version = package_data.get("version")
-                source = _pylock_source_from_lockfile_entry(package_data)
-                # Pipfile.lock records marker-excluded packages with
-                # ``"version": "*"`` and no hashes. Without a version, wheel,
-                # sdist or source location there is nothing PEP 751 can record,
-                # and pip rejects the whole file. Leave the entry out and warn.
-                if not source and (not version or version == "*"):
-                    markers = package_data.get("markers") or "none"
-                    err.print(
-                        f"Warning: Omitting {name!r} from pylock.toml "
-                        "because it has no pinned version or artifact "
-                        f"(markers: {markers}).",
-                        style="yellow",
-                        markup=False,
-                        emoji=False,
-                    )
-                    continue
-                shared_entry = next(
-                    (
-                        entry
-                        for original, entry in entries_by_name.get(normalized_name, [])
-                        if _same_locked_package(original, package_data)
-                    ),
-                    None,
-                )
-                if shared_entry is not None:
-                    shared_entry["marker"] = f"({shared_entry['marker']}) or ({marker})"
-                    continue
+            _record_lockfile_packages(
+                pylock_data["packages"],
+                entries_by_name,
+                lockfile_data.get(section, {}),
+                group_marker,
+                index_url_map=index_url_map,
+                source_map=source_map,
+                sources=sources,
+                default_index=default_index,
+                resolver_files=resolver_files,
+            )
 
-                package: dict[str, Any] = {"name": normalized_name, "marker": marker}
-                entries_by_name.setdefault(normalized_name, []).append(
-                    (package_data, package)
-                )
-
-                # Add version if present and not a wildcard
-                if version and version != "*":
-                    if version.startswith("=="):
-                        package["version"] = version[2:]
-                    else:
-                        package["version"] = version
-
-                # Packages from a local path, a VCS or a URL don't come from the
-                # index: record where they come from (PEP 751 packages.directory,
-                # packages.vcs, packages.archive) instead of an index and wheels.
-                if source:
-                    package.update(source)
-                    pylock_data["packages"].append(package)
-                    continue
-
-                # Add package index URL (PEP 751 packages.index)
-                # Use the index from package_data if specified, otherwise default
-                if "index" in package_data:
-                    index_name = package_data["index"]
-                    package["index"] = index_url_map.get(index_name, default_index)
-                else:
-                    package["index"] = default_index
-
-                # A Pipfile.lock hash does not identify a filename or URL. Match
-                # it against the actual files in the package's Simple API page.
-                hashes = package_data.get("hashes", [])
-                if hashes:
-                    source_info = source_map.get(package_data.get("index"))
-                    if source_info is None and sources:
-                        source_info = sources[0]
-                    files = _files_from_resolver(
-                        (resolver_files or {}).get(
-                            resolver_files_key(name, version, package_data.get("index"))
-                        ),
-                        package["index"],
-                        hashes,
-                    )
-                    if files is None:
-                        files = _files_for_lockfile_hashes(
-                            name, package["index"], hashes, source_info
-                        )
-                    files = _require_pylock_files(files, name, package["index"])
-                    wheels = [item for item in files if item["name"].endswith(".whl")]
-                    sdists = [item for item in files if not item["name"].endswith(".whl")]
-                    if wheels:
-                        package["wheels"] = wheels
-                    if sdists:
-                        package["sdist"] = sdists[0]
-
-                    # Keep hashes that could not be assigned to a real file for
-                    # Pipenv's round trip. They cannot be portable PEP 751 file
-                    # entries without an artifact identity.
-                    recorded_files = wheels + sdists[:1]
-                    matched = {
-                        f"{algorithm}:{digest}"
-                        for item in recorded_files
-                        for algorithm, digest in item["hashes"].items()
-                    }
-                    unmatched = sorted(set(hashes) - matched)
-                    if unmatched:
-                        package["tool"] = {"pipenv": {"hashes": unmatched}}
-
-                pylock_data["packages"].append(package)
+        for extra_name, packages in normalized_extras.items():
+            _record_lockfile_packages(
+                pylock_data["packages"],
+                entries_by_name,
+                packages,
+                f"'{extra_name}' in extras",
+                index_url_map=index_url_map,
+                source_map=source_map,
+                sources=sources,
+                default_index=default_index,
+                resolver_files=resolver_files,
+            )
 
         # Add tool.pipenv section with metadata
         # TODO(T_F.8): surface ``[tool.pipenv] resolver = "..."`` here
@@ -1307,14 +1239,15 @@ class PylockFile:
         )
 
     def group_selectable_package_names(self) -> set[str]:
-        """Return names selectable under some dependency-group combination.
+        """Return names selectable under some dependency-group or extra combination.
 
         Converting each category independently drops a package whose
         marker requires several groups together (``lint and docs``):
         no single category satisfies it. ``pipenv clean`` has no
         selected categories, so it protects every package some group
-        combination could select. Markers without a group condition
-        keep the ordinary per-category judgment and are excluded.
+        or extra combination could select. Markers without a group or
+        extra condition keep the ordinary per-category judgment and are
+        excluded.
         """
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
@@ -1323,7 +1256,9 @@ class PylockFile:
         for package in self.packages:
             name = package.get("name")
             marker = package.get("marker")
-            if not name or not _marker_dependency_groups(marker):
+            if not name or not (
+                _marker_dependency_groups(marker) or _marker_extras(marker)
+            ):
                 continue
             if marker not in satisfiable:
                 satisfiable[marker] = _group_condition_satisfiable(marker, self.extras)
@@ -1331,23 +1266,41 @@ class PylockFile:
                 names.add(canonicalize_name(name))
         return names
 
-    def _packages_for_category(self, category, groups, selected_groups=None):
-        """Resolve group conditions while retaining ordinary environment markers."""
+    def _packages_for_category(
+        self, category, groups, selected_groups=None, selected_extras=None
+    ):
+        """Resolve group and extra conditions while retaining environment markers."""
+        extras = set() if selected_extras is None else selected_extras
         result = []
         for package in self.packages:
             marker = package.get("marker")
             if category != "default" and not (_marker_dependency_groups(marker) & groups):
                 continue
-            if (
-                category == "default"
-                and _project_marker(marker, groups, self.extras) is False
-            ):
+            if category == "default" and _project_marker(marker, groups, extras) is False:
                 continue
             projected = _project_marker(
                 marker,
                 groups if selected_groups is None else selected_groups,
-                self.extras,
+                extras,
             )
+            if projected is False:
+                continue
+            entry = dict(package)
+            if projected is True:
+                entry.pop("marker", None)
+            else:
+                entry["marker"] = projected
+            result.append(entry)
+        return result
+
+    def _packages_for_extra(self, extra):
+        """Select packages belonging to a single optional-dependency extra."""
+        result = []
+        for package in self.packages:
+            marker = package.get("marker")
+            if extra not in _marker_extras(marker):
+                continue
+            projected = _project_marker(marker, set(), {extra})
             if projected is False:
                 continue
             entry = dict(package)
@@ -1363,6 +1316,7 @@ class PylockFile:
         environment: dict[str, str] | None = None,
         categories: Iterable[str] | None = None,
         fallback_sources: list[dict[str, Any]] | None = None,
+        extras: Iterable[str] | None = None,
     ) -> dict[str, Any]:
         """Convert the pylock.toml file to a Pipfile.lock format.
 
@@ -1374,10 +1328,14 @@ class PylockFile:
                 evaluated against precisely this combination of categories.
                 Otherwise each category is converted independently.
             fallback_sources: Pipfile sources for pylocks without a sources table.
+            extras: Optional set/iterable of PEP 751 extras to enable.
+                Defaults to no extras enabled.
 
         Returns:
             A dictionary in Pipfile.lock format
         """
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
         # Conversion runs without prior validation on the install/sync
         # path, so reject the malformed field shapes validation reports
         # for the fields conversion consumes, instead of crashing on
@@ -1409,7 +1367,13 @@ class PylockFile:
             self.data.get("sources", default_sources), self.packages
         )
 
-        category_groups = self._category_groups(whole_lock=categories is None)
+        selected_extras = (
+            {canonicalize_name(extra) for extra in extras}
+            if extras is not None
+            else set()
+        )
+        whole_lock = categories is None
+        category_groups = self._category_groups(whole_lock=whole_lock)
         selected_groups = None
         if categories is not None:
             categories = [_lockfile_category(category) for category in categories]
@@ -1421,7 +1385,9 @@ class PylockFile:
         selected_indexes = set()
         for category, groups in category_groups.items():
             lockfile[category] = {}
-            packages = self._packages_for_category(category, groups, selected_groups)
+            packages = self._packages_for_category(
+                category, groups, selected_groups, selected_extras
+            )
             for package in self._narrow_package_entries(environment, packages=packages):
                 entry = _pipfile_package(package, self.path.parent)
                 index_name = index_names.get(package.get("index"))
@@ -1430,12 +1396,146 @@ class PylockFile:
                     selected_indexes.add(index_name)
                 lockfile[category][package["name"]] = entry
 
+        if whole_lock and self.extras:
+            extras_sections: dict[str, dict[str, Any]] = {}
+            for raw_extra in self.extras:
+                extra = canonicalize_name(raw_extra)
+                extras_sections[extra] = {}
+                packages = self._packages_for_extra(extra)
+                for package in self._narrow_package_entries(
+                    environment, packages=packages
+                ):
+                    entry = _pipfile_package(package, self.path.parent)
+                    index_name = index_names.get(package.get("index"))
+                    if index_name is not None:
+                        entry["index"] = index_name
+                        selected_indexes.add(index_name)
+                    extras_sections[extra][package["name"]] = entry
+            lockfile["_extras"] = extras_sections
+
         lockfile["_meta"]["sources"] = sources + [
             source
             for name, source in generated_sources.items()
             if name in selected_indexes
         ]
         return lockfile
+
+
+def _record_lockfile_packages(
+    output_packages: list[dict[str, Any]],
+    entries_by_name: dict[str, Any],
+    packages: Mapping[str, Any],
+    section_marker: str,
+    *,
+    index_url_map: Mapping[str, str],
+    source_map: Mapping[str, Any],
+    sources: Sequence[Any],
+    default_index: str,
+    resolver_files: Mapping[Any, Sequence[Any]] | None,
+) -> None:
+    """Append or merge Pipfile.lock entries for one group or extra into pylock."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    for name, package_data in packages.items():
+        marker = package_data.get("markers")
+        marker = f"({section_marker}) and ({marker})" if marker else section_marker
+        # Pipfile.lock keys keep dots; PEP 751 names must be normalized.
+        normalized_name = canonicalize_name(name)
+        version = package_data.get("version")
+        source = _pylock_source_from_lockfile_entry(package_data)
+        # Pipfile.lock records marker-excluded packages with
+        # ``"version": "*"`` and no hashes. Without a version, wheel,
+        # sdist or source location there is nothing PEP 751 can record,
+        # and pip rejects the whole file. Leave the entry out and warn.
+        if not source and (not version or version == "*"):
+            markers = package_data.get("markers") or "none"
+            err.print(
+                f"Warning: Omitting {name!r} from pylock.toml "
+                "because it has no pinned version or artifact "
+                f"(markers: {markers}).",
+                style="yellow",
+                markup=False,
+                emoji=False,
+            )
+            continue
+        shared_entry = next(
+            (
+                entry
+                for original, entry in entries_by_name.get(normalized_name, [])
+                if _same_locked_package(original, package_data)
+            ),
+            None,
+        )
+        if shared_entry is not None:
+            shared_entry["marker"] = f"({shared_entry['marker']}) or ({marker})"
+            continue
+
+        package: dict[str, Any] = {"name": normalized_name, "marker": marker}
+        entries_by_name.setdefault(normalized_name, []).append((package_data, package))
+
+        # Add version if present and not a wildcard
+        if version and version != "*":
+            if version.startswith("=="):
+                package["version"] = version[2:]
+            else:
+                package["version"] = version
+
+        # Packages from a local path, a VCS or a URL don't come from the
+        # index: record where they come from (PEP 751 packages.directory,
+        # packages.vcs, packages.archive) instead of an index and wheels.
+        if source:
+            package.update(source)
+            output_packages.append(package)
+            continue
+
+        # Add package index URL (PEP 751 packages.index)
+        # Use the index from package_data if specified, otherwise default
+        if "index" in package_data:
+            index_name = package_data["index"]
+            package["index"] = index_url_map.get(index_name, default_index)
+        else:
+            package["index"] = default_index
+
+        # A Pipfile.lock hash does not identify a filename or URL. Match
+        # it against the actual files in the package's Simple API page.
+        hashes = package_data.get("hashes", [])
+        if hashes:
+            source_info = source_map.get(package_data.get("index"))
+            if source_info is None and sources:
+                source_info = sources[0]
+            files = _files_from_resolver(
+                (resolver_files or {}).get(
+                    resolver_files_key(name, version, package_data.get("index"))
+                ),
+                package["index"],
+                hashes,
+            )
+            if files is None:
+                files = _files_for_lockfile_hashes(
+                    name, package["index"], hashes, source_info
+                )
+            files = _require_pylock_files(files, name, package["index"])
+            wheels = [item for item in files if item["name"].endswith(".whl")]
+            sdists = [item for item in files if not item["name"].endswith(".whl")]
+            if wheels:
+                package["wheels"] = wheels
+            if sdists:
+                package["sdist"] = sdists[0]
+
+            # Keep hashes that could not be assigned to a real file for
+            # Pipenv's round trip. They cannot be portable PEP 751 file
+            # entries without an artifact identity.
+            recorded_files = wheels + sdists[:1]
+            matched = {
+                f"{algorithm}:{digest}"
+                for item in recorded_files
+                for algorithm, digest in item["hashes"].items()
+            }
+            unmatched = sorted(set(hashes) - matched)
+            if unmatched:
+                package["tool"] = {"pipenv": {"hashes": unmatched}}
+
+        output_packages.append(package)
 
 
 def _index_url_key(url):
@@ -1680,8 +1780,8 @@ def _lockfile_category(category):
     return {"packages": "default", "dev-packages": "develop"}.get(category, category)
 
 
-def _marker_dependency_groups(marker: str | None) -> set[str]:
-    """Read group names from the marker grammar, independent of whitespace."""
+def _marker_set_values(marker: str | None, variable: str) -> set[str]:
+    """Read set-membership names for ``variable`` from the marker grammar."""
     from pipenv.patched.pip._vendor.packaging.markers import (
         InvalidMarker,
         Marker,
@@ -1703,8 +1803,7 @@ def _marker_dependency_groups(marker: str | None) -> set[str]:
             if isinstance(node, list):
                 result.update(names(node))
             elif isinstance(node, tuple) and any(
-                isinstance(term, Variable) and term.value == "dependency_groups"
-                for term in node
+                isinstance(term, Variable) and term.value == variable for term in node
             ):
                 result.update(
                     canonicalize_name(term.value)
@@ -1714,6 +1813,16 @@ def _marker_dependency_groups(marker: str | None) -> set[str]:
         return result
 
     return names(parsed._markers)
+
+
+def _marker_dependency_groups(marker: str | None) -> set[str]:
+    """Read group names from the marker grammar, independent of whitespace."""
+    return _marker_set_values(marker, "dependency_groups")
+
+
+def _marker_extras(marker: str | None) -> set[str]:
+    """Read extra names from the marker grammar, independent of whitespace."""
+    return _marker_set_values(marker, "extras")
 
 
 def _project_marker(marker, groups, extras):

@@ -1,0 +1,1 @@
+Lock ``[project.optional-dependencies]`` (extras) alongside default dependencies in ``pylock.toml`` using PEP 751 ``extras`` and ``'NAME' in extras`` markers, expand self-referencing extras, include extras in the manifest content hash, and allow selecting them with ``--extras`` on ``pipenv sync`` and ``pipenv install`` (including ``--deploy``).
