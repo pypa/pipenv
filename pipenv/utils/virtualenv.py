@@ -2,6 +2,7 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import sys
 import sysconfig
 from pathlib import Path
@@ -60,6 +61,19 @@ def _venv_redirect_enabled(project):
     return parsed.get("pipenv", {}).get("venv_redirect", True) is not False
 
 
+_REDIRECT_RECORD = ".pipenv-redirect"
+
+
+def _redirect_identity(redirect, created=None):
+    """Identify the original redirect across CLI invocations without following links."""
+    info = redirect.lstat()
+    if created is not None and not os.path.samestat(created, info):
+        return None
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+        return None
+    return f"{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}"
+
+
 def write_venv_redirect(project, venv_path=None):
     """Write a PEP 832 ``.venv`` redirect for a newly created environment.
 
@@ -85,8 +99,16 @@ def write_venv_redirect(project, venv_path=None):
         # Pipenv did not create, even if one appears concurrently.
         with redirect.open("x", encoding="utf-8") as f:
             f.write(f"{venv_resolved}\n")
+            created = os.fstat(f.fileno())
     except OSError:
         return False
+    # Keep ownership evidence inside the environment so the redirect stays
+    # a single path. Without a record, cleanup leaves the redirect alone.
+    with contextlib.suppress(OSError):
+        identity = _redirect_identity(redirect, created)
+        if identity:
+            with (venv_resolved / _REDIRECT_RECORD).open("x", encoding="ascii") as record:
+                record.write(identity)
     _print_git_ignore_hint(project_dir)
     return True
 
@@ -118,30 +140,27 @@ def _print_git_ignore_hint(project_dir):
     err.print('".venv/" would match only directories, not this redirect file.')
 
 
-def remove_venv_redirect(project, venv_path):
-    """Remove the ``.venv`` redirect only if Pipenv wrote it for ``venv_path``.
+def _read_redirect_record(location):
+    """Read the ownership record before the environment is removed."""
+    record = Path(location) / _REDIRECT_RECORD
+    try:
+        if stat.S_ISREG(record.lstat().st_mode):
+            return record.read_text(encoding="ascii")
+    except (OSError, UnicodeError):
+        pass
+    return None
 
-    The writer above only emits absolute paths, so a relative redirect
-    was created by another tool and is preserved even when it selects
-    the environment being removed. A ``.venv`` directory and a symlinked
-    redirect are also left untouched.
-    """
+
+def remove_venv_redirect(project, venv_path, identity):
+    """Only remove the original file if it still points at this environment."""
     project_directory = getattr(project.pipfile, "project_directory", None)
-    if not project_directory:
+    if not identity or not project_directory:
         return False
     redirect = Path(project_directory) / ".venv"
     try:
-        if redirect.is_symlink() or not redirect.is_file():
+        if _redirect_identity(redirect) != identity:
             return False
-        target = redirect.read_bytes().decode("utf-8")
-        if target.endswith("\n"):
-            target = target[:-1].removesuffix("\r")
-        if not target.strip() or any(c in target for c in "\r\n\x00"):
-            return False
-        target_path = Path(target)
-        if not target_path.is_absolute():
-            return False
-        if target_path.resolve() != Path(venv_path).resolve():
+        if redirect.read_text(encoding="utf-8") != f"{Path(venv_path).resolve()}\n":
             return False
         redirect.unlink()
     except (OSError, UnicodeDecodeError, RuntimeError):
@@ -439,6 +458,7 @@ def cleanup_virtualenv(project, bare=True) -> bool:
     if not bare:
         console.print("[red]Environment creation aborted.[/red]")
     location = project.venv_locator.location
+    identity = _read_redirect_record(location)
     try:
         # Delete the virtualenv.
         shutil.rmtree(location)
@@ -453,10 +473,8 @@ def cleanup_virtualenv(project, bare=True) -> bool:
         removed = _is_empty_dir(location)
     else:
         removed = True
-    if removed:
-        # PEP 832: drop only a Pipenv-written (absolute) redirect for
-        # this environment; another tool's redirect stays.
-        remove_venv_redirect(project, location)
+    if removed and identity:
+        remove_venv_redirect(project, location, identity)
     return removed
 
 

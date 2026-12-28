@@ -1,4 +1,4 @@
 Creating a new environment outside the project now writes a PEP 832
 ``.venv`` redirect file pointing at it, unless ``[pipenv] venv_redirect``
-is ``false``. ``pipenv --rm`` removes a redirect that points at the
-removed environment. See issue 7067.
+is ``false``. ``pipenv --rm`` removes only the redirect Pipenv created
+for the removed environment. See issue 7067.

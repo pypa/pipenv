@@ -82,10 +82,34 @@ def test_cleanup_removes_only_own_redirect(tmp_path):
     venv.mkdir(parents=True)
     project = make_project(tmp_path, venv=venv)
     redirect = tmp_path / "project" / ".venv"
-    redirect.write_text(f"{venv}\n", encoding="utf-8")
+    assert virtualenv.write_venv_redirect(project)
     assert virtualenv.cleanup_virtualenv(project) is True
     assert not venv.exists()
     assert not redirect.exists()
+
+
+@pytest.mark.utils
+def test_cleanup_preserves_replaced_redirect_to_same_environment(tmp_path):
+    project = make_project(tmp_path)
+    project.venv_locator.location.mkdir(parents=True)
+    assert virtualenv.write_venv_redirect(project)
+    redirect = tmp_path / "project" / ".venv"
+    replacement = redirect.with_name("replacement")
+    replacement.write_bytes(redirect.read_bytes())
+    replacement.replace(redirect)
+    assert virtualenv.cleanup_virtualenv(project)
+    assert redirect.exists()
+
+
+@pytest.mark.utils
+def test_cleanup_preserves_redirect_without_ownership_record(tmp_path):
+    project = make_project(tmp_path)
+    venv = project.venv_locator.location
+    venv.mkdir(parents=True)
+    redirect = tmp_path / "project" / ".venv"
+    redirect.write_text(f"{venv}\n", encoding="utf-8")
+    assert virtualenv.cleanup_virtualenv(project)
+    assert redirect.read_text(encoding="utf-8") == f"{venv}\n"
 
 
 @pytest.mark.utils

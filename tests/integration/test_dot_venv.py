@@ -220,13 +220,9 @@ def test_rm_prefers_workon_home_venv_over_dot_venv_dir(pipenv_instance_file_pypi
 
 
 @pytest.mark.dotvenv
-def test_rm_preserves_preexisting_relative_redirect(pipenv_instance_file_pypi):
-    """A relative redirect is another tool's, even for the removed env.
-
-    Pipenv only writes absolute redirects, so ``pipenv --rm`` must not
-    delete a pre-existing relative redirect that selects the
-    environment being removed.
-    """
+@pytest.mark.parametrize("absolute", [False, True])
+def test_rm_preserves_preexisting_redirect(pipenv_instance_file_pypi, absolute):
+    """A matching target does not prove that Pipenv created the redirect."""
     with (
         temp_environ(),
         pipenv_instance_file_pypi() as p,
@@ -240,8 +236,8 @@ def test_rm_preserves_preexisting_relative_redirect(pipenv_instance_file_pypi):
         with open(p.pipfile_path, "a") as f:
             f.write("\n[pipenv]\nvenv_redirect = false\n")
         redirect = Path(p.path) / ".venv"
-        relative = os.path.relpath(manual_env, p.path)
-        redirect.write_text(f"{relative}\n", encoding="utf-8")
+        target = str(manual_env) if absolute else os.path.relpath(manual_env, p.path)
+        redirect.write_text(f"{target}\n", encoding="utf-8")
 
         c = p.pipenv("--venv")
         assert c.returncode == 0
@@ -250,7 +246,7 @@ def test_rm_preserves_preexisting_relative_redirect(pipenv_instance_file_pypi):
         c = p.pipenv("--rm")
         assert c.returncode == 0
         assert not manual_env.exists()
-        assert redirect.read_text(encoding="utf-8") == f"{relative}\n"
+        assert redirect.read_text(encoding="utf-8") == f"{target}\n"
 
 
 @pytest.mark.dotvenv
