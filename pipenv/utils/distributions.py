@@ -150,6 +150,31 @@ def _sdist_member_candidates(names: Iterable[str]):
             yield name, 2
 
 
+def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> None:
+    """Reject sdist members outside PKG-INFO's top-level directory.
+
+    The sdist specification requires a single top-level directory for
+    ``.tar.gz`` archives, so checking only PKG-INFO's parent is not enough:
+    project files under a second root (or under any root when PKG-INFO sits
+    at the archive root) must not pass. The directory entry itself and
+    leading ``./`` prefixes are allowed.
+    """
+    for name in names:
+        parts = tuple(part for part in PurePosixPath(name).parts if part != ".")
+        if not parts:
+            continue
+        if root is None:
+            outside = len(parts) > 1 or parts[0] in ("..", "/")
+            expected = "the archive root"
+        else:
+            outside = parts[0] != root
+            expected = f"the sdist top-level directory {root!r}"
+        if outside:
+            raise DistributionError(
+                f"{path.name}: sdist member {name!r} is outside {expected}"
+            )
+
+
 def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
     lowered = path.name.lower()
     try:
@@ -174,6 +199,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(member.name).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
+                    _check_sdist_members(path, [m.name for m in members], root)
                     return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
@@ -194,6 +220,8 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(candidate).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
+                    if root is not None:
+                        _check_sdist_members(path, archive.namelist(), root)
                     return archive.read(candidate), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
