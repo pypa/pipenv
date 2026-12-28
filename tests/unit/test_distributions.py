@@ -296,6 +296,24 @@ def test_wheel_dist_info_escaped_name_accepted(tmp_path):
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
 
 
+@pytest.mark.parametrize("top_dir", ["other_pkg-1.0.0", "demo_pkg-9.9", "demo_pkg"])
+def test_sdist_top_level_identity_mismatch_rejected(tmp_path, top_dir):
+    sdist = _make_sdist_tarball(tmp_path, top_dir=top_dir)
+    with pytest.raises(DistributionError, match="sdist top-level directory"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_zip_top_level_identity_mismatch_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path, top_dir="other_pkg-1.0.0")
+    with pytest.raises(DistributionError, match="sdist top-level directory"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_top_level_escaped_name_accepted(tmp_path):
+    sdist = _make_sdist_tarball(tmp_path, top_dir="Demo_Pkg-1.0")
+    assert inspect_distribution(sdist).normalized_name == "demo-pkg"
+
+
 def test_sdist_filename_metadata_version_mismatch_rejected(tmp_path):
     sdist = _make_sdist_tarball(
         tmp_path,
