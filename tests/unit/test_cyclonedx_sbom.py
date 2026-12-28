@@ -286,6 +286,25 @@ def test_source_property_path_uses_basename_only():
     assert props["pipenv:source"] == "path x.whl"
 
 
+@pytest.mark.parametrize(
+    ("source_ref", "expected"),
+    [
+        ("C:\\Users\\someuser\\secret\\x.whl", "path x.whl"),
+        ("\\\\server\\share\\secret\\x.whl", "path x.whl"),
+        ("C:\\Users\\someuser\\proj\\", "path proj"),
+    ],
+)
+def test_source_property_windows_path_uses_basename_only(source_ref, expected):
+    entry = make_entry(source_kind="path", source_ref=source_ref)
+    payload = generate_sbom(make_inventory([entry]))
+    assert "someuser" not in payload
+    assert "secret" not in payload
+    bom = json.loads(payload)
+    [component] = bom["components"]
+    props = {p["name"]: p["value"] for p in component["properties"]}
+    assert props["pipenv:source"] == expected
+
+
 def test_source_property_editable_and_vcs():
     editable = make_entry(
         name="ed", source_kind="editable", source_ref="/home/someuser/proj"

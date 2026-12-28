@@ -114,7 +114,10 @@ def _source_property(entry: InventoryEntry) -> str:
     if kind == "editable":
         return "editable"
     if kind == "path":
-        basename = ref.rstrip("/").rsplit("/", 1)[-1]
+        # Lock files travel across platforms, so a path recorded on Windows
+        # keeps its backslash separators when the SBOM is generated
+        # elsewhere; split on both or the whole absolute path leaks.
+        basename = ref.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1]
         return f"path {basename}" if basename else "path"
     host = _host_of(ref)
     return f"{kind} {host}" if host else kind
