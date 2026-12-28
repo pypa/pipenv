@@ -40,6 +40,15 @@ def test_listing_preserves_package_extras(capsys):
 
 @pytest.mark.cli
 @pytest.mark.script
+def test_listing_preserves_literal_emoji_codes(capsys):
+    state = _state('[scripts]\n"web:package:prod" = "npm run web:package:prod"\n')
+    cmd_scripts(None, state)
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line == "web:package:prod  npm run web:package:prod"
+
+
+@pytest.mark.cli
+@pytest.mark.script
 @pytest.mark.parametrize("value", ["42", "true"])
 def test_non_string_entry_reports_instead_of_raising(capsys, value):
     with pytest.raises(SystemExit) as excinfo:
