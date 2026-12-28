@@ -431,6 +431,12 @@ def _artifact(ref, kind, notes):
         if isinstance(raw_hashes, dict):
             for algo_raw, digest_raw in raw_hashes.items():
                 algo, value, usable = _classify_digest(algo_raw, digest_raw)
+                if usable:
+                    # Hex digests are case-insensitive (``usable_digests``
+                    # already lower-cases them); normalize before comparing
+                    # so ``sha256``/``SHA256`` spellings of the same bytes
+                    # are not reported as conflicting evidence.
+                    value = value.lower()
                 if value:
                     existing = hashes.get(algo)
                     if existing is None:

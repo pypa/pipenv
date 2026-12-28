@@ -357,6 +357,51 @@ def test_pylock_duplicate_digest_algorithm_case_keeps_usable_digest(tmp_path):
     assert "invalid-digest-sha256" in entry.unverifiable
 
 
+@pytest.mark.parametrize(
+    "hashes",
+    [
+        {"sha256": "ab" * 32, "SHA256": "AB" * 32},
+        {"SHA256": "AB" * 32, "sha256": "ab" * 32},
+    ],
+)
+def test_pylock_equal_digests_differing_only_in_case_do_not_conflict(tmp_path, hashes):
+    package = {
+        "name": "six",
+        "version": "1.11.0",
+        "index": "https://pypi.org/simple",
+        "wheels": [
+            {
+                "name": "six-1.11.0-py2.py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/six-1.11.0-py2.py3-none-any.whl",
+                "hashes": hashes,
+            }
+        ],
+    }
+    path = write_pylock(tmp_path, [package])
+    inventory = select_inventory(lock_path=path, environment=PY312)
+    entry = inventory.entries[0]
+    assert entry.wheels[0].hashes == {"sha256": "ab" * 32}
+    assert "invalid-digest-sha256" not in entry.unverifiable
+
+
+def test_pylock_genuinely_different_usable_digests_still_conflict(tmp_path):
+    package = {
+        "name": "six",
+        "version": "1.11.0",
+        "index": "https://pypi.org/simple",
+        "wheels": [
+            {
+                "name": "six-1.11.0-py2.py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/six-1.11.0-py2.py3-none-any.whl",
+                "hashes": {"sha256": "a" * 64, "SHA256": "B" * 64},
+            }
+        ],
+    }
+    path = write_pylock(tmp_path, [package])
+    inventory = select_inventory(lock_path=path, environment=PY312)
+    assert "invalid-digest-sha256" in inventory.entries[0].unverifiable
+
+
 def test_pylock_entries_sorted_by_name_and_version(tmp_path):
     packages = [
         dict(INDEX_PKG, name="zeta", version="10.0", marker="python_version >= '3.0'"),
