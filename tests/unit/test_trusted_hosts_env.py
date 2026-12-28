@@ -133,3 +133,36 @@ def test_explicit_requirements_trust_survives_reload(monkeypatch, tmp_path):
     )
     import_requirements(Project(chdir=False), r=reqs)
     assert Project(chdir=False).sources.pipfile_sources()[0]["verify_ssl"] is False
+
+
+def test_is_trusted_host_case_insensitive_for_hostnames():
+    from pipenv.utils.indexes import apply_trusted_hosts, is_trusted_host
+
+    assert is_trusted_host("https://private.repo/simple", ["PRIVATE.Repo"])
+    assert is_trusted_host("https://PRIVATE.Repo/simple", ["PRIVATE.Repo"])
+    assert is_trusted_host("https://private.repo:8443/simple", ["PRIVATE.Repo:8443"])
+    assert not is_trusted_host("https://private.repo:9999/simple", ["PRIVATE.Repo:8443"])
+    assert is_trusted_host("https://[2001:DB8::1]:8443/simple", ["[2001:DB8::1]:8443"])
+    assert is_trusted_host("https://private.repo/simple", [None, "", "PRIVATE.Repo"])
+    src = {"url": "https://private.repo/simple", "verify_ssl": True}
+    assert apply_trusted_hosts(src, ["PRIVATE.Repo"])["verify_ssl"] is False
+
+
+def test_import_requirements_preserves_env_var_trusted_host(monkeypatch, tmp_path):
+    from pipenv.project import Project
+    from pipenv.utils.dependencies import import_requirements
+    from pipenv.utils.internet import get_host_and_port
+
+    assert get_host_and_port("${PRIVATE_HOST}:8443") == "${PRIVATE_HOST}:8443"
+    path = tmp_path / "Pipfile"
+    path.write_text("[packages]\n", encoding="utf-8")
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    reqs = tmp_path / "requirements.txt"
+    reqs.write_text(
+        "--index-url https://${PRIVATE_HOST}:8443/simple\n"
+        "--trusted-host ${PRIVATE_HOST}:8443\nsix\n",
+        encoding="utf-8",
+    )
+    import_requirements(Project(chdir=False), r=reqs)
+    sources = Project(chdir=False).sources.pipfile_sources(expand_vars=False)
+    assert sources[0]["verify_ssl"] is False
