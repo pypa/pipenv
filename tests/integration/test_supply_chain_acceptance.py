@@ -878,3 +878,43 @@ def test_missing_target_interpreter_is_not_silently_ignored(tmp_path, args):
     )
     assert result.returncode == 2
     assert "Could not probe" in result.stderr
+
+
+def test_editable_remote_keeps_vcs_policy_checks(tmp_path):
+    entry = {"git": "https://unlisted.example/demo.git", "ref": "main", "editable": True}
+    lock = write_legacy_pipfile_lock(tmp_path / "Pipfile.lock", {"demo": entry})
+    args = [
+        "sbom",
+        "--lockfile",
+        str(lock),
+        "--allow-source",
+        "https://pypi.org",
+        "--require-immutable-refs",
+    ]
+    result = run_pipenv(args, cwd=tmp_path)
+    assert result.returncode == 1
+    assert "source-not-allowed" in result.stderr
+    assert "mutable-ref" in result.stderr
+    entry.update(git="https://pypi.org/demo.git", ref="a" * 40)
+    write_legacy_pipfile_lock(lock, {"demo": entry})
+    result = run_pipenv(args, cwd=tmp_path)
+    assert result.returncode == 0
+    assert "editable" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "digest", ["sha256:abc", "sha384:" + "a" * 64, "sha512:" + "b" * 130]
+)
+def test_malformed_digest_cannot_satisfy_policy_or_enter_sbom(tmp_path, digest):
+    pin = {"version": "==1.0", "hashes": [digest]}
+    lock = write_legacy_pipfile_lock(tmp_path / "Pipfile.lock", {"demo": pin})
+    args = ["sbom", "--lockfile", str(lock)]
+    result = run_pipenv([*args, "--require-hashes", "--strict"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert "missing-digest" in result.stderr
+    result = run_pipenv([*args, "--strict"], cwd=tmp_path)
+    assert result.returncode == 2
+    assert not result.stdout
+    result = run_pipenv(args, cwd=tmp_path)
+    assert result.returncode == 0
+    assert not json.loads(result.stdout)["components"][0].get("hashes")

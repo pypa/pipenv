@@ -365,3 +365,23 @@ def test_requires_python_mismatch_propagates(tmp_path):
     path.write_text(tomlkit.dumps(doc), encoding="utf-8")
     with pytest.raises(SupplyChainError):
         select_inventory(lock_path=path, environment=PY312)
+
+
+def test_same_version_from_distinct_sources_has_unique_refs(tmp_path):
+    pin = {"version": "==1.0", "hashes": ["sha256:" + "a" * 64]}
+    lock = {
+        "_meta": {"sources": [{"url": "https://pypi.org/simple"}]},
+        "default": {"demo": pin},
+        "develop": {"demo": {**pin, "file": "https://files.example.org/demo.whl"}},
+    }
+    inventory = select_inventory(
+        lock_path=write_pipfile_lock(tmp_path, lock), environment=PY312
+    )
+    components = json.loads(generate_sbom(inventory))["components"]
+    assert len({c["bom-ref"] for c in components}) == 2
+    assert {
+        p["value"]
+        for c in components
+        for p in c["properties"]
+        if p["name"] == "pipenv:source"
+    } == {"index pypi.org", "url files.example.org"}

@@ -1,0 +1,1 @@
+Compare Python version bounds in ``reduce_specifier_specs`` using PEP 440 ``Version`` ordering instead of raw tuples with string micro versions, so multi-digit patch and pre-release bounds such as ``>=3.10.2, >=3.10.10`` and ``>=3.11.0, >=3.11.0rc1`` keep the tightest bound.

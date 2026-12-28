@@ -1,8 +1,10 @@
 import contextlib
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -306,6 +308,7 @@ class Resolver:
         resolved_default_deps=None,
         extra_pip_args=None,
     ):
+        self.cool_down_cutoff: str | None = None
         self.initial_constraints = constraints
         self.req_dir = req_dir
         self.project = project
@@ -391,6 +394,7 @@ class Resolver:
         pipfile_category: str | None = None,
         resolved_default_deps: dict[str, Any] | None = None,
         extra_pip_args: list[str] | None = None,
+        cool_down_cutoff: str | None = None,
     ) -> "Resolver":
         if not req_dir:
             req_dir = create_tracked_tempdir(suffix="-requirements", prefix="pipenv-")
@@ -481,6 +485,7 @@ class Resolver:
             resolved_default_deps=resolved_default_deps,
             extra_pip_args=extra_pip_args,
         )
+        resolver.cool_down_cutoff = cool_down_cutoff
         for package_name, dep in original_deps.items():
             install_req = install_reqs[package_name]
             if resolver.check_if_package_req_skipped(install_req):
@@ -601,14 +606,11 @@ class Resolver:
         # pip's own commands (install, download, lock) call this in run(),
         # but pipenv bypasses those entry points, so we must call it here.
         check_release_control_exclusive(pip_options)
-        # Apply cool-down-period from [pipenv] section as --uploaded-prior-to.
-        # Set directly on pip_options (rather than via pip_args) so it works
-        # for both the subprocess and the in-process resolver paths.
-        cool_down = _get_cool_down_timedelta(self.project)
-        if cool_down is not None:
-            import datetime as _dt
-
-            pip_options.uploaded_prior_to = _dt.datetime.now(_dt.UTC) - cool_down
+        # Keep the cutoff out of pip_args, which also feeds the requirements
+        # file parser. It does not accept --uploaded-prior-to.
+        cutoff = self.cool_down_cutoff or _get_cool_down_cutoff(self.project)
+        if cutoff is not None:
+            pip_options.uploaded_prior_to = dt.datetime.fromisoformat(cutoff)
         return pip_options
 
     @property  # Remove cached_property to prevent stale sessions and authentication issues
@@ -1294,6 +1296,7 @@ def actually_resolve_deps(
     req_dir,
     resolved_default_deps=None,
     extra_pip_args=None,
+    cool_down_cutoff=None,
 ):
     with warnings.catch_warnings(record=True) as warning_list:
         resolver = Resolver.create(
@@ -1308,6 +1311,7 @@ def actually_resolve_deps(
             pipfile_category,
             resolved_default_deps=resolved_default_deps,
             extra_pip_args=extra_pip_args,
+            cool_down_cutoff=cool_down_cutoff,
         )
         resolver.resolve()
         hashes = resolver.resolve_hashes
@@ -1588,6 +1592,7 @@ def _build_resolver_request(
     resolved_default_deps,
     project,
     resolver_backend=None,
+    cool_down_cutoff=None,
 ):
     """Build a :class:`ResolverRequest` from the parent-side inputs.
 
@@ -1636,6 +1641,7 @@ def _build_resolver_request(
             # the wire request so the subprocess can dispatch without
             # rediscovering env / Pipfile state.
             backend=_selected_backend_for_request(project, resolver_backend),
+            cool_down_cutoff=cool_down_cutoff,
         ),
         sources=typed_sources,
         python_marker_override=python_marker_override,
@@ -1652,7 +1658,9 @@ def _build_resolver_request(
     )
 
 
-def _run_resolver_subprocess(*, request, python_executable, project, st):
+def _run_resolver_subprocess(
+    *, request, python_executable, project, st, project_statuses=None
+):
     """Serialize ``request`` to a tempfile, invoke ``pipenv-resolver`` with
     only ``--request-file`` / ``--response-file`` argv, then parse the
     typed response.
@@ -1750,6 +1758,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             # verbose users to see the log even on failure paths).
             _surface_resolver_log(response, project)
             locked = _dispatch_resolver_response(response, st)
+            if project_statuses is not None:
+                project_statuses.update(response.diagnostics.project_statuses or {})
             # Forward the subprocess's captured stderr to the parent's
             # stderr stream on the success path so user-actionable
             # warnings emitted by the in-subprocess ``Resolver`` (e.g.
@@ -1906,18 +1916,22 @@ def _normalize_resolver_results(results):
 def _get_cool_down_timedelta(project):
     """Return a timedelta from the Pipfile cool-down-period setting, or None."""
     raw = project.settings.get("cool-down-period")
-    if not raw:
+    if not isinstance(raw, str) or not raw:
         return None
-    import datetime as _dt
-    import re as _re
-
-    m = _re.match(r"^(\d+)d$", raw)
+    m = re.match(r"^(\d+)d$", raw)
     if not m:
         return None
-    return _dt.timedelta(days=int(m.group(1)))
+    return dt.timedelta(days=int(m.group(1)))
 
 
-def _resolve_in_process(request, st, project=None):
+def _get_cool_down_cutoff(project) -> str | None:
+    period = _get_cool_down_timedelta(project)
+    if period is not None:
+        return (dt.datetime.now(dt.UTC) - period).isoformat()
+    return None
+
+
+def _resolve_in_process(request, st, project=None, project_statuses=None):
     """In-process adapter around :func:`pipenv.resolver.core.resolve_for_pipenv`.
 
     T_F.4 fold: the ``PIPENV_RESOLVER_PARENT_PYTHON=1`` debug bypass now
@@ -1955,6 +1969,8 @@ def _resolve_in_process(request, st, project=None):
     kind = response.result.kind
     if kind == "success":
         results = _normalize_resolver_results(response.result.locked)
+        if project_statuses is not None:
+            project_statuses.update(response.diagnostics.project_statuses or {})
         if results:
             st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return results
@@ -1975,6 +1991,14 @@ def _resolve_in_process(request, st, project=None):
     )
 
 
+@dataclasses.dataclass
+class LockContext:
+    """Share a cutoff across categories and collect each category's diagnostics."""
+
+    cool_down_cutoff: str | None
+    statuses: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+
+
 def venv_resolve_deps(
     deps,
     which,
@@ -1990,6 +2014,7 @@ def venv_resolve_deps(
     extra_pip_args=None,
     resolved_default_deps=None,
     resolver_backend=None,
+    lock_context: LockContext | None = None,
 ):
     """
     Resolve dependencies for a pipenv project, acts as a portal to the target environment.
@@ -2053,10 +2078,22 @@ def venv_resolve_deps(
         resolver_backend=cache_backend,
     )
 
+    # Update and uninstall may call this without going through do_lock.
+    lock_statuses = None
+    if lock_context is None:
+        cool_down_cutoff = _get_cool_down_cutoff(project)
+    else:
+        cool_down_cutoff = lock_context.cool_down_cutoff
+        lock_statuses = lock_context.statuses.setdefault(lockfile_category, {})
+    if cool_down_cutoff is not None:
+        cache_key = f"{cache_key}:{cool_down_cutoff}"
+
     if _should_use_resolution_cache(cache_key, clear):
         if project.s.is_verbose():
             err.print("[dim]Using cached resolution results...[/dim]")
-        cached_results = _resolution_cache[cache_key]
+        cached_results, cached_statuses = _resolution_cache[cache_key]
+        if lock_statuses is not None:
+            lock_statuses.update(cached_statuses)
         return prepare_lockfile(
             project,
             cached_results,
@@ -2067,6 +2104,7 @@ def venv_resolve_deps(
 
     req_dir = create_tracked_tempdir(prefix="pipenv", suffix="requirements")
     results = []
+    project_statuses: dict[str, str] = {}
     with temp_environ():
         os.environ.update({k: str(val) for k, val in os.environ.items()})
         if pypi_mirror:
@@ -2132,6 +2170,7 @@ def venv_resolve_deps(
                 # so both the subprocess and in-process branches see
                 # the same selection.
                 resolver_backend=selected_backend,
+                cool_down_cutoff=cool_down_cutoff,
             )
 
             # Useful for debugging and hitting breakpoints in the resolver
@@ -2142,7 +2181,9 @@ def venv_resolve_deps(
                 # the subprocess entry calls.  The only difference is
                 # that we dispatch on ``response.result.kind`` here
                 # rather than reading a JSON file.
-                results = _resolve_in_process(request, st, project=project)
+                results = _resolve_in_process(
+                    request, st, project=project, project_statuses=project_statuses
+                )
             else:  # Default/Production behavior is to use project python's resolver
                 st.console.print("Resolving dependencies...")
                 results = _run_resolver_subprocess(
@@ -2150,12 +2191,15 @@ def venv_resolve_deps(
                     python_executable=which("python", allow_global=allow_global),
                     project=project,
                     st=st,
+                    project_statuses=project_statuses,
                 )
                 results = _normalize_resolver_results(results)
 
     # Cache the results for future use
+    if lock_statuses is not None:
+        lock_statuses.update(project_statuses)
     if results:
-        _resolution_cache[cache_key] = results
+        _resolution_cache[cache_key] = results, project_statuses
         _resolution_cache_timestamp[cache_key] = time.time()
 
         # Clean old cache entries (keep only last 5 projects)
@@ -2187,6 +2231,7 @@ def resolve_deps(
     req_dir=None,
     resolved_default_deps=None,
     extra_pip_args=None,
+    cool_down_cutoff=None,
 ):
     """Given a list of dependencies, return a resolved list of dependencies,
     and their hashes, using the warehouse API / pip.
@@ -2220,6 +2265,7 @@ def resolve_deps(
                     req_dir=req_dir,
                     resolved_default_deps=resolved_default_deps,
                     extra_pip_args=extra_pip_args,
+                    cool_down_cutoff=cool_down_cutoff,
                 )
             except RuntimeError:
                 # Don't exit here, like usual.
@@ -2250,6 +2296,7 @@ def resolve_deps(
                         req_dir=req_dir,
                         resolved_default_deps=resolved_default_deps,
                         extra_pip_args=extra_pip_args,
+                        cool_down_cutoff=cool_down_cutoff,
                     )
                 except RuntimeError:
                     sys.exit(1)

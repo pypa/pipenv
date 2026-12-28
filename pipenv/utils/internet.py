@@ -154,6 +154,21 @@ def download_file(url, filename, max_retries=1):
                 f.write(chunk)
 
 
+def _extract_host_port(url):
+    parsed = _urllib3_util().parse_url(url)
+    host = parsed.host
+    if not host:
+        return None, None
+    if "$" in host:
+        _, sep, rest = url.partition("//")
+        authority = re.split(r"[/?#]", rest if sep else url, maxsplit=1)[0]
+        hostport = authority.rpartition("@")[2]
+        start = hostport.lower().rfind(host)
+        if start != -1:
+            host = hostport[start : start + len(host)]
+    return host, parsed.port
+
+
 def get_host_and_port(url):
     """Get the host, or the host:port pair if port is explicitly included, for the given URL.
 
@@ -174,8 +189,8 @@ def get_host_and_port(url):
     :param url: the URL string to parse
     :return: a string with the host:port pair if the URL includes port number explicitly; otherwise, returns host only
     """
-    url = _urllib3_util().parse_url(url)
-    return f"{url.host}:{url.port}" if url.port else url.host
+    host, port = _extract_host_port(url)
+    return f"{host}:{port}" if host and port else host
 
 
 def get_url_name(url):

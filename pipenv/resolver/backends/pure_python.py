@@ -69,6 +69,7 @@ from pipenv.resolver.direct_refs import (
     parse_direct_reference,
     prepare_direct_reference,
 )
+from pipenv.resolver.pep691_types import FetchError
 from pipenv.resolver.pure_python_metadata import (
     MetadataCache,
     fetch_metadata,
@@ -76,6 +77,7 @@ from pipenv.resolver.pure_python_metadata import (
 from pipenv.resolver.pure_python_provider import (
     PurePythonProvider,
     _drive_resolver,
+    _uploaded_too_recently,
 )
 from pipenv.resolver.pure_python_requirement import Requirement
 from pipenv.resolver.schema import (
@@ -311,11 +313,12 @@ class PurePythonBackend:
         # Skip the pre-fetch entirely when every top-level requirement is
         # a direct reference — there is nothing to populate from the
         # index for them.
-        if not targets:
-            pass
-        else:
+        problems = {}
+        if targets:
             try:
-                self._fetcher.populate(targets)
+                for package, outcome in self._fetcher.populate(targets).items():
+                    if isinstance(outcome, FetchError) and outcome.has_problem_details:
+                        problems[package] = outcome.message
             except Exception:  # noqa: BLE001
                 # Pre-fetch failures are non-fatal in production (Q-B
                 # says the provider falls through to lazy ``populate``
@@ -343,7 +346,23 @@ class PurePythonBackend:
         # sdist encounter) made that branch obsolete and it was
         # removed in T_S4 — sdist-only top-levels now resolve
         # normally.
+        def quarantine_details(names):
+            details = []
+            for name in sorted(set(names)):
+                indexes = restricted.get(canonicalize_name(name), request_index_urls)
+                manifests = [self._cache.get(url, name) for url in indexes]
+                if any(getattr(m, "candidates", ()) for m in manifests):
+                    continue
+                for manifest in manifests:
+                    status = getattr(manifest, "project_status", None)
+                    if status and status.status == "quarantined":
+                        reason = f": {status.reason}" if status.reason else "."
+                        details.append(f"{name} is quarantined on the index{reason}")
+                        break
+            return details
+
         empty_top_level: list[str] = []
+        problem_details = []
         for name in top_level_names:
             saw_any = False
             for idx in restricted.get(canonicalize_name(name), request_index_urls):
@@ -355,23 +374,36 @@ class PurePythonBackend:
                     break
             if not saw_any:
                 empty_top_level.append(name)
+                if name in problems:
+                    problem_details.append(f"{name}: {problems[name]}")
 
         if empty_top_level:
             names = sorted(empty_top_level)
+            details = quarantine_details(names)
             index_plural = "es" if len(request_index_urls) > 1 else ""
             pip_message = (
                 f"Pure-python backend cannot resolve {names!r}: no candidates "
-                f"found in the configured index{index_plural}.  "
-                f"Check the package name (typo?), confirm releases on the index, "
-                f"or retry with `pipenv lock --backend pip` if the package is "
-                f"available through pip's resolver but not the simple-API."
+                f"found in the configured index{index_plural}."
             )
+            if details:
+                pip_message += "\n" + "\n".join(details)
+            else:
+                pip_message += (
+                    "  Check the package name (typo?), confirm releases on the index, "
+                    "or retry with `pipenv lock --backend pip` if the package is "
+                    "available through pip's resolver but not the simple-API."
+                )
             return ResolverResponse(
                 schema_version=SCHEMA_VERSION,
                 result=ResolutionError(
                     kind="resolution_error",
                     conflicts=(),
-                    pip_message=pip_message,
+                    pip_message=(
+                        f"Pure-python backend cannot resolve {names!r}:\n"
+                        + "\n".join(problem_details)
+                        if problem_details
+                        else pip_message
+                    ),
                 ),
                 diagnostics=Diagnostics(),
             )
@@ -386,7 +418,10 @@ class PurePythonBackend:
         def _metadata_fetcher(candidate: Any):
             return fetch_metadata(candidate, session, cache=metadata_cache)
 
+        cutoff = request.options.cool_down_cutoff
+        cool_down_cutoff = datetime.fromisoformat(cutoff) if cutoff else None
         provider = PurePythonProvider(
+            cool_down_cutoff=cool_down_cutoff,
             cache=self._cache,
             fetcher=self._fetcher,
             metadata_fetcher=_metadata_fetcher,
@@ -408,6 +443,13 @@ class PurePythonBackend:
             result = _drive_resolver(requirements, provider)
         except ResolutionImpossible as exc:
             pip_message = self._format_resolution_impossible(exc)
+            details = quarantine_details(
+                info.requirement.name
+                for info in exc.causes
+                if getattr(info.requirement, "name", None)
+            )
+            if details:
+                pip_message += "\n" + "\n".join(details)
             return ResolverResponse(
                 schema_version=SCHEMA_VERSION,
                 result=ResolutionError(
@@ -445,12 +487,15 @@ class PurePythonBackend:
         # translator can emit the source NAME for the ``index`` field
         # instead of the URL (pip-parity).
         try:
+            project_statuses: dict[str, str] = {}
             locked = self._translate_mapping(
                 result,
                 request_index_urls,
                 url_to_name,
                 direct_refs=direct_prepared,
                 index_provenance=provider._provenance,
+                project_statuses=project_statuses,
+                cool_down_cutoff=cool_down_cutoff,
             )
         except ResolutionFailure as exc:
             return ResolverResponse(
@@ -484,7 +529,7 @@ class PurePythonBackend:
         return ResolverResponse(
             schema_version=SCHEMA_VERSION,
             result=ResolverSuccess(kind="success", locked=locked),
-            diagnostics=Diagnostics(),
+            diagnostics=Diagnostics(project_statuses=project_statuses or None),
         )
 
     # ------------------------------------------------------------------
@@ -781,6 +826,8 @@ class PurePythonBackend:
         url_to_name: dict[str, str] | None = None,
         direct_refs: dict[tuple[str, frozenset], PreparedDirectRef] | None = None,
         index_provenance: dict[Any, str] | None = None,
+        project_statuses: dict[str, str] | None = None,
+        cool_down_cutoff: datetime | None = None,
     ) -> tuple[LockedRequirement, ...]:
         """Translate the resolvelib ``Result`` into typed
         :class:`LockedRequirement` entries.
@@ -929,8 +976,19 @@ class PurePythonBackend:
             files: list[DistributionFile] = []
             manifest = self._cache.get(source_url, cand_name) if source_url else None
             if source_url and manifest is not None:
+                status = getattr(manifest, "project_status", None)
+                if (
+                    project_statuses is not None
+                    and status
+                    and status.status in ("archived", "deprecated")
+                ):
+                    project_statuses[canonicalize_name(cand_name)] = status.status
                 for sibling in manifest.candidates:
                     if getattr(sibling, "version", None) != cand_version:
+                        continue
+                    if cool_down_cutoff and _uploaded_too_recently(
+                        sibling, cool_down_cutoff
+                    ):
                         continue
                     dist_file = _distribution_file(sibling, source_url, self._session)
                     if dist_file is not None:

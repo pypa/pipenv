@@ -604,3 +604,114 @@ def test_target_interpreter_controls_wheel_compatibility(tmp_path, monkeypatch):
         house, lock_path=path, environment=PY312, target_python="target-python"
     )
     assert report.exit_code() == 0
+
+
+@pytest.mark.parametrize("filename", ["demo-1.0.tar.gz", "demo-1.0-py399-none-any.whl"])
+@pytest.mark.parametrize("archive", [False, True])
+def test_digest_membership_requires_compatible_wheel(tmp_path, filename, archive):
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    (house / filename).write_bytes(b"artifact")
+    sha = digest(b"artifact", "sha256")
+    if archive:
+        ref = {"path": filename, "hashes": {"sha256": sha}}
+        path = write_pylock(
+            tmp_path, [{"name": "demo", "version": "1.0", "archive": ref}]
+        )
+    else:
+        pin = {"version": "==1.0", "hashes": [f"sha256:{sha}"]}
+        path = write_pipfile_lock(tmp_path, {"default": {"demo": pin}})
+    report = verify_artifacts(house, lock_path=path, environment=PY312, strict=True)
+    assert report.entries[0].bucket == "missing"
+    assert report.exit_code() == 1
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_unhashed_sdist_cannot_hide_absent_wheel(tmp_path, strict):
+    wheel = wheel_record("demo-1.0-py3-none-any.whl", b"wheel")
+    package = pylock_entry("demo", "1.0", [wheel], sdist={"name": "demo-1.0.tar.gz"})
+    path = write_pylock(tmp_path, [package])
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    report = verify_artifacts(house, lock_path=path, environment=PY312, strict=strict)
+    assert report.entries[0].bucket == "missing"
+    assert report.exit_code() == 1
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        {
+            "url": "https://files.example.org/demo-1.0%2Blocal-py3-none-any.whl?token=private#fragment"
+        },
+        {"path": "dist/demo-1.0+local-py3-none-any.whl"},
+    ],
+)
+def test_implicit_pylock_wheel_filename(tmp_path, location):
+    wheel = {**location, "hashes": {"sha256": digest(b"wheel", "sha256")}}
+    path = write_pylock(tmp_path, [pylock_entry("demo", "1.0+local", [wheel])])
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    file = house / "demo-1.0+local-py3-none-any.whl"
+    file.write_bytes(b"wheel")
+    report = verify_artifacts(house, lock_path=path, environment=PY312)
+    assert report.entries[0].bucket == "verified"
+    file.rename(house / "other-1.0-py3-none-any.whl")
+    report = verify_artifacts(house, lock_path=path, environment=PY312)
+    assert report.entries[0].bucket == "filename-mismatch"
+    assert report.exit_code() == 1
+
+
+def test_editable_in_second_section_stays_unverifiable(tmp_path):
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    (house / "demo-1.0-py3-none-any.whl").write_bytes(b"wheel")
+    pin = {"version": "==1.0", "hashes": ["sha256:" + digest(b"wheel", "sha256")]}
+    lock = {
+        "default": {"demo": pin},
+        "develop": {"demo": {"editable": True, "path": "."}},
+    }
+    path = write_pipfile_lock(tmp_path, lock)
+    report = verify_artifacts(house, lock_path=path, environment=PY312, strict=True)
+    assert {r.bucket for r in report.entries} == {"hash-membership", "unverifiable"}
+    assert report.exit_code() == 2
+
+
+def test_unknown_marker_takes_precedence_over_absent_wheel(tmp_path):
+    wheel = wheel_record("demo-1.0-py3-none-any.whl", b"wheel")
+    package = pylock_entry("demo", "1.0", [wheel], marker="undefined_var == 'x'")
+    path = write_pylock(tmp_path, [package])
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    report = verify_artifacts(house, lock_path=path, environment=PY312, strict=True)
+    assert report.entries[0].bucket == "unverifiable"
+    assert report.exit_code() == 2
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "other-1.0-py3-none-any.whl",
+        "demo-2.0-py3-none-any.whl",
+        "demo-1.0.0-py3-none-any.whl",
+    ],
+)
+def test_wheel_identity_must_match_pin(tmp_path, legacy, filename):
+    house = tmp_path / "wheelhouse"
+    house.mkdir()
+    data = wheel_bytes()
+    (house / filename).write_bytes(data)
+    if legacy:
+        pin = {"version": "==1.0", "hashes": ["sha256:" + digest(data, "sha256")]}
+        lock = write_pipfile_lock(tmp_path, {"default": {"demo": pin}})
+    else:
+        lock = write_pylock(
+            tmp_path, [pylock_entry("demo", "1.0", [wheel_record(filename, data)])]
+        )
+    report = verify_artifacts(house, lock_path=lock, environment=PY312)
+    if filename.startswith("demo-1.0.0-"):
+        assert report.exit_code() == 0
+    else:
+        assert report.exit_code() == 1
+        assert report.entries[0].bucket == ("missing" if legacy else "mismatch")

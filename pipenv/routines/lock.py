@@ -391,6 +391,13 @@ def do_lock(project, ctx: RoutineContext):
     # transitive deps) to pass as constraints to subsequent categories.
     resolved_default_deps = None
 
+    from pipenv.utils.resolver import (
+        LockContext,
+        _get_cool_down_cutoff,
+        venv_resolve_deps,
+    )
+
+    lock_context = LockContext(_get_cool_down_cutoff(project))
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
@@ -437,8 +444,6 @@ def do_lock(project, ctx: RoutineContext):
             # with) and unchanged for non-default categories.
             continue
 
-        from pipenv.utils.resolver import venv_resolve_deps
-
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
@@ -474,6 +479,7 @@ def do_lock(project, ctx: RoutineContext):
                 # default ``--backend pip``-or-unset path is
                 # byte-identical to today.
                 resolver_backend=resolver_backend,
+                lock_context=lock_context,
             )
         except RuntimeError:
             sys.exit(1)
@@ -501,9 +507,20 @@ def do_lock(project, ctx: RoutineContext):
             if lockfile.get(category):
                 lockfile[category].update(
                     overwrite_with_default(
-                        lockfile.get("default", {}), lockfile[category]
+                        lockfile.get("default", {}),
+                        lockfile[category],
+                        dev_statuses=lock_context.statuses.get(category),
                     )
                 )
+    # Several categories can lock the same project. Keep stdout machine-readable.
+    lock_statuses = {
+        name: status
+        for category, statuses in lock_context.statuses.items()
+        for name, status in statuses.items()
+        if name in lockfile.get(category, {})
+    }
+    for name, status in sorted(lock_statuses.items()):
+        err.print(f"Warning: {name} is {status}.", markup=False, emoji=False)
     if write:
         lockfile.update({"_meta": project.lockfile.meta()})
         from pipenv.utils.pylock import PylockError
@@ -527,8 +544,11 @@ def do_lock(project, ctx: RoutineContext):
     return None
 
 
-def overwrite_with_default(default, dev):
+def overwrite_with_default(default, dev, *, dev_statuses=None):
     for pkg in set(dev) & set(default):
         if not disjoint_platforms(default[pkg], dev[pkg]):
             dev[pkg] = default[pkg]
+            # The replaced source's status no longer applies to this pin.
+            if dev_statuses is not None:
+                dev_statuses.pop(pkg, None)
     return dev

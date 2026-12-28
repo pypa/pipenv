@@ -589,6 +589,7 @@ def test_pip_options_sets_uploaded_prior_to_from_cool_down_period(monkeypatch):
     resolver = Resolver.__new__(Resolver)
     resolver.project = project
     resolver.pre = False
+    resolver.cool_down_cutoff = None
 
     monkeypatch.setattr(Resolver, "pip_command", property(lambda self: pip_cmd))
     monkeypatch.setattr(Resolver, "pip_args", property(lambda self: []))
@@ -609,6 +610,11 @@ def test_pip_options_sets_uploaded_prior_to_from_cool_down_period(monkeypatch):
         < cutoff
         < after - datetime.timedelta(days=30) + datetime.timedelta(seconds=1)
     )
+
+    # A request from the parent already has the instant shared by all categories.
+    fixed = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    resolver.cool_down_cutoff = fixed.isoformat()
+    assert resolver.pip_options.uploaded_prior_to == fixed
 
 
 # ---------------------------------------------------------------------------

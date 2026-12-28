@@ -23,7 +23,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from pipenv import pep508checker
 from pipenv.patched.pip._vendor.packaging.markers import (
@@ -58,6 +58,7 @@ __all__ = [
     "requirement_lines",
     "select_from_lockfile",
     "select_inventory",
+    "usable_digests",
 ]
 
 # Marker evaluation failure family.  Anything here means the marker cannot be
@@ -73,7 +74,8 @@ _MARKER_FAILURES = (
 
 # Algorithms pip can use for hash checking.  Anything else is kept in the
 # inventory (digests are never dropped) but flagged as unusable.
-SUPPORTED_DIGEST_ALGORITHMS = frozenset({"sha256", "sha384", "sha512"})
+_DIGEST_LENGTHS = {"sha256": 64, "sha384": 96, "sha512": 128}
+SUPPORTED_DIGEST_ALGORITHMS = frozenset(_DIGEST_LENGTHS)
 
 _JSON_OPEN_BRACE = b"{"
 _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
@@ -197,6 +199,8 @@ def _sanitize_url(url) -> str:
 
 
 def _digest_note(algo: str) -> str:
+    if algo in SUPPORTED_DIGEST_ALGORITHMS:
+        return f"invalid-digest-{algo}"
     return f"unsupported-digest-{algo}"
 
 
@@ -217,8 +221,19 @@ def _classify_digest(algorithm, digest):
         algo = "unknown"
     value = digest.strip() if isinstance(digest, str) else ""
     hex_ok = bool(_HEX_RE.fullmatch(value)) if value else False
-    usable = bool(value) and hex_ok and algo in SUPPORTED_DIGEST_ALGORITHMS
+    usable = hex_ok and len(value) == _DIGEST_LENGTHS.get(algo)
     return algo, value, usable
+
+
+def usable_digests(hashes) -> dict[str, list[str]]:
+    """Filter artifact or package hashes to complete, supported hex digests."""
+    result: dict[str, list[str]] = {}
+    for algorithm, values in (hashes or {}).items():
+        for item in values if isinstance(values, list) else [values]:
+            algo, value, usable = _classify_digest(algorithm, item)
+            if usable:
+                result.setdefault(algo, []).append(value.lower())
+    return result
 
 
 def _entry_digests(pairs):
@@ -403,6 +418,11 @@ def _artifact(ref, kind, notes):
     sanitized = _sanitize_url(url) if isinstance(url, str) and url else None
     if sanitized is None and isinstance(path, str) and path:
         sanitized = path
+    if filename is None and sanitized:
+        if url:
+            filename = unquote(urlsplit(sanitized).path.rsplit("/", 1)[-1]) or None
+        else:
+            filename = sanitized.replace("\\", "/").rsplit("/", 1)[-1] or None
     hashes: dict[str, str] = {}
     raw_hashes = ref.get("hashes")
     if raw_hashes is not None:
@@ -658,7 +678,7 @@ def _sections(lock, categories):
 def _merged_pipfile_pins(
     lock, categories, environment, skip_editable, require_hashes, strict_versions=True
 ):
-    """Merge same-name entries across sections into one pin per name.
+    """Merge matching pins across sections, preserving inventory source identity.
 
     Hash validation and version equality rules are identical to the
     historical audit selection so behavior is preserved byte-for-byte.
@@ -704,7 +724,13 @@ def _merged_pipfile_pins(
             else:
                 version_str = version[2:]
                 pin = Version(version_str)
-            key = canonicalize_name(name, validate=True)
+            normalized = canonicalize_name(name, validate=True)
+            key = normalized
+            if not strict_versions:
+                # Audit historically merges by name. Inventory must keep distinct
+                # sources, revisions, versions and marker conditions separate.
+                identity = {k: v for k, v in entry.items() if k != "hashes"}
+                key = (normalized, json.dumps(identity, sort_keys=True))
             existing = pins.get(key)
             if existing is not None and pin is not None:
                 if existing["version"] is not None and existing["version"] != pin:
@@ -719,7 +745,8 @@ def _merged_pipfile_pins(
                     "version_str": version_str,
                     "hashes": set(),
                     "sections": [],
-                    "raw": [],
+                    "name": normalized,
+                    "raw": entry,
                     "marker_unevaluatable": False,
                 },
             )
@@ -728,7 +755,6 @@ def _merged_pipfile_pins(
                 merged["version_str"] = version_str
             if section_name not in merged["sections"]:
                 merged["sections"].append(section_name)
-            merged["raw"].append(entry)
             if marker_status is None:
                 merged["marker_unevaluatable"] = True
             values = entry.get("hashes", [])
@@ -775,21 +801,16 @@ def _parse_pipfile_hashes(raw_hashes):
 
 
 def _pipfile_source(lock, raw):
-    if raw.get("editable"):
-        ref = raw.get("path") or ""
-        for vcs in VCS_LIST:
-            if raw.get(vcs):
-                ref = _sanitize_url(raw[vcs])
-                break
-        return "editable", ref
     for vcs in VCS_LIST:
         if raw.get(vcs):
             return "vcs", _sanitize_url(str(raw[vcs]))
-    path = raw.get("path")
+    path = raw.get("path") or raw.get("file")
     if path:
         if isinstance(path, str) and "://" in path:
             return "url", _sanitize_url(path)
-        return "path", str(path)
+        return ("editable" if raw.get("editable") else "path"), str(path)
+    if raw.get("editable"):
+        return "editable", ""
     meta = lock.get("_meta")
     meta = meta if isinstance(meta, dict) else {}
     sources = meta.get("sources")
@@ -811,13 +832,14 @@ def _vcs_ref_ok(ref) -> bool:
 
 def _pipfile_inventory(lock, pins, categories_requested, environment):
     entries = []
-    for name, pin in pins.items():
-        raw = pin["raw"][0] if pin["raw"] else {}
+    for pin in pins.values():
+        name = pin["name"]
+        raw = pin["raw"]
         notes: list[str] = []
 
         source_kind, source_ref = _pipfile_source(lock, raw)
 
-        if source_kind == "editable":
+        if raw.get("editable"):
             notes.append("editable")
         if source_kind == "vcs":
             ref = raw.get("ref")

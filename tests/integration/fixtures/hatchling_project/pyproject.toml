@@ -1,0 +1,10 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "samplepkg"
+version = "1.0.0"
+description = "Sample package used by pipenv integration tests"
+readme = "README.md"
+requires-python = ">=3.9"

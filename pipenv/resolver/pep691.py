@@ -54,6 +54,7 @@ from urllib.parse import urljoin, urlsplit
 
 from pipenv.patched.pip._vendor import urllib3
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.urllib3 import exceptions as urllib3_exceptions
 from pipenv.resolver.auth import (
     client_cert_from_env,
@@ -62,6 +63,7 @@ from pipenv.resolver.auth import (
 )
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
+from pipenv.resolver.project_status import ProjectStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -283,8 +285,14 @@ def _build_candidate(
 
 
 def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
+    return _parse_pep691_json_page(body, page_url)[0]
+
+
+def _parse_pep691_json_page(
+    body: bytes, page_url: str
+) -> tuple[tuple[Candidate, ...], ProjectStatus | None]:
     """Parse a PEP 691 (``application/vnd.pypi.simple.v1+json``) response
-    body into a tuple of :class:`Candidate`.
+    body into candidates and the optional PEP 792 project status.
 
     Resolves relative file URLs against ``page_url`` once at parse time
     (no later urlsplit per evaluate — replaces patched-pip's
@@ -306,7 +314,7 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
     if not isinstance(payload, dict):
         # A JSON literal/array at top level is not a PEP 691 page; no
         # candidates we can extract.
-        return ()
+        return (), None
 
     meta = payload.get("meta")
     if isinstance(meta, dict):
@@ -320,11 +328,11 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
 
     canonical_name = payload.get("name")
     if not isinstance(canonical_name, str) or not canonical_name:
-        return ()
+        return (), None
 
     files = payload.get("files")
     if not isinstance(files, list):
-        return ()
+        return (), None
 
     results: list[Candidate] = []
     for entry in files:
@@ -335,7 +343,7 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
         )
         if candidate is not None:
             results.append(candidate)
-    return tuple(results)
+    return tuple(results), ProjectStatus.parse(payload.get("project-status"))
 
 
 # ---------------------------------------------------------------------------
@@ -381,12 +389,20 @@ class _AnchorCollector(HTMLParser):
         # list-of-strings rather than string-concatenation so a chunked
         # ``handle_data`` callback (HTMLParser may split a text node into
         # multiple calls) doesn't pay O(n^2) cost.
+        self.project_status: dict[str, str | None] = {}
         self.entries: list[tuple[dict[str, str], str]] = []
         self._current_attrs: dict[str, str] | None = None
         self._current_text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "a":
+        if tag == "meta":
+            meta = dict(attrs)
+            name = meta.get("name")
+            if name == "pypi:project-status":
+                self.project_status["status"] = meta.get("content")
+            elif name == "pypi:project-status-reason":
+                self.project_status["reason"] = meta.get("content")
+        elif tag == "a":
             # PEP 503 allows attribute values to be omitted (e.g.
             # bare ``data-yanked``); HTMLParser then returns ``None``.
             # Normalise to empty-string so consumers can distinguish
@@ -558,8 +574,13 @@ def _build_candidate_from_html(
 
 
 def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
-    """Parse a PEP 503 HTML simple-index page into a tuple of
-    :class:`Candidate`.
+    return _parse_pep503_html_page(body, page_url)[0]
+
+
+def _parse_pep503_html_page(
+    body: bytes, page_url: str
+) -> tuple[tuple[Candidate, ...], ProjectStatus | None]:
+    """Parse a PEP 503 HTML page into candidates and optional PEP 792 status.
 
     Uses :class:`html.parser.HTMLParser` (stdlib) via the small
     :class:`_AnchorCollector` subclass.  Each anchor is converted to a
@@ -620,7 +641,7 @@ def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
     """
     canonical_name = _package_name_from_page_url(page_url)
     if canonical_name is None:
-        return ()
+        return (), None
 
     collector = _AnchorCollector()
     # HTMLParser accepts ``str``; decode UTF-8 with replacement to
@@ -644,7 +665,7 @@ def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
         )
         if candidate is not None:
             results.append(candidate)
-    return tuple(results)
+    return tuple(results), ProjectStatus.parse(collector.project_status)
 
 
 # ---------------------------------------------------------------------------
@@ -673,6 +694,105 @@ _HTML_CT_PREFIXES = (
     "application/vnd.pypi.simple.v1+html",
     "text/html",
 )
+
+#: Content-Type media type for RFC 9457 / PEP 847 problem details.
+_PROBLEM_JSON_MEDIA_TYPE = "application/problem+json"
+
+#: Upper bound on raw problem-details response bytes decoded and parsed.
+_MAX_PROBLEM_BODY_BYTES = 64 * 1024
+
+#: Upper bound on sanitized problem-details text included in a FetchError.
+_MAX_PROBLEM_DISPLAY_CHARS = 512
+
+#: ANSI escape sequences (CSI, OSC, and 2-byte ESC sequences), C0/C1
+#: control characters, whitespace runs, and embedded URL credentials.
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_WHITESPACE_RE = re.compile(r"\s+")
+_URL_CREDS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s?#]+)@")
+
+
+def _sanitize_problem_text(value: str) -> str:
+    """Strip terminal control characters, collapse whitespace, and redact URL creds."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", value)
+    cleaned = cleaned.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    return _URL_CREDS_RE.sub(r"\1", cleaned)
+
+
+def _parse_problem_details(response: Any) -> str | None:
+    """Parse an RFC 9457 / PEP 847 ``application/problem+json`` error body.
+
+    Returns a bounded, terminal-safe, Rich-escaped summary of ``title`` and
+    ``detail``, or ``None`` if the response is not ``application/problem+json``,
+    exceeds :data:`_MAX_PROBLEM_BODY_BYTES`, is malformed, or carries neither
+    ``title`` nor ``detail``.
+    """
+    content_type = _get_header(response.headers, "Content-Type") or ""
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type != _PROBLEM_JSON_MEDIA_TYPE:
+        return None
+
+    content_length = _get_header(response.headers, "Content-Length")
+    if content_length is not None:
+        try:
+            if int(content_length.strip()) > _MAX_PROBLEM_BODY_BYTES:
+                return None
+        except ValueError:
+            pass
+
+    if hasattr(response, "data"):
+        body = response.data
+    elif getattr(response, "raw", None) is not None:
+        # PipSession streams requests responses. Probe one extra byte so
+        # an oversized document cannot be mistaken for a valid prefix.
+        try:
+            body = response.raw.read(_MAX_PROBLEM_BODY_BYTES + 1, decode_content=True)
+        except (OSError, urllib3_exceptions.HTTPError):
+            return None
+    elif hasattr(response, "content"):
+        body = response.content
+    else:
+        return None
+
+    if body is None:
+        return None
+    if isinstance(body, (bytes, bytearray)):
+        if len(body) > _MAX_PROBLEM_BODY_BYTES:
+            return None
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    elif isinstance(body, str):
+        if len(body.encode("utf-8")) > _MAX_PROBLEM_BODY_BYTES:
+            return None
+        text = body
+    else:
+        return None
+
+    try:
+        payload = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    raw_title = payload.get("title")
+    raw_detail = payload.get("detail")
+    title = _sanitize_problem_text(raw_title) if isinstance(raw_title, str) else ""
+    detail = _sanitize_problem_text(raw_detail) if isinstance(raw_detail, str) else ""
+    if not title and not detail:
+        return None
+
+    combined = f"{title}: {detail}" if (title and detail) else (title or detail)
+    if len(combined) > _MAX_PROBLEM_DISPLAY_CHARS:
+        combined = combined[:_MAX_PROBLEM_DISPLAY_CHARS].rstrip() + "..."
+    return rich_escape(combined)
 
 
 # Match pip's Simple API preferences exactly. A response with Vary: Accept
@@ -864,6 +984,7 @@ class PEP691Client:
                 timeout=timeout,
                 verify=self._verify,
                 cert=self._cert,
+                stream=True,
             )
         except urllib3_exceptions.HTTPError as exc:
             # MaxRetryError / ProtocolError / TimeoutError / SSLError /
@@ -891,8 +1012,15 @@ class PEP691Client:
             return self._dispatch_response(
                 response, target_url=page_url, if_none_match=if_none_match
             )
+        except (OSError, urllib3_exceptions.HTTPError) as exc:
+            # With streaming, a network failure can occur while reading a 200.
+            return FetchError(
+                kind="transient", url=target_url, message=str(exc), original=exc
+            )
         finally:
-            release = getattr(response, "release_conn", None)
+            release = getattr(response, "release_conn", None) or getattr(
+                response, "close", None
+            )
             if callable(release):
                 try:
                     release()
@@ -974,7 +1102,7 @@ class PEP691Client:
 
             if ct_lower.startswith(_JSON_CT_PREFIX):
                 try:
-                    candidates = _parse_pep691_json(body, target_url)
+                    candidates, project_status = _parse_pep691_json_page(body, target_url)
                 except ValueError as exc:
                     # Malformed JSON body on a 200 — caller treats this
                     # as a transient (the upstream may be mid-deploy).
@@ -988,7 +1116,7 @@ class PEP691Client:
             elif any(ct_lower.startswith(p) for p in _HTML_CT_PREFIXES):
                 # HTML parser never raises on malformed input — it just
                 # yields fewer anchors.  No try/except needed.
-                candidates = _parse_pep503_html(body, target_url)
+                candidates, project_status = _parse_pep503_html_page(body, target_url)
             else:
                 # Unknown content type on a 200 — treat as transient.
                 # The mirror may be returning a captive-portal HTML
@@ -1007,6 +1135,7 @@ class PEP691Client:
                 last_modified=_get_header(headers, "Last-Modified"),
                 raw_meta={"content_type": content_type},
                 status="fresh",
+                project_status=project_status,
             )
 
         if status == 304:
@@ -1032,11 +1161,15 @@ class PEP691Client:
                 status="missing",
             )
 
+        problem = _parse_problem_details(response)
+        message = f"HTTP {status}: {problem}" if problem else f"HTTP {status}"
+
         if status in (401, 403):
             return FetchError(
                 kind="auth",
                 url=target_url,
-                message=f"HTTP {status}",
+                message=message,
+                has_problem_details=problem is not None,
                 original=None,
             )
 
@@ -1045,7 +1178,8 @@ class PEP691Client:
         return FetchError(
             kind="transient",
             url=target_url,
-            message=f"HTTP {status}",
+            message=message,
+            has_problem_details=problem is not None,
             original=None,
         )
 

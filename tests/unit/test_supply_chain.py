@@ -634,3 +634,34 @@ def test_project_interpreter_selects_markers_unless_overridden(tmp_path, monkeyp
     )
     assert python == "other"
     assert not inventory.entries
+
+
+def test_same_pin_different_sources_keep_separate_evidence(tmp_path):
+    from pipenv.utils.policy import Policy, check_policy
+
+    pin = {"version": "==1.0", "hashes": ["sha256:" + "a" * 64]}
+    direct = {
+        "version": "==1.0",
+        "file": "https://user:pass@files.example.org/demo.whl?token=secret",
+        "markers": "python_version >= '3'",
+        "hashes": ["sha256:" + "b" * 64],
+    }
+    vcs = {"version": "==1.0", "git": "https://example.org/demo.git", "ref": "main"}
+    lock = {
+        "_meta": {"sources": [{"url": "https://pypi.org/simple"}]},
+        "default": {"demo": pin},
+        "develop": {"demo": direct},
+        "docs": {"demo": vcs},
+    }
+    inventory = select_inventory(
+        lock_path=write_pipfile_lock(tmp_path, lock), environment=PY312
+    )
+    entries = {e.source_kind: e for e in inventory.entries}
+    assert entries["index"].categories == ["default"]
+    assert entries["url"].source_ref == "https://files.example.org/demo.whl"
+    assert entries["url"].markers == direct["markers"]
+    assert entries["url"].hashes == {"sha256": ["b" * 64]}
+    assert "mutable-ref" in entries["vcs"].unverifiable
+    assert check_policy(
+        [entries["url"]], Policy(allow_sources=["https://pypi.org/simple"])
+    )

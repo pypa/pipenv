@@ -45,12 +45,21 @@ exit with code 2.
 
 A `Pipfile.lock` records **package-level digests only** — no filenames.
 Verification against a `Pipfile.lock` therefore establishes *package-level
-digest membership* only: a wheel matches if its bytes match one of the
-recorded digests for that package. It can never report filename
-verification. `pylock.toml` records filenames, so entries from a pylock are
-verified per recorded file. The output says which one you got.
+digest membership* only. At least one wheel compatible with the target must
+match a recorded digest. A matching sdist or foreign wheel alone gives
+`missing` (exit 1). The same rule applies to digest-only `pylock.toml` archives.
+
+For `pylock.toml` wheels and sdists, Pipenv checks the recorded filename.
+If the lock omits `name`, Pipenv uses the last component of the URL or path.
+A missing compatible wheel with a usable digest still gives `missing` if
+another artifact lacks hashes. An unevaluatable marker keeps the entry
+`unverifiable` because its applicability is unknown.
 
 ## Target selection
+
+When selected `Pipfile.lock` sections specify different sources, revisions or
+markers for the same package, the inventory keeps those entries separate.
+For a direct `file` URL, source policies and the SBOM use the file host.
 
 `sbom` and `verify --artifacts` select the default groups recorded in pylock.toml
 or the default section of Pipfile.lock. Pass `--all-groups` for a whole-lock
@@ -149,7 +158,10 @@ Behavior:
 - Only the **top level** of the directory is scanned; subdirectories are
   ignored.
 - For each selected entry, at least one *compatible* recorded wheel must
-  verify (bytes match every usable recorded digest). Compatibility follows
+  verify. The wheel filename must identify the locked distribution and,
+  when pinned, its version. Names are normalized and versions are compared
+  under PEP 440. The bytes must match every usable digest recorded for
+  that file. Compatibility follows
   PEP 425 / pip semantics: a wheel is compatible when at least one of its
   tag triples appears in the target interpreter's `sys_tags()`.
 - A present but foreign-platform wheel is still hash-checked, but counts
@@ -240,11 +252,14 @@ explicit port in the allowlist entry must match the source port.
   allows all sources.
 - `require-immutable-refs` — boolean. VCS entries whose ref is not a full
   40- or 64-hex commit SHA are violations (`mutable-ref`). Branch and tag
-  names are always mutable. Does not apply to non-VCS entries.
+  names are always mutable. Editable VCS dependencies are subject to both
+  source and revision checks. Local editable directories remain exempt.
 - `require-hashes` — boolean. Every entry needs at least one *usable*
   recorded digest (sha256/sha384/sha512) on every recorded wheel/sdist;
   for entries with no recorded artifacts, the entry-level digest set must
-  contain one.
+  contain one. SHA-256, SHA-384 and SHA-512 require exactly 64, 96 and 128
+  hexadecimal characters respectively. Malformed digests are flagged as
+  evidence gaps and omitted from SBOM hashes.
 
 CLI flags beat configuration; the Pipfile section beats `pyproject.toml`:
 

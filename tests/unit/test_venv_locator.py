@@ -155,6 +155,84 @@ def test_pipfile_venv_in_project_returns_none_when_not_set(project_bare):
 
 
 @pytest.mark.utils
+@pytest.mark.parametrize(
+    "contents", ["myenv", "myenv\n", "./myenv\r\n", "環境 1", "envs/myenv", "$HOME"]
+)
+def test_redirect_relative_to_file(project_bare, tmp_path, monkeypatch, contents):
+    monkeypatch.setenv("WORKON_HOME", str(tmp_path / "central"))
+    target = tmp_path / contents.rstrip("\r\n")
+    target.mkdir(parents=True)
+    (target / "pyvenv.cfg").touch()
+    (tmp_path / ".venv").write_bytes(contents.encode("utf-8"))
+    assert project_bare.venv_locator.location == target
+
+
+@pytest.mark.utils
+def test_redirect_absolute_path(project_bare, tmp_path):
+    target = tmp_path / "other" / "environment"
+    (tmp_path / ".venv").write_text(str(target), encoding="utf-8")
+    assert project_bare.venv_locator.location == target
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("ignore_active", [True, False])
+def test_redirect_respects_active_env(project_bare, tmp_path, monkeypatch, ignore_active):
+    active = tmp_path / "active"
+    monkeypatch.setenv("VIRTUAL_ENV", str(active))
+    monkeypatch.setattr(project_bare.s, "PIPENV_IGNORE_VIRTUALENVS", ignore_active)
+    (tmp_path / ".venv").write_text("./other", encoding="utf-8")
+    expected = tmp_path / "other" if ignore_active else active
+    assert project_bare.venv_locator.location == expected
+
+
+@pytest.mark.utils
+def test_redirect_through_symlink(project_bare, tmp_path):
+    config = tmp_path / "shared" / "config"
+    config.mkdir(parents=True)
+    redirect = config / "redirect"
+    redirect.write_text("../target", encoding="utf-8")
+    target = config.parent / "target"
+    target.mkdir()
+    (target / "pyvenv.cfg").touch()
+    try:
+        (tmp_path / ".venv").symlink_to(redirect)
+    except OSError as exc:
+        pytest.skip(f"Cannot create symlinks: {exc}")
+    assert project_bare.venv_locator.location.samefile(target)
+
+
+@pytest.mark.utils
+def test_redirect_bare_name_falls_back_to_workon_home(
+    project_bare, tmp_path, monkeypatch
+):
+    home = tmp_path / "central"
+    monkeypatch.setenv("WORKON_HOME", str(home))
+    (tmp_path / "myenv").mkdir()
+    (tmp_path / ".venv").write_text("myenv", encoding="utf-8")
+    assert project_bare.venv_locator.location == home / "myenv"
+
+
+@pytest.mark.utils
+def test_redirect_explicit_relative_path(project_bare, tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKON_HOME", str(tmp_path / "central"))
+    (tmp_path / ".venv").write_text("./myenv", encoding="utf-8")
+    assert project_bare.venv_locator.location == tmp_path / "myenv"
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"\n", b"a\nb", b"a\r\n\r\n", b"a\r", b"\xff", b"\xef\xbb\xbfenv", b"env\x00"],
+)
+def test_redirect_invalid(project_bare, tmp_path, data):
+    from pipenv.exceptions import VirtualenvException
+
+    (tmp_path / ".venv").write_bytes(data)
+    with pytest.raises(VirtualenvException, match=r"\.venv"):
+        project_bare.venv_locator.get_location()
+
+
+@pytest.mark.utils
 def test_location_honours_virtual_env_env_var(project_bare, monkeypatch):
     """If ``VIRTUAL_ENV`` is set and ``PIPENV_ACTIVE`` isn't and the
     ``PIPENV_IGNORE_VIRTUALENVS`` setting is unset, the location is taken

@@ -4,6 +4,7 @@ from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.utils.markers import (
     PipenvMarkers,
     marker_from_specifier,
+    reduce_specifier_specs,
 )
 
 
@@ -189,3 +190,41 @@ def test_shorthand_marker_keys_group_or_in_markers():
     }
     assert marker.evaluate(env) is False
     assert marker.evaluate({**env, "python_version": "3.12"}) is True
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize(
+    ("specifier", "expected_marker", "admitted", "excluded"),
+    [
+        (">=3.10.2, >=3.10.10", 'python_full_version >= "3.10.10"', "3.10.10", "3.10.5"),
+        ("<3.10.2, <3.10.10", 'python_full_version < "3.10.2"', "3.10.1", "3.10.5"),
+        (
+            ">=3.11.0, >=3.11.0rc1",
+            'python_full_version >= "3.11.0"',
+            "3.11.0",
+            "3.11.0rc1",
+        ),
+        (
+            "<3.11.0, <3.11.0rc1",
+            'python_full_version < "3.11.0rc1"',
+            "3.11.0b1",
+            "3.11.0rc1",
+        ),
+    ],
+)
+def test_requires_python_micro_bounds_use_pep440_order(
+    specifier, expected_marker, admitted, excluded
+):
+    marker = marker_from_specifier(specifier)
+    assert str(marker) == expected_marker
+    for full_version, expected in ((admitted, True), (excluded, False)):
+        python_version = ".".join(full_version.split(".")[:2])
+        assert _evaluate(marker, python_version, full_version) is expected
+
+
+@pytest.mark.utils
+def test_reduce_specifier_specs_or_uses_pep440_order():
+    assert reduce_specifier_specs(">=3.10.2, >=3.10.10", joiner="or") == [
+        (">=", "3.10.2")
+    ]
+    assert reduce_specifier_specs("<3.10.2, <3.10.10", joiner="or") == [("<", "3.10.10")]
