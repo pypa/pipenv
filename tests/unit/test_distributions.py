@@ -345,3 +345,68 @@ def test_validate_selection_invalid_member_rejected(tmp_path):
     valid = _make_sdist_tarball(tmp_path)
     with pytest.raises(DistributionError):
         validate_selection([corrupt, valid])
+
+
+def test_encrypted_wheel_metadata_rejected_as_distribution_error(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    data = bytearray(wheel.read_bytes())
+    data[6] |= 1  # local header: encrypted flag
+    central = data.find(b"PK\x01\x02")
+    data[central + 8] |= 1  # central directory: encrypted flag
+    wheel.write_bytes(data)
+    with pytest.raises(DistributionError, match="not a readable wheel"):
+        inspect_distribution(wheel)
+
+
+def test_unsupported_wheel_compression_rejected_as_distribution_error(tmp_path):
+    import struct
+
+    wheel = _make_wheel(tmp_path)
+    data = bytearray(wheel.read_bytes())
+    struct.pack_into("<H", data, 8, 99)  # local header compression method
+    central = data.find(b"PK\x01\x02")
+    struct.pack_into("<H", data, central + 10, 99)
+    wheel.write_bytes(data)
+    with pytest.raises(DistributionError, match="not a readable wheel"):
+        inspect_distribution(wheel)
+
+
+def test_sdist_with_multiple_pkg_info_candidates_rejected(tmp_path):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        for top, name in [("demo_pkg-1.0.0", "demo-pkg"), ("other-9.0", "other")]:
+            meta = f"Name: {name}\nVersion: 1.0.0\n".encode()
+            info = tarfile.TarInfo(f"{top}/PKG-INFO")
+            info.size = len(meta)
+            archive.addfile(info, io.BytesIO(meta))
+    with pytest.raises(DistributionError, match="multiple PKG-INFO"):
+        inspect_distribution(path)
+
+
+def test_zip_sdist_with_multiple_pkg_info_candidates_rejected(tmp_path):
+    path = tmp_path / "demo_pkg-1.0.0.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("demo_pkg-1.0.0/PKG-INFO", "Name: demo-pkg\nVersion: 1.0.0\n")
+        archive.writestr("other-9.0/PKG-INFO", "Name: other\nVersion: 9.0\n")
+    with pytest.raises(DistributionError, match="multiple PKG-INFO"):
+        inspect_distribution(path)
+
+
+def test_metadata_with_duplicate_name_or_version_rejected(tmp_path):
+    metadata = "Name: demo-pkg\nName: other\nVersion: 1.0.0\nVersion: 9.0\n"
+    wheel = _make_wheel(tmp_path, metadata=metadata)
+    with pytest.raises(DistributionError, match="duplicate 'Name'"):
+        inspect_distribution(wheel)
+
+
+def test_validate_selection_case_variant_duplicate_basename_rejected(tmp_path):
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    wheel_a = _make_wheel(dir_a)
+    wheel_b = _make_wheel(dir_b, filename="DEMO_PKG-1.0.0-py3-none-any.whl")
+    with pytest.raises(DistributionError, match="duplicate filename"):
+        validate_selection([wheel_a, wheel_b])
