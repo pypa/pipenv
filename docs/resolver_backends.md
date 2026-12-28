@@ -51,6 +51,14 @@ If a direct reference cannot be prepared (e.g. the VCS or archive cannot
 be fetched, or its metadata cannot be built), the lock fails with a
 `--backend pip` hint instead of silently falling back.
 
+When the index reports a [PEP 792](https://peps.python.org/pep-0792/) project
+status, `pipenv lock --backend pure-python` warns on stderr once per archived
+or deprecated project, even if several categories use it.
+This does not affect version selection or lockfile contents.
+If a quarantined project has no available files, the resolution error includes
+the index's reason when provided.
+The pip and uv backends retain their own reporting behavior.
+
 ## The uv Backend
 
 ### Installing uv

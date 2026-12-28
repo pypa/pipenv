@@ -293,7 +293,7 @@ class TestBuildResolverRequest:
         )
         monkeypatch.setattr(resolver_mod, "prepare_lockfile", lambda *_a, **_k: {})
 
-        resolver_mod._resolution_cache["cache-key"] = []
+        resolver_mod._resolution_cache["cache-key"] = ([], {})
         try:
             resolver_mod.venv_resolve_deps(
                 deps={"requests": "*"},
@@ -331,7 +331,7 @@ class TestBuildResolverRequest:
         )
         monkeypatch.setattr(resolver_mod, "prepare_lockfile", lambda *_a, **_k: {})
 
-        resolver_mod._resolution_cache["cache-key"] = []
+        resolver_mod._resolution_cache["cache-key"] = ([], {})
         try:
             resolver_mod.venv_resolve_deps(
                 deps={"requests": "*"},

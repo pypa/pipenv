@@ -63,6 +63,7 @@ from pipenv.resolver.auth import (
 )
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pep691_types import FetchError, SimplePageResponse
+from pipenv.resolver.project_status import ProjectStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,8 +285,14 @@ def _build_candidate(
 
 
 def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
+    return _parse_pep691_json_page(body, page_url)[0]
+
+
+def _parse_pep691_json_page(
+    body: bytes, page_url: str
+) -> tuple[tuple[Candidate, ...], ProjectStatus | None]:
     """Parse a PEP 691 (``application/vnd.pypi.simple.v1+json``) response
-    body into a tuple of :class:`Candidate`.
+    body into candidates and the optional PEP 792 project status.
 
     Resolves relative file URLs against ``page_url`` once at parse time
     (no later urlsplit per evaluate — replaces patched-pip's
@@ -307,7 +314,7 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
     if not isinstance(payload, dict):
         # A JSON literal/array at top level is not a PEP 691 page; no
         # candidates we can extract.
-        return ()
+        return (), None
 
     meta = payload.get("meta")
     if isinstance(meta, dict):
@@ -321,11 +328,11 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
 
     canonical_name = payload.get("name")
     if not isinstance(canonical_name, str) or not canonical_name:
-        return ()
+        return (), None
 
     files = payload.get("files")
     if not isinstance(files, list):
-        return ()
+        return (), None
 
     results: list[Candidate] = []
     for entry in files:
@@ -336,7 +343,7 @@ def _parse_pep691_json(body: bytes, page_url: str) -> tuple[Candidate, ...]:
         )
         if candidate is not None:
             results.append(candidate)
-    return tuple(results)
+    return tuple(results), ProjectStatus.parse(payload.get("project-status"))
 
 
 # ---------------------------------------------------------------------------
@@ -382,12 +389,20 @@ class _AnchorCollector(HTMLParser):
         # list-of-strings rather than string-concatenation so a chunked
         # ``handle_data`` callback (HTMLParser may split a text node into
         # multiple calls) doesn't pay O(n^2) cost.
+        self.project_status: dict[str, str | None] = {}
         self.entries: list[tuple[dict[str, str], str]] = []
         self._current_attrs: dict[str, str] | None = None
         self._current_text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "a":
+        if tag == "meta":
+            meta = dict(attrs)
+            name = meta.get("name")
+            if name == "pypi:project-status":
+                self.project_status["status"] = meta.get("content")
+            elif name == "pypi:project-status-reason":
+                self.project_status["reason"] = meta.get("content")
+        elif tag == "a":
             # PEP 503 allows attribute values to be omitted (e.g.
             # bare ``data-yanked``); HTMLParser then returns ``None``.
             # Normalise to empty-string so consumers can distinguish
@@ -559,8 +574,13 @@ def _build_candidate_from_html(
 
 
 def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
-    """Parse a PEP 503 HTML simple-index page into a tuple of
-    :class:`Candidate`.
+    return _parse_pep503_html_page(body, page_url)[0]
+
+
+def _parse_pep503_html_page(
+    body: bytes, page_url: str
+) -> tuple[tuple[Candidate, ...], ProjectStatus | None]:
+    """Parse a PEP 503 HTML page into candidates and optional PEP 792 status.
 
     Uses :class:`html.parser.HTMLParser` (stdlib) via the small
     :class:`_AnchorCollector` subclass.  Each anchor is converted to a
@@ -621,7 +641,7 @@ def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
     """
     canonical_name = _package_name_from_page_url(page_url)
     if canonical_name is None:
-        return ()
+        return (), None
 
     collector = _AnchorCollector()
     # HTMLParser accepts ``str``; decode UTF-8 with replacement to
@@ -645,7 +665,7 @@ def _parse_pep503_html(body: bytes, page_url: str) -> tuple[Candidate, ...]:
         )
         if candidate is not None:
             results.append(candidate)
-    return tuple(results)
+    return tuple(results), ProjectStatus.parse(collector.project_status)
 
 
 # ---------------------------------------------------------------------------
@@ -1082,7 +1102,7 @@ class PEP691Client:
 
             if ct_lower.startswith(_JSON_CT_PREFIX):
                 try:
-                    candidates = _parse_pep691_json(body, target_url)
+                    candidates, project_status = _parse_pep691_json_page(body, target_url)
                 except ValueError as exc:
                     # Malformed JSON body on a 200 — caller treats this
                     # as a transient (the upstream may be mid-deploy).
@@ -1096,7 +1116,7 @@ class PEP691Client:
             elif any(ct_lower.startswith(p) for p in _HTML_CT_PREFIXES):
                 # HTML parser never raises on malformed input — it just
                 # yields fewer anchors.  No try/except needed.
-                candidates = _parse_pep503_html(body, target_url)
+                candidates, project_status = _parse_pep503_html_page(body, target_url)
             else:
                 # Unknown content type on a 200 — treat as transient.
                 # The mirror may be returning a captive-portal HTML
@@ -1115,6 +1135,7 @@ class PEP691Client:
                 last_modified=_get_header(headers, "Last-Modified"),
                 raw_meta={"content_type": content_type},
                 status="fresh",
+                project_status=project_status,
             )
 
         if status == 304:

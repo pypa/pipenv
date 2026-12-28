@@ -1658,7 +1658,9 @@ def _build_resolver_request(
     )
 
 
-def _run_resolver_subprocess(*, request, python_executable, project, st):
+def _run_resolver_subprocess(
+    *, request, python_executable, project, st, project_statuses=None
+):
     """Serialize ``request`` to a tempfile, invoke ``pipenv-resolver`` with
     only ``--request-file`` / ``--response-file`` argv, then parse the
     typed response.
@@ -1756,6 +1758,8 @@ def _run_resolver_subprocess(*, request, python_executable, project, st):
             # verbose users to see the log even on failure paths).
             _surface_resolver_log(response, project)
             locked = _dispatch_resolver_response(response, st)
+            if project_statuses is not None:
+                project_statuses.update(response.diagnostics.project_statuses or {})
             # Forward the subprocess's captured stderr to the parent's
             # stderr stream on the success path so user-actionable
             # warnings emitted by the in-subprocess ``Resolver`` (e.g.
@@ -1927,7 +1931,7 @@ def _get_cool_down_cutoff(project) -> str | None:
     return None
 
 
-def _resolve_in_process(request, st, project=None):
+def _resolve_in_process(request, st, project=None, project_statuses=None):
     """In-process adapter around :func:`pipenv.resolver.core.resolve_for_pipenv`.
 
     T_F.4 fold: the ``PIPENV_RESOLVER_PARENT_PYTHON=1`` debug bypass now
@@ -1965,6 +1969,8 @@ def _resolve_in_process(request, st, project=None):
     kind = response.result.kind
     if kind == "success":
         results = _normalize_resolver_results(response.result.locked)
+        if project_statuses is not None:
+            project_statuses.update(response.diagnostics.project_statuses or {})
         if results:
             st.console.print(environments.PIPENV_SPINNER_OK_TEXT.format("Success!"))
         return results
@@ -1985,6 +1991,14 @@ def _resolve_in_process(request, st, project=None):
     )
 
 
+@dataclasses.dataclass
+class LockContext:
+    """Share a cutoff across categories and collect each category's diagnostics."""
+
+    cool_down_cutoff: str | None
+    statuses: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+
+
 def venv_resolve_deps(
     deps,
     which,
@@ -2000,7 +2014,7 @@ def venv_resolve_deps(
     extra_pip_args=None,
     resolved_default_deps=None,
     resolver_backend=None,
-    cool_down_cutoff=None,
+    lock_context: LockContext | None = None,
 ):
     """
     Resolve dependencies for a pipenv project, acts as a portal to the target environment.
@@ -2065,15 +2079,21 @@ def venv_resolve_deps(
     )
 
     # Update and uninstall may call this without going through do_lock.
-    if cool_down_cutoff is None:
+    lock_statuses = None
+    if lock_context is None:
         cool_down_cutoff = _get_cool_down_cutoff(project)
+    else:
+        cool_down_cutoff = lock_context.cool_down_cutoff
+        lock_statuses = lock_context.statuses.setdefault(lockfile_category, {})
     if cool_down_cutoff is not None:
         cache_key = f"{cache_key}:{cool_down_cutoff}"
 
     if _should_use_resolution_cache(cache_key, clear):
         if project.s.is_verbose():
             err.print("[dim]Using cached resolution results...[/dim]")
-        cached_results = _resolution_cache[cache_key]
+        cached_results, cached_statuses = _resolution_cache[cache_key]
+        if lock_statuses is not None:
+            lock_statuses.update(cached_statuses)
         return prepare_lockfile(
             project,
             cached_results,
@@ -2084,6 +2104,7 @@ def venv_resolve_deps(
 
     req_dir = create_tracked_tempdir(prefix="pipenv", suffix="requirements")
     results = []
+    project_statuses: dict[str, str] = {}
     with temp_environ():
         os.environ.update({k: str(val) for k, val in os.environ.items()})
         if pypi_mirror:
@@ -2160,7 +2181,9 @@ def venv_resolve_deps(
                 # the subprocess entry calls.  The only difference is
                 # that we dispatch on ``response.result.kind`` here
                 # rather than reading a JSON file.
-                results = _resolve_in_process(request, st, project=project)
+                results = _resolve_in_process(
+                    request, st, project=project, project_statuses=project_statuses
+                )
             else:  # Default/Production behavior is to use project python's resolver
                 st.console.print("Resolving dependencies...")
                 results = _run_resolver_subprocess(
@@ -2168,12 +2191,15 @@ def venv_resolve_deps(
                     python_executable=which("python", allow_global=allow_global),
                     project=project,
                     st=st,
+                    project_statuses=project_statuses,
                 )
                 results = _normalize_resolver_results(results)
 
     # Cache the results for future use
+    if lock_statuses is not None:
+        lock_statuses.update(project_statuses)
     if results:
-        _resolution_cache[cache_key] = results
+        _resolution_cache[cache_key] = results, project_statuses
         _resolution_cache_timestamp[cache_key] = time.time()
 
         # Clean old cache entries (keep only last 5 projects)
