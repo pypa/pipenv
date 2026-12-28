@@ -1,2 +1,0 @@
-Keep the ``git`` user when importing ``-e git+ssh://git@...`` lines from a requirements file.
-``pipenv install -r`` wrote ``ssh://****@...`` into the Pipfile, and git could not clone from that.

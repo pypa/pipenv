@@ -1,1 +1,0 @@
-Exclude unrequested PEP 751 extras when converting ``pylock.toml`` entries and validating the target environment on the default install path, so packages guarded by ``'<extra>' in extras`` or ``'<extra>' not in extras`` are evaluated consistently with no extras enabled.

@@ -1,3 +1,0 @@
-Honor ``cool-down-period`` when locking direct and transitive dependencies
-with the pure-Python and uv resolvers (#7064).
-Report the cutoff on resolution failure and warn when uv skips undated files.

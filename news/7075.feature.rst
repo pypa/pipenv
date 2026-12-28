@@ -1,2 +1,0 @@
-The pure-python resolver now warns once per archived or deprecated project during locking
-and explains when a project is quarantined, using PEP 792 index metadata (#7068).

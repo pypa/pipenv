@@ -1,3 +1,0 @@
-Resolve relative paths from the physical ``.venv`` redirect file and report invalid
-redirects. Bare names still select ``WORKON_HOME`` environments when there is
-no adjacent virtual environment (#7067).

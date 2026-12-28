@@ -1,1 +1,0 @@
-Match ``trusted-host`` entries against the index host without regard to letter case, and keep the case of ``${ENV_VAR}`` placeholders when ``--trusted-host`` lines are imported from ``requirements.txt``.

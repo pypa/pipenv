@@ -1,2 +1,0 @@
-Show the sanitized title and detail from PEP 847 index errors when
-the pure-Python resolver cannot find a top-level package (#7068).
