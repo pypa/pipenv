@@ -60,7 +60,7 @@ import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pipenv.utils.supply_chain import (
     InventoryEntry,
@@ -123,7 +123,7 @@ def _normalize_source(ref: str):
     ref = (ref or "").strip()
     if not ref:
         return None
-    if ref.startswith("git+"):
+    if ref.lower().startswith("git+"):
         ref = ref[len("git+") :]
     scp = _SCP_STYLE_RE.match(ref)
     if scp is not None:
@@ -131,14 +131,33 @@ def _normalize_source(ref: str):
     try:
         parts = urlsplit(ref)
         scheme = parts.scheme.lower()
-        host = (parts.hostname or "").lower()
+        host = (parts.hostname or "").lower().rstrip(".")
         port = parts.port
     except ValueError:
         return None
     if not scheme or not host:
         return None
-    segments = tuple(seg for seg in parts.path.split("/") if seg)
-    return scheme, host, port, segments
+    if ":" not in host:
+        try:
+            host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    # Resolve dot segments after percent-decoding so that a source such
+    # as ``/simple/%2e%2e/evil`` cannot satisfy a ``/simple`` prefix while
+    # naming ``/evil``.  Encoded separators are decoded for the same
+    # reason; both sides of the comparison go through this normalization.
+    segments: list[str] = []
+    for raw_segment in parts.path.split("/"):
+        decoded = unquote(raw_segment).replace("\\", "/")
+        for segment in decoded.split("/"):
+            if segment in ("", "."):
+                continue
+            if segment == "..":
+                if segments:
+                    segments.pop()
+            else:
+                segments.append(segment)
+    return scheme, host, port, tuple(segments)
 
 
 def _parse_allow_entry(value: str):

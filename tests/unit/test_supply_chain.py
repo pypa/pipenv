@@ -319,6 +319,44 @@ def test_pylock_source_ref_strips_userinfo_and_query(tmp_path):
     assert ref.startswith("https://example.com/")
 
 
+def test_pylock_source_ref_keeps_ipv6_brackets(tmp_path):
+    package = dict(INDEX_PKG, index="https://user:secret@[::1]:8443/simple?x=1")
+    path = write_pylock(tmp_path, [package])
+    inventory = select_inventory(lock_path=path, environment=PY312)
+    assert inventory.entries[0].source_ref == "https://[::1]:8443/simple"
+
+
+def test_pylock_canonical_name_duplicates_are_rejected(tmp_path):
+    packages = [
+        dict(INDEX_PKG, name="foo_bar", version="1.0"),
+        dict(INDEX_PKG, name="foo-bar", version="2.0"),
+    ]
+    path = write_pylock(tmp_path, packages)
+    with pytest.raises(SupplyChainError, match="multiple entries"):
+        select_inventory(lock_path=path, environment=PY312)
+
+
+def test_pylock_duplicate_digest_algorithm_case_keeps_usable_digest(tmp_path):
+    package = {
+        "name": "six",
+        "version": "1.11.0",
+        "index": "https://pypi.org/simple",
+        "wheels": [
+            {
+                "name": "six-1.11.0-py2.py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/six-1.11.0-py2.py3-none-any.whl",
+                "hashes": {"sha256": "not-hex", "SHA256": "a" * 64},
+            }
+        ],
+    }
+    path = write_pylock(tmp_path, [package])
+    inventory = select_inventory(lock_path=path, environment=PY312)
+    entry = inventory.entries[0]
+    assert entry.wheels[0].hashes == {"sha256": "a" * 64}
+    assert entry.hashes == {"sha256": ["a" * 64]}
+    assert "invalid-digest-sha256" in entry.unverifiable
+
+
 def test_pylock_entries_sorted_by_name_and_version(tmp_path):
     packages = [
         dict(INDEX_PKG, name="zeta", version="10.0", marker="python_version >= '3.0'"),

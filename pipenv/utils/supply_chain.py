@@ -194,6 +194,8 @@ def _sanitize_url(url) -> str:
         port = parts.port
     except ValueError:
         return ""
+    if ":" in host:  # IPv6 literal — needs brackets to stay a valid URL
+        host = f"[{host}]"
     netloc = f"{host}:{port}" if host and port is not None else host
     return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
 
@@ -430,7 +432,21 @@ def _artifact(ref, kind, notes):
             for algo_raw, digest_raw in raw_hashes.items():
                 algo, value, usable = _classify_digest(algo_raw, digest_raw)
                 if value:
-                    hashes.setdefault(algo, value)
+                    existing = hashes.get(algo)
+                    if existing is None:
+                        hashes[algo] = value
+                    elif existing != value:
+                        # ``sha256`` and ``SHA256`` are the same algorithm:
+                        # a usable digest must not be dropped just because
+                        # an unusable spelling of it came first, and two
+                        # different usable digests are conflicting evidence.
+                        _, _, existing_usable = _classify_digest(algo, existing)
+                        if usable and not existing_usable:
+                            hashes[algo] = value
+                        elif usable and existing_usable:
+                            note = _digest_note(algo)
+                            if note not in notes:
+                                notes.append(note)
                 if not usable:
                     note = _digest_note(algo)
                     if note not in notes:
@@ -633,7 +649,10 @@ def _select_pylock(pylock, environment, categories, extras, skip_editable):
     for package in selected:
         name = package.get("name")
         if isinstance(name, str):
-            counts[name.lower()] = counts.get(name.lower(), 0) + 1
+            # ``foo_bar`` and ``foo-bar`` are the same project; counting
+            # only the lower-cased spelling would let both through.
+            canonical = canonicalize_name(name)
+            counts[canonical] = counts.get(canonical, 0) + 1
     for name, count in counts.items():
         if count > 1:
             raise SupplyChainError(
