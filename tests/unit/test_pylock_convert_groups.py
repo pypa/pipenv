@@ -114,3 +114,52 @@ def test_package_excluded_by_the_environment_keeps_its_group_section(tmp_path):
 
     assert "tomli" in lockfile["default"]
     assert "tomli" not in lockfile["develop"]
+
+
+EXTRAS_PYLOCK = """
+lock-version = '1.0'
+requires-python = '>=3.9'
+created-by = 'pipenv'
+extras = ['cli']
+dependency-groups = ['lint']
+default-groups = ['default']
+
+[[packages]]
+name = 'requests'
+version = '2.32.3'
+
+[[packages]]
+name = 'iniconfig'
+version = '2.0.0'
+marker = "'cli' in extras"
+
+[[packages]]
+name = 'tomli'
+version = '2.0.1'
+marker = "(python_version < '3.11') or ('cli' in extras)"
+
+[[packages]]
+name = 'ruff'
+version = '0.5.0'
+marker = "('lint' in dependency_groups) and ('cli' in extras)"
+"""
+
+
+def test_unrequested_extra_is_excluded_from_default_selection(tmp_path):
+    path = tmp_path / "pylock.toml"
+    path.write_text(EXTRAS_PYLOCK, encoding="utf-8")
+    pylock = PylockFile.from_path(path)
+
+    default_only = pylock.convert_to_pipenv_lockfile(categories=["default"])
+    assert "requests" in default_only["default"]
+    assert "iniconfig" not in default_only["default"]
+    assert not Marker(default_only["default"]["tomli"]["markers"]).evaluate(
+        {"python_version": "3.12"}
+    )
+
+    whole_lock = pylock.convert_to_pipenv_lockfile()
+    assert "requests" in whole_lock["default"]
+    assert "iniconfig" not in whole_lock["default"]
+
+    lint_only = pylock.convert_to_pipenv_lockfile(categories=["lint"])
+    assert "ruff" not in lint_only["lint"]

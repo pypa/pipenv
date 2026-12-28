@@ -1,0 +1,1 @@
+Exclude unrequested PEP 751 extras when converting ``pylock.toml`` entries into Pipenv lockfile categories, so packages guarded only by ``'<extra>' in extras`` are not included in ``default`` when no extra is requested.
