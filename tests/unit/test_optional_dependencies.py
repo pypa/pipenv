@@ -712,3 +712,63 @@ def test_pipfile_project_extras_unchanged(tmp_path, monkeypatch):
         _resolve_selected_extras(project, "custom", use_pylock=False, skip_lock=False)
         == ()
     )
+
+
+def test_lock_extras_uses_cached_venv_resolve_deps_result(tmp_path, monkeypatch):
+    """Identical expanded extras (e.g. ``all = ["demo[cli]"]``) survive cache hits."""
+    from pipenv.routines.lock import _lock_default_and_extras
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["six==1.16.0"]\n\n'
+        "[project.optional-dependencies]\n"
+        'cli = ["idna==2.6"]\n'
+        'all = ["demo[cli]"]\n',
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    extras_packages = project.pipfile.get_optional_dependencies()
+
+    cache = {}
+
+    def fake_venv_resolve_deps(
+        deps,
+        *,
+        pipfile_category,
+        lockfile,
+        **kwargs,
+    ):
+        key = (pipfile_category, tuple(sorted(deps.items())))
+        if key in cache:
+            # Mirror venv_resolve_deps cache-hit path: mutate lockfile.get(...)
+            # and return the prepared dict.
+            target = lockfile.get("default", {})
+            target.update(cache[key])
+            return target
+        resolved = {name: {"version": spec} for name, spec in deps.items()}
+        cache[key] = resolved
+        lockfile["default"] = dict(resolved)
+        return lockfile["default"]
+
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", fake_venv_resolve_deps)
+    lockfile = {}
+    locked = _lock_default_and_extras(
+        project,
+        lockfile,
+        extras_packages,
+        clear=False,
+        pre=False,
+        system=False,
+        pypi_mirror=None,
+        extra_pip_args=None,
+        resolver_backend=None,
+        write=False,
+        quiet=True,
+    )
+
+    assert locked is True
+    assert lockfile["default"] == {"six": {"version": "==1.16.0"}}
+    assert lockfile["_extras"]["cli"] == {"idna": {"version": "==2.6"}}
+    assert lockfile["_extras"]["all"] == {"idna": {"version": "==2.6"}}

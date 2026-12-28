@@ -365,8 +365,8 @@ def _lock_default_and_extras(
     combined_packages = combine_default_and_extras(default_packages, non_empty_extras)
 
     def _resolve_once(packages, *, constraints=None, old_data=None):
-        target_lock = {}
-        venv_resolve_deps(
+        target_lock = {"default": {}}
+        resolved = venv_resolve_deps(
             packages,
             which=project.venv_locator._which,
             project=project,
@@ -382,7 +382,7 @@ def _lock_default_and_extras(
             resolved_default_deps=constraints,
             resolver_backend=resolver_backend,
         )
-        return target_lock.get("default", {})
+        return resolved if resolved is not None else target_lock.get("default", {})
 
     if write and not quiet:
         err.print("Locking [yellow]\\[packages][/yellow] and optional dependencies...")
