@@ -1011,6 +1011,8 @@ def parse_pkginfo_file(content: str):
 def parse_setup_file(content):
     # A dictionary to store variable names and their values
     variables = {}
+    # Dict-of-str assignments, for name=about["__title__"] style definitions
+    dict_variables = {}
     try:
         tree = ast.parse(content)
         for node in ast.walk(tree):
@@ -1022,6 +1024,28 @@ def parse_setup_file(content):
                             node.value.value, str
                         ):
                             variables[target.id] = node.value.value
+                        elif isinstance(node.value, ast.Dict):
+                            dict_variables[target.id] = {
+                                key.value: value.value
+                                for key, value in zip(
+                                    node.value.keys, node.value.values, strict=True
+                                )
+                                if isinstance(key, ast.Constant)
+                                and isinstance(key.value, str)
+                                and isinstance(value, ast.Constant)
+                                and isinstance(value.value, str)
+                            }
+                    elif (
+                        isinstance(target, ast.Subscript)
+                        and isinstance(target.value, ast.Name)
+                        and isinstance(target.slice, ast.Constant)
+                        and isinstance(target.slice.value, str)
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                    ):
+                        dict_variables.setdefault(target.value.id, {})[
+                            target.slice.value
+                        ] = node.value.value
 
             # Check function calls to extract the 'name' attribute from the setup function
             if isinstance(node, ast.Call):
@@ -1043,15 +1067,22 @@ def parse_setup_file(content):
                                 keyword.value.value, str
                             ):
                                 return keyword.value.value
-                            # Handle name=about["__title__"] style definitions
+                            # Handle name=about["__title__"] style definitions:
+                            # resolve the key against a statically known dict.
+                            # The usual exec()-filled about dict is not
+                            # statically known, so the name stays undetermined
+                            # (None) rather than the literal key "__title__".
                             elif isinstance(keyword.value, ast.Subscript):
                                 if (
                                     isinstance(keyword.value.value, ast.Name)
                                     and isinstance(keyword.value.slice, ast.Constant)
-                                    and keyword.value.value.id == "about"
+                                    and isinstance(keyword.value.slice.value, str)
                                 ):
-                                    if isinstance(keyword.value.slice.value, str):
-                                        return keyword.value.slice.value
+                                    name = dict_variables.get(
+                                        keyword.value.value.id, {}
+                                    ).get(keyword.value.slice.value)
+                                    if name:
+                                        return name
     except (ValueError, SyntaxError):
         pass  # We will not exec unsafe code to determine the name pre-resolver
 
