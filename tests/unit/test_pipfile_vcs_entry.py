@@ -187,6 +187,34 @@ GIT = "git+https://example.com/org/repo.git@v1"
                 "editable": True,
             },
         ),
+        (
+            f"pkg @ {GIT} ; python_version > '3'",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "ref": "v1",
+                "markers": 'python_version > "3"',
+            },
+        ),
+        (
+            "pkg @ git+https://example.com/org/repo.git ; python_version > '3'",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "markers": 'python_version > "3"',
+            },
+        ),
+        (
+            f"-e pkg[extra] @ {GIT} ; python_version > '3'",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "ref": "v1",
+                "extras": ["extra"],
+                "editable": True,
+                "markers": 'python_version > "3"',
+            },
+        ),
     ],
 )
 def test_direct_reference_uses_the_bare_name_as_key(project_bare, line, name, expected):

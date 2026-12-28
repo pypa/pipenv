@@ -1131,6 +1131,8 @@ class Pipfile:
                     else:
                         vcs_part = pip_line
                     vcs_part = vcs_part.strip()
+                    if package.markers:
+                        vcs_part, _ = split_target_and_marker(vcs_part)
                     # When the host is an unexpanded environment variable
                     # (e.g. git+https://${GIT_REPO}@2.16), the revision lands in
                     # the parsed netloc rather than the path, so
