@@ -82,6 +82,31 @@ A bare name such as `myenv` selects the adjacent directory if it contains
 with existing named environments. Use `./myenv` to specify a relative path
 even before the environment exists.
 
+So `.venv` has two forms: a directory that is the environment itself, or a
+one-line redirect file pointing at an environment elsewhere. When Pipenv
+creates a new environment outside the project and no `.venv` exists yet, it
+writes a redirect file containing the environment's absolute path, so
+editors and type checkers that understand PEP 832 find it without extra
+configuration. Reusing an existing environment does not add one, an existing
+`.venv` file or directory is never overwritten, and failing to write the
+redirect (for example in a read-only checkout) does not fail the command.
+`pipenv --rm` removes the redirect only if it matches the file Pipenv recorded
+in the environment and still points to that environment. Pipenv preserves
+pre-existing redirects, including absolute paths, and leaves the redirect
+in place if it cannot verify ownership.
+
+To opt out, set this in the Pipfile:
+
+```toml
+[pipenv]
+venv_redirect = false
+```
+
+Pipenv never edits `.gitignore` or `.git/info/exclude`. If the new redirect
+is not ignored by git, Pipenv prints a hint once, at creation. Add `.venv`
+with no trailing slash to `.gitignore`: `.venv/` matches only directories,
+so it does not ignore a redirect file.
+
 ### Custom Virtual Environment Directory
 
 You can specify a custom location for all virtual environments by setting the `WORKON_HOME` environment variable:
