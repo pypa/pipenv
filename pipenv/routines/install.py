@@ -105,7 +105,7 @@ def _check_pylock_environment(project, categories, allow_global=False):
         # from a malformed lock crashes before conversion can reject it.
         pylock.raise_for_malformed_fields()
         pylock.check_environment(
-            extras=set(pylock.extras),
+            extras=set(),
             dependency_groups=pylock.groups_for_categories(categories),
             environment=environment,
         )

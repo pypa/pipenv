@@ -1323,21 +1323,18 @@ class PylockFile:
         return names
 
     def _packages_for_category(self, category, groups, selected_groups=None):
-        """Resolve group conditions while retaining ordinary environment markers."""
+        """Resolve group and extra conditions while retaining environment markers."""
         result = []
         for package in self.packages:
             marker = package.get("marker")
             if category != "default" and not (_marker_dependency_groups(marker) & groups):
                 continue
-            if (
-                category == "default"
-                and _project_marker(marker, groups, self.extras) is False
-            ):
+            if category == "default" and _project_marker(marker, groups, ()) is False:
                 continue
             projected = _project_marker(
                 marker,
                 groups if selected_groups is None else selected_groups,
-                self.extras,
+                (),
             )
             if projected is False:
                 continue
