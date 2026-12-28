@@ -310,6 +310,64 @@ def _add_sbom_subparser(subs):
     _add_supply_chain_policy_options(p)
 
 
+def _add_attest_subparser(subs):
+    p = subs.add_parser(
+        "attest",
+        add_help=False,
+        help="Verify PEP 740 attestations for local wheels/sdists against a simple index.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="Wheel or sdist file(s) to verify.",
+    )
+    p.add_argument(
+        "--publisher",
+        dest="publisher",
+        default=None,
+        metavar="URI",
+        help=(
+            "Expected signing identity URI, e.g. a GitHub Actions workflow URI "
+            "such as https://github.com/OWNER/REPO/.github/workflows/release.yml"
+            "@refs/heads/main. No default; required. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit a JSON report on stdout.",
+    )
+    p.add_argument(
+        "--require-attestation",
+        action="store_true",
+        help="Exit 1 unless every artifact has a verified publisher attestation.",
+    )
+    p.add_argument(
+        "--strict",
+        "--require-slsa",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help=(
+            "Exit 1 when any file is absent or unverified, and require at "
+            "least one verified SLSA provenance attestation per file. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--repository",
+        dest="repository",
+        default="https://pypi.org/simple",
+        metavar="URL",
+        help=(
+            "Simple repository index root to query "
+            "(default: https://pypi.org/simple). " + _EXIT_CODES_HELP
+        ),
+    )
+
+
 def _add_lock_selection_options(p):
     p.add_argument(
         "--lockfile",
@@ -1261,6 +1319,9 @@ def build_parser():
 
     # ── sbom ─────────────────────────────────────────────────────────────────
     _add_sbom_subparser(subs)
+
+    # ── attest ───────────────────────────────────────────────────────────────
+    _add_attest_subparser(subs)
 
     # ── requirements ──────────────────────────────────────────────────────────
     p = subs.add_parser(

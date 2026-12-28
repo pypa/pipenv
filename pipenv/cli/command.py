@@ -575,6 +575,19 @@ def cmd_sbom(args, state):
     )
 
 
+def cmd_attest(args, state):
+    from pipenv.routines.attest import do_attest
+
+    do_attest(
+        args.paths,
+        publisher=args.publisher,
+        require_attestation=args.require_attestation,
+        json_output=args.json_output,
+        repository=args.repository,
+        strict=args.strict,
+    )
+
+
 def _cmd_verify_artifacts(args, state, artifacts):
     from pipenv.routines.sbom import (
         enforce_policy,
@@ -898,6 +911,7 @@ _DISPATCH = {
     "check": cmd_check,
     "audit": cmd_audit,
     "sbom": cmd_sbom,
+    "attest": cmd_attest,
     "update": cmd_update,
     "graph": cmd_graph,
     "open": cmd_open,

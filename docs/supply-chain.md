@@ -5,18 +5,31 @@ artifacts you actually ship or deploy. This page covers `pipenv sbom`,
 `pipenv verify --artifacts`, `pipenv audit --locked`, and the opt-in policy
 checks. SBOM generation and artifact checks work offline. Audits query an advisory service.
 
-> **What these commands are not.** They do not verify that a package came
-> from a given source or publisher. An SBOM describes the *planned*
-> environment recorded in the lock — it is not an attestation of origin and
-> says nothing about who built or uploaded an artifact. `verify --artifacts`
-> checks bytes against recorded digests, not provenance. Verified supply
-> chains (PEP 740 attestations) ship as a separate command in a follow-up
-> release; see the [roadmap discussion](https://github.com/pypa/pipenv/discussions/6896).
+An SBOM describes the planned environment. Artifact verification checks bytes
+against lock digests. Use `pipenv attest` to check the publisher separately.
+
+## Verify a publisher
+
+Install `pipenv[attest]` in the environment running Pipenv. This optional
+extra provides Sigstore. Pass the expected GitHub Actions workflow identity
+explicitly. The command queries PyPI by default and does not modify the lock.
+
+```bash
+pipenv attest dist/* --publisher "$WORKFLOW_URI" --require-attestation --json
+```
+
+Reporting mode exits 0 after a completed check, even for absent or unverified
+evidence. `--require-attestation` exits 1 if any file lacks a verified signing
+identity and matching subject digest. `--require-slsa` (alias `--strict`)
+additionally requires verified SLSA provenance for each file. Usage and
+evaluation errors exit 2. The JSON report includes `schema_version` (1),
+`files` with path, status and detail, and `counts`. Diagnostics go to stderr.
 
 ## What is checked
 
 | Command | What it checks | Network |
 |---------|----------------|---------|
+| `pipenv attest` | Publisher and signed artifact subject | Yes |
 | `pipenv verify` (bare) | The `Pipfile.lock` is up to date with the `Pipfile` | No |
 | `pipenv sbom` | Emits a CycloneDX SBOM of the locked dependencies | No |
 | `pipenv verify --artifacts DIR` | Files in a wheelhouse against the recorded digests | No |
@@ -293,15 +306,8 @@ the recorded digests.
 
 ## What is not checked (yet)
 
-- **No network by default.** `sbom` and `verify --artifacts` never touch the
-  network. `audit --locked` queries the advisory service; that is the one
-  command here that needs network access.
-- **No sdist verification.** Wheel-only; an sdist alone never satisfies a
-  requirement.
-- **No origin attestation.** Hashes prove bytes, not publisher or intent.
-  Verified supply chains (PEP 740 attestations) ship as a separate command
-  in a follow-up release; see the
-  [roadmap discussion](https://github.com/pypa/pipenv/discussions/6896).
+- **Offline checks.** Only SBOM generation and wheel checks run offline.
+- **Wheelhouse contents.** An sdist alone cannot satisfy a wheel requirement.
 - **Target selection.** Use an available Python interpreter. Arbitrary foreign
   platform simulation is unsupported.
 - **No filename verification for `Pipfile.lock`.** Legacy locks record
