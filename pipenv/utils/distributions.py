@@ -95,15 +95,26 @@ def _kind_for(filename: str) -> str:
 def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
     try:
         with zipfile.ZipFile(path) as archive:
-            matches = [
-                name
-                for name in archive.namelist()
-                if name.endswith(".dist-info/METADATA")
-                and len(PurePosixPath(name).parts) == 2
-            ]
+            # ZIP directories can be implicit. Count top-level .dist-info
+            # directories even when only one of them contains METADATA.
+            directories = set()
+            matches = []
+            for name in archive.namelist():
+                if ".dist-info/" not in name:
+                    continue
+                parts = PurePosixPath(name).parts
+                if parts[0].endswith(".dist-info"):
+                    directories.add(parts[0])
+                if name.endswith(".dist-info/METADATA") and len(parts) == 2:
+                    matches.append(name)
             if not matches:
                 raise DistributionError(
                     f"{path.name}: no '<dist-info>/METADATA' entry found in wheel"
+                )
+            if len(directories) > 1:
+                raise DistributionError(
+                    f"{path.name}: multiple .dist-info directories found: "
+                    + ", ".join(sorted(directories))
                 )
             if len(matches) > 1:
                 raise DistributionError(
