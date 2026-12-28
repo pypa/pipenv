@@ -99,6 +99,20 @@ def test_cleanup_leaves_other_tools_redirect(tmp_path):
     assert redirect.read_text(encoding="utf-8") == str(tmp_path / "elsewhere")
 
 
+@pytest.mark.utils
+def test_cleanup_leaves_relative_redirect_to_same_environment(tmp_path):
+    # Pipenv only writes absolute redirects; a relative one is another
+    # tool's, even when it selects the environment being removed.
+    venv = tmp_path / "manual-env"
+    venv.mkdir()
+    project = make_project(tmp_path, venv=venv)
+    redirect = tmp_path / "project" / ".venv"
+    redirect.write_text("../manual-env\n", encoding="utf-8")
+    assert virtualenv.cleanup_virtualenv(project) is True
+    assert not venv.exists()
+    assert redirect.read_text(encoding="utf-8") == "../manual-env\n"
+
+
 def git_project(tmp_path, gitignore=None):
     project = make_project(tmp_path)
     project_dir = tmp_path / "project"

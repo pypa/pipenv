@@ -119,10 +119,12 @@ def _print_git_ignore_hint(project_dir):
 
 
 def remove_venv_redirect(project, venv_path):
-    """Remove the ``.venv`` redirect only if it points at ``venv_path``.
+    """Remove the ``.venv`` redirect only if Pipenv wrote it for ``venv_path``.
 
-    A redirect written by another tool, a ``.venv`` directory, and a
-    symlinked redirect are all left untouched.
+    The writer above only emits absolute paths, so a relative redirect
+    was created by another tool and is preserved even when it selects
+    the environment being removed. A ``.venv`` directory and a symlinked
+    redirect are also left untouched.
     """
     project_directory = getattr(project.pipfile, "project_directory", None)
     if not project_directory:
@@ -138,7 +140,7 @@ def remove_venv_redirect(project, venv_path):
             return False
         target_path = Path(target)
         if not target_path.is_absolute():
-            target_path = Path(project_directory) / target_path
+            return False
         if target_path.resolve() != Path(venv_path).resolve():
             return False
         redirect.unlink()
@@ -452,8 +454,8 @@ def cleanup_virtualenv(project, bare=True) -> bool:
     else:
         removed = True
     if removed:
-        # PEP 832: drop the redirect only when it pointed at this
-        # environment; another tool's redirect stays.
+        # PEP 832: drop only a Pipenv-written (absolute) redirect for
+        # this environment; another tool's redirect stays.
         remove_venv_redirect(project, location)
     return removed
 

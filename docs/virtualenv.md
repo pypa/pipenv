@@ -90,8 +90,9 @@ editors and type checkers that understand PEP 832 find it without extra
 configuration. Reusing an existing environment does not add one, an existing
 `.venv` file or directory is never overwritten, and failing to write the
 redirect (for example in a read-only checkout) does not fail the command.
-`pipenv --rm` removes the redirect only when it points at the environment
-being removed; a redirect written by another tool is left alone.
+`pipenv --rm` removes only a Pipenv-written redirect (an absolute path)
+pointing at the environment being removed; a relative redirect written by
+another tool is left alone, even when it selects that environment.
 
 To opt out, set this in the Pipfile:
 
