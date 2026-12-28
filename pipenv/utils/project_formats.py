@@ -338,8 +338,8 @@ def _combine_entries(found):
 
     A category locks one version of a package. So this version has to satisfy
     every group, with the extras of all of them, wherever one of them needs it.
-    The lock has one marker for all of that. So an extra or a URL which only
-    some of the groups ask for must not have a narrower marker than the package.
+    The lock has one marker for all of that. Extras, URLs and index overrides
+    must apply wherever the package is required.
     ``found`` is a list of ``(category, name, entry)``.
     """
     from pipenv.patched.pip._vendor.packaging.markers import Marker
@@ -353,6 +353,7 @@ def _combine_entries(found):
     extras = {}  # the markers each extra is wanted with
     sources = []
     source_markers = set()
+    index_markers = set()
     combined = {}
     conflict = False
     for _category, _name, entry in found:
@@ -369,6 +370,8 @@ def _combine_entries(found):
             source_markers.add(marker)
             if source not in sources:
                 sources.append(source)
+        if "index" in spec:
+            index_markers.add(marker)
         # Whatever is left, such as an index, must not contradict another group.
         for key, value in spec.items():
             conflict |= combined.setdefault(key, value) != value
@@ -385,11 +388,11 @@ def _combine_entries(found):
         )
     elif any(
         wanted and None not in wanted and wanted != set(markers)
-        for wanted in (source_markers, *extras.values())
+        for wanted in (source_markers, index_markers, *extras.values())
     ):
         reason = (
-            "Pipenv locks one marker for a package, so an extra or a URL cannot have "
-            "a narrower one."
+            "Pipenv locks one marker for a package, so an extra, URL or index "
+            "cannot have a narrower one."
         )
     if reason:
         raise PipenvUsageError(_conflict_message(found, reason))

@@ -223,3 +223,21 @@ def test_include_that_cannot_be_locked(pipenv_instance_file_pypi, dev, message):
         assert result.returncode != 0
         assert message in " ".join((result.stdout + result.stderr).split())
         assert not (root / "pylock.toml").exists()
+
+
+@pytest.mark.install
+def test_lock_rejects_conditional_index_in_included_group(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        manifest = _write_including_manifest(
+            root, p.index_url, f"""{INCLUDE}, 'idna; sys_platform == "win32"'"""
+        )
+        with manifest.open("a", encoding="utf-8") as f:
+            f.write('[tool.pipenv.overrides.dev-packages.idna]\nindex = "local"\n')
+        result = p.pipenv("lock")
+        assert result.returncode != 0
+        output = " ".join((result.stdout + result.stderr).split())
+        assert "Cannot combine the requirements for idna" in output
+        assert "index='local' (group dev)" in output
+        assert "index cannot have a narrower one" in output
+        assert not (root / "pylock.toml").exists()

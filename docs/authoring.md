@@ -289,8 +289,8 @@ includes itself, `pipenv lock` fails and names the groups.
 
 A package also has one marker in the lock. So `demo` in one group and
 `demo[windows]; sys_platform == 'win32'` in the other can't be combined: the
-extra would be installed on every platform. The same applies to a URL that is
-only wanted on some platforms.
+extra would be installed on every platform. Pipenv also rejects a URL or
+index override that would extend beyond its platform marker.
 
 An edit of a group also updates the lock for the groups that include it.
 

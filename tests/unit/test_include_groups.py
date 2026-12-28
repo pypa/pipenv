@@ -183,6 +183,29 @@ def test_extra_that_another_group_wants_without_a_marker():
         assert data["dev-packages"] == {"demo": {"version": "*", "extras": ["windows"]}}
 
 
+@pytest.mark.parametrize("indexed_group", ["test", "dev-packages"])
+def test_index_with_a_narrower_marker_than_the_package(indexed_group):
+    windows = "six; sys_platform == 'win32'"
+    direct, included = ("six", windows) if indexed_group == "test" else (windows, "six")
+    groups = (
+        f'test = ["{included}"]\ndev = ["{direct}", {{include-group = "test"}}]\n'
+        f'[tool.pipenv.overrides.{indexed_group}.six]\nindex = "private"\n'
+    )
+    with pytest.raises(PipenvUsageError, match="index.*narrower"):
+        _expand(groups)
+
+
+def test_index_with_the_same_marker_as_the_package():
+    windows = "six; sys_platform == 'win32'"
+    groups = (
+        f'test = ["{windows}"]\ndev = ["{windows}", {{include-group = "test"}}]\n'
+        '[tool.pipenv.overrides.test.six]\nindex = "private"\n'
+    )
+    entry = _expand(groups)["dev-packages"]["six"]
+    assert entry["index"] == "private"
+    assert entry["markers"] == "sys_platform == 'win32'"
+
+
 def test_index_of_an_included_package():
     groups = (
         'test = ["six"]\ndev = ["six", {include-group = "test"}]\n'
