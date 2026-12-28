@@ -209,6 +209,38 @@ def test_allowlist_unparseable_vcs_source_fails_closed():
     assert [v.kind for v in violations] == ["source-not-allowed"]
 
 
+@pytest.mark.parametrize(
+    "source_ref",
+    [
+        "https://pypi.org/simple/../evil",
+        "https://pypi.org/simple/%2e%2e/evil",
+        "https://pypi.org/simple/..%2fevil",
+        "https://pypi.org/simple/%2e%2e%2fevil",
+    ],
+)
+def test_allowlist_dot_segments_cannot_escape_path_prefix(source_ref):
+    policy = Policy(allow_sources=["https://pypi.org/simple"])
+    violations = check_policy([make_entry(source_ref=source_ref)], policy)
+    assert [v.kind for v in violations] == ["source-not-allowed"]
+
+
+@pytest.mark.parametrize(
+    "source_ref",
+    [
+        "https://pypi.org/%73imple/six",
+        "https://pypi.org/simple/./six",
+        "https://pypi.org./simple/six",
+        "https://[::1]:8443/simple/six",
+    ],
+)
+def test_allowlist_normalizes_equivalent_sources(source_ref):
+    allow = (
+        "https://[::1]:8443/simple" if "::1" in source_ref else "https://pypi.org/simple"
+    )
+    policy = Policy(allow_sources=[allow])
+    assert check_policy([make_entry(source_ref=source_ref)], policy) == []
+
+
 def test_allowlist_violation_carries_entry_name_and_detail():
     policy = Policy(allow_sources=["https://pypi.org"])
     entries = [make_entry(name="six", source_ref="https://evil.example.com/simple")]
