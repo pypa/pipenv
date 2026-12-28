@@ -49,6 +49,104 @@ def warn_in_virtualenv(project):
         )
 
 
+def _venv_redirect_enabled(project):
+    settings = getattr(project, "settings", None)
+    if settings is not None:
+        try:
+            return settings.get("venv_redirect", True) is not False
+        except Exception:
+            pass
+    parsed = getattr(project.pipfile, "parsed", {}) or {}
+    return parsed.get("pipenv", {}).get("venv_redirect", True) is not False
+
+
+def write_venv_redirect(project, venv_path=None):
+    """Write a PEP 832 ``.venv`` redirect for a newly created environment.
+
+    Only for environments outside the project, only when no ``.venv``
+    exists yet, and never at the cost of failing the command: a read-only
+    project directory simply gets no redirect. Returns whether one was
+    written.
+    """
+    project_directory = getattr(project.pipfile, "project_directory", None)
+    if not project_directory or not _venv_redirect_enabled(project):
+        return False
+    project_dir = Path(project_directory)
+    venv = Path(venv_path or project.venv_locator.location)
+    try:
+        venv_resolved = venv.resolve()
+        if venv_resolved.is_relative_to(project_dir.resolve()):
+            return False
+    except (OSError, RuntimeError):
+        return False
+    redirect = project_dir / ".venv"
+    try:
+        # Exclusive creation: never overwrite a file or directory that
+        # Pipenv did not create, even if one appears concurrently.
+        with redirect.open("x", encoding="utf-8") as f:
+            f.write(f"{venv_resolved}\n")
+    except OSError:
+        return False
+    _print_git_ignore_hint(project_dir)
+    return True
+
+
+def _print_git_ignore_hint(project_dir):
+    """Hint once, at creation, when git is not ignoring the redirect.
+
+    Never edits ``.gitignore`` or ``.git/info/exclude``; stays silent
+    without git or outside a repository.
+    """
+    git = shutil.which("git")
+    if not git:
+        return
+    try:
+        inside = subprocess_run(
+            [git, "-C", str(project_dir), "rev-parse", "--is-inside-work-tree"]
+        )
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return
+        ignored = subprocess_run(
+            [git, "-C", str(project_dir), "check-ignore", "-q", "--", ".venv"]
+        )
+    except OSError:
+        return
+    if ignored.returncode == 0:
+        return
+    err.print("Created .venv pointing to this project's environment.")
+    err.print('Git isn\'t ignoring it. Add ".venv" (no trailing slash) to .gitignore.')
+    err.print('".venv/" would match only directories, not this redirect file.')
+
+
+def remove_venv_redirect(project, venv_path):
+    """Remove the ``.venv`` redirect only if it points at ``venv_path``.
+
+    A redirect written by another tool, a ``.venv`` directory, and a
+    symlinked redirect are all left untouched.
+    """
+    project_directory = getattr(project.pipfile, "project_directory", None)
+    if not project_directory:
+        return False
+    redirect = Path(project_directory) / ".venv"
+    try:
+        if redirect.is_symlink() or not redirect.is_file():
+            return False
+        target = redirect.read_bytes().decode("utf-8")
+        if target.endswith("\n"):
+            target = target[:-1].removesuffix("\r")
+        if not target.strip() or any(c in target for c in "\r\n\x00"):
+            return False
+        target_path = Path(target)
+        if not target_path.is_absolute():
+            target_path = Path(project_directory) / target_path
+        if target_path.resolve() != Path(venv_path).resolve():
+            return False
+        redirect.unlink()
+    except (OSError, UnicodeDecodeError, RuntimeError):
+        return False
+    return True
+
+
 def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv."""
     err.print("[bold]Creating a virtualenv for this project[/bold]")
@@ -159,6 +257,10 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
     virtualenv_path = Path(project.venv_locator.location)
     project_file_path = virtualenv_path / ".project"
     project_file_path.write_text(project.pipfile.project_directory, encoding="utf-8")
+
+    # PEP 832 stage 2: point editors at the new environment. Reusing an
+    # existing environment never reaches here, so it gains no redirect.
+    write_venv_redirect(project, virtualenv_path)
 
     from pipenv.environment import Environment
 
@@ -334,19 +436,26 @@ def cleanup_virtualenv(project, bare=True) -> bool:
     """Remove the virtualenv directory and report whether removal succeeded."""
     if not bare:
         console.print("[red]Environment creation aborted.[/red]")
+    location = project.venv_locator.location
     try:
         # Delete the virtualenv.
-        shutil.rmtree(project.venv_locator.location)
+        shutil.rmtree(location)
     except OSError as e:
         err.print(
             "[bold][red]Error:[/red][/bold] An error occurred while removing "
-            f"[green]{rich_escape(str(project.venv_locator.location))}[/green]!"
+            f"[green]{rich_escape(str(location))}[/green]!"
         )
         err.print(f"[cyan]{rich_escape(str(e))}[/cyan]")
         # A mounted volume stays, but a new virtualenv can be created in it once
         # everything in it is removed.
-        return _is_empty_dir(project.venv_locator.location)
-    return True
+        removed = _is_empty_dir(location)
+    else:
+        removed = True
+    if removed:
+        # PEP 832: drop the redirect only when it pointed at this
+        # environment; another tool's redirect stays.
+        remove_venv_redirect(project, location)
+    return removed
 
 
 def _is_empty_dir(path):

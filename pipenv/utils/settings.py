@@ -212,6 +212,13 @@ class Settings(MutableMapping):
         return self.lock_format == "pylock"
 
     @property
+    def venv_redirect(self) -> bool:
+        """Whether creating an out-of-project environment writes a PEP 832
+        ``.venv`` redirect file. ``[pipenv] venv_redirect = false`` opts out.
+        """
+        return self.get("venv_redirect", True) is not False
+
+    @property
     def resolver(self) -> str | None:
         """Return the configured resolver backend name from
         ``[pipenv] resolver = "..."`` in the Pipfile, or ``None`` if
