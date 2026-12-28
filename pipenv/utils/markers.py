@@ -56,9 +56,14 @@ class PipenvMarkers:
             markers.add(marker)
         combined_marker = None
         try:
-            # "and" binds tighter than "or", so group alternatives before joining.
+            # "and" binds tighter than "or", so group every segment before
+            # joining. Detecting alternatives by looking for " or " misses
+            # spellings the marker grammar accepts, such as
+            # "sys_platform=='linux'or platform_machine=='arm64'" or
+            # tab-separated alternatives, and would silently widen the
+            # combined constraint.
             combined_marker = cls.make_marker(
-                " and ".join(f"({m})" if " or " in m else m for m in sorted(markers))
+                " and ".join(f"({m})" for m in sorted(markers))
             )
         except RequirementError:
             pass  # Keep the original marker set when combination is invalid.
