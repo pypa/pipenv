@@ -15,6 +15,7 @@ never write the archives' contents to disk.
 import hashlib
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from email.parser import BytesParser
@@ -110,7 +111,14 @@ def _read_wheel_metadata(path: Path) -> bytes:
                     + ", ".join(sorted(matches))
                 )
             return archive.read(matches[0])
-    except zipfile.BadZipFile as exc:
+    except (
+        zipfile.BadZipFile,
+        RuntimeError,  # encrypted members
+        NotImplementedError,  # unsupported compression methods
+        EOFError,
+        OSError,
+        zlib.error,
+    ) as exc:
         raise DistributionError(
             f"{path.name}: not a readable wheel (zip) archive: {exc}"
         ) from exc
@@ -136,11 +144,18 @@ def _read_sdist_metadata(path: Path) -> bytes:
     try:
         if lowered.endswith(".tar.gz"):
             with tarfile.open(path, mode="r:gz") as archive:
-                names = [member.name for member in archive]
-                for candidate, _depth in _sdist_member_candidates(names):
-                    member = archive.getmember(candidate)
-                    if not member.isreg():
-                        continue
+                members = list(archive)
+                tar_candidates = [
+                    member
+                    for member in members
+                    if member.isreg() and list(_sdist_member_candidates([member.name]))
+                ]
+                if len(tar_candidates) > 1:
+                    raise DistributionError(
+                        f"{path.name}: multiple PKG-INFO entries found: "
+                        + ", ".join(sorted(m.name for m in tar_candidates))
+                    )
+                for member in tar_candidates:
                     handle = archive.extractfile(member)
                     if handle is None:
                         continue
@@ -150,7 +165,16 @@ def _read_sdist_metadata(path: Path) -> bytes:
                 )
         elif lowered.endswith(".zip"):
             with zipfile.ZipFile(path) as archive:
-                for candidate, _depth in _sdist_member_candidates(archive.namelist()):
+                zip_candidates = [
+                    candidate
+                    for candidate, _depth in _sdist_member_candidates(archive.namelist())
+                ]
+                if len(zip_candidates) > 1:
+                    raise DistributionError(
+                        f"{path.name}: multiple PKG-INFO entries found: "
+                        + ", ".join(sorted(zip_candidates))
+                    )
+                for candidate in zip_candidates:
                     return archive.read(candidate)
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
@@ -158,7 +182,15 @@ def _read_sdist_metadata(path: Path) -> bytes:
         else:
             # Unreachable: kind detection ran first, but stay defensive.
             raise DistributionError(f"{path.name}: unsupported sdist extension")
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError, OSError) as exc:
+    except (
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        RuntimeError,  # encrypted members
+        NotImplementedError,  # unsupported compression methods
+        EOFError,
+        OSError,
+        zlib.error,
+    ) as exc:
         raise DistributionError(
             f"{path.name}: not a readable sdist archive: {exc}"
         ) from exc
@@ -169,6 +201,11 @@ def _parse_metadata(path: Path, raw: bytes):
         message = BytesParser(policy=email_policy).parsebytes(raw)
     except Exception as exc:  # email parser is lenient; guard anyway
         raise DistributionError(f"{path.name}: unparseable metadata: {exc}") from exc
+    for field in ("Name", "Version"):
+        if len(message.get_all(field, [])) > 1:
+            raise DistributionError(
+                f"{path.name}: metadata has duplicate {field!r} fields"
+            )
     name = (message.get("Name") or "").strip()
     version = (message.get("Version") or "").strip()
     if not name:
@@ -273,10 +310,12 @@ def validate_selection(files: list | None) -> list[DistributionInfo]:
                 f"duplicate file selected: {path} (same as {seen_paths[resolved]})"
             )
         seen_paths[resolved] = path
-        basename = path.name
+        # Upload targets and case-insensitive filesystems treat
+        # case-variant basenames as the same file.
+        basename = path.name.casefold()
         if basename in seen_basenames:
             raise DistributionError(
-                f"duplicate filename selected: {basename!r} "
+                f"duplicate filename selected: {path.name!r} "
                 f"({seen_basenames[basename]} and {path})"
             )
         seen_basenames[basename] = path
