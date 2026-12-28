@@ -1462,6 +1462,39 @@ class TestNameDiscoveryParsersMalformedInput:
         )
         assert self._setup(content) == "mypkg"
 
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ("metadata.update(name='new')", "new"),
+            ("metadata.update({'name': 'new'})", "new"),
+            ("metadata.update(version='1.0')", "old"),
+            ("metadata.update(name=get_name())", None),
+            ("metadata.update(runtime_values)", None),
+            ("metadata['name'] = get_name()", None),
+            ("metadata = load_metadata()", None),
+            ("metadata.clear()", None),
+            ("metadata.pop('name')", None),
+            ("metadata.pop('version', None)", "old"),
+            ("metadata |= other", None),
+            ("metadata.update(**other)", None),
+            ("del metadata['name']", None),
+            ("metadata.update(name='new')\nmetadata['name'] = 'last'", "last"),
+        ],
+    )
+    def test_setup_py_metadata_changes(self, change, expected):
+        content = (
+            f"metadata = {{'name': 'old'}}\n{change}\nsetup(name=metadata['name'])\n"
+        )
+        assert self._setup(content) == expected
+
+    def test_setup_py_ignores_later_assignment(self):
+        content = (
+            "metadata = {'name': 'old'}\n"
+            "setup(name=metadata['name'])\n"
+            "metadata['name'] = 'later'\n"
+        )
+        assert self._setup(content) == "old"
+
     def test_setup_py_exec_filled_about_is_undetermined_not_key(self):
         # The requests-style about dict is filled by exec() at runtime; the
         # literal key must not be reported as the package name.

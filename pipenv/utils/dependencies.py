@@ -1008,44 +1008,86 @@ def parse_pkginfo_file(content: str):
     return None
 
 
+def _setup_string(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _update_setup_dict(values, mapping):
+    """Keep only string values still known after a dictionary update."""
+    if not isinstance(mapping, ast.Dict):
+        values.clear()
+        return
+    for key, value in zip(mapping.keys, mapping.values, strict=True):
+        name = _setup_string(key)
+        if name is None:  # An unpack or computed key can replace any earlier value.
+            values.clear()
+        else:
+            values[name] = _setup_string(value)
+
+
 def parse_setup_file(content):
-    # A dictionary to store variable names and their values
     variables = {}
-    # Dict-of-str assignments, for name=about["__title__"] style definitions
     dict_variables = {}
     try:
         tree = ast.parse(content)
-        for node in ast.walk(tree):
-            # Extract variable assignments and store them
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
+        # ast.walk is breadth-first. A later assignment must not precede an
+        # earlier update() or setup() call just because it is less nested.
+        nodes = (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign, ast.Call))
+        )
+        for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign)):
+                value = node.value if isinstance(node, ast.Assign) else None
+                targets = (
+                    [node.target] if isinstance(node, ast.AugAssign) else node.targets
+                )
+                for target in targets:
                     if isinstance(target, ast.Name):
-                        if isinstance(node.value, ast.Constant) and isinstance(
-                            node.value.value, str
-                        ):
-                            variables[target.id] = node.value.value
-                        elif isinstance(node.value, ast.Dict):
-                            dict_variables[target.id] = {
-                                key.value: value.value
-                                for key, value in zip(
-                                    node.value.keys, node.value.values, strict=True
-                                )
-                                if isinstance(key, ast.Constant)
-                                and isinstance(key.value, str)
-                                and isinstance(value, ast.Constant)
-                                and isinstance(value.value, str)
-                            }
-                    elif (
-                        isinstance(target, ast.Subscript)
-                        and isinstance(target.value, ast.Name)
-                        and isinstance(target.slice, ast.Constant)
-                        and isinstance(target.slice.value, str)
-                        and isinstance(node.value, ast.Constant)
-                        and isinstance(node.value.value, str)
+                        variables.pop(target.id, None)
+                        dict_variables.pop(target.id, None)
+                        if isinstance(value, ast.Dict):
+                            _update_setup_dict(
+                                dict_variables.setdefault(target.id, {}), value
+                            )
+                        elif (literal := _setup_string(value)) is not None:
+                            variables[target.id] = literal
+                    elif isinstance(target, ast.Subscript) and isinstance(
+                        target.value, ast.Name
                     ):
-                        dict_variables.setdefault(target.value.id, {})[
-                            target.slice.value
-                        ] = node.value.value
+                        values = dict_variables.setdefault(target.value.id, {})
+                        key = _setup_string(target.slice)
+                        if key is None:
+                            values.clear()
+                        else:
+                            values[key] = _setup_string(value)
+
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in dict_variables
+            ):
+                values = dict_variables[node.func.value.id]
+                if node.func.attr == "update":
+                    for arg in node.args:
+                        _update_setup_dict(values, arg)
+                    for kw in node.keywords:
+                        if kw.arg is None:
+                            _update_setup_dict(values, kw.value)
+                        else:
+                            values[kw.arg] = _setup_string(kw.value)
+                elif node.func.attr == "pop" and node.args:
+                    key = _setup_string(node.args[0])
+                    if key is None:
+                        values.clear()
+                    else:
+                        values.pop(key, None)
+                elif node.func.attr in ("clear", "popitem"):
+                    values.clear()
 
             # Check function calls to extract the 'name' attribute from the setup function
             if isinstance(node, ast.Call):
