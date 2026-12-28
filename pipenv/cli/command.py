@@ -713,6 +713,7 @@ def cmd_pylock(args, state):
                 lockfile_path=project.lockfile.location,
                 pylock_path=output_path,
                 dev_groups=groups,
+                record_attestation_identities=project.settings.record_attestation_identities,
             )
             pylock_file.write()
             console.print(
