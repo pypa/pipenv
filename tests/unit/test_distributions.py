@@ -522,7 +522,12 @@ def test_sdist_tarball_windows_separator_link_rejected(tmp_path, link_type, targ
         "demo_pkg/../../evil.py",
         "demo_pkg-1.0.0.data/scripts/../../../evil.py",
         "/tmp/evil.py",
+        # Exactly double-rooted: PurePosixPath parts start with "//".
+        "//evil.py",
         "C:/evil.py",
+        # Drive-relative: first component continues past the colon.
+        "C:evil.py",
+        "C:demo_pkg/evil.py",
         # A Windows extractor reads ``\\`` as a separator.
         "demo_pkg\\..\\..\\evil.py",
     ],
@@ -536,7 +541,15 @@ def test_wheel_escaping_member_rejected(tmp_path, member):
 
 
 @pytest.mark.parametrize(
-    "target", ["../../etc", "/etc/passwd", "C:/Windows", "..\\..\\etc"]
+    "target",
+    [
+        "../../etc",
+        "/etc/passwd",
+        "//etc/passwd",
+        "C:/Windows",
+        "C:Windows",
+        "..\\..\\etc",
+    ],
 )
 def test_wheel_escaping_symlink_rejected(tmp_path, target):
     wheel = _make_wheel(tmp_path)

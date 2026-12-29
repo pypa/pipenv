@@ -151,11 +151,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     """
     for info in archive.infolist():
         parts = _normalized_member_parts(info.filename)
-        if (
-            parts is None
-            or (not parts and ".." in PurePosixPath(info.filename).parts)
-            or (parts and len(parts[0]) == 2 and parts[0][1] == ":")
-        ):
+        if parts is None or (not parts and ".." in PurePosixPath(info.filename).parts):
             raise DistributionError(
                 f"{path.name}: wheel member {info.filename!r} is outside the archive root"
             )
@@ -164,15 +160,9 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
             target = archive.read(info).decode("utf-8", "surrogateescape")
             prefix = parts[:-1] if parts else ()
             joined = "/".join([*prefix, target]) if prefix else target
-            target_parts = PurePosixPath(target).parts
             resolved = (
                 None
-                if PurePosixPath(target).is_absolute()
-                or (
-                    target_parts
-                    and len(target_parts[0]) == 2
-                    and target_parts[0][1] == ":"
-                )
+                if PurePosixPath(target).is_absolute() or _has_drive_prefix(target)
                 else _normalized_member_parts(joined)
             )
             if resolved is None:
@@ -197,6 +187,22 @@ def _sdist_member_candidates(names: Iterable[str]):
             yield name, 2
 
 
+def _has_drive_prefix(name: str) -> bool:
+    """True for Windows drive-prefixed paths, absolute or drive-relative.
+
+    ``C:/evil`` and the drive-relative ``C:evil`` / ``C:demo/evil`` all
+    start with a component whose second character is a colon; checking
+    only an exactly two-character first component misses the latter.
+    """
+    parts = PurePosixPath(name).parts
+    return (
+        bool(parts)
+        and len(parts[0]) >= 2
+        and parts[0][0].isalpha()
+        and parts[0][1] == ":"
+    )
+
+
 def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
     """Collapse ``.``/``..`` segments of an archive member name.
 
@@ -210,10 +216,12 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
     """
     if "\\" in name:
         return None
+    # is_absolute() also covers the exactly double-rooted "//evil"
+    # form, whose first part is "//" rather than "/".
+    if PurePosixPath(name).is_absolute() or _has_drive_prefix(name):
+        return None
     parts: list[str] = []
     for part in PurePosixPath(name).parts:
-        if part == "/":
-            return None
         if part == ".":
             continue
         if part == "..":
@@ -262,7 +270,7 @@ def _check_sdist_link_target(
     target is normalized the same way: symlink targets resolve against
     the link's directory, hardlink targets against the archive root.
     """
-    if PurePosixPath(target).is_absolute():
+    if PurePosixPath(target).is_absolute() or _has_drive_prefix(target):
         resolved = None
     else:
         base = _normalized_member_parts(name) or ()
