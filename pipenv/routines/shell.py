@@ -182,6 +182,9 @@ def _run_script_sequence(script, env, verbose=False):
         # don't bleed into subsequent steps.
         sub, sub_inline_env = sub.with_extracted_env_vars()
         sub_string_env = {**string_env, **sub_inline_env}
+        # The step's own PATH comes first. The original one stays behind it, because
+        # $PATH isn't expanded in ``PATH=./bin:$PATH tool``.
+        search_path = os.pathsep.join(p for p in (sub_inline_env.get("PATH"), path) if p)
 
         expanded_args = _expand_script_args(sub, sub_string_env)
         cmd_args = [sub.command] + expanded_args
@@ -196,7 +199,7 @@ def _run_script_sequence(script, env, verbose=False):
         if os.name == "nt":
             # On Windows mirror _launch_windows_subprocess: try direct
             # CreateProcess first, fall back to shell=True.
-            command_path = system_which(sub.command, path=path)
+            command_path = system_which(sub.command, path=search_path)
             sub.cmd_args[1:] = expanded_args
             if command_path:
                 try:
@@ -214,7 +217,7 @@ def _run_script_sequence(script, env, verbose=False):
                     sub.cmdify(), shell=True, env=sub_string_env, check=False
                 )
         else:
-            command_path = system_which(sub.command, path=path)
+            command_path = system_which(sub.command, path=search_path)
             if command_path:
                 result = subprocess.run(
                     [command_path, *expanded_args],
