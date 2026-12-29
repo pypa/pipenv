@@ -360,6 +360,161 @@ def test_sdist_zip_root_pkg_info_legacy_accepted(tmp_path):
     assert inspect_distribution(sdist).normalized_name == "demo"
 
 
+@pytest.mark.parametrize(
+    "members",
+    [
+        # Legacy root PKG-INFO must not bless a second root in zip sdists
+        # either; the tarball path already rejected this layout.
+        ["PKG-INFO", "other-9.0/pyproject.toml"],
+        # ``..`` segments are judged by where the member lands, not by
+        # its first segment.
+        ["demo-1.0/PKG-INFO", "demo-1.0/../other-9.0/pyproject.toml"],
+        ["demo-1.0/PKG-INFO", "demo-1.0/sub/../../other-9.0/pyproject.toml"],
+        ["demo-1.0/PKG-INFO", "demo-1.0/../../evil.py"],
+    ],
+)
+def test_sdist_zip_members_outside_top_level_rejected(tmp_path, members):
+    sdist = tmp_path / "demo-1.0.zip"
+    with zipfile.ZipFile(sdist, "w") as archive:
+        for name in members:
+            data = (
+                "Name: demo\nVersion: 1.0\n"
+                if name.endswith("PKG-INFO")
+                else "[project]\n"
+            )
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="outside"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "demo-1.0/../other-9.0/pyproject.toml",
+        "demo-1.0/../../evil.py",
+    ],
+)
+def test_sdist_tarball_dotdot_members_rejected(tmp_path, member):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name, data in [
+            ("demo-1.0/PKG-INFO", b"Name: demo\nVersion: 1.0\n"),
+            (member, b"[project]\n"),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    with pytest.raises(DistributionError, match="outside"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "link_type,target",
+    [
+        (tarfile.SYMTYPE, "/etc"),
+        (tarfile.SYMTYPE, "../../etc"),
+        (tarfile.LNKTYPE, "other-9.0/pyproject.toml"),
+    ],
+)
+def test_sdist_tarball_escaping_link_rejected(tmp_path, link_type, target):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        data = b"Name: demo\nVersion: 1.0\n"
+        info = tarfile.TarInfo("demo-1.0/PKG-INFO")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("demo-1.0/link")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="points outside"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_tarball_internal_link_and_dotdot_accepted(tmp_path):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name, data in [
+            ("demo-1.0/PKG-INFO", b"Name: demo\nVersion: 1.0\n"),
+            ("demo-1.0/sub/../pyproject.toml", b"[project]\n"),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("demo-1.0/link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "pyproject.toml"
+        archive.addfile(link)
+    assert inspect_distribution(sdist).normalized_name == "demo"
+
+
+def test_sdist_zip_escaping_symlink_rejected(tmp_path):
+    sdist = tmp_path / "demo-1.0.zip"
+    with zipfile.ZipFile(sdist, "w") as archive:
+        archive.writestr("demo-1.0/PKG-INFO", "Name: demo\nVersion: 1.0\n")
+        link = zipfile.ZipInfo("demo-1.0/link")
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        archive.writestr(link, "/etc")
+    with pytest.raises(DistributionError, match="points outside"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # A Windows extractor reads ``\`` as a separator, so these land
+        # outside the top-level directory even though POSIX parsing sees
+        # a single in-root segment.
+        ["demo-1.0/PKG-INFO", "demo-1.0/..\\other-9.0\\pyproject.toml"],
+        ["demo-1.0/PKG-INFO", "demo-1.0/sub\\..\\..\\evil.py"],
+        ["PKG-INFO", "other-9.0\\pyproject.toml"],
+    ],
+)
+def test_sdist_zip_windows_separator_members_rejected(tmp_path, members):
+    sdist = tmp_path / "demo-1.0.zip"
+    with zipfile.ZipFile(sdist, "w") as archive:
+        for name in members:
+            data = (
+                "Name: demo\nVersion: 1.0\n"
+                if name.endswith("PKG-INFO")
+                else "[project]\n"
+            )
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="outside"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "link_type,target",
+    [
+        (tarfile.SYMTYPE, "..\\..\\etc"),
+        (tarfile.LNKTYPE, "other-9.0\\pyproject.toml"),
+    ],
+)
+def test_sdist_tarball_windows_separator_link_rejected(tmp_path, link_type, target):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        data = b"Name: demo\nVersion: 1.0\n"
+        info = tarfile.TarInfo("demo-1.0/PKG-INFO")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("demo-1.0/link")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="points outside"):
+        inspect_distribution(sdist)
+
+
 def test_sdist_top_level_escaped_name_accepted(tmp_path):
     sdist = _make_sdist_tarball(tmp_path, top_dir="Demo_Pkg-1.0")
     assert inspect_distribution(sdist).normalized_name == "demo-pkg"

@@ -150,6 +150,34 @@ def _sdist_member_candidates(names: Iterable[str]):
             yield name, 2
 
 
+def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
+    """Collapse ``.``/``..`` segments of an archive member name.
+
+    Returns ``None`` when the name is absolute or climbs above the
+    archive root, so ``demo-1.0/../other-9.0/x`` is judged by where it
+    lands (``other-9.0/x``), not by its first segment. Backslashes are
+    rejected outright: ``PurePosixPath`` treats them as ordinary
+    characters, but a Windows extractor reads them as separators, so
+    ``demo-1.0/..\\other-9.0/x`` would land outside the root while
+    looking like a single in-root segment here.
+    """
+    if "\\" in name:
+        return None
+    parts: list[str] = []
+    for part in PurePosixPath(name).parts:
+        if part == "/":
+            return None
+        if part == ".":
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        parts.append(part)
+    return tuple(parts)
+
+
 def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> None:
     """Reject sdist members outside PKG-INFO's top-level directory.
 
@@ -157,22 +185,53 @@ def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> 
     ``.tar.gz`` archives, so checking only PKG-INFO's parent is not enough:
     project files under a second root (or under any root when PKG-INFO sits
     at the archive root) must not pass. The directory entry itself and
-    leading ``./`` prefixes are allowed.
+    leading ``./`` prefixes are allowed. Member names are normalized
+    first, so ``root/../other/...`` cannot smuggle a second root past
+    the first-segment check.
     """
     for name in names:
-        parts = tuple(part for part in PurePosixPath(name).parts if part != ".")
-        if not parts:
+        parts = _normalized_member_parts(name)
+        if parts is not None and not parts and ".." not in PurePosixPath(name).parts:
             continue
         if root is None:
-            outside = len(parts) > 1 or parts[0] in ("..", "/")
+            outside = parts is None or len(parts) > 1
             expected = "the archive root"
         else:
-            outside = parts[0] != root
+            outside = parts is None or not parts or parts[0] != root
             expected = f"the sdist top-level directory {root!r}"
         if outside:
             raise DistributionError(
                 f"{path.name}: sdist member {name!r} is outside {expected}"
             )
+
+
+def _check_sdist_link_target(
+    path: Path, name: str, target: str, root: str | None, *, relative_to_member: bool
+) -> None:
+    """Reject a link member whose target lands outside the top-level root.
+
+    A symlink inside the root pointing out of it (plus a later member
+    written through the link) escapes the member-name check, so the
+    target is normalized the same way: symlink targets resolve against
+    the link's directory, hardlink targets against the archive root.
+    """
+    if PurePosixPath(target).is_absolute():
+        resolved = None
+    else:
+        base = _normalized_member_parts(name) or ()
+        prefix = base[:-1] if relative_to_member else ()
+        joined = "/".join([*prefix, target]) if prefix else target
+        resolved = _normalized_member_parts(joined)
+    if root is None:
+        outside = resolved is None or len(resolved) > 1
+        expected = "the archive root"
+    else:
+        outside = resolved is None or not resolved or resolved[0] != root
+        expected = f"the sdist top-level directory {root!r}"
+    if outside:
+        raise DistributionError(
+            f"{path.name}: sdist link {name!r} points outside {expected}: {target!r}"
+        )
 
 
 def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
@@ -200,6 +259,15 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     )
                     root = parts[0] if len(parts) == 2 else None
                     _check_sdist_members(path, [m.name for m in members], root)
+                    for link in members:
+                        if link.issym() or link.islnk():
+                            _check_sdist_link_target(
+                                path,
+                                link.name,
+                                link.linkname,
+                                root,
+                                relative_to_member=link.issym(),
+                            )
                     return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
@@ -220,8 +288,18 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(candidate).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
-                    if root is not None:
-                        _check_sdist_members(path, archive.namelist(), root)
+                    _check_sdist_members(path, archive.namelist(), root)
+                    for info in archive.infolist():
+                        # Unix symlink members carry the target as content.
+                        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                            target = archive.read(info).decode("utf-8", "surrogateescape")
+                            _check_sdist_link_target(
+                                path,
+                                info.filename,
+                                target,
+                                root,
+                                relative_to_member=True,
+                            )
                     return archive.read(candidate), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
