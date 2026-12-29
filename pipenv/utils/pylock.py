@@ -6,6 +6,7 @@ as specified in PEP 751 (A file format to record Python dependencies for
 installation reproducibility).
 """
 
+import copy
 import datetime
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import (
     Any,
 )
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from pipenv.utils import err
 from pipenv.utils.fileutils import path_to_url
@@ -64,6 +65,8 @@ class PylockFile:
         dev_groups: list[str] | None = None,
         resolver_files: Mapping[Any, Sequence[Any]] | None = None,
         lockfile_data: Mapping[str, Any] | None = None,
+        record_attestation_identities: bool = False,
+        previous_pylock: "PylockFile | None" = None,
     ) -> "PylockFile":
         """Create a PylockFile from a Pipfile.lock file.
 
@@ -76,6 +79,12 @@ class PylockFile:
                 Simple API request; the rest are looked up as before.
             lockfile_data: Pipfile.lock content to convert instead of reading
                 ``lockfile_path``, which then need not exist (GH-6910).
+            record_attestation_identities: When True, fetch PEP 740 provenance
+                documents from the index and record publisher identities under
+                ``[[packages.attestation-identities]]`` (GH-7069). Off by default.
+            previous_pylock: Existing lock file to preserve foreign attestation
+                identities from and to diff identity changes against when relocking.
+                Loaded from ``pylock_path`` automatically if present and not supplied.
 
         Returns:
             A PylockFile instance
@@ -94,6 +103,8 @@ class PylockFile:
             pylock_path = lockfile_path.parent / "pylock.toml"
         elif isinstance(pylock_path, str):
             pylock_path = Path(pylock_path)
+
+        previous_pylock = _load_previous_pylock(pylock_path, previous_pylock)
 
         # Default dev groups
         if dev_groups is None:
@@ -177,6 +188,8 @@ class PylockFile:
         # Guard every category, including default, so an unconditional shared
         # dependency can be recovered when installing a custom category alone.
         entries_by_name: dict[str, Any] = {}
+        simple_provenance_cache: dict[tuple[str, str], dict[str, str]] = {}
+        provenance_doc_cache: dict[str, list[dict[str, Any]]] = {}
         for section, groups in category_groups.items():
             group_marker = " or ".join(
                 f"'{group}' in dependency_groups" for group in groups
@@ -251,6 +264,7 @@ class PylockFile:
                     source_info = source_map.get(package_data.get("index"))
                     if source_info is None and sources:
                         source_info = sources[0]
+                    provenance_urls: dict[str, str] | None = None
                     files = _files_from_resolver(
                         (resolver_files or {}).get(
                             resolver_files_key(name, version, package_data.get("index"))
@@ -259,8 +273,12 @@ class PylockFile:
                         hashes,
                     )
                     if files is None:
-                        files = _files_for_lockfile_hashes(
-                            name, package["index"], hashes, source_info
+                        files, provenance_urls = _lookup_lockfile_files(
+                            name,
+                            package["index"],
+                            hashes,
+                            source_info,
+                            record_attestation_identities=record_attestation_identities,
                         )
                     files = _require_pylock_files(files, name, package["index"])
                     wheels = [item for item in files if item["name"].endswith(".whl")]
@@ -283,7 +301,24 @@ class PylockFile:
                     if unmatched:
                         package["tool"] = {"pipenv": {"hashes": unmatched}}
 
+                    _maybe_record_attestation_identities(
+                        package,
+                        name=normalized_name,
+                        recorded_files=recorded_files,
+                        source=source_info,
+                        record_attestation_identities=record_attestation_identities,
+                        provenance_urls=provenance_urls,
+                        simple_cache=simple_provenance_cache,
+                        provenance_cache=provenance_doc_cache,
+                    )
+
                 pylock_data["packages"].append(package)
+
+        _reconcile_previous_attestation_identities(
+            previous_pylock,
+            pylock_data["packages"],
+            record_attestation_identities=record_attestation_identities,
+        )
 
         # Add tool.pipenv section with metadata
         # TODO(T_F.8): surface ``[tool.pipenv] resolver = "..."`` here
@@ -609,6 +644,11 @@ class PylockFile:
                         check_string_fields(wheel, wheel_label, ("name", "url", "path"))
 
         errors.extend(
+            f"{label}: {error}"
+            for error in _attestation_identities_validation_errors(package)
+        )
+
+        errors.extend(
             f"{label}: {error}" for error in _tool_hashes_validation_errors(package)
         )
         return errors
@@ -868,7 +908,7 @@ class PylockFile:
                         if key in package:
                             pkg_table[key] = package[key]
 
-                    # Add remaining keys except wheels and sdist
+                    # Add remaining keys except wheels, sdist, attestation-identities, and tool
                     for k, v in package.items():
                         if k not in {
                             "name",
@@ -877,6 +917,8 @@ class PylockFile:
                             "requires-python",
                             "wheels",
                             "sdist",
+                            "attestation-identities",
+                            "tool",
                         }:
                             pkg_table[k] = v
 
@@ -923,6 +965,16 @@ class PylockFile:
                             sdist_table["hashes"] = hashes_table
 
                         pkg_table["sdist"] = sdist_table
+
+                    # Add attestation-identities as [[packages.attestation-identities]]
+                    if package.get("attestation-identities"):
+                        pkg_table["attestation-identities"] = _attestation_identities_aot(
+                            package["attestation-identities"]
+                        )
+
+                    # Add per-package tool table last so subtables follow scalar keys
+                    if "tool" in package:
+                        pkg_table["tool"] = package["tool"]
 
                     doc["packages"].append(pkg_table)
 
@@ -2068,7 +2120,643 @@ def _utc_datetime(value: str) -> datetime.datetime:
     return parsed.astimezone(datetime.UTC)
 
 
-def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
+_PROVENANCE_ACCEPT = "application/vnd.pypi.integrity.v1+json, application/json"
+
+
+def _load_previous_pylock(
+    pylock_path: Path, previous_pylock: PylockFile | None
+) -> PylockFile | None:
+    if previous_pylock is not None or not pylock_path.is_file():
+        return previous_pylock
+    try:
+        return PylockFile.from_path(pylock_path)
+    except (PylockError, OSError):
+        return None
+
+
+def _lookup_lockfile_files(
+    name: str,
+    index_url: str,
+    hashes: list[str],
+    source_info: dict[str, Any] | None,
+    *,
+    record_attestation_identities: bool,
+) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    if record_attestation_identities:
+        provenance_urls: dict[str, str] = {}
+        files = _files_for_lockfile_hashes(
+            name,
+            index_url,
+            hashes,
+            source_info,
+            provenance_out=provenance_urls,
+        )
+        return files, provenance_urls
+    return _files_for_lockfile_hashes(name, index_url, hashes, source_info), None
+
+
+def _maybe_record_attestation_identities(
+    package: dict[str, Any],
+    *,
+    name: str,
+    recorded_files: list[dict[str, Any]],
+    source: dict[str, Any] | None,
+    record_attestation_identities: bool,
+    provenance_urls: dict[str, str] | None,
+    simple_cache: dict[tuple[str, str], dict[str, str]],
+    provenance_cache: dict[str, list[dict[str, Any]]],
+) -> None:
+    if not record_attestation_identities:
+        return
+    identities = _fetch_package_attestation_identities(
+        name=name,
+        index_url=package["index"],
+        recorded_files=recorded_files,
+        source=source,
+        provenance_urls=provenance_urls,
+        simple_cache=simple_cache,
+        provenance_cache=provenance_cache,
+    )
+    if identities:
+        package["attestation-identities"] = identities
+
+
+def _reconcile_previous_attestation_identities(
+    previous_pylock: PylockFile | None,
+    new_packages: list[dict[str, Any]],
+    *,
+    record_attestation_identities: bool,
+) -> None:
+    if previous_pylock is None:
+        return
+    _preserve_existing_attestation_identities(
+        previous_pylock,
+        new_packages,
+        record_attestation_identities=record_attestation_identities,
+    )
+    _warn_attestation_identity_changes(
+        previous_pylock,
+        new_packages,
+        record_attestation_identities=record_attestation_identities,
+    )
+
+
+def _attestation_identities_validation_errors(package: Mapping[str, Any]) -> list[str]:
+    identities = package.get("attestation-identities")
+    if identities is None:
+        return []
+    if not isinstance(identities, list):
+        return ["attestation-identities must be an array of tables"]
+    errors: list[str] = []
+    for id_index, identity in enumerate(identities):
+        id_label = f"attestation-identities[{id_index}]"
+        if not isinstance(identity, dict):
+            errors.append(f"{id_label} must be a table")
+            continue
+        kind = identity.get("kind")
+        if not isinstance(kind, str) or not kind:
+            errors.append(f"{id_label}.kind must be a non-empty string")
+    return errors
+
+
+def _attestation_identities_aot(identities: Sequence[Mapping[str, Any]]):
+    identities_aot = tomlkit.aot()
+    for identity in identities:
+        id_table = tomlkit.table()
+        if "kind" in identity:
+            id_table["kind"] = identity["kind"]
+        for id_key, id_value in identity.items():
+            if id_key != "kind" and id_value is not None:
+                id_table[id_key] = id_value
+        identities_aot.append(id_table)
+    return identities_aot
+
+
+def _redact_url_for_output(url: str) -> str:
+    """Strip userinfo, query and fragment before mentioning a URL in diagnostics."""
+    try:
+        parts = urlsplit(str(url))
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    except ValueError:
+        return "<unparseable-url>"
+
+
+_MAX_PROVENANCE_REDIRECTS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+
+
+def _validate_provenance_url(url: Any, *, label: str) -> str:
+    """Validate that *url* is a fully qualified HTTPS PEP 740 provenance URL.
+
+    PEP 740 requires ``provenance`` locations in Simple API responses to be
+    fully qualified URLs with a secure origin (no relative paths, no ``http://``,
+    no ``file://``, and no malformed host, port, or control characters).
+    """
+    if not isinstance(url, str) or not url:
+        raise PylockGenerationError(
+            f"Invalid provenance URL for {label}: expected a non-empty HTTPS URL"
+        )
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise PylockGenerationError(
+            f"Invalid provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        )
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        hostname = parts.hostname
+    except ValueError as error:
+        raise PylockGenerationError(
+            f"Malformed provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        ) from error
+    if port is not None and not 0 < port <= 65535:
+        raise PylockGenerationError(
+            f"Malformed provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        )
+    if parts.scheme.lower() != "https" or not hostname:
+        raise PylockGenerationError(
+            f"Provenance URL for {label} must be a fully qualified HTTPS URL, "
+            f"got {_redact_url_for_output(url)!r}"
+        )
+    return url
+
+
+def _simple_api_provenance_urls(
+    response, *, package_name: str, strict: bool = False
+) -> dict[str, str]:
+    """Extract PEP 740 provenance URLs from a PEP 691 JSON Simple API response.
+
+    Returns a mapping keyed by ``sha256:<digest>`` and ``filename:<name>`` so
+    locked files can be matched by digest first and filename as fallback.
+    When ``strict`` is True, malformed JSON or a non-HTTPS/malformed provenance
+    URL raises :class:`PylockGenerationError` instead of looking like "no attestation".
+    """
+    if "json" not in response.headers.get("Content-Type", "").lower():
+        return {}
+    try:
+        payload = json.loads(response.content)
+    except (TypeError, ValueError) as error:
+        if strict:
+            raise PylockGenerationError(
+                f"Could not parse Simple API JSON for package {package_name!r} "
+                f"while checking provenance: {error}"
+            ) from error
+        return {}
+    if not isinstance(payload, dict):
+        if strict:
+            raise PylockGenerationError(
+                f"Invalid Simple API JSON for package {package_name!r} "
+                "while checking provenance: expected an object"
+            )
+        return {}
+    files = payload.get("files")
+    if files is None:
+        return {}
+    if not isinstance(files, list):
+        if strict:
+            raise PylockGenerationError(
+                f"Invalid Simple API JSON for package {package_name!r} "
+                "while checking provenance: 'files' must be a list"
+            )
+        return {}
+
+    urls: dict[str, str] = {}
+    for file in files:
+        if not isinstance(file, dict):
+            continue
+        provenance = file.get("provenance")
+        if provenance is None:
+            continue
+        try:
+            validated = _validate_provenance_url(
+                provenance, label=f"package {package_name!r}"
+            )
+        except PylockGenerationError:
+            if strict:
+                raise
+            continue
+        hashes = file.get("hashes")
+        if isinstance(hashes, dict):
+            digest = hashes.get("sha256")
+            if isinstance(digest, str) and digest:
+                urls[f"sha256:{digest.lower()}"] = validated
+        filename = file.get("filename")
+        if isinstance(filename, str) and filename:
+            urls[f"filename:{filename}"] = validated
+    return urls
+
+
+def _clean_publisher_identity(publisher: Any, *, label: str) -> dict[str, Any]:
+    """Validate and copy a PEP 740 publisher object for TOML serialization.
+
+    Preserves ``kind`` and every non-null publisher key unchanged. Keys with
+    ``None`` values are omitted because TOML has no null type.
+    """
+    if not isinstance(publisher, dict):
+        raise PylockGenerationError(
+            f"Invalid provenance document for {label}: publisher must be an object"
+        )
+    kind = publisher.get("kind")
+    if not isinstance(kind, str) or not kind:
+        raise PylockGenerationError(
+            f"Invalid provenance document for {label}: publisher.kind must be a non-empty string"
+        )
+
+    def _strip_none(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: _strip_none(v) for k, v in value.items() if v is not None}
+        if isinstance(value, list):
+            return [_strip_none(item) for item in value if item is not None]
+        return value
+
+    return _strip_none(publisher)
+
+
+def _dedupe_identities(identities: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate attestation identity mappings while preserving order."""
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for identity in identities:
+        key = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+        if key not in seen:
+            seen.add(key)
+            unique.append(copy.deepcopy(identity))
+    return unique
+
+
+def _fetch_simple_api_provenance_urls(
+    name: str,
+    index_url: str,
+    source: dict[str, Any] | None,
+    simple_cache: dict[tuple[str, str], dict[str, str]],
+) -> dict[str, str]:
+    """Fetch a package's Simple API JSON page to locate PEP 740 provenance URLs."""
+    cache_key = (index_url, name)
+    if cache_key in simple_cache:
+        return simple_cache[cache_key]
+
+    from pipenv.environments import Setting
+    from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+    from pipenv.resolver.pep691 import SIMPLE_API_ACCEPT
+    from pipenv.utils.internet import get_requests_session
+    from pipenv.utils.shell import expand_url_credentials
+
+    expanded_index = expand_url_credentials(index_url.rstrip("/") + "/")
+    if urlsplit(expanded_index).scheme == "file":
+        simple_cache[cache_key] = {}
+        return {}
+
+    settings = Setting()
+    project_url = urljoin(expanded_index, name + "/")
+    try:
+        with get_requests_session(
+            max_retries=settings.PIPENV_MAX_RETRIES,
+            verify_ssl=source.get("verify_ssl", True) if source else True,
+            source=expanded_index,
+        ) as session:
+            response = session.get(
+                project_url,
+                headers={"Accept": SIMPLE_API_ACCEPT},
+                timeout=settings.PIPENV_REQUESTS_TIMEOUT,
+            )
+            response.raise_for_status()
+            urls = _simple_api_provenance_urls(response, package_name=name, strict=True)
+    except PylockGenerationError:
+        raise
+    except (RequestException, OSError) as error:
+        raise PylockGenerationError(
+            f"Could not fetch provenance metadata for package {name!r} "
+            f"from index {_redact_url_for_output(index_url)!r}: {error}"
+        ) from error
+
+    simple_cache[cache_key] = urls
+    return urls
+
+
+def _fetch_provenance_document_identities(
+    provenance_url: str,
+    *,
+    package_name: str,
+    filename: str,
+    index_url: str,
+    source: dict[str, Any] | None,
+    provenance_cache: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Fetch one PEP 740 provenance document and extract its publisher dicts."""
+    label = f"package {package_name!r} ({filename})"
+    current_url = _validate_provenance_url(provenance_url, label=label)
+    if current_url in provenance_cache:
+        return provenance_cache[current_url]
+
+    from pipenv.environments import Setting
+    from pipenv.patched.pip._vendor.requests.exceptions import RequestException
+    from pipenv.utils.internet import get_requests_session
+    from pipenv.utils.shell import expand_url_credentials
+
+    settings = Setting()
+    try:
+        with get_requests_session(
+            max_retries=settings.PIPENV_MAX_RETRIES,
+            verify_ssl=source.get("verify_ssl", True) if source else True,
+            source=expand_url_credentials(index_url),
+        ) as session:
+            response = None
+            for _ in range(_MAX_PROVENANCE_REDIRECTS + 1):
+                current_url = _validate_provenance_url(current_url, label=label)
+                response = session.get(
+                    current_url,
+                    headers={"Accept": _PROVENANCE_ACCEPT},
+                    timeout=settings.PIPENV_REQUESTS_TIMEOUT,
+                    allow_redirects=False,
+                )
+                status_code = getattr(response, "status_code", 200)
+                headers = getattr(response, "headers", None) or {}
+                location = headers.get("Location") or headers.get("location")
+                if status_code in _REDIRECT_STATUS_CODES:
+                    if not isinstance(location, str) or not location.strip():
+                        raise PylockGenerationError(
+                            f"Provenance redirect for {label} from "
+                            f"{_redact_url_for_output(current_url)!r} is missing a "
+                            "Location header"
+                        )
+                    current_url = _validate_provenance_url(
+                        urljoin(current_url, location), label=label
+                    )
+                    continue
+                break
+            else:
+                raise PylockGenerationError(
+                    f"Too many redirects fetching provenance for {label} "
+                    f"from {_redact_url_for_output(provenance_url)!r}"
+                )
+            assert response is not None
+            final_url = getattr(response, "url", None)
+            if isinstance(final_url, str) and final_url:
+                _validate_provenance_url(final_url, label=label)
+            response.raise_for_status()
+            document = json.loads(response.content)
+    except PylockGenerationError:
+        raise
+    except (RequestException, OSError) as error:
+        raise PylockGenerationError(
+            f"Could not fetch provenance for {label} "
+            f"from {_redact_url_for_output(current_url)!r}: {error}"
+        ) from error
+    except (TypeError, ValueError) as error:
+        raise PylockGenerationError(
+            f"Invalid provenance JSON for {label} "
+            f"from {_redact_url_for_output(current_url)!r}: {error}"
+        ) from error
+
+    if not isinstance(document, dict):
+        raise PylockGenerationError(
+            f"Invalid provenance document for {label}: expected a JSON object"
+        )
+    bundles = document.get("attestation_bundles")
+    if not isinstance(bundles, list):
+        raise PylockGenerationError(
+            f"Invalid provenance document for {label}: "
+            "missing or invalid 'attestation_bundles'"
+        )
+
+    identities: list[dict[str, Any]] = []
+    for bundle in bundles:
+        if not isinstance(bundle, dict):
+            raise PylockGenerationError(
+                f"Invalid provenance document for {label}: "
+                "each attestation bundle must be an object"
+            )
+        identities.append(_clean_publisher_identity(bundle.get("publisher"), label=label))
+
+    deduped = _dedupe_identities(identities)
+    provenance_cache[provenance_url] = deduped
+    return deduped
+
+
+def _fetch_package_attestation_identities(
+    *,
+    name: str,
+    index_url: str,
+    recorded_files: list[dict[str, Any]],
+    source: dict[str, Any] | None,
+    provenance_urls: dict[str, str] | None,
+    simple_cache: dict[tuple[str, str], dict[str, str]],
+    provenance_cache: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Collect PEP 740 publisher identities for a locked package's artifacts."""
+    if not recorded_files:
+        return []
+    if provenance_urls is None:
+        provenance_urls = _fetch_simple_api_provenance_urls(
+            name, index_url, source, simple_cache
+        )
+    if not provenance_urls:
+        return []
+
+    collected: list[dict[str, Any]] = []
+    for item in recorded_files:
+        filename = item.get("name", "")
+        sha256 = (item.get("hashes") or {}).get("sha256")
+        prov_url = None
+        if isinstance(sha256, str) and sha256:
+            prov_url = provenance_urls.get(f"sha256:{sha256.lower()}")
+        if prov_url is None and isinstance(filename, str) and filename:
+            prov_url = provenance_urls.get(f"filename:{filename}")
+        if not prov_url:
+            continue
+        collected.extend(
+            _fetch_provenance_document_identities(
+                prov_url,
+                package_name=name,
+                filename=filename or "<unknown>",
+                index_url=index_url,
+                source=source,
+                provenance_cache=provenance_cache,
+            )
+        )
+    return _dedupe_identities(collected)
+
+
+def _package_artifact_hashes(package: Mapping[str, Any]) -> frozenset[str]:
+    """Return normalized artifact SHA256 hashes recorded on a pylock package."""
+    hashes: set[str] = set()
+    for wheel in package.get("wheels") or ():
+        if isinstance(wheel, dict):
+            digest = (wheel.get("hashes") or {}).get("sha256")
+            if isinstance(digest, str) and digest:
+                hashes.add(digest.lower())
+    sdist = package.get("sdist")
+    if isinstance(sdist, dict):
+        digest = (sdist.get("hashes") or {}).get("sha256")
+        if isinstance(digest, str) and digest:
+            hashes.add(digest.lower())
+    archive = package.get("archive")
+    if isinstance(archive, dict):
+        digest = (archive.get("hashes") or {}).get("sha256")
+        if isinstance(digest, str) and digest:
+            hashes.add(digest.lower())
+    return frozenset(hashes)
+
+
+def _package_release_key(package: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Identify the pinned artifact/source of a package for identity preservation."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    raw_name = package.get("name")
+    name = canonicalize_name(raw_name) if isinstance(raw_name, str) and raw_name else ""
+    version = package.get("version")
+    hashes = _package_artifact_hashes(package)
+    if hashes:
+        return ("artifacts", name, version, hashes)
+    for source_key in ("vcs", "directory", "archive"):
+        source = package.get(source_key)
+        if isinstance(source, dict):
+            return (
+                source_key,
+                name,
+                json.dumps(source, sort_keys=True, separators=(",", ":")),
+            )
+    return ("version", name, version)
+
+
+def _valid_identities_from_package(package: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw = package.get("attestation-identities")
+    if not isinstance(raw, list):
+        return []
+    valid = [
+        item
+        for item in raw
+        if isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"]
+    ]
+    return _dedupe_identities(valid)
+
+
+def _preserve_existing_attestation_identities(
+    previous_pylock: PylockFile,
+    new_packages: list[dict[str, Any]],
+    *,
+    record_attestation_identities: bool,
+) -> None:
+    """Preserve recorded attestation identities from an existing lock file.
+
+    When recording is off (for example, when re-generating a lock originally
+    written by another tool), any package pinned to the exact same release and
+    artifact hashes keeps its existing ``attestation-identities``. Direct-source
+    packages (which have no index provenance to fetch) also keep their existing
+    identities when unchanged.
+    """
+    prev_by_key: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for prev_pkg in previous_pylock.packages:
+        if not isinstance(prev_pkg, dict):
+            continue
+        ids = _valid_identities_from_package(prev_pkg)
+        if not ids:
+            continue
+        key = _package_release_key(prev_pkg)
+        prev_by_key[key] = _dedupe_identities(prev_by_key.get(key, []) + ids)
+
+    if not prev_by_key:
+        return
+
+    for pkg in new_packages:
+        if pkg.get("attestation-identities"):
+            continue
+        is_direct = any(pkg.get(k) is not None for k in ("vcs", "directory", "archive"))
+        if record_attestation_identities and not is_direct:
+            continue
+        preserved = prev_by_key.get(_package_release_key(pkg))
+        if preserved:
+            pkg["attestation-identities"] = copy.deepcopy(preserved)
+
+
+def _format_identities_for_warning(identities: Sequence[Mapping[str, Any]]) -> str:
+    """Format attestation identity tables concisely for relock diff warnings."""
+    formatted: list[str] = []
+    for identity in identities:
+        parts = [f"kind={identity['kind']}"] if "kind" in identity else []
+        parts.extend(
+            f"{key}={identity[key]}" for key in sorted(k for k in identity if k != "kind")
+        )
+        formatted.append("{" + ", ".join(parts) + "}")
+    return ", ".join(formatted)
+
+
+def _identity_canonical_set(identities: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    return frozenset(
+        json.dumps(item, sort_keys=True, separators=(",", ":")) for item in identities
+    )
+
+
+def _warn_attestation_identity_changes(
+    previous_pylock: PylockFile,
+    new_packages: Sequence[Mapping[str, Any]],
+    *,
+    record_attestation_identities: bool,
+) -> None:
+    """Warn on stderr when relocking adds, removes, or changes publisher identities."""
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+    prev_by_name: dict[str, list[dict[str, Any]]] = {}
+    for prev_pkg in previous_pylock.packages:
+        if not isinstance(prev_pkg, dict):
+            continue
+        raw_name = prev_pkg.get("name")
+        if not isinstance(raw_name, str) or not raw_name:
+            continue
+        name = canonicalize_name(raw_name)
+        ids = _valid_identities_from_package(prev_pkg)
+        prev_by_name[name] = _dedupe_identities(prev_by_name.get(name, []) + ids)
+
+    new_by_name: dict[str, list[dict[str, Any]]] = {}
+    for new_pkg in new_packages:
+        raw_name = new_pkg.get("name")
+        if not isinstance(raw_name, str) or not raw_name:
+            continue
+        name = canonicalize_name(raw_name)
+        ids = _valid_identities_from_package(new_pkg)
+        new_by_name[name] = _dedupe_identities(new_by_name.get(name, []) + ids)
+
+    for name in sorted(set(prev_by_name) & set(new_by_name)):
+        old_ids = prev_by_name[name]
+        new_ids = new_by_name[name]
+        if _identity_canonical_set(old_ids) == _identity_canonical_set(new_ids):
+            continue
+        if not old_ids and new_ids:
+            if not record_attestation_identities:
+                continue
+            err.print(
+                f"Warning: Attestation identities added for {name!r}: "
+                f"{_format_identities_for_warning(new_ids)} "
+                "(claimed by index; check signatures with 'pipenv attest').",
+                style="bold yellow",
+                markup=False,
+                emoji=False,
+            )
+        elif old_ids and not new_ids:
+            err.print(
+                f"Warning: Attestation identities removed for {name!r}: "
+                f"previously {_format_identities_for_warning(old_ids)}.",
+                style="bold yellow",
+                markup=False,
+                emoji=False,
+            )
+        else:
+            err.print(
+                f"Warning: Attestation identities changed for {name!r}: "
+                f"was {_format_identities_for_warning(old_ids)}, "
+                f"now {_format_identities_for_warning(new_ids)} "
+                "(claimed by index; check signatures with 'pipenv attest').",
+                style="bold yellow",
+                markup=False,
+                emoji=False,
+            )
+
+
+def _files_for_lockfile_hashes(
+    name, index_url, hashes, source=None, *, provenance_out=None
+):
     """Find actual distribution files for hashes in a Pipfile.lock entry.
 
     The Simple API supplies file identities and hashes for both PyPI and
@@ -2122,6 +2810,14 @@ def _files_for_lockfile_hashes(name, index_url, hashes, source=None):
             )
             links = list(parse_links(page))
             file_metadata = _simple_api_file_metadata(response)
+            if provenance_out is not None:
+                provenance_out.update(
+                    _simple_api_provenance_urls(
+                        response, package_name=canonicalize_name(name), strict=True
+                    )
+                )
+    except PylockGenerationError:
+        raise
     except (RequestException, ValueError, OSError) as e:
         raise PylockGenerationError(
             f"Could not fetch distribution files for package {name!r} "

@@ -411,6 +411,7 @@ class Lockfile:
                 resolver_files=resolver_files,
                 # The JSON just encoded, so the data matches Pipfile.lock.
                 lockfile_data=json.loads(s),
+                record_attestation_identities=project.settings.record_attestation_identities,
             )
             # A partial upgrade can leave a stale transitive pin in develop.
             # Check the combined install before replacing either lock. Avoid

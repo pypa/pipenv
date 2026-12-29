@@ -25,6 +25,12 @@ additionally requires verified SLSA provenance for each file. Usage and
 evaluation errors exit 2. The JSON report includes `schema_version` (1),
 `files` with path, status and detail, and `counts`. Diagnostics go to stderr.
 
+To record publisher identities claimed by the index in `pylock.toml` during
+locking (and warn on relock when a package's publisher changes), enable
+`record_attestation_identities = true` under `[pipenv]` in `Pipfile` or
+`[tool.pipenv]` in `pyproject.toml`. Recorded identities are index claims from
+lock time — they are not verified until `pipenv attest` checks the signatures.
+
 ## What is checked
 
 | Command | What it checks | Network |

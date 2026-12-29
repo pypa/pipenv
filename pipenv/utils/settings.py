@@ -212,6 +212,65 @@ class Settings(MutableMapping):
         return self.lock_format == "pylock"
 
     @property
+    def record_attestation_identities(self) -> bool:
+        """Whether locking records PEP 740 publisher identities in ``pylock.toml``.
+
+        Opt-in and off by default. Configured in ``[pipenv]`` in the Pipfile
+        or ``[tool.pipenv]`` in ``pyproject.toml`` (Pipfile wins when both
+        are set). Because this setting changes lock contents, it has no
+        environment variable override (GH-7069).
+        """
+        value = self._table().get("record_attestation_identities")
+        if value is not None:
+            if not isinstance(value, bool):
+                from pipenv.exceptions import PipenvUsageError
+
+                raise PipenvUsageError(
+                    "[pipenv] record_attestation_identities must be a boolean; "
+                    f"got {value!r}"
+                )
+            return value
+
+        import tomllib
+        from pathlib import Path
+
+        pyproject = Path(self._project.pipfile.project_directory) / "pyproject.toml"
+        if not pyproject.is_file():
+            return False
+        try:
+            with open(pyproject, "rb") as handle:
+                doc = tomllib.load(handle)
+        except (tomllib.TOMLDecodeError, OSError) as error:
+            from pipenv.exceptions import PipenvUsageError
+
+            raise PipenvUsageError(f"Could not read {pyproject}: {error}") from error
+        tool = doc.get("tool")
+        if tool is None:
+            return False
+        if not isinstance(tool, dict):
+            from pipenv.exceptions import PipenvUsageError
+
+            raise PipenvUsageError(f"{pyproject}: [tool] must be a table")
+        pipenv_table = tool.get("pipenv")
+        if pipenv_table is None:
+            return False
+        if not isinstance(pipenv_table, dict):
+            from pipenv.exceptions import PipenvUsageError
+
+            raise PipenvUsageError(f"{pyproject}: [tool.pipenv] must be a table")
+        py_value = pipenv_table.get("record_attestation_identities")
+        if py_value is None:
+            return False
+        if not isinstance(py_value, bool):
+            from pipenv.exceptions import PipenvUsageError
+
+            raise PipenvUsageError(
+                f"{pyproject} [tool.pipenv] record_attestation_identities must be "
+                f"a boolean; got {py_value!r}"
+            )
+        return py_value
+
+    @property
     def venv_redirect(self) -> bool:
         """Whether creating an out-of-project environment writes a PEP 832
         ``.venv`` redirect file. ``[pipenv] venv_redirect = false`` opts out.
