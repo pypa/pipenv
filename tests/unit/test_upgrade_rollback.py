@@ -13,7 +13,7 @@ from pipenv.exceptions import PipenvException
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import do_install
-from pipenv.routines.update import do_update, upgrade
+from pipenv.routines.update import _get_unlocked_names, do_update, upgrade
 from pipenv.utils.pylock import PylockError
 
 PIPFILE = b"""\
@@ -588,3 +588,137 @@ def test_dev_editable_is_added_to_dev_packages(project, resolve, tmp_path):
     assert pipfile["dev-packages"]["mylib"] == {"path": "./lib", "editable": True}
     sections = {call.kwargs["pipfile_category"] for call in resolve.call_args_list}
     assert sections == {"dev-packages"}
+
+
+def lock_current_pipfile(project):
+    lock = project.lockfile.load()
+    lock["_meta"] = project.lockfile.meta()
+    project.lockfile.write(lock)
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ('[packages]\nsix = "*"\n', '[packages]\nsix = "*"\nnew = "*"\n'),
+        ('[docs]\nsphinx = "*"\n', '[docs]\nsphinx = ">=5"\n'),
+        ("[docs]\n", '[dev-packages]\nnew = "*"\n\n[docs]\n'),
+    ],
+    ids=["new-package", "new-specifier", "new-category"],
+)
+def test_other_edits_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, capsys, run, before, after
+):
+    lock_current_pipfile(project)
+    pipfile = tmp_path / "Pipfile"
+    original = pipfile.read_text()
+    pipfile.write_text(original.replace(before, after))
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.load()["default"]["idna"] == {"version": "==2.0"}
+    assert project.lockfile.hash() != project.pipfile.calculate_hash()
+    # The lock has changed, so it must not look current without the edit either.
+    pipfile.write_text(original)
+    project = Project(chdir=False)
+    assert project.lockfile.hash() != project.pipfile.calculate_hash()
+    assert "Run pipenv lock" in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+def test_upgrading_the_edited_package_updates_the_hash(
+    project, resolve, tmp_path, capsys, run
+):
+    lock_current_pipfile(project)
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(pipfile.read_text().replace('idna = "*"', 'idna = ">=2"'))
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+    assert "Run pipenv lock" not in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "pipfile_entry, locked_name, locked",
+    [
+        (
+            '{git = "https://example.org/x.git", ref = "main"}',
+            "my-pkg",
+            {"ref": "0" * 40},
+        ),
+        ('"1.0"', "my-pkg", {"version": "==1.0"}),
+        ('">=1"', "my-pkg", {"version": "==2.0b1"}),
+        (
+            """{version = ">=1", markers = "sys_platform == 'none'"}""",
+            "my-pkg",
+            {"version": ">=1", "markers": "sys_platform == 'none'"},
+        ),
+        ('{path = "./x", editable = true}', "my-pkg", {"path": "./x"}),
+        ('{path = "./x", editable = true}', "real-name", {"path": "./x"}),
+    ],
+    ids=[
+        "branch",
+        "bare-version",
+        "prerelease",
+        "skipped-by-marker",
+        "path",
+        "other-name",
+    ],
+)
+def test_locked_entries_do_not_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, capsys, run, pipfile_entry, locked_name, locked
+):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(pipfile.read_text() + f"My_Pkg = {pipfile_entry}\n")
+    project = Project(chdir=False)
+    lock = project.lockfile.load()
+    lock["docs"][locked_name] = locked
+    project.lockfile.write(lock)
+    lock_current_pipfile(project)
+
+    # Like "pipenv install", which adds the package before it upgrades.
+    pipfile.write_text(pipfile.read_text().replace("[docs]", 'new = "*"\n\n[docs]'))
+    run(Project(chdir=False), packages=["new"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+    assert "Run pipenv lock" not in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+def test_dev_entry_replaced_by_default_does_not_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, run
+):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        pipfile.read_text()
+        + """
+[dev-packages]
+six = {version = "==9", markers = "sys_platform == 'none'"}
+"""
+    )
+    project = Project(chdir=False)
+    lock = project.lockfile.load()
+    lock["develop"]["six"] = lock["default"]["six"]
+    project.lockfile.write(lock)
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+
+
+@pytest.mark.parametrize("pylock_is_primary, names", [(True, []), (False, ["other"])])
+def test_pylock_has_no_entries_for_other_platforms(pylock_is_primary, names):
+    project = mock.Mock()
+    project.pipfile.get_package_categories.return_value = ["packages"]
+    project.pipfile.parsed = {
+        "packages": {"other": {"version": "*", "sys_platform": "== 'none'"}}
+    }
+    project.lockfile.pylock_is_primary = pylock_is_primary
+
+    assert _get_unlocked_names(project, {"default": {}}, {}) == names
