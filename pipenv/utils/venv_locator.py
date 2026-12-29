@@ -263,8 +263,14 @@ class VenvLocator:
         sanitized, encoded_hash = self._get_virtualenv_hash(project.pipfile.name)
         suffix = ""
         if project.s.PIPENV_PYTHON:
-            if Path(project.s.PIPENV_PYTHON).is_absolute():
-                suffix = f"-{Path(project.s.PIPENV_PYTHON).name}"
+            interpreter = Path(project.s.PIPENV_PYTHON)
+            # RAM environments require a single component. Keep legacy
+            # disk names unchanged so existing environments remain reachable.
+            if (
+                interpreter.is_absolute()
+                or getattr(project.s, "PIPENV_VENV_IN_RAM", False) is True
+            ):
+                suffix = f"-{interpreter.name}"
             else:
                 suffix = f"-{project.s.PIPENV_PYTHON}"
 

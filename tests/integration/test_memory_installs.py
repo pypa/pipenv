@@ -45,5 +45,14 @@ def test_deferred_sync(pipenv_instance_file_pypi, monkeypatch, ram):
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "1.12.0"
         assert list(cache.glob("six.*.pyc"))
-        assert p.pipenv("--rm").returncode == 0
+        if ram:
+            # A project .env must not redirect cleanup to the disk environment.
+            disk = Path(p.path) / ".venv"
+            (disk / "bin").mkdir(parents=True)
+            (disk / "bin/activate").touch()
+            monkeypatch.setenv("PIPENV_DONT_LOAD_ENV", "0")
+            (Path(p.path) / ".env").write_text("PIPENV_VENV_IN_RAM=0\n")
+        assert p.pipenv("remove").returncode == 0
+        if ram:
+            assert (disk / "bin/activate").exists()
         assert not venv.exists()

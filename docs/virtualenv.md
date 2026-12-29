@@ -57,7 +57,7 @@ export PIPENV_COMPILE_BYTECODE=deferred
 pipenv sync --dev
 pipenv --venv
 pipenv run pytest
-pipenv --rm
+pipenv remove
 unset PIPENV_VENV_IN_RAM PIPENV_COMPILE_BYTECODE
 ```
 
@@ -65,12 +65,16 @@ Keep the RAM setting for every command, including cleanup. Pipenv selects
 a private per-user directory on an existing writable, executable Linux
 `tmpfs` mount at `/tmp` or, second choice, `/dev/shm`. It reports an error
 if neither mount qualifies. Pipenv never mounts a filesystem or requires
-root. Check the mount's free space and the job's memory limit first.
-A large install can exhaust either one, and tmpfs pages can be swapped out.
+root. At creation Pipenv warns if the mount, host or a visible cgroup v2
+limit has less than 256 MiB available. This check is advisory. It reserves
+no memory and cannot predict how much space your dependencies will need.
+Check the job's limits before installing large packages. Tmpfs can use swap.
 
 RAM mode takes precedence over `WORKON_HOME`, `PIPENV_VENV_IN_PROJECT` and
 the project's `.venv`. It leaves any existing directory or redirect alone
-and creates no redirect. Unsetting the variable restores normal discovery.
+and creates no redirect. A RAM setting exported in the shell takes precedence
+over the project's `.env` file, including during removal. Set
+`PIPENV_VENV_IN_RAM=0` to select normal discovery even when `.env` enables RAM mode.
 An active virtualenv still takes precedence unless you set
 `PIPENV_IGNORE_VIRTUALENVS=1`. The RAM environment can disappear at reboot
 or during temporary directory cleanup. Keep the project, lockfile and
