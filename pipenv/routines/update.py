@@ -28,7 +28,7 @@ from pipenv.utils.dependencies import (
 from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
-from pipenv.utils.resolver import venv_resolve_deps
+from pipenv.utils.resolver import _resolution_cache, venv_resolve_deps
 
 
 def do_update(project, ctx: RoutineContext):
@@ -844,6 +844,14 @@ def upgrade(
         # Reset package args for next category if needed
         if not has_package_args:
             package_args = []
+
+    if not project.lockfile.any_exists:
+        # Only the requested packages were resolved. Without a lock, as_dict() fills
+        # the rest with raw Pipfile entries, which cannot be installed.
+        # The cache does not know which "default" pins a category was resolved with.
+        _resolution_cache.clear()
+        do_lock(project, helper_ctx)
+        return
 
     # Overwrite any non-default category packages with default packages,
     # but only when use_default_constraints is enabled.
