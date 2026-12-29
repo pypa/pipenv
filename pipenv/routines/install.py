@@ -1231,27 +1231,15 @@ def batch_install(
     # is no authoritative match key to verify the downloaded bytes
     # against, and we MUST NOT mutate pip's install with unverified
     # wheel files.
-    # Preserve the user's index ordering and explicit binary/source policy.
-    # The local extra index is only equivalent for one unmodified source.
-    custom_search = any(
-        arg == "-i"
-        or arg.startswith(
-            (
-                "--index-url",
-                "--extra-index-url",
-                "--find-links",
-                "--no-index",
-                "--no-binary",
-            )
-        )
-        for arg in extra_pip_args
-    )
+    # Keep custom pip invocations intact. Splitting the batch can change
+    # option semantics even if both passes get the same flags (e.g. --report
+    # would overwrite the first pass's results).
     find_links_dir: str | None = None
     if (
         not policy.skip_lock
         and isinstance(lockfile_section, dict)
         and len(sources) == 1
-        and not custom_search
+        and not extra_pip_args
     ):
         try:
             from pipenv.utils.prefetch import prefetch_wheels

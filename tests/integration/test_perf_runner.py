@@ -1,6 +1,7 @@
 """Verify frozen inputs before running a performance trial."""
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,6 +47,45 @@ def test_manifest_detects_fixture_and_arm_changes(tmp_path, monkeypatch):
     (arm / "source.py").write_text("CHANGED")
     with pytest.raises(ValueError, match="arm changed"):
         experiments.verify(args)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="phase events require POSIX")
+def test_standalone_benchmark_collects_phase_events(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import sys
+
+    root = Path(__file__).parents[2]
+    work = tmp_path / "benchmarks"
+    work.mkdir()
+    for name in ("benchmark.py", "Pipfile", "requirements.txt"):
+        shutil.copy(root / "benchmarks" / name, work)
+    (work / "performance").symlink_to(root / "benchmarks/performance")
+    (tmp_path / "pipenv").symlink_to(root / "pipenv")
+
+    # Emit a real span without resolving the public fixture or contacting an index.
+    cli = work / "pipenv"
+    cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "sys.path.insert(0, '..')\n"
+        "from pipenv.utils.benchmark_events import span\n"
+        "with span('import'):\n"
+        "    print('pipenv test')\n"
+    )
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(work) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("PIPENV_BENCHMARK_DIAGNOSTICS", "1")
+    # The CI runner starts before the checkout is installed.
+    subprocess.run(
+        [sys.executable, "-I", "-S", "benchmark.py", "import"], cwd=work, check=True
+    )
+    payload = json.loads((work / "performance-diagnostics.json").read_text())
+    (record,) = payload["records"]
+    assert record["result"] == "ok"
+    assert record["events"] == 1
+    (summary,) = record["spans"].values()
+    assert "import" in summary["phase_ns"]
 
 
 def test_benchmark_failure_keeps_sanitized_diagnostics(tmp_path, monkeypatch):

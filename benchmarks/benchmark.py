@@ -848,4 +848,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
+        # CI starts this script before installing the checkout. Add the
+        # repository root so the runner can import both diagnostic modules.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     main()

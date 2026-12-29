@@ -33,9 +33,14 @@ def test_batch_install_reports_missing_index_without_masking_error(monkeypatch):
 
 @pytest.mark.parametrize(
     ("source_count", "extra_pip_args"),
-    [(2, ()), (1, ("--no-binary", ":all:"))],
+    [
+        (2, ()),
+        (1, ("--no-binary", ":all:")),
+        (1, ("--target", "vendor")),
+        (1, ("--report=install.json",)),
+    ],
 )
-def test_batch_install_skips_local_index_when_source_policy_differs(
+def test_batch_install_keeps_custom_pip_invocation_intact(
     monkeypatch, source_count, extra_pip_args
 ):
     project = MagicMock()
@@ -55,7 +60,7 @@ def test_batch_install_skips_local_index_when_source_policy_differs(
         install,
         "batch_install_iteration",
         lambda project, ctx, dependencies, sources, procs, requirements_dir: calls.append(
-            dependencies
+            (dependencies, ctx.execution_options.extra_pip_args)
         ),
     )
     monkeypatch.setattr(
@@ -67,13 +72,13 @@ def test_batch_install_skips_local_index_when_source_policy_differs(
 
     install.batch_install(
         project,
-        RoutineContext.from_cli(system=True, extra_pip_args=extra_pip_args),
+        RoutineContext.from_cli(system=True, no_deps=True, extra_pip_args=extra_pip_args),
         [(dependency, "example==1.0")],
         {"example": {"version": "==1.0", "hashes": ["sha256:abc"]}},
         queue.Queue(maxsize=1),
         None,
     )
-    assert calls == [["example==1.0"]]
+    assert calls == [(["example==1.0"], extra_pip_args)]
 
 
 @pytest.mark.parametrize("local_failure", [False, True])
