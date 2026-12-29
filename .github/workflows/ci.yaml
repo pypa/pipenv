@@ -100,10 +100,10 @@ jobs:
       - name: Prepare RAM storage for test virtualenvs
         if: runner.os != 'Windows'
         run: bash .github/test-venvs.sh
-      - name: Prepare Windows RAM storage for test virtualenvs
+      - name: Prepare Windows RAM storage for package caches
         if: runner.os == 'Windows'
         continue-on-error: true
-        uses: ./.github/actions/windows-test-venvs
+        uses: ./.github/actions/windows-test-cache
       - name: Install dependencies
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
@@ -179,10 +179,10 @@ jobs:
       - name: Prepare RAM storage for test virtualenvs
         if: runner.os != 'Windows'
         run: bash .github/test-venvs.sh
-      - name: Prepare Windows RAM storage for test virtualenvs
+      - name: Prepare Windows RAM storage for package caches
         if: runner.os == 'Windows'
         continue-on-error: true
-        uses: ./.github/actions/windows-test-venvs
+        uses: ./.github/actions/windows-test-cache
       - name: Install dependencies
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: ${{ matrix.python-version }}

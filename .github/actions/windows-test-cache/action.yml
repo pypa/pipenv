@@ -1,4 +1,4 @@
-name: Windows test virtualenv storage
+name: Windows package cache storage
 description: Prefer an existing RAM drive or create one on the disposable hosted runner.
 runs:
   using: composite
@@ -26,7 +26,9 @@ runs:
         size-in-mb: '2048'
         drive-letter: R
 
-    - name: Select test virtualenv directory
+    # Git for Windows failed to check out editable dependencies on ImDisk.
+    # Keep WORKON_HOME on disk and use the RAM drive for package caches only.
+    - name: Select package cache directories
       shell: pwsh
       env:
         RAM_ROOT: ${{ steps.probe.outputs.root }}
@@ -37,8 +39,9 @@ runs:
         if ($root -and (Test-Path -LiteralPath $root -PathType Container)) {
           $dir = Join-Path $root "pipenv-ci-$([guid]::NewGuid().ToString('N').Substring(0,8))"
           New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-          "WORKON_HOME=$dir" >> $env:GITHUB_ENV
-          Write-Host "Using $dir on a RAM drive for test virtualenvs"
+          "PIPENV_CACHE_DIR=$dir\pipenv" >> $env:GITHUB_ENV
+          "PIP_CACHE_DIR=$dir\pip" >> $env:GITHUB_ENV
+          Write-Host "Using $dir on a RAM drive for package caches"
         } else {
-          Write-Host "::notice::No usable RAM drive. Using the default virtualenv directory."
+          Write-Host "::notice::No usable RAM drive. Using the default cache directories."
         }
