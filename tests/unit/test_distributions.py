@@ -296,6 +296,75 @@ def test_wheel_dist_info_escaped_name_accepted(tmp_path):
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
 
 
+@pytest.mark.parametrize("top_dir", ["other_pkg-1.0.0", "demo_pkg-9.9", "demo_pkg"])
+def test_sdist_top_level_identity_mismatch_rejected(tmp_path, top_dir):
+    sdist = _make_sdist_tarball(tmp_path, top_dir=top_dir)
+    with pytest.raises(DistributionError, match="sdist top-level directory"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_zip_top_level_identity_mismatch_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path, top_dir="other_pkg-1.0.0")
+    with pytest.raises(DistributionError, match="sdist top-level directory"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        ["demo-1.0/PKG-INFO", "other-9.0/pyproject.toml"],
+        ["PKG-INFO", "other-9.0/pyproject.toml"],
+    ],
+)
+def test_sdist_tarball_members_outside_top_level_rejected(tmp_path, members):
+    # PKG-INFO alone naming demo 1.0 must not bless project files that live
+    # under a different root (or any root, when PKG-INFO is at the root).
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name in members:
+            data = (
+                b"Name: demo\nVersion: 1.0\n"
+                if name.endswith("PKG-INFO")
+                else b"[project]\n"
+            )
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    with pytest.raises(DistributionError, match="outside"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_tarball_dot_slash_and_directory_entry_accepted(tmp_path):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.addfile(tarfile.TarInfo("./demo-1.0/"))
+        for name, data in [
+            ("./demo-1.0/PKG-INFO", b"Name: demo\nVersion: 1.0\n"),
+            ("demo-1.0/pyproject.toml", b"[project]\n"),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    assert inspect_distribution(sdist).normalized_name == "demo"
+
+
+def test_sdist_zip_root_pkg_info_legacy_accepted(tmp_path):
+    sdist = tmp_path / "demo-1.0.zip"
+    with zipfile.ZipFile(sdist, "w") as archive:
+        archive.writestr("PKG-INFO", "Name: demo\nVersion: 1.0\n")
+        archive.writestr("pyproject.toml", "[project]\n")
+    assert inspect_distribution(sdist).normalized_name == "demo"
+
+
+def test_sdist_top_level_escaped_name_accepted(tmp_path):
+    sdist = _make_sdist_tarball(tmp_path, top_dir="Demo_Pkg-1.0")
+    assert inspect_distribution(sdist).normalized_name == "demo-pkg"
+
+
 def test_sdist_filename_metadata_version_mismatch_rejected(tmp_path):
     sdist = _make_sdist_tarball(
         tmp_path,

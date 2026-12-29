@@ -150,7 +150,32 @@ def _sdist_member_candidates(names: Iterable[str]):
             yield name, 2
 
 
-def _read_sdist_metadata(path: Path) -> bytes:
+def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> None:
+    """Reject sdist members outside PKG-INFO's top-level directory.
+
+    The sdist specification requires a single top-level directory for
+    ``.tar.gz`` archives, so checking only PKG-INFO's parent is not enough:
+    project files under a second root (or under any root when PKG-INFO sits
+    at the archive root) must not pass. The directory entry itself and
+    leading ``./`` prefixes are allowed.
+    """
+    for name in names:
+        parts = tuple(part for part in PurePosixPath(name).parts if part != ".")
+        if not parts:
+            continue
+        if root is None:
+            outside = len(parts) > 1 or parts[0] in ("..", "/")
+            expected = "the archive root"
+        else:
+            outside = parts[0] != root
+            expected = f"the sdist top-level directory {root!r}"
+        if outside:
+            raise DistributionError(
+                f"{path.name}: sdist member {name!r} is outside {expected}"
+            )
+
+
+def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
     lowered = path.name.lower()
     try:
         if lowered.endswith(".tar.gz"):
@@ -170,7 +195,12 @@ def _read_sdist_metadata(path: Path) -> bytes:
                     handle = archive.extractfile(member)
                     if handle is None:
                         continue
-                    return handle.read()
+                    parts = tuple(
+                        part for part in PurePosixPath(member.name).parts if part != "."
+                    )
+                    root = parts[0] if len(parts) == 2 else None
+                    _check_sdist_members(path, [m.name for m in members], root)
+                    return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
                 )
@@ -186,7 +216,13 @@ def _read_sdist_metadata(path: Path) -> bytes:
                         + ", ".join(sorted(zip_candidates))
                     )
                 for candidate in zip_candidates:
-                    return archive.read(candidate)
+                    parts = tuple(
+                        part for part in PurePosixPath(candidate).parts if part != "."
+                    )
+                    root = parts[0] if len(parts) == 2 else None
+                    if root is not None:
+                        _check_sdist_members(path, archive.namelist(), root)
+                    return archive.read(candidate), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
                 )
@@ -260,10 +296,11 @@ def inspect_distribution(path) -> DistributionInfo:
     kind = _kind_for(filename)
 
     dist_info = None
+    sdist_root = None
     if kind == "wheel":
         raw, dist_info = _read_wheel_metadata(path)
     else:
-        raw = _read_sdist_metadata(path)
+        raw, sdist_root = _read_sdist_metadata(path)
     name, normalized_name, version = _parse_metadata(path, raw)
 
     file_name, file_version = _parse_filename(filename, kind)
@@ -297,6 +334,28 @@ def inspect_distribution(path) -> DistributionInfo:
             raise DistributionError(
                 f"{filename}: dist-info directory {dist_info!r} does not match "
                 f"metadata name {normalized_name!r} and version {version!r}"
+            )
+
+    if sdist_root is not None:
+        # PEP 625: the sdist top-level directory is "{name}-{version}".
+        # Build tools unpack into that directory, so an archive whose root
+        # names a different project or version than its PKG-INFO (and
+        # filename) must not pass as the latter. A root-level PKG-INFO
+        # (legacy zip sdists) carries no directory identity to check.
+        root_name, sep, root_version = sdist_root.rpartition("-")
+        try:
+            root_matches = (
+                bool(sep)
+                and canonicalize_name(root_name) == normalized_name
+                and Version(root_version) == Version(version)
+            )
+        except InvalidVersion:
+            root_matches = False
+        if not root_matches:
+            raise DistributionError(
+                f"{filename}: sdist top-level directory {sdist_root!r} does "
+                f"not match metadata name {normalized_name!r} and version "
+                f"{version!r}"
             )
 
     return DistributionInfo(
