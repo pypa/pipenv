@@ -230,7 +230,6 @@ class TestCliResolverRouting:
         installstate = SimpleNamespace(
             all_categories=False,
             categories=["default"],
-            extras=[],
             pre=False,
             packages=[],
             editables=[],
@@ -260,6 +259,7 @@ class TestCliResolverRouting:
         context = mock.sentinel.context
 
         with (
+            mock.patch.object(command, "apply_extra_categories"),
             mock.patch.object(command, "apply_default_categories"),
             mock.patch.object(
                 RoutineContext, "from_cli", return_value=context

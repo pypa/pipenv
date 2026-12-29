@@ -997,18 +997,21 @@ def test_extras_option(tmp_path, monkeypatch, has_pylock, command, options, expe
 @pytest.mark.core
 @pytest.mark.parametrize("command", ["install", "sync", "uninstall"])
 @pytest.mark.parametrize("options, expected", [([], []), (["--categories=ci"], ["ci"])])
+@pytest.mark.parametrize("manifest", ["pylock.toml", "pyproject.toml"])
 def test_extras_are_not_categories_without_pipfile(
-    tmp_path, monkeypatch, command, options, expected
+    tmp_path, monkeypatch, command, options, expected, manifest
 ):
-    """An extra and a group in pylock.toml can have the same name."""
+    """An extra and a dependency group can have the same name."""
     from pipenv.cli.options import apply_extra_categories, build_parser, build_state
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pylock.toml").write_text('lock-version = "1.0"\n')
+    (tmp_path / manifest).write_text("")
+    if manifest == "pyproject.toml":
+        monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / manifest))
     args = build_parser().parse_args([command, "--extras", "cli", *options])
     state = build_state(args)
     apply_extra_categories(args, state)
-    assert state.installstate.extras == ["cli"]
+    assert state.installstate.extras == "cli"
     assert state.installstate.categories == expected
 
 

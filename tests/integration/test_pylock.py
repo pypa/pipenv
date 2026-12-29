@@ -138,8 +138,13 @@ def test_sync_installs_only_selected_pylock_groups(
         assert names & {"six", "tomli", "attrs", "docutils"} == expected
 
 
-@pytest.mark.parametrize("command", ["sync", "install --ignore-pipfile"])
-def test_extras_do_not_select_same_named_pylock_group(pipenv_instance_file_pypi, command):
+@pytest.mark.parametrize(
+    "command, has_pyproject",
+    [("sync", False), ("sync", True), ("install --ignore-pipfile", True)],
+)
+def test_extras_do_not_select_same_named_group(
+    pipenv_instance_file_pypi, command, has_pyproject
+):
     wheels = Path(__file__).parent.parent / "test_artifacts" / "extra_pypi"
     packages = []
     for name, version, marker in [
@@ -161,6 +166,15 @@ def test_extras_do_not_select_same_named_pylock_group(pipenv_instance_file_pypi,
         )
     with pipenv_instance_file_pypi() as project:
         project.pipfile_path.unlink(missing_ok=True)
+        if has_pyproject:
+            (Path(project.path) / "pyproject.toml").write_text(
+                "[project]\n"
+                'name = "demo"\nversion = "1.0"\ndependencies = ["six"]\n'
+                "[project.optional-dependencies]\n"
+                'cli = ["attrs"]\n'
+                "[dependency-groups]\n"
+                'cli = ["tomli"]\n'
+            )
         PylockFile(
             Path(project.path) / "pylock.toml",
             {

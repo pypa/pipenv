@@ -53,7 +53,7 @@ class InstallState:
         self.extra_pip_args = []
         self.config_settings = []
         self.categories = []
-        self.extras = []
+        self.extras = None
         self.skip_lock = False
         self.all_categories = False
 
@@ -1448,7 +1448,7 @@ def build_state(args):
     raw_categories = getattr(args, "categories", None)
     if raw_categories:
         state.installstate.categories = parse_categories(raw_categories)
-    state.installstate.extras = parse_categories(getattr(args, "extras", None))
+    state.installstate.extras = getattr(args, "extras", None)
 
     # ── LockOptions ──────────────────────────────────────────────────────────
     state.lockoptions.dev_only = bool(getattr(args, "dev_only", None))
@@ -1459,12 +1459,15 @@ def build_state(args):
 def apply_extra_categories(args, state):
     """Add the ``--extras`` names to the categories of a Pipfile project.
 
-    A project that has only a ``pylock.toml`` can define an extra and a
+    A ``pyproject.toml`` or ``pylock.toml`` can define an extra and a
     dependency group with the same name, so ``--extras`` must not select
     groups there.  ``installstate.extras`` keeps the names as given.
     """
     project, installstate = state.project, state.installstate
-    if not installstate.extras:
+    extras = parse_categories(installstate.extras)
+    if not extras:
+        return
+    if Path(project.pipfile.location).name == "pyproject.toml":
         return
     if not project.pipfile.exists and project.lockfile.uses_pylock:
         return
@@ -1477,7 +1480,7 @@ def apply_extra_categories(args, state):
         selected = ["packages", "dev-packages"]
     else:
         selected = ["dev-packages"]
-    selected += installstate.categories + installstate.extras
+    selected += installstate.categories + extras
     installstate.categories = list(dict.fromkeys(selected))
 
 
