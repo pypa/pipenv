@@ -114,7 +114,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     Per T_C.9: consumes :class:`~pipenv.routines.context.RoutineContext`
     for every user-facing input (``packages`` / ``editable_packages`` /
-    ``python`` / ``system`` / ``lock`` / ``all_dev`` / ``all`` / ``pre`` /
+    ``python`` / ``system`` / ``lock`` / ``skip_lock`` / ``all_dev`` / ``all`` / ``pre`` /
     ``pypi_mirror`` / ``categories``).
 
     The old ``ctx`` keyword (a Click context, distinct from
@@ -123,6 +123,13 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     section 3, and CLI usage errors at the click layer will fall back to
     Click's default presentation.
     """
+    if ctx.install_policy.skip_lock:
+        with project.lockfile.without_persisting_repairs():
+            return _do_uninstall(project, ctx)
+    return _do_uninstall(project, ctx)
+
+
+def _do_uninstall(project: Project, ctx: RoutineContext):
     target = ctx.target_env
     policy = ctx.install_policy
     sel = ctx.package_selection
@@ -134,6 +141,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     pypi_mirror = target.pypi_mirror
     pre = policy.pre
     lock = policy.lock
+    skip_lock = policy.skip_lock
     resolver = exec_opts.resolver
     all_dev = sel.all_dev
     all = sel.all
@@ -146,7 +154,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     lockfile_content = {}
     if all_dev and not project.pipfile.exists:
         raise exceptions.PipfileNotFound
-    if all_dev or not all:
+    if not skip_lock and (all_dev or not all):
         # Use the same primary lock for the check and both writes.
         try:
             lockfile_content, recorded = _read_lock(project, all_dev)
@@ -193,7 +201,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     # Setup can create the Pipfile and its lock, so take the snapshots first.
     pipfile_snapshot = project.pipfile.snapshot()
-    lock_snapshots = snapshot_locks(project)
+    lock_snapshots = {} if skip_lock else snapshot_locks(project)
     can_restore = True
     failure = False
 
@@ -215,12 +223,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 shortened = bool(lockfile_content.get("develop"))
                 lockfile_content["develop"] = {}
                 write_lock(lockfile_content)
-            # The dev packages are now gone from the environment and from both files,
-            # so a later failure must not bring them back. Until both snapshots are
-            # taken again there is nothing to restore.
+            # Keep the completed dev removal if a later named removal fails.
+            # Only enable rollback again once the snapshots are refreshed.
             can_restore = False
             pipfile_snapshot = project.pipfile.snapshot()
-            lock_snapshots = snapshot_locks(project)
+            if not skip_lock:
+                lock_snapshots = snapshot_locks(project)
             can_restore = True
 
         if all:
@@ -240,10 +248,14 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         package_names = {}
 
         if package_args:
-            # The resolution below runs in the project's interpreter.
+            # Use the project's interpreter for resolution and uninstall.
             ensure_project(
                 project, python=target.python, system=system, pypi_mirror=pypi_mirror
             )
+            if skip_lock:
+                # Setting up the environment reads the lock for the sources. An
+                # unreadable one must fail before the Pipfile changes.
+                project.environment  # noqa: B018
 
         # Determine packages and their dependencies for removal
         for category in categories:
@@ -266,7 +278,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 ):
                     console.print(f"Removed {normalized_name} from Pipfile.")
 
-            if not package_args:
+            if skip_lock or not package_args:
                 continue
 
             # Resolve once, after every named package is gone from the Pipfile: one of
@@ -312,7 +324,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             # SystemExit when stderr is a closed pipe.
             with suppress(BaseException):
                 if project.pipfile.snapshot() != pipfile_snapshot:
-                    err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+                    message = (
+                        "Restoring the Pipfile..."
+                        if skip_lock
+                        else "Restoring the Pipfile and lockfiles..."
+                    )
+                    err.print(message, style="yellow")
             restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
@@ -321,7 +338,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         if not _uninstall_from_environment(project, package, system=system):
             failure = True
 
-    if lock:
+    if lock and not skip_lock:
         # Build a lock-only ctx carrying the target env + pre flag from
         # the uninstall ctx; clear the package selection so do_lock
         # spans every configured Pipfile section.

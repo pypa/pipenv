@@ -1,0 +1,2 @@
+``pipenv uninstall --skip-lock`` no longer resolves dependencies
+or removes packages from ``Pipfile.lock`` and ``pylock.toml``.
