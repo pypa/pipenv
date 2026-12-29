@@ -212,6 +212,7 @@ def cmd_uninstall(args, state):
         # install_policy
         pre=state.installstate.pre,
         lock=False,
+        skip_lock=state.installstate.skip_lock,
         # package_selection
         packages=state.installstate.packages,
         editable_packages=state.installstate.editables,
