@@ -81,7 +81,10 @@ For commands that need pipes, see [Calling Shell Scripts](#calling-shell-scripts
 
 Pipenv reads `NAME=value` assignments at the start of a command and sets
 those variables for that command only. In a list, each command can set its
-own variables.
+own variables. An inline `PATH` can extend the path Pipenv prepared for the
+command, including the virtual environment's executables. For example,
+`PATH=./tools:$PATH build` on POSIX lets both `build` and its child processes
+find those executables. This also works with `${PATH}`.
 
 ```toml
 [scripts]
