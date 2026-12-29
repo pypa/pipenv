@@ -121,6 +121,7 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
                     f"{path.name}: multiple dist-info METADATA entries found: "
                     + ", ".join(sorted(matches))
                 )
+            _check_wheel_members(path, archive)
             return archive.read(matches[0]), PurePosixPath(matches[0]).parts[0]
     except (
         zipfile.BadZipFile,
@@ -133,6 +134,42 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
         raise DistributionError(
             f"{path.name}: not a readable wheel (zip) archive: {exc}"
         ) from exc
+
+
+def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
+    """Reject wheel members landing outside the archive root.
+
+    Wheels have no single top-level directory, so the boundary is the
+    archive root itself: a member (or symlink target) that normalizes
+    above it -- ``../evil.py``, ``demo/../../evil.py``, an absolute or
+    drive-letter path, or a backslash spelling a Windows extractor
+    reads as separators -- would be written outside the install root
+    by an extractor that does not re-check, so it must not pass
+    inspection as the release its METADATA names. Members that stay
+    inside after normalization (``demo/sub/../__init__.py``) and
+    in-root symlinks are fine.
+    """
+    for info in archive.infolist():
+        parts = _normalized_member_parts(info.filename)
+        if parts is None or (not parts and ".." in PurePosixPath(info.filename).parts):
+            raise DistributionError(
+                f"{path.name}: wheel member {info.filename!r} is outside the archive root"
+            )
+        # Unix symlink members carry the target as content.
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            target = archive.read(info).decode("utf-8", "surrogateescape")
+            prefix = parts[:-1] if parts else ()
+            joined = "/".join([*prefix, target]) if prefix else target
+            resolved = (
+                None
+                if PurePosixPath(target).is_absolute() or _has_drive_prefix(target)
+                else _normalized_member_parts(joined)
+            )
+            if resolved is None:
+                raise DistributionError(
+                    f"{path.name}: wheel link {info.filename!r} points "
+                    f"outside the archive root: {target!r}"
+                )
 
 
 def _sdist_member_candidates(names: Iterable[str]):
@@ -150,6 +187,22 @@ def _sdist_member_candidates(names: Iterable[str]):
             yield name, 2
 
 
+def _has_drive_prefix(name: str) -> bool:
+    """True for Windows drive-prefixed paths, absolute or drive-relative.
+
+    ``C:/evil`` and the drive-relative ``C:evil`` / ``C:demo/evil`` all
+    start with a component whose second character is a colon; checking
+    only an exactly two-character first component misses the latter.
+    """
+    parts = PurePosixPath(name).parts
+    return (
+        bool(parts)
+        and len(parts[0]) >= 2
+        and parts[0][0].isalpha()
+        and parts[0][1] == ":"
+    )
+
+
 def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
     """Collapse ``.``/``..`` segments of an archive member name.
 
@@ -163,10 +216,12 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
     """
     if "\\" in name:
         return None
+    # is_absolute() also covers the exactly double-rooted "//evil"
+    # form, whose first part is "//" rather than "/".
+    if PurePosixPath(name).is_absolute() or _has_drive_prefix(name):
+        return None
     parts: list[str] = []
     for part in PurePosixPath(name).parts:
-        if part == "/":
-            return None
         if part == ".":
             continue
         if part == "..":
@@ -215,7 +270,7 @@ def _check_sdist_link_target(
     target is normalized the same way: symlink targets resolve against
     the link's directory, hardlink targets against the archive root.
     """
-    if PurePosixPath(target).is_absolute():
+    if PurePosixPath(target).is_absolute() or _has_drive_prefix(target):
         resolved = None
     else:
         base = _normalized_member_parts(name) or ()

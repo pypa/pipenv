@@ -515,6 +515,64 @@ def test_sdist_tarball_windows_separator_link_rejected(tmp_path, link_type, targ
         inspect_distribution(sdist)
 
 
+@pytest.mark.parametrize(
+    "member",
+    [
+        "../evil.py",
+        "demo_pkg/../../evil.py",
+        "demo_pkg-1.0.0.data/scripts/../../../evil.py",
+        "/tmp/evil.py",
+        # Exactly double-rooted: PurePosixPath parts start with "//".
+        "//evil.py",
+        "C:/evil.py",
+        # Drive-relative: first component continues past the colon.
+        "C:evil.py",
+        "C:demo_pkg/evil.py",
+        # A Windows extractor reads ``\\`` as a separator.
+        "demo_pkg\\..\\..\\evil.py",
+    ],
+)
+def test_wheel_escaping_member_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(member, "x")
+    with pytest.raises(DistributionError, match="outside the archive root"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "../../etc",
+        "/etc/passwd",
+        "//etc/passwd",
+        "C:/Windows",
+        "C:Windows",
+        "..\\..\\etc",
+    ],
+)
+def test_wheel_escaping_symlink_rejected(tmp_path, target):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        link = zipfile.ZipInfo("demo_pkg/link")
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        archive.writestr(link, target)
+    with pytest.raises(DistributionError, match="points outside the archive root"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_internal_dotdot_and_symlink_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/sub/../__init__.py", "")
+        link = zipfile.ZipInfo("demo_pkg/link")
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        archive.writestr(link, "__init__.py")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
 def test_sdist_top_level_escaped_name_accepted(tmp_path):
     sdist = _make_sdist_tarball(tmp_path, top_dir="Demo_Pkg-1.0")
     assert inspect_distribution(sdist).normalized_name == "demo-pkg"
