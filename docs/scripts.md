@@ -44,16 +44,8 @@ This appends the arguments to the command defined in your script, resulting in `
 
 ## Advanced Script Definitions
 
-### Extended Script Syntax
-
-For more complex scripts, you can use the extended syntax with a dictionary:
-
-```toml
-[scripts]
-start = {cmd = "python app.py"}
-```
-
-This is functionally equivalent to the simple syntax but allows for additional options.
+Each entry in `[scripts]` can be a command string, an inline table with a
+single `call` key, or a list of command strings.
 
 ### Calling Python Functions
 
@@ -69,43 +61,33 @@ When you run `pipenv run my_function`, Pipenv will import the specified module a
 
 ### Combining Commands
 
-You can combine multiple commands using shell syntax:
+Pipenv runs the commands in a list in order. If a command fails, Pipenv skips
+the remaining commands and exits with the same status as the failed command.
 
 ```toml
 [scripts]
-setup = "mkdir -p data logs && touch .env && echo 'Setup complete'"
+check = ["flake8 .", "pytest"]
 ```
 
-For more complex combinations, consider using platform-specific syntax:
+Pipenv appends extra arguments only to the last command. For example,
+`pipenv run check -v` runs `flake8 .` followed by `pytest -v` if linting passes.
 
-```toml
-[scripts]
-# Unix-like systems
-build_and_run = "npm run build && python app.py"
+When Pipenv runs an executable directly, it passes `&&` and `|` as arguments.
+For commands that need pipes, see [Calling Shell Scripts](#calling-shell-scripts).
 
-# Windows
-build_and_run_win = "npm run build & python app.py"
-```
+### Setting Environment Variables for Scripts
 
-### Environment-Specific Scripts
+#### Inline Assignments
 
-You can define scripts that set environment variables using standard shell syntax:
+Pipenv reads `NAME=value` assignments at the start of a command and sets
+those variables for that command only. In a list, each command can set its
+own variables.
 
 ```toml
 [scripts]
 dev = "FLASK_ENV=development FLASK_DEBUG=1 flask run"
 prod = "FLASK_ENV=production gunicorn app:app"
 ```
-
-```{note}
-**Important Limitation**: Inline environment variable assignment (like `VAR=value command`) works because the entire command string is passed to the shell. However, more complex shell features like command substitution (`$(command)`) or environment variable expansion within the script definition may not work as expected.
-
-This is because Pipenv parses the script command and executes it directly, rather than always passing it through a full shell interpreter.
-```
-
-### Setting Environment Variables for Scripts
-
-For more reliable environment variable handling, use one of these approaches:
 
 #### Using .env Files (Recommended)
 
@@ -124,17 +106,7 @@ Pipenv automatically loads these variables before running scripts:
 dev = "flask run"
 ```
 
-#### Using Extended Script Syntax with env
-
-You can also define environment variables directly in the script definition using the extended table syntax. However, note that these values are static and cannot use shell expansion:
-
-```toml
-[scripts.dev]
-cmd = "flask run"
-env = {FLASK_ENV = "development", DEBUG = "1"}
-```
-
-#### Calling Shell Scripts
+### Calling Shell Scripts
 
 For complex scripts that require shell features, call an external shell script:
 
@@ -231,9 +203,9 @@ You can emulate Makefile targets:
 
 ```toml
 [scripts]
-all = "pipenv run clean && pipenv run build"
+all = ["pipenv run clean", "pipenv run build"]
 build = "python setup.py build"
-clean = "rm -rf build/ dist/ *.egg-info"
+clean = "python scripts/clean.py"
 install = "pip install -e ."
 ```
 
@@ -283,7 +255,10 @@ ci_type_check = "mypy . --txt-report reports"
 3. **Consider adding confirmation prompts** for dangerous operations:
    ```toml
    [scripts]
-   dangerous_reset = "python -c \"input('Are you sure? [y/N] ') == 'y' or exit(1)\" && python reset_database.py"
+   dangerous_reset = [
+       "python -c \"input('Are you sure? [y/N] ') == 'y' or exit(1)\"",
+       "python reset_database.py",
+   ]
    ```
 
 ## Troubleshooting
@@ -318,7 +293,6 @@ If your script can't find files or executables:
 On Windows:
 - Use double quotes inside script commands if you need quotes
 - Replace Unix-style path separators (`/`) with Windows-style (`\\`) or use raw strings
-- Use `&&` for command chaining in CMD or `;&` in PowerShell
 
 #### Unix-Specific Issues
 
@@ -362,29 +336,34 @@ with open("Pipfile", "w") as f:
 
 ```toml
 [scripts]
-db_setup = {cmd = "python -c \"from app import db; db.create_all()\""}
+db_setup = "python -c \"from app import db; db.create_all()\""
 db_seed = "python scripts/seed_database.py"
 db_migrate = "flask db migrate -m 'Auto-migration'"
 db_upgrade = "flask db upgrade"
 db_downgrade = "flask db downgrade"
-db_reset = "pipenv run db_downgrade && pipenv run db_upgrade && pipenv run db_seed"
+db_reset = [
+    "pipenv run db_downgrade",
+    "pipenv run db_upgrade",
+    "pipenv run db_seed",
+]
 ```
 
 #### Development Workflow Script
 
 ```toml
 [scripts]
-dev = {cmd = "concurrently \"pipenv run backend\" \"pipenv run frontend\""}
+dev = "concurrently \"pipenv run backend\" \"pipenv run frontend\""
 backend = "flask run --port=5000"
-frontend = "cd frontend && npm start"
-setup = "pipenv install && cd frontend && npm install"
+frontend = "npm --prefix frontend start"
+setup = ["pipenv install", "npm --prefix frontend install"]
 ```
 
 #### Deployment Script
 
 ```toml
 [scripts]
-deploy = {cmd = "pipenv run test && pipenv run build && pipenv run publish"}
+deploy = ["pipenv run test", "pipenv run build", "pipenv run publish"]
+test = "pytest"
 build = "python setup.py sdist bdist_wheel"
 publish = "twine upload dist/*"
 ```
