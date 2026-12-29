@@ -335,15 +335,13 @@ def _prepare_categories(categories, dev, packages):
         else:
             return ["default"]
 
-    result = categories.copy()
-    if "dev-packages" in result:
-        result.remove("dev-packages")
-        result.insert(0, "develop")
-    elif "packages" in result:
-        result.remove("packages")
-        result.insert(0, "default")
-
-    return result
+    # Every name has to be a lockfile section: a leftover "packages" would be
+    # written to the lock as a section of its own, and "default" not updated.
+    sections = dict.fromkeys(
+        get_lockfile_section_using_pipfile_category(category) for category in categories
+    )
+    # The other sections are resolved against the pins of "default".
+    return sorted(sections, key=lambda section: section != "default")
 
 
 _REQUIREMENT_NAME_RE = re.compile(
