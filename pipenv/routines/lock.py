@@ -7,6 +7,7 @@ from pathlib import Path
 from pipenv.exceptions import ResolutionFailure
 from pipenv.routines.context import RoutineContext
 from pipenv.utils import err
+from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
     disjoint_platforms,
     filter_disjoint_platform_constraints,
@@ -276,6 +277,7 @@ def _prefetch_index_manifests_if_enabled(
             pass
 
 
+@traced("lock")
 def do_lock(project, ctx: RoutineContext):
     """Executes the freeze functionality.
 
@@ -526,7 +528,8 @@ def do_lock(project, ctx: RoutineContext):
         from pipenv.utils.pylock import PylockError
 
         try:
-            project.lockfile.write(lockfile)
+            with span("write"):
+                project.lockfile.write(lockfile)
         except PylockError:
             sys.exit(1)
         if not quiet:

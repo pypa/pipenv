@@ -13,9 +13,11 @@ from typing import Any
 
 from pipenv import environments, exceptions
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
 from pipenv.utils import console, err, fileutils
+from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
     add_index_to_pipfile_with_trust_check,
     expansive_install_req_from_line,
@@ -681,18 +683,22 @@ def do_install(project, ctx: RoutineContext) -> None:
         lock_snapshots = snapshot_locks(project)
 
     try:
-        ensure_project(
-            project,
-            python=target.python,
-            system=target.system,
-            warn=True,
-            deploy=policy.deploy,
-            skip_requirements=False,
-            pypi_mirror=target.pypi_mirror,
-            site_packages=target.site_packages,
-            pipfile_categories=pipfile_categories,
-            lockfile_only=policy.ignore_pipfile,
-        )
+        with span(
+            "project",
+            reason="disabled" if target.system else "reuse",
+        ):
+            ensure_project(
+                project,
+                python=target.python,
+                system=target.system,
+                warn=True,
+                deploy=policy.deploy,
+                skip_requirements=False,
+                pypi_mirror=target.pypi_mirror,
+                site_packages=target.site_packages,
+                pipfile_categories=pipfile_categories,
+                lockfile_only=policy.ignore_pipfile,
+            )
 
         do_install_validations(project, ctx, requirements_directory)
         do_init(project, ctx)
@@ -828,12 +834,13 @@ def do_install_validations(
             style="bold",
         )
         try:
-            import_requirements(
-                project,
-                r=project.path_to(requirementstxt),
-                dev=sel.dev,
-                categories=categories,
-            )
+            with span("import"):
+                import_requirements(
+                    project,
+                    r=project.path_to(requirementstxt),
+                    dev=sel.dev,
+                    categories=categories,
+                )
         except (UnicodeDecodeError, PipError) as e:
             # Don't print the temp file path if remote since it will be deleted.
             req_path = project.path_to(requirementstxt)
@@ -1076,6 +1083,7 @@ def do_install_dependencies(
             _cleanup_procs(project, procs)
 
 
+@traced("pip")
 def batch_install_iteration(
     project,
     ctx: RoutineContext,
@@ -1213,7 +1221,7 @@ def batch_install(
     # to pip.  Pip downloads serially, so on a cold cache the sentry-
     # base bench's 151 wheels cost ~12 s of network in the install
     # subprocess; doing them in parallel here cuts that to ~3 s and
-    # pip's ``--find-links <dir>`` reuse path is a local stat / copy.
+    # pip's extra local index lets it reuse verified wheels on equal candidates.
     # Best-effort: a ``None`` return (no successful pre-fetches —
     # nothing to share, network down, lockfile lacks hashes, etc.)
     # leaves the regular index-driven pip-install path untouched.
@@ -1223,8 +1231,16 @@ def batch_install(
     # is no authoritative match key to verify the downloaded bytes
     # against, and we MUST NOT mutate pip's install with unverified
     # wheel files.
+    # Keep custom pip invocations intact. Splitting the batch can change
+    # option semantics even if both passes get the same flags (e.g. --report
+    # would overwrite the first pass's results).
     find_links_dir: str | None = None
-    if not policy.skip_lock and isinstance(lockfile_section, dict):
+    if (
+        not policy.skip_lock
+        and isinstance(lockfile_section, dict)
+        and len(sources) == 1
+        and not extra_pip_args
+    ):
         try:
             from pipenv.utils.prefetch import prefetch_wheels
 
@@ -1241,7 +1257,10 @@ def batch_install(
 
     iter_extra_pip_args = list(extra_pip_args)
     if find_links_dir:
-        iter_extra_pip_args += ["--find-links", find_links_dir]
+        iter_extra_pip_args += [
+            "--extra-index-url",
+            (Path(find_links_dir) / "simple").as_uri(),
+        ]
 
     # Build a per-call ctx that carries the (possibly-augmented)
     # ``extra_pip_args`` down to ``batch_install_iteration``.
@@ -1249,6 +1268,21 @@ def batch_install(
         ctx,
         execution_options=replace(exec_opts, extra_pip_args=tuple(iter_extra_pip_args)),
     )
+
+    # A locked install already passes --no-deps. Install wheels verified by
+    # prefetch from the local directory without visiting the public index.
+    # Any missing or rejected local artifact falls back to the normal pass.
+    prefetched_lines = set()
+    if find_links_dir and exec_opts.no_deps:
+        prefetched_lines = {
+            pip_line
+            for dep, pip_line in deps_to_install
+            if dep.name
+            and not dep.link
+            and (
+                Path(find_links_dir) / "single-wheel" / canonicalize_name(dep.name)
+            ).is_file()
+        }
 
     try:
         if search_all_sources:
@@ -1295,6 +1329,42 @@ def batch_install(
                         filter(lambda s: s["name"] == index_name, sources)
                     )
                     for package_pip_args, dependencies in dependencies_by_args.items():
+                        local_dependencies = (
+                            [line for line in dependencies if line in prefetched_lines]
+                            if not package_pip_args
+                            else []
+                        )
+                        regular_dependencies = [
+                            line
+                            for line in dependencies
+                            if line not in local_dependencies
+                        ]
+                        if local_dependencies:
+                            assert find_links_dir is not None
+                            local_ctx = replace(
+                                iter_ctx,
+                                execution_options=replace(
+                                    iter_ctx.execution_options,
+                                    extra_pip_args=(
+                                        "--no-index",
+                                        "--find-links",
+                                        find_links_dir,
+                                    ),
+                                ),
+                            )
+                            try:
+                                batch_install_iteration(
+                                    project,
+                                    local_ctx,
+                                    local_dependencies,
+                                    [install_source],
+                                    procs,
+                                    requirements_dir,
+                                )
+                            except exceptions.InstallError:
+                                regular_dependencies = dependencies
+                        if not regular_dependencies:
+                            continue
                         phase_ctx = replace(
                             iter_ctx,
                             execution_options=replace(
@@ -1306,7 +1376,7 @@ def batch_install(
                         batch_install_iteration(
                             project,
                             phase_ctx,
-                            dependencies,
+                            regular_dependencies,
                             [install_source],
                             procs,
                             requirements_dir,

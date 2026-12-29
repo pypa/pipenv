@@ -345,6 +345,8 @@ jobs:
         run: pip install uv
       - name: Run benchmark suite
         working-directory: benchmarks
+        env:
+          PIPENV_BENCHMARK_DIAGNOSTICS: "1"
         run: python benchmark.py --backend ${{ matrix.backend }}
       - name: Display benchmark results
         working-directory: benchmarks
@@ -358,12 +360,14 @@ jobs:
             csv2md stats.csv >> $GITHUB_STEP_SUMMARY
           fi
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: pipenv-benchmark-stats-${{ matrix.backend }}
           path: |
             benchmarks/stats.csv
             benchmarks/benchmark-results.json
             benchmarks/runner.txt
+            benchmarks/performance-diagnostics.json
           retention-days: 30
 
   build:

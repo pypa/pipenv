@@ -3,7 +3,7 @@
 Pip's ``install`` step downloads wheels sequentially from the index —
 on a clean cache that can dominate cold-install wall time.  When a resolve
 has already cached the package index manifests, this module populates a local
-``--find-links`` directory by downloading wheels concurrently
+local Simple API index by downloading wheels concurrently
 (``urllib3`` connection-pool + ``ThreadPoolExecutor``, capped at 16
 workers to match the pool ceiling that the pure-Python resolver
 already standardised on) BEFORE pipenv invokes ``pip install``.  Pip
@@ -33,10 +33,11 @@ Design constraints
   wheel from the running interpreter" implementation.
 
 * **Cache-side-effect free for pip**: pre-fetched wheels go into a
-  caller-managed temp dir, not pip's HTTP cache.  Pip is told about
-  them via ``--find-links <dir>`` (kept alongside ``--index-url`` so
-  any missing files still resolve from the index).  No mutation of
-  the user's pip cache.
+  caller-managed temp dir, not pip's HTTP cache. A local Simple API
+  index advertises only hash-verified downloads as an extra index after
+  the configured sources. Pip's candidate selection still considers
+  the original index, including a more compatible wheel or an sdist.
+  No mutation of the user's pip cache.
 
 * **No repeated index fetch**: use the resolver's fresh parsed-manifest
   cache.  If any target lacks a manifest, leave the normal pip install
@@ -44,7 +45,7 @@ Design constraints
 
 Entry point: :func:`prefetch_wheels`.  Called from
 :func:`pipenv.routines.install.batch_install` once the dependency
-list and source list are finalised; returns the ``--find-links`` dir
+list and source list are finalised; returns the local-index directory
 or ``None`` if nothing was fetched.
 """
 
@@ -57,8 +58,12 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
+from html import escape
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+
+from pipenv.utils.benchmark_events import annotate, span, traced
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_WORKERS = 16
@@ -66,6 +71,7 @@ _CONNECT_TIMEOUT = 10.0
 _READ_TIMEOUT = 60.0
 
 
+@traced("prefetch")
 def prefetch_wheels(
     project: Any,
     deps: Sequence[Any],
@@ -77,8 +83,8 @@ def prefetch_wheels(
 ) -> str | None:
     """Pre-fetch wheels matching the lockfile entries to a temp dir.
 
-    Returns the temp dir path (use as ``--find-links``) on at least one
-    success, or ``None`` when nothing was fetched.  Every error path is
+    Returns the temp dir path (containing a ``simple/`` index)
+    on at least one success, or ``None`` when nothing was fetched. Every error path is
     swallowed; the regular pip-install flow takes over for any package
     not in the returned dir.
 
@@ -113,10 +119,12 @@ def prefetch_wheels(
         from pipenv.utils.shell import project_python
     except Exception as exc:  # noqa: BLE001
         _LOGGER.debug("prefetch_wheels: import failed (%s); skipping", exc)
+        annotate("prefetch", reason="error")
         return None
 
     max_workers = min(max_workers, _MAX_WORKERS)
     if max_workers < 1:
+        annotate("prefetch", reason="disabled")
         return None
 
     # Step 1: build the (name, version, expected_hashes) target list
@@ -141,10 +149,12 @@ def prefetch_wheels(
         targets.append((canonical, version, sha256s))
 
     if not targets:
+        annotate("prefetch", reason="no_targets")
         return None
 
     index_urls = tuple(s.get("url", "") for s in sources if s.get("url"))
     if not index_urls:
+        annotate("prefetch", reason="no_index")
         return None
 
     # Step 2: get the TARGET Python's wheel tags.  Host and target may
@@ -155,10 +165,17 @@ def prefetch_wheels(
         target_python = project_python(project, system=allow_global)
     except Exception as exc:  # noqa: BLE001
         _LOGGER.debug("prefetch_wheels: project_python lookup failed (%s)", exc)
+        annotate("prefetch", reason="no_python")
         return None
-    target_tags = _query_target_tags(target_python)
+    with span("tags") as event:
+        target_tags = _query_target_tags(target_python)
+        if target_tags is not None:
+            event["count"] = len(target_tags)
+        else:
+            event.setdefault("reason", "no_tags")
     if target_tags is None:
         # Tag query failed — bail rather than guess and waste downloads.
+        annotate("prefetch", reason="no_tags")
         return None
 
     # Step 3: reuse the manifests populated by the pure-Python resolver.
@@ -172,6 +189,7 @@ def prefetch_wheels(
         not any(cache.get(idx, name) is not None for idx in index_urls)
         for name, _, _ in targets
     ):
+        annotate("prefetch", reason="manifest_miss")
         return None
 
     download_dir = Path(tempfile.mkdtemp(prefix="pipenv-prefetch-"))
@@ -184,31 +202,82 @@ def prefetch_wheels(
             # Step 4: pick the right wheel per target.  Filter by target
             # tags FIRST (skip incompatible wheels), then match hash
             # against the lockfile.
-            download_plan: list[tuple[str, str, str]] = []
+            download_plan: list[tuple[str, tuple[str, str, str]]] = []
+            single_wheel_names: set[str] = set()
             for name, version, expected_hashes in targets:
-                picked = _pick_wheel(
-                    name, version, expected_hashes, cache, index_urls, target_tags
+                eligible = list(
+                    _eligible_wheels(
+                        name, version, expected_hashes, cache, index_urls, target_tags
+                    )
                 )
-                if picked is not None:
-                    download_plan.append(picked)
+                if eligible:
+                    download_plan.append((name, eligible[0]))
+                    if len({item[1] for item in eligible}) == 1:
+                        single_wheel_names.add(name)
 
             if not download_plan:
+                annotate("prefetch", reason="no_wheel")
                 shutil.rmtree(download_dir, ignore_errors=True)
                 return None
 
             # Step 5: parallel download + hash verify.
             successes = 0
+            verified: dict[str, dict[str, set[str]]] = {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
-                futs = [
-                    ex.submit(_download_and_verify, download_session, item, download_dir)
-                    for item in download_plan
-                ]
+                futs = {
+                    ex.submit(
+                        _download_and_verify, download_session, item, download_dir
+                    ): (
+                        name,
+                        item,
+                    )
+                    for name, item in download_plan
+                }
                 for fut in concurrent.futures.as_completed(futs):
                     ok = _safe_future_result(fut)
                     if ok:
                         successes += 1
+                        name, (_, filename, expected_hash) = futs[fut]
+                        verified.setdefault(name, {}).setdefault(filename, set()).add(
+                            expected_hash
+                        )
 
             if successes == 0:
+                annotate("prefetch", reason="download_failed")
+                shutil.rmtree(download_dir, ignore_errors=True)
+                return None
+
+            # Plain --find-links files lose to an index candidate that
+            # advertises its hash. A hash-linked extra index is visited
+            # after the configured index and wins only an otherwise equal
+            # candidate tie. Ambiguous filenames fall back to the index.
+            pages = 0
+            for name, files in sorted(verified.items()):
+                links = [
+                    (filename, next(iter(hashes)))
+                    for filename, hashes in sorted(files.items())
+                    if len(hashes) == 1 and filename == Path(filename).name
+                ]
+                if not links:
+                    continue
+                page = "".join(
+                    '<a href="../../{}#sha256={}">{}</a>\n'.format(
+                        escape(quote(filename, safe=""), quote=True),
+                        expected_hash.removeprefix("sha256:"),
+                        escape(filename),
+                    )
+                    for filename, expected_hash in links
+                )
+                page_dir = download_dir / "simple" / name
+                page_dir.mkdir(parents=True, exist_ok=True)
+                (page_dir / "index.html").write_text(page, encoding="utf-8")
+                if name in single_wheel_names:
+                    marker = download_dir / "single-wheel" / name
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                pages += 1
+            if not pages:
+                annotate("prefetch", reason="no_unique_wheel")
                 shutil.rmtree(download_dir, ignore_errors=True)
                 return None
 
@@ -218,12 +287,14 @@ def prefetch_wheels(
                 len(download_plan),
                 download_dir,
             )
+            annotate("prefetch", reason="success", count=successes)
             return str(download_dir)
         finally:
             download_session.clear()
     except Exception as exc:
         shutil.rmtree(download_dir, ignore_errors=True)
         _LOGGER.debug("prefetch_wheels failed (%s); skipping", exc)
+        annotate("prefetch", reason="error")
         return None
 
 
@@ -257,6 +328,8 @@ def _query_target_tags(target_python: str) -> frozenset[tuple[str, str, str]] | 
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            annotate("tags", reason="timeout")
         _LOGGER.debug("target-tag subprocess failed: %s", exc)
         return None
     if proc.returncode != 0:
@@ -294,6 +367,21 @@ def _pick_wheel(
       of the target Python (so pip will accept it as compatible),
     * declares a SHA-256 hash present in the lockfile's hash set.
     """
+    return next(
+        _eligible_wheels(name, version, expected_hashes, cache, index_urls, target_tags),
+        None,
+    )
+
+
+def _eligible_wheels(
+    name: str,
+    version: str,
+    expected_hashes: set[str],
+    cache: Any,
+    index_urls: Sequence[str],
+    target_tags: frozenset[tuple[str, str, str]],
+):
+    """Yield compatible, lock-hashed wheels in index order."""
     for index_url in index_urls:
         manifest = cache.get(index_url, name)
         if manifest is None:
@@ -318,12 +406,12 @@ def _pick_wheel(
                     continue
                 hash_str = f"{algo}:{value}"
                 if hash_str in expected_hashes:
-                    return (
+                    yield (
                         getattr(cand, "url", ""),
                         getattr(cand, "filename", ""),
                         hash_str,
                     )
-    return None
+                    break
 
 
 def _safe_future_result(fut: concurrent.futures.Future) -> bool:
@@ -340,6 +428,7 @@ def _safe_future_result(fut: concurrent.futures.Future) -> bool:
         return False
 
 
+@traced("download", reason="download_failed")
 def _download_and_verify(
     session: Any,
     item: tuple[str, str, str],
@@ -384,7 +473,9 @@ def _download_and_verify(
             return False
         body = bytes(data)
         actual_hash = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        annotate("download", digest=actual_hash.removeprefix("sha256:"), bytes=len(body))
         if actual_hash != expected_hash:
+            annotate("download", reason="hash_mismatch")
             _LOGGER.debug(
                 "prefetch hash mismatch for %s: got %s, expected %s",
                 filename,
@@ -398,6 +489,7 @@ def _download_and_verify(
         if not safe_name or safe_name in (".", ".."):
             return False
         (target_dir / safe_name).write_bytes(body)
+        annotate("download", reason="success")
         return True
     finally:
         release = getattr(response, "release_conn", None)

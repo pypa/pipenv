@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import statistics
 import subprocess
@@ -42,6 +44,27 @@ OPERATIONS = (
 
 BACKENDS = ("pip", "pure-python", "uv")
 DEFAULT_BACKEND = "pip"
+DIAGNOSTIC_REQUIREMENTS_SHA256 = (
+    "6499d3375cc2aca6210fba117f5de87edd17fd9b9a2cadf904026e19189870f8"
+)
+DIAGNOSTIC_PIPFILE_SHA256 = (
+    "1b06593dbf1f00c462d12bd4ee14eb6dd9c3fba34ce267888941cb98fb3ce561"
+)
+
+
+def approved_diagnostic_requirements(path: Path) -> bool:
+    # Git may check out the text fixture with CRLF on Windows.
+    content = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(content).hexdigest() == DIAGNOSTIC_REQUIREMENTS_SHA256
+
+
+def approved_diagnostic_pipfile(path: Path) -> bool:
+    content = path.read_text(encoding="utf-8")
+    content = re.sub(r"(?m)^resolver_backend\s*=.*\n?", "", content)
+    content = re.sub(r"\n\[pipenv\]\n\s*\Z", "", content)
+    content = content.rstrip("\n") + "\n"
+    return hashlib.sha256(content.encode()).hexdigest() == DIAGNOSTIC_PIPFILE_SHA256
+
 
 TIMED_STATS = (
     "tooling",
@@ -213,6 +236,7 @@ class PipenvBenchmark:
         self.backend = backend
         self.records: list[TimingRecord] = []
         self.timing_samples: dict[str, list[TimingRecord]] = {}
+        self.diagnostics = []
 
     def _profiled_command(
         self, command: list[str], timing_file: str, iteration: int
@@ -292,6 +316,16 @@ class PipenvBenchmark:
         )
 
         env = subprocess_env(profile_resolver=profile_resolver)
+        event_dir = None
+        if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
+            if not approved_diagnostic_requirements(
+                self.benchmark_dir / "requirements.txt"
+            ):
+                raise ValueError("unapproved diagnostic requirements fixture")
+            event_dir = self.timings_dir / "events" / f"{stat}-{iteration}"
+            event_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
+            env["PIPENV_BENCH_DIR"] = str(event_dir.resolve())
+            env["PIPENV_BENCH_TRIAL"] = secrets.token_hex(12)
 
         print(f"  Running: {' '.join(command_to_run)}", flush=True)
         before_usage = _usage_snapshot()
@@ -318,6 +352,16 @@ class PipenvBenchmark:
             )
 
             if returncode != 0:
+                if event_dir is not None:
+                    self.diagnostics.append(
+                        {
+                            "operation": stat,
+                            "iteration": iteration,
+                            "result": "failed",
+                            "events": None,
+                            "spans": {},
+                        }
+                    )
                 print(
                     f"  Command failed after {elapsed:.3f}s: {' '.join(command_to_run)}"
                 )
@@ -349,6 +393,25 @@ class PipenvBenchmark:
                 profile=str(profile_path) if profile_path else None,
             )
             self._record_timing(record, timing_file)
+            if event_dir is not None:
+                try:
+                    from benchmarks.performance.report import summarize_spans
+                    from pipenv.utils.benchmark_events import read_events
+
+                    events = read_events(event_dir)
+                    summary = summarize_spans(events)
+                except (OSError, ValueError, ImportError):
+                    events = []
+                    summary = {}
+                self.diagnostics.append(
+                    {
+                        "operation": stat,
+                        "iteration": iteration,
+                        "result": "ok" if events else "unavailable",
+                        "events": len(events),
+                        "spans": summary,
+                    }
+                )
 
             print(f"  Completed in {elapsed:.3f}s")
             if profile_path:
@@ -366,6 +429,16 @@ class PipenvBenchmark:
             process.kill()
             stdout, stderr = process.communicate()
             elapsed = time.perf_counter() - start_time
+            if event_dir is not None:
+                self.diagnostics.append(
+                    {
+                        "operation": stat,
+                        "iteration": iteration,
+                        "result": "timeout",
+                        "events": None,
+                        "spans": {},
+                    }
+                )
             print(f"  Command timed out after {elapsed:.3f}s: {' '.join(command_to_run)}")
             print(f"  Timeout was set to {timeout}s")
             if stdout and stdout.strip():
@@ -588,21 +661,36 @@ class PipenvBenchmark:
         print(f"Runner: {runner_file.read_text().strip()}")
 
     def write_json_results(self):
-        if not self.output_json:
-            return
-
-        payload = {
-            "tool": self.tool_label,
-            "backend": self.backend,
-            "version": self.get_pipenv_version(),
-            "generated_at": int(time.time()),
-            "runner": runner_info(),
-            "records": [asdict(record) for record in self.records],
-        }
-        with open(self.output_json, "w") as f:
-            json.dump(payload, f, indent=2)
-            f.write("\n")
-        print(f"JSON results written to {self.output_json}")
+        if self.output_json:
+            records = [asdict(record) for record in self.records]
+            if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
+                # CI uploads this file even after a failed benchmark. Keep the
+                # workload identity without publishing checkout or profile paths.
+                for record in records:
+                    record["command"] = ["benchmark", record["stat"]]
+                    record["profile"] = None
+            payload = {
+                "tool": self.tool_label,
+                "backend": self.backend,
+                "version": self.get_pipenv_version(),
+                "generated_at": int(time.time()),
+                "runner": runner_info(),
+                "records": records,
+            }
+            with open(self.output_json, "w") as f:
+                json.dump(payload, f, indent=2)
+                f.write("\n")
+            print(f"JSON results written to {self.output_json}")
+        if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
+            diagnostics = {
+                "version": 1,
+                "fixture_sha256": DIAGNOSTIC_REQUIREMENTS_SHA256,
+                "backend": self.backend,
+                "records": self.diagnostics,
+            }
+            (self.benchmark_dir / "performance-diagnostics.json").write_text(
+                json.dumps(diagnostics, sort_keys=True), encoding="utf-8"
+            )
 
     def run_operation(self, operation: str):
         if operation == "setup":
@@ -734,22 +822,34 @@ def main(argv=None):
         backend=args.backend,
     )
 
+    if (
+        os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1"
+        and args.operation != "stats"
+        and not approved_diagnostic_pipfile(benchmark_dir / "Pipfile")
+    ):
+        raise ValueError("unapproved diagnostic Pipfile fixture")
+
     if args.operation != "stats":
         benchmark.configure_backend()
 
-    for iteration in range(1, args.repeat + 1):
-        if args.repeat > 1:
-            print(f"\nBenchmark iteration {iteration}/{args.repeat}")
-        if args.operation == "all":
-            benchmark.run_full_benchmark()
-        else:
-            benchmark.run_operation(args.operation)
-
-    if args.operation not in {"all", "stats"}:
-        benchmark.generate_stats()
-    if args.operation != "stats":
-        benchmark.write_json_results()
+    try:
+        for iteration in range(1, args.repeat + 1):
+            if args.repeat > 1:
+                print(f"\nBenchmark iteration {iteration}/{args.repeat}")
+            if args.operation == "all":
+                benchmark.run_full_benchmark()
+            else:
+                benchmark.run_operation(args.operation)
+        if args.operation not in {"all", "stats"}:
+            benchmark.generate_stats()
+    finally:
+        if args.operation != "stats":
+            benchmark.write_json_results()
 
 
 if __name__ == "__main__":
+    if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
+        # CI starts this script before installing the checkout. Add the
+        # repository root so the runner can import both diagnostic modules.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     main()

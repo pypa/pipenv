@@ -66,6 +66,7 @@ from pipenv.resolver.schema import (
     ResolverResponse,
     ResolverSuccess,
 )
+from pipenv.utils.benchmark_events import span
 
 # ---------------------------------------------------------------------------
 # T_F.7: structured resolver-log capture (per design Q9 / §8).
@@ -746,7 +747,10 @@ def resolve_for_pipenv(request: ResolverRequest) -> ResolverResponse:
             ),
         )
 
-    response = backend.resolve(request)
+    with span("resolve", backend=backend_name) as event:
+        response = backend.resolve(request)
+        if not isinstance(response.result, ResolverSuccess):
+            event["reason"] = "error"
     cutoff = request.options.cool_down_cutoff
     if cutoff is not None and isinstance(response.result, ResolutionError):
         message = (
