@@ -16,9 +16,6 @@ from contextvars import ContextVar
 from functools import wraps
 from threading import Lock
 
-# Threads share a per-PID file. Serialize creation, validation and append,
-# leaving the measured work and timestamps outside the critical section.
-_journal_lock = Lock()
 _parent: ContextVar[str | None] = ContextVar("benchmark_parent", default=None)
 _current: ContextVar[tuple | None] = ContextVar("benchmark_fields", default=None)
 _PHASES = {
@@ -53,6 +50,20 @@ _REASONS = {
     "created",
     "fallback",
 }
+
+
+class _Journal:
+    # Threads share a per-PID file. Only serialize writes, after timing.
+    lock = Lock()
+
+    @classmethod
+    def after_fork(cls):
+        # The thread holding the parent's lock may not exist in the child.
+        cls.lock = Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_Journal.after_fork)
 
 
 def _safe(fields):
@@ -204,7 +215,7 @@ def _record(directory, trial, phase, fields):
             user = after.ru_utime - before.ru_utime
             system = after.ru_stime - before.ru_stime
         # An unavailable sink must never mask a command failure or change its result.
-        with suppress(OSError, ValueError, TypeError, OverflowError), _journal_lock:
+        with suppress(OSError, ValueError, TypeError, OverflowError), _Journal.lock:
             if _safe(fields):
                 _append(
                     directory,

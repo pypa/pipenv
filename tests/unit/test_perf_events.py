@@ -92,6 +92,36 @@ def test_overlapping_threads(journal):
     assert max(row["start_ns"] for row in rows) <= min(row["end_ns"] for row in rows)
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires fork")
+def test_child_does_not_inherit_locked_journal(journal):
+    # Fork in a single-threaded interpreter. Bound the child's lifetime
+    # even if the inherited lock blocks forever.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+import signal
+from pipenv.utils import benchmark_events as events
+
+with events._Journal.lock:
+    pid = os.fork()
+    if pid == 0:
+        signal.alarm(5)
+        with events.span("resolve"):
+            pass
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    assert status == 0, status
+""",
+        ],
+        check=True,
+        timeout=15,
+    )
+    assert [event["phase"] for event in _read(journal)] == ["resolve"]
+
+
 def test_child_has_own_journal(journal):
     with events.span("lock"):
         subprocess.run(
