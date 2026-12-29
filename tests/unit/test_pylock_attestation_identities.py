@@ -702,3 +702,200 @@ def test_lockfile_write_both_formats_records_identities_only_in_pylock(
     pylock = PylockFile.from_path(tmp_path / "pylock.toml")
     pylock.validate()
     assert pylock.packages[0]["attestation-identities"] == [GITHUB_PUBLISHER]
+
+
+class _RedirectResponse(_Response):
+    def __init__(self, *, url, location=None, status_code=302):
+        super().__init__(b"", url=url, content_type="text/plain", status_code=status_code)
+        if location is not None:
+            self.headers["Location"] = location
+
+
+class _RecordingSession(_MockSession):
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.call_kwargs = []
+
+    def get(self, url, **kwargs):
+        self.call_kwargs.append(kwargs)
+        return super().get(url, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "bad_provenance_url",
+    [
+        "http://pypi.org/integrity/demo/1.0.0/demo-1.0.0-py3-none-any.whl/provenance",
+        "http://localhost:8000/provenance",
+        "file:///etc/passwd",
+        "ftp://pypi.org/provenance",
+        "/integrity/demo/1.0.0/demo-1.0.0-py3-none-any.whl/provenance",
+        "demo-1.0.0-py3-none-any.whl.provenance",
+        "//pypi.org/integrity/demo/provenance",
+        "https:///missing-host/provenance",
+        "https://pypi.org:notaport/provenance",
+        "https://pypi.org:70000/provenance",
+        "https://[::1/provenance",
+        "https://pypi.org/provenance\nX-Injected: 1",
+    ],
+)
+def test_rejects_insecure_or_malformed_provenance_urls(
+    tmp_path, monkeypatch, bad_provenance_url
+):
+    """Simple API provenance locations must be fully qualified HTTPS URLs per PEP 740
+    and must be rejected before issuing any provenance request."""
+    session = _MockSession(
+        {SIMPLE_URL: _simple_page(wheel_provenance=bad_provenance_url)}
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: session
+    )
+    lockfile = _write_lockfile(tmp_path)
+
+    with pytest.raises(PylockGenerationError, match="provenance|Provenance"):
+        PylockFile.from_lockfile(
+            lockfile_path=lockfile,
+            pylock_path=tmp_path / "pylock.toml",
+            record_attestation_identities=True,
+        )
+
+    assert session.requested_urls == [SIMPLE_URL]
+
+
+def test_fetch_provenance_rejects_insecure_url_before_opening_session(monkeypatch):
+    """Direct calls to ``_fetch_provenance_document_identities`` reject non-HTTPS URLs
+    before opening a requests session configured for the package index."""
+    from pipenv.utils.pylock import _fetch_provenance_document_identities
+
+    called = False
+
+    def fail_session(**kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("session should not be opened for insecure provenance URL")
+
+    monkeypatch.setattr("pipenv.utils.internet.get_requests_session", fail_session)
+
+    with pytest.raises(PylockGenerationError, match="HTTPS"):
+        _fetch_provenance_document_identities(
+            "http://private.example/integrity/demo/provenance",
+            package_name="demo",
+            filename=WHEEL_NAME,
+            index_url="https://user:secret@private.example/simple",
+            source={"name": "private", "url": "https://private.example/simple"},
+            provenance_cache={},
+        )
+
+    assert called is False
+
+
+@pytest.mark.parametrize(
+    "redirect_location",
+    [
+        "http://pypi.org/integrity/demo/provenance",
+        "file:///etc/passwd",
+        "https://pypi.org:badport/provenance",
+    ],
+)
+def test_fetch_provenance_rejects_redirect_to_insecure_or_malformed_url(
+    tmp_path, monkeypatch, redirect_location
+):
+    """Redirects to non-HTTPS or malformed URLs are rejected before following them."""
+    session = _RecordingSession(
+        {
+            SIMPLE_URL: _simple_page(wheel_provenance=WHEEL_PROVENANCE_URL),
+            WHEEL_PROVENANCE_URL: _RedirectResponse(
+                url=WHEEL_PROVENANCE_URL, location=redirect_location
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: session
+    )
+    lockfile = _write_lockfile(tmp_path)
+
+    with pytest.raises(PylockGenerationError, match="provenance|Provenance"):
+        PylockFile.from_lockfile(
+            lockfile_path=lockfile,
+            pylock_path=tmp_path / "pylock.toml",
+            record_attestation_identities=True,
+        )
+
+    assert session.requested_urls == [SIMPLE_URL, WHEEL_PROVENANCE_URL]
+    assert session.call_kwargs[-1]["allow_redirects"] is False
+
+
+def test_fetch_provenance_follows_https_redirect_and_checks_final_url(
+    tmp_path, monkeypatch
+):
+    """Relative or absolute HTTPS redirects succeed; an insecure final response URL fails."""
+    redirected_url = "https://pypi.org/v2/integrity/demo/provenance"
+    ok_session = _RecordingSession(
+        {
+            SIMPLE_URL: _simple_page(wheel_provenance=WHEEL_PROVENANCE_URL),
+            WHEEL_PROVENANCE_URL: _RedirectResponse(
+                url=WHEEL_PROVENANCE_URL, location="/v2/integrity/demo/provenance"
+            ),
+            redirected_url: _Response(
+                _provenance_doc(GITHUB_PUBLISHER), url=redirected_url
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: ok_session
+    )
+    lockfile = _write_lockfile(tmp_path)
+
+    pylock = PylockFile.from_lockfile(
+        lockfile_path=lockfile,
+        pylock_path=tmp_path / "pylock.toml",
+        record_attestation_identities=True,
+    )
+    assert pylock.packages[0]["attestation-identities"] == [GITHUB_PUBLISHER]
+    assert ok_session.requested_urls == [
+        SIMPLE_URL,
+        WHEEL_PROVENANCE_URL,
+        redirected_url,
+    ]
+
+    # Even if a transport followed a redirect internally to HTTP, final response.url is rejected.
+    downgraded_session = _MockSession(
+        {
+            SIMPLE_URL: _simple_page(wheel_provenance=WHEEL_PROVENANCE_URL),
+            WHEEL_PROVENANCE_URL: _Response(
+                _provenance_doc(GITHUB_PUBLISHER),
+                url="http://evil.example/integrity/demo/provenance",
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: downgraded_session
+    )
+    with pytest.raises(PylockGenerationError, match="HTTPS"):
+        PylockFile.from_lockfile(
+            lockfile_path=lockfile,
+            pylock_path=tmp_path / "pylock.toml",
+            record_attestation_identities=True,
+        )
+
+
+def test_fetch_provenance_rejects_excessive_redirects(tmp_path, monkeypatch):
+    """Redirect loops on provenance endpoints fail with PylockGenerationError."""
+    session = _MockSession(
+        {
+            SIMPLE_URL: _simple_page(wheel_provenance=WHEEL_PROVENANCE_URL),
+            WHEEL_PROVENANCE_URL: _RedirectResponse(
+                url=WHEEL_PROVENANCE_URL, location=WHEEL_PROVENANCE_URL
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.internet.get_requests_session", lambda **kwargs: session
+    )
+    lockfile = _write_lockfile(tmp_path)
+
+    with pytest.raises(PylockGenerationError, match="Too many redirects"):
+        PylockFile.from_lockfile(
+            lockfile_path=lockfile,
+            pylock_path=tmp_path / "pylock.toml",
+            record_attestation_identities=True,
+        )

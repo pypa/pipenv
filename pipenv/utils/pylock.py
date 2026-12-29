@@ -2244,6 +2244,45 @@ def _redact_url_for_output(url: str) -> str:
         return "<unparseable-url>"
 
 
+_MAX_PROVENANCE_REDIRECTS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+
+
+def _validate_provenance_url(url: Any, *, label: str) -> str:
+    """Validate that *url* is a fully qualified HTTPS PEP 740 provenance URL.
+
+    PEP 740 requires ``provenance`` locations in Simple API responses to be
+    fully qualified URLs with a secure origin (no relative paths, no ``http://``,
+    no ``file://``, and no malformed host, port, or control characters).
+    """
+    if not isinstance(url, str) or not url:
+        raise PylockGenerationError(
+            f"Invalid provenance URL for {label}: expected a non-empty HTTPS URL"
+        )
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise PylockGenerationError(
+            f"Invalid provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        )
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        hostname = parts.hostname
+    except ValueError as error:
+        raise PylockGenerationError(
+            f"Malformed provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        ) from error
+    if port is not None and not 0 < port <= 65535:
+        raise PylockGenerationError(
+            f"Malformed provenance URL for {label}: {_redact_url_for_output(url)!r}"
+        )
+    if parts.scheme.lower() != "https" or not hostname:
+        raise PylockGenerationError(
+            f"Provenance URL for {label} must be a fully qualified HTTPS URL, "
+            f"got {_redact_url_for_output(url)!r}"
+        )
+    return url
+
+
 def _simple_api_provenance_urls(
     response, *, package_name: str, strict: bool = False
 ) -> dict[str, str]:
@@ -2251,8 +2290,8 @@ def _simple_api_provenance_urls(
 
     Returns a mapping keyed by ``sha256:<digest>`` and ``filename:<name>`` so
     locked files can be matched by digest first and filename as fallback.
-    When ``strict`` is True, malformed JSON or a non-string provenance field
-    raises :class:`PylockGenerationError` instead of looking like "no attestation".
+    When ``strict`` is True, malformed JSON or a non-HTTPS/malformed provenance
+    URL raises :class:`PylockGenerationError` instead of looking like "no attestation".
     """
     if "json" not in response.headers.get("Content-Type", "").lower():
         return {}
@@ -2283,7 +2322,6 @@ def _simple_api_provenance_urls(
             )
         return {}
 
-    base_url = getattr(response, "url", "") or ""
     urls: dict[str, str] = {}
     for file in files:
         if not isinstance(file, dict):
@@ -2291,22 +2329,22 @@ def _simple_api_provenance_urls(
         provenance = file.get("provenance")
         if provenance is None:
             continue
-        if not isinstance(provenance, str) or not provenance.strip():
+        try:
+            validated = _validate_provenance_url(
+                provenance, label=f"package {package_name!r}"
+            )
+        except PylockGenerationError:
             if strict:
-                raise PylockGenerationError(
-                    f"Invalid provenance field for package {package_name!r}: "
-                    f"expected a URL string, got {provenance!r}"
-                )
+                raise
             continue
-        resolved = urljoin(base_url, provenance) if base_url else provenance
         hashes = file.get("hashes")
         if isinstance(hashes, dict):
             digest = hashes.get("sha256")
             if isinstance(digest, str) and digest:
-                urls[f"sha256:{digest.lower()}"] = resolved
+                urls[f"sha256:{digest.lower()}"] = validated
         filename = file.get("filename")
         if isinstance(filename, str) and filename:
-            urls[f"filename:{filename}"] = resolved
+            urls[f"filename:{filename}"] = validated
     return urls
 
 
@@ -2407,15 +2445,16 @@ def _fetch_provenance_document_identities(
     provenance_cache: dict[str, list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
     """Fetch one PEP 740 provenance document and extract its publisher dicts."""
-    if provenance_url in provenance_cache:
-        return provenance_cache[provenance_url]
+    label = f"package {package_name!r} ({filename})"
+    current_url = _validate_provenance_url(provenance_url, label=label)
+    if current_url in provenance_cache:
+        return provenance_cache[current_url]
 
     from pipenv.environments import Setting
     from pipenv.patched.pip._vendor.requests.exceptions import RequestException
     from pipenv.utils.internet import get_requests_session
     from pipenv.utils.shell import expand_url_credentials
 
-    label = f"package {package_name!r} ({filename})"
     settings = Setting()
     try:
         with get_requests_session(
@@ -2423,22 +2462,52 @@ def _fetch_provenance_document_identities(
             verify_ssl=source.get("verify_ssl", True) if source else True,
             source=expand_url_credentials(index_url),
         ) as session:
-            response = session.get(
-                provenance_url,
-                headers={"Accept": _PROVENANCE_ACCEPT},
-                timeout=settings.PIPENV_REQUESTS_TIMEOUT,
-            )
+            response = None
+            for _ in range(_MAX_PROVENANCE_REDIRECTS + 1):
+                current_url = _validate_provenance_url(current_url, label=label)
+                response = session.get(
+                    current_url,
+                    headers={"Accept": _PROVENANCE_ACCEPT},
+                    timeout=settings.PIPENV_REQUESTS_TIMEOUT,
+                    allow_redirects=False,
+                )
+                status_code = getattr(response, "status_code", 200)
+                headers = getattr(response, "headers", None) or {}
+                location = headers.get("Location") or headers.get("location")
+                if status_code in _REDIRECT_STATUS_CODES:
+                    if not isinstance(location, str) or not location.strip():
+                        raise PylockGenerationError(
+                            f"Provenance redirect for {label} from "
+                            f"{_redact_url_for_output(current_url)!r} is missing a "
+                            "Location header"
+                        )
+                    current_url = _validate_provenance_url(
+                        urljoin(current_url, location), label=label
+                    )
+                    continue
+                break
+            else:
+                raise PylockGenerationError(
+                    f"Too many redirects fetching provenance for {label} "
+                    f"from {_redact_url_for_output(provenance_url)!r}"
+                )
+            assert response is not None
+            final_url = getattr(response, "url", None)
+            if isinstance(final_url, str) and final_url:
+                _validate_provenance_url(final_url, label=label)
             response.raise_for_status()
             document = json.loads(response.content)
+    except PylockGenerationError:
+        raise
     except (RequestException, OSError) as error:
         raise PylockGenerationError(
             f"Could not fetch provenance for {label} "
-            f"from {_redact_url_for_output(provenance_url)!r}: {error}"
+            f"from {_redact_url_for_output(current_url)!r}: {error}"
         ) from error
     except (TypeError, ValueError) as error:
         raise PylockGenerationError(
             f"Invalid provenance JSON for {label} "
-            f"from {_redact_url_for_output(provenance_url)!r}: {error}"
+            f"from {_redact_url_for_output(current_url)!r}: {error}"
         ) from error
 
     if not isinstance(document, dict):
