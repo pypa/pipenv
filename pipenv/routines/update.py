@@ -723,7 +723,7 @@ def upgrade(
     )
 
     # Prepare categories
-    categories = _prepare_categories(categories, dev, packages)
+    categories = _prepare_categories(categories, dev, packages or editable_packages)
 
     # Get current dependency graph
     reverse_deps = get_reverse_dependencies(project)

@@ -13,7 +13,7 @@ from pipenv.exceptions import PipenvException
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import do_install
-from pipenv.routines.update import do_update
+from pipenv.routines.update import do_update, upgrade
 from pipenv.utils.pylock import PylockError
 
 PIPFILE = b"""\
@@ -574,3 +574,17 @@ def test_rollback_checks_each_published_lock(project, lock_format, edited):
         assert not Path("pylock.ci.toml").exists()
     else:
         assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+def test_dev_editable_is_added_to_dev_packages(project, resolve, tmp_path):
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "pyproject.toml").write_text(
+        '[project]\nname = "mylib"\nversion = "1.0"\n'
+    )
+    upgrade(project, editable_packages=["./lib"], dev=True)
+
+    pipfile = Project(chdir=False).pipfile.parsed
+    assert "mylib" not in pipfile["packages"]
+    assert pipfile["dev-packages"]["mylib"] == {"path": "./lib", "editable": True}
+    sections = {call.kwargs["pipfile_category"] for call in resolve.call_args_list}
+    assert sections == {"dev-packages"}
