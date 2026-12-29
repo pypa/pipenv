@@ -709,10 +709,13 @@ def do_install(project, ctx: RoutineContext) -> None:
                 perform_upgrades=not policy.skip_lock,
             )
         # When --dev was requested, install both default and dev categories
-        # from the Pipfile (the historical do_install behaviour).
-        install_categories = (
-            ("packages", "dev-packages") if sel.dev else tuple(pipfile_categories)
-        )
+        # from the Pipfile (the historical do_install behaviour), and any
+        # other selected category.
+        install_categories = tuple(pipfile_categories)
+        if sel.dev:
+            install_categories = tuple(
+                dict.fromkeys(("packages", "dev-packages", *install_categories))
+            )
         deps_ctx = replace(
             ctx,
             package_selection=replace(

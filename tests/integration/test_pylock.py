@@ -138,6 +138,64 @@ def test_sync_installs_only_selected_pylock_groups(
         assert names & {"six", "tomli", "attrs", "docutils"} == expected
 
 
+@pytest.mark.parametrize(
+    "command, has_pyproject",
+    [("sync", False), ("sync", True), ("install --ignore-pipfile", True)],
+)
+def test_extras_do_not_select_same_named_group(
+    pipenv_instance_file_pypi, command, has_pyproject
+):
+    wheels = Path(__file__).parent.parent / "test_artifacts" / "extra_pypi"
+    packages = []
+    for name, version, marker in [
+        ("six", "1.16.0", "'default' in dependency_groups"),
+        ("attrs", "19.3.0", "'cli' in extras"),
+        ("tomli", "2.0.1", "'cli' in dependency_groups"),
+    ]:
+        wheel = wheels / name / f"{name}-{version}-py3-none-any.whl"
+        packages.append(
+            {
+                "name": name,
+                "version": version,
+                "marker": marker,
+                "archive": {
+                    "url": wheel.as_uri(),
+                    "hashes": {"sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()},
+                },
+            }
+        )
+    with pipenv_instance_file_pypi() as project:
+        project.pipfile_path.unlink(missing_ok=True)
+        if has_pyproject:
+            (Path(project.path) / "pyproject.toml").write_text(
+                "[project]\n"
+                'name = "demo"\nversion = "1.0"\ndependencies = ["six"]\n'
+                "[project.optional-dependencies]\n"
+                'cli = ["attrs"]\n'
+                "[dependency-groups]\n"
+                'cli = ["tomli"]\n'
+            )
+        PylockFile(
+            Path(project.path) / "pylock.toml",
+            {
+                "lock-version": "1.0",
+                "created-by": "test",
+                "extras": ["cli"],
+                "dependency-groups": ["cli"],
+                "default-groups": ["default"],
+                "packages": packages,
+            },
+        ).write()
+
+        result = project.pipenv(f"{command} --extras cli")
+        assert result.returncode == 0, result.stdout + result.stderr
+        installed = project.pipenv("run python -m pip list --format=json")
+        assert installed.returncode == 0, installed.stderr
+        names = {package["name"].lower() for package in json.loads(installed.stdout)}
+        assert "six" in names
+        assert "tomli" not in names
+
+
 @pytest.mark.parametrize("state", ["matching", "drifted", "hashless", "invalid_hash"])
 def test_deploy_install_from_pylock_preserves_lockfiles(pipenv_instance_file_pypi, state):
     with pipenv_instance_file_pypi() as project:

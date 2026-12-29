@@ -964,54 +964,55 @@ def test_parse_categories_mixed_separators():
 
 
 @pytest.mark.core
-def test_extras_option_adds_packages_category():
-    """Test that --extras ensures 'packages' is in the categories list."""
-    from pipenv.cli.options import InstallState
+@pytest.mark.parametrize(
+    "command, options, expected",
+    [
+        ("sync", ["--extras", "systemd"], ["packages", "systemd"]),
+        ("install", ["--extras", "web,api web"], ["packages", "web", "api"]),
+        (
+            "sync",
+            ["--categories", "packages,web", "--extras", "web api"],
+            ["packages", "web", "api"],
+        ),
+        ("sync", ["--dev", "--extras", "web"], ["packages", "dev-packages", "web"]),
+        ("install", ["--dev", "--extras", "web", "six"], ["dev-packages", "web"]),
+        ("uninstall", ["--extras", "web", "six"], ["packages", "web"]),
+        ("uninstall", ["--dev", "--extras", "web", "six"], ["dev-packages", "web"]),
+    ],
+)
+@pytest.mark.parametrize("has_pylock", [False, True])
+def test_extras_option(tmp_path, monkeypatch, has_pylock, command, options, expected):
+    from pipenv.cli.options import apply_extra_categories, build_parser, build_state
 
-    state = InstallState()
-    assert state.categories == []
-
-    # Simulate what extras_option callback does
-    extras = ["systemd"]
-    if "packages" not in state.categories:
-        state.categories.insert(0, "packages")
-    state.categories += extras
-
-    assert state.categories == ["packages", "systemd"]
-
-
-@pytest.mark.core
-def test_extras_option_does_not_duplicate_packages():
-    """Test that --extras doesn't duplicate 'packages' if already present."""
-    from pipenv.cli.options import InstallState
-
-    state = InstallState()
-    state.categories = ["packages"]
-
-    # Simulate what extras_option callback does
-    extras = ["systemd"]
-    if "packages" not in state.categories:
-        state.categories.insert(0, "packages")
-    state.categories += extras
-
-    assert state.categories == ["packages", "systemd"]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    if has_pylock:
+        (tmp_path / "pylock.toml").write_text('lock-version = "1.0"\n')
+    args = build_parser().parse_args([command, *options])
+    state = build_state(args)
+    apply_extra_categories(args, state)
+    assert state.installstate.categories == expected
 
 
 @pytest.mark.core
-def test_extras_with_dev_categories():
-    """Test that --extras works alongside --dev categories."""
-    from pipenv.cli.options import InstallState
+@pytest.mark.parametrize("command", ["install", "sync", "uninstall"])
+@pytest.mark.parametrize("options, expected", [([], []), (["--categories=ci"], ["ci"])])
+@pytest.mark.parametrize("manifest", ["pylock.toml", "pyproject.toml"])
+def test_extras_are_not_categories_without_pipfile(
+    tmp_path, monkeypatch, command, options, expected, manifest
+):
+    """An extra and a dependency group can have the same name."""
+    from pipenv.cli.options import apply_extra_categories, build_parser, build_state
 
-    state = InstallState()
-    state.categories = ["dev-packages"]  # Simulates --dev being set first
-
-    # Simulate what extras_option callback does
-    extras = ["systemd"]
-    if "packages" not in state.categories:
-        state.categories.insert(0, "packages")
-    state.categories += extras
-
-    assert state.categories == ["packages", "dev-packages", "systemd"]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / manifest).write_text("")
+    if manifest == "pyproject.toml":
+        monkeypatch.setenv("PIPENV_PIPFILE", str(tmp_path / manifest))
+    args = build_parser().parse_args([command, "--extras", "cli", *options])
+    state = build_state(args)
+    apply_extra_categories(args, state)
+    assert state.installstate.extras == "cli"
+    assert state.installstate.categories == expected
 
 
 # --- Tests for shell detection (GH-5478) ---

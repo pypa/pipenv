@@ -53,6 +53,7 @@ class InstallState:
         self.extra_pip_args = []
         self.config_settings = []
         self.categories = []
+        self.extras = None
         self.skip_lock = False
         self.all_categories = False
 
@@ -1447,11 +1448,40 @@ def build_state(args):
     raw_categories = getattr(args, "categories", None)
     if raw_categories:
         state.installstate.categories = parse_categories(raw_categories)
+    state.installstate.extras = getattr(args, "extras", None)
 
     # ── LockOptions ──────────────────────────────────────────────────────────
     state.lockoptions.dev_only = bool(getattr(args, "dev_only", None))
 
     return state
+
+
+def apply_extra_categories(args, state):
+    """Add the ``--extras`` names to the categories of a Pipfile project.
+
+    A ``pyproject.toml`` or ``pylock.toml`` can define an extra and a
+    dependency group with the same name, so ``--extras`` must not select
+    groups there.  ``installstate.extras`` keeps the names as given.
+    """
+    project, installstate = state.project, state.installstate
+    extras = parse_categories(installstate.extras)
+    if not extras:
+        return
+    if Path(project.pipfile.location).name == "pyproject.toml":
+        return
+    if not project.pipfile.exists and project.lockfile.uses_pylock:
+        return
+    # --extras adds to the default selection. With --dev, install and
+    # uninstall write to [dev-packages] only, and do_install itself adds
+    # [packages] when it installs. sync uses the list as it is.
+    if not installstate.dev:
+        selected = ["packages"]
+    elif args.command == "sync":
+        selected = ["packages", "dev-packages"]
+    else:
+        selected = ["dev-packages"]
+    selected += installstate.categories + extras
+    installstate.categories = list(dict.fromkeys(selected))
 
 
 def apply_default_categories(args, state):
