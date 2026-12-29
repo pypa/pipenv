@@ -1,3 +1,4 @@
+import json
 import shutil
 import sys
 from contextlib import suppress
@@ -5,6 +6,8 @@ from dataclasses import replace
 
 from pipenv import exceptions
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
@@ -18,6 +21,7 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
@@ -107,6 +111,74 @@ def _read_lock(project: Project, all_dev: bool):
     except LockfileCorruptException:
         return pylock
     return pipfile_lock if pylock[1] is None or pipfile_lock[1] == current else pylock
+
+
+def _installed_requirements(project: Project, locked, system=False):
+    """Map the locked packages to what their installed releases require.
+
+    Another installed version says nothing about the pinned one. A requirement of
+    an extra is left out: the package that asked for the extra may be going away.
+    """
+    try:
+        result = run_command(
+            graph_command(project_python(project, system=system), "json"),
+            is_verbose=project.s.is_verbose(),
+        )
+        installed = json.loads(result.stdout)
+    except (
+        exceptions.PipenvCmdError,
+        json.JSONDecodeError,
+        OSError,
+        RuntimeError,
+    ) as exc:
+        err.print(
+            f"Cannot read the installed packages: {exc}\n"
+            "Packages that only a pinned release needs may be missing from the lock. "
+            "Run pipenv lock to refresh it.",
+            style="yellow",
+            markup=False,
+            emoji=False,
+        )
+        return {}
+
+    pins = {
+        canonicalize_name(name): entry.get("version") for name, entry in locked.items()
+    }
+    requirements = {}
+    for node in installed:
+        key = node["package"]["key"]
+        if key not in pins:
+            continue
+        try:
+            matches = not pins[key] or SpecifierSet(pins[key]).contains(
+                node["package"]["installed_version"], prereleases=True
+            )
+        except ValueError:  # an invalid specifier or version
+            matches = False
+        if matches:
+            requirements[key] = {
+                dep["key"] for dep in node["dependencies"] if "extra" not in dep
+            }
+    return requirements
+
+
+def _unused_dependencies(project: Project, locked, resolved, system=False):
+    """Return the locked packages that nothing left in the lock needs.
+
+    ``resolved`` has the newest versions the Pipfile allows, but the lock keeps its
+    pins. A pinned version can need packages that the newest one no longer does.
+    """
+    unused = {canonicalize_name(name): name for name in locked if name not in resolved}
+    pending = [canonicalize_name(name) for name in locked if name in resolved]
+    if not unused or not pending:
+        return list(unused.values())
+    requirements = _installed_requirements(project, locked, system=system)
+    while pending:
+        needed = unused.keys() & requirements.get(pending.pop(), ())
+        for key in needed:
+            del unused[key]
+        pending.extend(needed)
+    return list(unused.values())
 
 
 def do_uninstall(project: Project, ctx: RoutineContext):
@@ -300,9 +372,9 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
             try:
                 current_lock_data = lockfile_content[category]
                 if current_lock_data:
-                    deps_to_remove = [
-                        dep for dep in current_lock_data if dep not in resolved_lock_data
-                    ]
+                    deps_to_remove = _unused_dependencies(
+                        project, current_lock_data, resolved_lock_data, system=system
+                    )
                     # Remove unnecessary dependencies from Pipfile and lockfile
                     for dep in deps_to_remove:
                         if (
