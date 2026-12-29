@@ -1,6 +1,7 @@
 """``pipenv uninstall`` leaves the project files in step when it fails."""
 
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -468,14 +469,14 @@ def test_skip_lock_preserves_both_locks(
             b'six = "*"', b'six = {git = "https://example.org/six.git", editable = true}'
         )
     Path("Pipfile").write_bytes(b'[pipenv]\nlock_format = "both"\n\n' + pipfile)
-    Path("pylock.toml").write_text(OLD_PYLOCK, encoding="utf-8")
+    Path("pylock.toml").write_bytes(OLD_PYLOCK.encode("utf-8"))
 
     with pytest.raises(SystemExit) as caught:
         do_uninstall(project, RoutineContext.from_cli(skip_lock=True, **selection))
 
     assert caught.value.code == 0
     assert Path("Pipfile.lock").read_bytes() == LOCK
-    assert Path("pylock.toml").read_bytes() == OLD_PYLOCK.encode()
+    assert Path("pylock.toml").read_bytes() == OLD_PYLOCK.encode("utf-8")
     assert removed not in project.pipfile.get_section(section)
     assert "Lockfile is out of date" not in capsys.readouterr().err
     resolve.assert_not_called()
@@ -535,6 +536,38 @@ def test_skip_lock_rolls_back_pipfile_without_reading_lock(
     assert Path("Pipfile").read_bytes() == PIPFILE
     assert Path("Pipfile.lock").read_bytes() == LOCK
     pip_uninstall.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "selection, section, removed",
+    [
+        ({"packages": ("six",)}, "packages", "six"),
+        ({"all_dev": True}, "dev-packages", "pytest"),
+    ],
+    ids=["named", "all-dev"],
+)
+def test_skip_lock_preserves_incomplete_lock(
+    project, monkeypatch, selection, section, removed
+):
+    incomplete_lock = b'{"default":{"idna":{"version":"==3.10"}}}\n'
+    Path("Pipfile.lock").write_bytes(incomplete_lock)
+    # Keep the real environment and source lookup; stub activation and pip.
+    monkeypatch.setattr(
+        "pipenv.environment.Environment.activated", lambda self: nullcontext(True)
+    )
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall.project_python", lambda *a, **k: sys.executable
+    )
+    run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=""))
+    monkeypatch.setattr("pipenv.routines.uninstall.run_command", run)
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(skip_lock=True, **selection))
+
+    assert caught.value.code == 0
+    assert Path("Pipfile.lock").read_bytes() == incomplete_lock
+    assert removed not in project.pipfile.get_section(section)
+    run.assert_called_once()
 
 
 def test_skip_lock_keeps_the_pipfile_if_the_environment_cannot_load(

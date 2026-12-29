@@ -123,6 +123,13 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     section 3, and CLI usage errors at the click layer will fall back to
     Click's default presentation.
     """
+    if ctx.install_policy.skip_lock:
+        with project.lockfile.without_persisting_repairs():
+            return _do_uninstall(project, ctx)
+    return _do_uninstall(project, ctx)
+
+
+def _do_uninstall(project: Project, ctx: RoutineContext):
     target = ctx.target_env
     policy = ctx.install_policy
     sel = ctx.package_selection
