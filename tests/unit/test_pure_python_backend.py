@@ -2463,6 +2463,28 @@ class TestTranslateMappingT_M5Edges:
 
         assert _requires_python_to_marker(requires_python) == expected
 
+    @pytest.mark.parametrize(
+        "requires_python, accepted, rejected",
+        [
+            ("==3.*", ["3.0", "3.13"], ["2.7", "4.0"]),
+            ("== 3.*, >=3.8", ["3.8", "3.13"], ["3.7", "4.0"]),
+            ("!=3.*", ["2.7", "4.0"], ["3.0", "3.13"]),
+        ],
+    )
+    def test_requires_python_major_wildcard_covers_every_minor(
+        self, requires_python, accepted, rejected
+    ):
+        """``python_version`` is ``3.13``, so a bare ``3`` would never equal it."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.resolver.backends.pure_python import (
+            _combine_markers,
+            _requires_python_to_marker,
+        )
+
+        marker = Marker(_combine_markers([_requires_python_to_marker(requires_python)]))
+        assert all(marker.evaluate({"python_version": v}) for v in accepted)
+        assert not any(marker.evaluate({"python_version": v}) for v in rejected)
+
     def test_multiple_candidates_with_same_requires_python_no_cross_pollination(
         self,
     ):
