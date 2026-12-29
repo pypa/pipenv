@@ -339,3 +339,36 @@ def test_failed_upgrade_keeps_pipfile_and_lock_in_step(
         assert p.lockfile_path.read_bytes() == lockfile
         c = p.pipenv("install --deploy")
         assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.upgrade
+@pytest.mark.parametrize("option", ["--all", '--categories "packages dev-packages"'])
+def test_upgrade_all_categories_locks_an_edited_pipfile(
+    pipenv_instance_file_pypi, option
+):
+    with pipenv_instance_file_pypi() as p:
+        contents = f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = "==1.11.0"
+
+[dev-packages]
+colorama = "*"
+        """.strip()
+        p.pipfile_path.write_text(contents)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        develop = p.lockfile["develop"]
+
+        p.pipfile_path.write_text(contents.replace("==1.11.0", "==1.12.0"))
+        c = p.pipenv(f"upgrade {option}")
+        assert c.returncode == 0, c.stderr
+
+        lockfile = p.lockfile
+        assert set(lockfile) == {"_meta", "default", "develop"}
+        assert lockfile["default"]["six"]["version"] == "==1.12.0"
+        assert lockfile["develop"] == develop

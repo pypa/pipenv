@@ -10,10 +10,12 @@ from pipenv.routines.update import (
     _clean_unused_dependencies,
     _detect_conflicts,
     _find_additional_categories,
+    _prepare_categories,
     _process_package_args,
     _requirement_name,
     do_update,
     get_reverse_dependencies,
+    upgrade,
 )
 
 
@@ -683,6 +685,75 @@ def test_update_matches_equivalent_names_in_other_categories():
     lockfile = {"default": {}, "develop": {"foo.bar": {}}}
     assert _requirement_name("Foo.Bar[extra]>=2") == "foo-bar"
     assert _find_additional_categories(["Foo--Bar"], lockfile, ["default"]) == ["develop"]
+
+
+# ---------------------------------------------------------------------------
+# _prepare_categories - every name must become a lockfile section
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "categories, sections",
+    [
+        (["packages"], ["default"]),
+        (["dev-packages"], ["develop"]),
+        (["packages", "dev-packages"], ["default", "develop"]),
+        (["dev-packages", "packages"], ["default", "develop"]),
+        (["packages", "dev-packages", "docs"], ["default", "develop", "docs"]),
+        (["docs", "packages"], ["default", "docs"]),
+        (["docs", "tests"], ["docs", "tests"]),
+        (["default", "packages", "develop"], ["default", "develop"]),
+    ],
+)
+def test_prepare_categories_returns_lockfile_sections(categories, sections):
+    requested = list(categories)
+
+    assert _prepare_categories(categories, dev=False, packages=[]) == sections
+    assert categories == requested
+
+
+def test_upgrade_of_all_categories_updates_each_lock_section():
+    """``upgrade --all`` passes both built-in Pipfile names.
+
+    ``packages`` used to be left as is, so the lock kept the old default pins
+    under the hash of the new Pipfile.
+    """
+    project = MagicMock()
+    project.settings.get.side_effect = lambda key, default=None: default
+    project.pipfile.parsed = {
+        "packages": {"six": "==1.16.0"},
+        "dev-packages": {"iniconfig": "==2.0.0"},
+    }
+    project.lockfile.as_dict.side_effect = lambda: {
+        "_meta": {},
+        "default": {"six": {"version": "==1.15.0"}},
+        "develop": {"iniconfig": {"version": "==1.1.1"}},
+    }
+
+    def resolve(packages, **kwargs):
+        return {name: {"version": version} for name, version in packages.items()}
+
+    with (
+        patch("pipenv.routines.update.get_reverse_dependencies", return_value={}),
+        patch("pipenv.routines.update.venv_resolve_deps", side_effect=resolve) as solver,
+    ):
+        upgrade(project, categories=["packages", "dev-packages"])
+
+    (written,), _ = project.lockfile.write.call_args
+    del written["_meta"]
+    assert written == {
+        "default": {"six": {"version": "==1.16.0"}},
+        "develop": {"iniconfig": {"version": "==2.0.0"}},
+    }
+    # The dev packages are resolved against the new default pins.
+    dev_calls = [
+        c.kwargs
+        for c in solver.call_args_list
+        if c.kwargs["pipfile_category"] == "dev-packages"
+    ]
+    assert dev_calls
+    for kwargs in dev_calls:
+        assert kwargs["resolved_default_deps"] == written["default"]
 
 
 # ---------------------------------------------------------------------------
