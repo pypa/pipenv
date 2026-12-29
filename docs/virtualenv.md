@@ -45,6 +45,59 @@ $ pipenv --py
 
 ## Customizing Virtual Environment Location
 
+### Disposable Linux environments on tmpfs
+
+For a short-lived CI job with spare memory, keep the virtualenv on a
+RAM-backed filesystem. Run these commands outside any active virtualenv
+in a project with a lockfile.
+
+```bash
+export PIPENV_VENV_IN_RAM=1
+export PIPENV_COMPILE_BYTECODE=deferred
+pipenv sync --dev
+pipenv --venv
+pipenv run pytest
+pipenv --rm
+unset PIPENV_VENV_IN_RAM PIPENV_COMPILE_BYTECODE
+```
+
+Keep the RAM setting for every command, including cleanup. Pipenv selects
+a private per-user directory on an existing writable, executable Linux
+`tmpfs` mount at `/tmp` or, second choice, `/dev/shm`. It reports an error
+if neither mount qualifies. Pipenv never mounts a filesystem or requires
+root. Check the mount's free space and the job's memory limit first.
+A large install can exhaust either one, and tmpfs pages can be swapped out.
+
+RAM mode takes precedence over `WORKON_HOME`, `PIPENV_VENV_IN_PROJECT` and
+the project's `.venv`. It leaves any existing directory or redirect alone
+and creates no redirect. Unsetting the variable restores normal discovery.
+An active virtualenv still takes precedence unless you set
+`PIPENV_IGNORE_VIRTUALENVS=1`. The RAM environment can disappear at reboot
+or during temporary directory cleanup. Keep the project, lockfile and
+download cache on persistent storage.
+
+### Deferring bytecode compilation
+
+Use `PIPENV_COMPILE_BYTECODE=deferred` independently on any platform,
+including with disk-backed environments. To share this choice in a Pipfile,
+use the following setting.
+
+```toml
+[pipenv]
+compile_bytecode = "deferred"
+```
+
+Pipenv passes `--no-compile` to pip when installing dependencies. This saves
+installation work for packages you never import. Python still compiles
+imported modules as needed. Commands launched with `pipenv run` normally
+inherit `PYTHONDONTWRITEBYTECODE=1`, so repeated starts can pay that cost
+again. For long-lived environments, choose `eager` or leave the setting
+unset for pip's usual behavior. Changing this option does not recompile
+already installed packages.
+
+Explicit `--compile` or `--no-compile` in `--extra-pip-args` takes precedence
+over the environment variable, which takes precedence over the Pipfile.
+
 ### Project-Local Virtual Environments
 
 You can tell Pipenv to create the virtual environment in your project directory by setting the `PIPENV_VENV_IN_PROJECT` environment variable:

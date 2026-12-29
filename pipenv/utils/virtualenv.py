@@ -52,6 +52,10 @@ def warn_in_virtualenv(project):
 
 
 def _venv_redirect_enabled(project):
+    # A persistent redirect would keep selecting the disposable environment
+    # after the user unsets PIPENV_VENV_IN_RAM or the mount is cleared.
+    if getattr(getattr(project, "s", None), "PIPENV_VENV_IN_RAM", False) is True:
+        return False
     settings = getattr(project, "settings", None)
     if settings is not None:
         try:

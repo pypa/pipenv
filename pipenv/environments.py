@@ -366,6 +366,12 @@ class Setting:
         [Requests docs](https://requests.readthedocs.io/en/latest/user/advanced/#timeouts).
         """
 
+        self.PIPENV_VENV_IN_RAM = get_from_env("VENV_IN_RAM", default=False)
+        """Use a disposable virtualenv on an existing Linux tmpfs."""
+
+        self.PIPENV_COMPILE_BYTECODE = os.environ.get("PIPENV_COMPILE_BYTECODE")
+        """Override the Pipfile compile_bytecode setting (eager or deferred)."""
+
         self.PIPENV_VENV_IN_PROJECT = get_from_env("VENV_IN_PROJECT")
         """ When set True, will create or use the ``.venv`` in your project directory.
         When Set False, will ignore the .venv in your project directory even if it exists.

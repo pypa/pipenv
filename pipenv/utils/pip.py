@@ -145,6 +145,14 @@ def pip_install_deps(
             err.print(f"Using source directory: {src_dir!r}", markup=False, emoji=False)
         base_pip_config.update({"PIP_SRC": src_dir})
 
+    compile_mode = getattr(project.s, "PIPENV_COMPILE_BYTECODE", None)
+    if compile_mode is None:
+        compile_mode = project.settings.get("compile_bytecode")
+    if compile_mode is not None and compile_mode not in ("eager", "deferred"):
+        from pipenv.exceptions import PipenvUsageError
+
+        raise PipenvUsageError("compile_bytecode must be 'eager' or 'deferred'.")
+
     for file in files:
         pip_command = [
             project_python(project, system=allow_global),
@@ -172,6 +180,8 @@ def pip_install_deps(
             no_deps=no_deps,
             extra_pip_args=extra_pip_args,
         )
+        if compile_mode and not {"--compile", "--no-compile"}.intersection(pip_args):
+            pip_args.append("--no-compile" if compile_mode == "deferred" else "--compile")
         pip_command.extend(prepare_pip_source_args(sources))
         pip_command.extend(pip_args)
         pip_command.extend(["-r", normalize_path(file.name)])

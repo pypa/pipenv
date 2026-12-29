@@ -127,6 +127,15 @@ class VenvLocator:
         Was ``Project.get_location_for_virtualenv`` prior to T_D.4.
         """
         project = self._project
+        ram = getattr(project.s, "PIPENV_VENV_IN_RAM", False)
+        if ram is True:
+            from pipenv.utils.ram_venv import ram_venv_path
+
+            return ram_venv_path(self.name)
+        if isinstance(ram, str):
+            from pipenv.exceptions import VirtualenvException
+
+            raise VirtualenvException("PIPENV_VENV_IN_RAM must be a boolean.")
         # If there's no project yet, set location based on config.
         if not project.pipfile.project_directory:
             if self.is_venv_in_project():
