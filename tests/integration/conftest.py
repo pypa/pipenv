@@ -298,6 +298,8 @@ class _PipenvInstance:
             self.pypi, _, _ = self.index_url.rpartition("/") if self.index_url else ""
         self.env["PYTHONWARNINGS"] = "ignore:DEPRECATION"
         os.environ.pop("PIPENV_CUSTOM_VENV_NAME", None)
+        # Don't let project setup or teardown target the environment running pytest.
+        os.environ.pop("VIRTUAL_ENV", None)
 
         self.original_dir = Path(__file__).parent.parent.parent
         self._path = TemporaryDirectory(prefix="pipenv-", suffix="-tests")
