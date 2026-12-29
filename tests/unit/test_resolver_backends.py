@@ -230,6 +230,7 @@ class TestCliResolverRouting:
         installstate = SimpleNamespace(
             all_categories=False,
             categories=["default"],
+            extras=[],
             pre=False,
             packages=[],
             editables=[],

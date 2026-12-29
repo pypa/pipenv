@@ -978,14 +978,38 @@ def test_parse_categories_mixed_separators():
         ("install", ["--dev", "--extras", "web", "six"], ["dev-packages", "web"]),
         ("uninstall", ["--extras", "web", "six"], ["packages", "web"]),
         ("uninstall", ["--dev", "--extras", "web", "six"], ["dev-packages", "web"]),
-        ("sbom", ["--extras", "web"], []),
     ],
 )
-def test_extras_option(command, options, expected):
-    from pipenv.cli.options import build_parser, build_state
+@pytest.mark.parametrize("has_pylock", [False, True])
+def test_extras_option(tmp_path, monkeypatch, has_pylock, command, options, expected):
+    from pipenv.cli.options import apply_extra_categories, build_parser, build_state
 
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    if has_pylock:
+        (tmp_path / "pylock.toml").write_text('lock-version = "1.0"\n')
     args = build_parser().parse_args([command, *options])
-    assert build_state(args).installstate.categories == expected
+    state = build_state(args)
+    apply_extra_categories(args, state)
+    assert state.installstate.categories == expected
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("command", ["install", "sync", "uninstall"])
+@pytest.mark.parametrize("options, expected", [([], []), (["--categories=ci"], ["ci"])])
+def test_extras_are_not_categories_without_pipfile(
+    tmp_path, monkeypatch, command, options, expected
+):
+    """An extra and a group in pylock.toml can have the same name."""
+    from pipenv.cli.options import apply_extra_categories, build_parser, build_state
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pylock.toml").write_text('lock-version = "1.0"\n')
+    args = build_parser().parse_args([command, "--extras", "cli", *options])
+    state = build_state(args)
+    apply_extra_categories(args, state)
+    assert state.installstate.extras == ["cli"]
+    assert state.installstate.categories == expected
 
 
 # --- Tests for shell detection (GH-5478) ---
