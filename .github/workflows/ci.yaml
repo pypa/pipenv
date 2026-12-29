@@ -97,6 +97,9 @@ jobs:
       - name: Install latest pip, setuptools, wheel
         run: |
           python -m pip install --upgrade pip setuptools wheel
+      - name: Prepare RAM storage for test virtualenvs
+        if: runner.os == 'Linux'
+        run: bash .github/test-venvs.sh
       - name: Install dependencies
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
@@ -117,6 +120,7 @@ jobs:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
           PYTHONWARNINGS: ignore:DEPRECATION
           PIPENV_NOSPIN: "1"
+          PIPENV_COMPILE_BYTECODE: deferred
           CI: "1"
           GIT_ASK_YESNO: "false"
           PYPI_VENDOR_DIR: "./tests/pypi/"
@@ -168,6 +172,9 @@ jobs:
       - name: Install latest pip, setuptools, wheel
         run: |
           python -m pip install --upgrade pip setuptools wheel
+      - name: Prepare RAM storage for test virtualenvs
+        if: runner.os == 'Linux'
+        run: bash .github/test-venvs.sh
       - name: Install dependencies
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: ${{ matrix.python-version }}
@@ -185,6 +192,7 @@ jobs:
           PIPENV_DEFAULT_PYTHON_VERSION: ${{ matrix.python-version }}
           PYTHONWARNINGS: ignore:DEPRECATION
           PIPENV_NOSPIN: "1"
+          PIPENV_COMPILE_BYTECODE: deferred
           CI: "1"
           GIT_ASK_YESNO: "false"
           PYPI_VENDOR_DIR: "./tests/pypi/"
@@ -222,6 +230,9 @@ jobs:
       - name: Install latest pip, setuptools, wheel
         run: |
           python -m pip install --upgrade pip setuptools wheel
+      - name: Prepare RAM storage for test virtualenvs
+        if: runner.os == 'Linux'
+        run: bash .github/test-venvs.sh
       - name: Install dependencies
         env:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
@@ -241,6 +252,7 @@ jobs:
           PIPENV_DEFAULT_PYTHON_VERSION: "3.12"
           PYTHONWARNINGS: ignore:DEPRECATION
           PIPENV_NOSPIN: "1"
+          PIPENV_COMPILE_BYTECODE: deferred
           CI: "1"
           GIT_ASK_YESNO: "false"
           PYPI_VENDOR_DIR: "./tests/pypi/"
