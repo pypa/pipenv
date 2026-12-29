@@ -15,7 +15,7 @@ from pipenv.exceptions import (
 from pipenv.patched.pip._vendor.packaging.pylock import Pylock as PackagingPylock
 from pipenv.project import Project
 from pipenv.resolver.schema import DistributionFile, LockedRequirement
-from pipenv.routines.context import RoutineContext
+from pipenv.routines.context import ExecutionOptions, RoutineContext
 from pipenv.routines.install import (
     _check_pylock_environment,
     do_install_dependencies,
@@ -24,10 +24,10 @@ from pipenv.routines.install import (
 from pipenv.routines.lock import do_lock
 from pipenv.utils.locking import Lockfile
 from pipenv.utils.project_formats import (
-    OPTIONAL_DEPENDENCIES,
     combine_default_and_extras,
     expand_optional_dependencies,
     read_manifest,
+    read_optional_dependencies,
     write_manifest,
 )
 from pipenv.utils.pylock import PylockFile
@@ -108,7 +108,8 @@ cli = ["colorama"]
     data = read_manifest(doc).unwrap()
     assert data["packages"] == {"six": "*"}
     assert data["cli"] == {"colorama": "*"}
-    assert data[OPTIONAL_DEPENDENCIES] == {"cli": {"iniconfig": "*"}}
+    assert "_optional_dependencies" not in data
+    assert read_optional_dependencies(doc) == {"cli": {"iniconfig": "*"}}
 
     # write_manifest preserves [project.optional-dependencies] and does not
     # copy it into [dependency-groups].
@@ -117,13 +118,13 @@ cli = ["colorama"]
     reparsed = tomlkit.parse(rendered)
     assert reparsed["project"]["optional-dependencies"]["cli"] == ["iniconfig"]
     assert reparsed["dependency-groups"]["cli"] == ["colorama"]
-    assert OPTIONAL_DEPENDENCIES not in reparsed["dependency-groups"]
+    assert "_optional_dependencies" not in reparsed["dependency-groups"]
 
 
 def test_optional_dependencies_not_treated_as_package_category(make_project):
     project = make_project()
     categories = project.pipfile.get_package_categories()
-    assert OPTIONAL_DEPENDENCIES not in categories
+    assert "_optional_dependencies" not in categories
     assert "cli" not in categories
     assert project.pipfile.get_optional_dependency_names() == ["cli"]
 
@@ -343,13 +344,15 @@ def test_lock_writes_pylock_extras_and_markers_and_pip_reads_it(
         "httpx": "httpx==0.28.1",
     }
 
-    # Whole-lock conversion preserves _extras for round-trips without leaking
-    # extras into default.
+    # Whole-lock conversion keeps default clean and does not inject a synthetic
+    # _extras category; extras are read out of band via extras_lock_sections().
     whole = pylock.convert_to_pipenv_lockfile(environment=PY312)
     assert list(whole["default"]) == ["six"]
-    assert sorted(whole["_extras"]) == ["all", "cli", "web"]
-    assert list(whole["_extras"]["cli"]) == ["iniconfig"]
-    assert sorted(whole["_extras"]["all"]) == ["httpx", "iniconfig"]
+    assert "_extras" not in whole
+    extras_sections = pylock.extras_lock_sections(environment=PY312)
+    assert sorted(extras_sections) == ["all", "cli", "web"]
+    assert list(extras_sections["cli"]) == ["iniconfig"]
+    assert sorted(extras_sections["all"]) == ["httpx", "iniconfig"]
 
     # Vendored pip/packaging Pylock parser accepts the file and selects the
     # same packages with and without extras.
@@ -770,5 +773,310 @@ def test_lock_extras_uses_cached_venv_resolve_deps_result(tmp_path, monkeypatch)
 
     assert locked is True
     assert lockfile["default"] == {"six": {"version": "==1.16.0"}}
-    assert lockfile["_extras"]["cli"] == {"idna": {"version": "==2.6"}}
-    assert lockfile["_extras"]["all"] == {"idna": {"version": "==2.6"}}
+    assert "_extras" not in lockfile
+    assert project.lockfile._extras_data == {
+        "cli": {"idna": {"version": "==2.6"}},
+        "all": {"idna": {"version": "==2.6"}},
+    }
+
+
+def _locked_dist(name, version, digest):
+    wheel = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+    return LockedRequirement(
+        name=name,
+        version=f"=={version}",
+        hashes=(f"sha256:{digest}",),
+        index="pypi",
+        files=(
+            DistributionFile(
+                name=wheel,
+                url=f"https://files.pythonhosted.org/{wheel}",
+                index_url="https://pypi.org/simple",
+                hashes=(f"sha256:{digest}",),
+            ),
+        ),
+    )
+
+
+def _lock_entry_from_req(req):
+    return {
+        "version": req.version,
+        "hashes": list(req.hashes),
+        "index": req.index,
+    }
+
+
+def test_removing_last_extra_clears_stale_extras_from_pylock(make_project, monkeypatch):
+    """Deleting the last [project.optional-dependencies] entry clears stale extras on relock."""
+    project = make_project(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["six==1.17.0"]\n\n'
+        "[project.optional-dependencies]\n"
+        'cli = ["iniconfig==2.1.0"]\n'
+    )
+    pkgs = {
+        "six": _locked_dist("six", "1.17.0", "1" * 64),
+        "iniconfig": _locked_dist("iniconfig", "2.1.0", "2" * 64),
+    }
+
+    def fake_resolve(deps, *, project, lockfile, pipfile_category="packages", **_kwargs):
+        section = "default" if pipfile_category == "packages" else pipfile_category
+        resolved = {}
+        for name in deps:
+            req = pkgs[name.lower()]
+            project.lockfile.remember_resolver_files(req)
+            resolved[req.name] = _lock_entry_from_req(req)
+        lockfile[section] = resolved
+        return resolved
+
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", fake_resolve)
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", lambda *a, **k: None
+    )
+
+    lock_ctx = RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True))
+    do_lock(project, lock_ctx)
+    first = PylockFile.from_path(project.lockfile.pylock_output_path)
+    assert first.extras == ["cli"]
+    assert {p["name"] for p in first.packages} == {"six", "iniconfig"}
+
+    # Remove the entire [project.optional-dependencies] table and relock.
+    pyproject = project.pipfile.location
+    with open(pyproject, "w", encoding="utf-8") as handle:
+        handle.write(
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            'dependencies = ["six==1.17.0"]\n'
+        )
+    project = Project(chdir=False)
+    do_lock(project, lock_ctx)
+
+    second = PylockFile.from_path(project.lockfile.pylock_output_path)
+    assert second.extras == []
+    assert [p["name"] for p in second.packages] == ["six"]
+    assert second.pipfile_hash == project.pipfile.calculate_hash()
+
+
+@pytest.mark.parametrize("category", ["_extras", "_optional_dependencies"])
+def test_pipfile_categories_do_not_collide_with_internal_extras(
+    tmp_path, monkeypatch, category
+):
+    """User-defined Pipfile categories named [_extras] or [_optional_dependencies]
+    are enumerated, hashed, locked into Pipfile.lock, and protected by clean."""
+    import json
+
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "Pipfile").write_text(
+        '[[source]]\nurl = "https://pypi.org/simple"\nverify_ssl = true\nname = "pypi"\n\n'
+        "[packages]\n\n"
+        "[dev-packages]\n\n"
+        f"[{category}]\n"
+        'six = "==1.17.0"\n',
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+
+    assert category in project.pipfile.get_package_categories()
+    assert category in project.pipfile.get_package_categories(for_lockfile=True)
+    pipfile_hash = project.pipfile.calculate_hash()
+    assert len(pipfile_hash) == 64
+
+    six_req = _locked_dist("six", "1.17.0", "1" * 64)
+
+    def fake_resolve(deps, *, project, lockfile, pipfile_category="packages", **_kwargs):
+        section = (
+            "default"
+            if pipfile_category == "packages"
+            else "develop"
+            if pipfile_category == "dev-packages"
+            else pipfile_category
+        )
+        resolved = {}
+        for name in deps:
+            if name.lower() == "six":
+                resolved["six"] = _lock_entry_from_req(six_req)
+        lockfile[section] = resolved
+        return resolved
+
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", fake_resolve)
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", lambda *a, **k: None
+    )
+
+    do_lock(
+        project,
+        RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True)),
+    )
+
+    written = json.loads((tmp_path / "Pipfile.lock").read_text(encoding="utf-8"))
+    assert category in written
+    assert written[category]["six"]["version"] == "==1.17.0"
+
+    # clean --dry-run must also protect packages from [_extras] / [_optional_dependencies].
+    monkeypatch.setattr(
+        type(project),
+        "installed_package_names",
+        property(lambda self: ["six", "orphan"]),
+    )
+    removed = []
+    monkeypatch.setattr(
+        "pipenv.routines.clean.console.print",
+        lambda msg, *a, **k: removed.append(str(msg)),
+    )
+    failure = remove_extraneous_packages(project, dry_run=True, bare=False)
+    assert failure is False
+    assert "six" not in removed
+    assert "orphan" in removed
+
+
+def test_clean_protects_package_selected_by_subset_of_extras(tmp_path, monkeypatch):
+    """A package marked ``'cli' in extras and 'web' not in extras`` is selectable
+    under ``--extras cli`` and must not be flagged for removal by ``pipenv clean``."""
+    from pipenv.routines.clean import remove_extraneous_packages
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["six==1.17.0"]\n\n'
+        "[project.optional-dependencies]\n"
+        'cli = ["idna==2.6"]\n'
+        'web = ["httpx==0.28.1"]\n',
+        encoding="utf-8",
+    )
+    host = "https://files.pythonhosted.org"
+    h1, h2, h3 = "1" * 64, "2" * 64, "3" * 64
+    pylock_path = tmp_path / "pylock.toml"
+    pylock_path.write_text(
+        'lock-version = "1.0"\n'
+        'created-by = "pipenv"\n'
+        'extras = ["cli", "web"]\n'
+        'default-groups = ["default"]\n\n'
+        "[[packages]]\n"
+        'name = "six"\n'
+        'version = "1.17.0"\n'
+        "marker = \"'default' in dependency_groups\"\n"
+        'index = "https://pypi.org/simple/"\n'
+        f'wheels = [{{name = "six-1.17.0-py3-none-any.whl", '
+        f'url = "{host}/six-1.17.0-py3-none-any.whl", hashes = {{sha256 = "{h1}"}}}}]\n\n'
+        "[[packages]]\n"
+        'name = "idna"\n'
+        'version = "2.6"\n'
+        "marker = \"'cli' in extras and 'web' not in extras\"\n"
+        'index = "https://pypi.org/simple/"\n'
+        f'wheels = [{{name = "idna-2.6-py3-none-any.whl", '
+        f'url = "{host}/idna-2.6-py3-none-any.whl", hashes = {{sha256 = "{h2}"}}}}]\n\n'
+        "[[packages]]\n"
+        'name = "unreachable-extra"\n'
+        'version = "1.0.0"\n'
+        "marker = \"'undeclared' in extras\"\n"
+        'index = "https://pypi.org/simple/"\n'
+        f'wheels = [{{name = "unreachable_extra-1.0.0-py3-none-any.whl", '
+        f'url = "{host}/unreachable_extra-1.0.0-py3-none-any.whl", '
+        f'hashes = {{sha256 = "{h3}"}}}}]\n',
+        encoding="utf-8",
+    )
+
+    pylock = PylockFile.from_path(pylock_path)
+    selectable = pylock.group_selectable_package_names()
+    assert "idna" in selectable
+    assert "unreachable-extra" not in selectable
+
+    project = Project(chdir=False)
+    monkeypatch.setattr(
+        project.lockfile,
+        "_pylock_marker_environment",
+        lambda: PY312,
+    )
+    monkeypatch.setattr(
+        type(project),
+        "installed_package_names",
+        property(lambda self: ["six", "idna", "unreachable-extra", "orphan"]),
+    )
+    removed = []
+    monkeypatch.setattr(
+        "pipenv.routines.clean.console.print",
+        lambda msg, *a, **k: removed.append(str(msg)),
+    )
+    failure = remove_extraneous_packages(project, dry_run=True, bare=False)
+    assert failure is False
+    assert "six" not in removed
+    assert "idna" not in removed
+    assert "unreachable-extra" in removed
+    assert "orphan" in removed
+
+
+def test_cli_sync_same_named_extra_and_dependency_group_stay_separate(
+    tmp_path, monkeypatch
+):
+    """End-to-end CLI ``pipenv sync --extras cli`` installs only the ``cli`` extra,
+    not the same-named ``cli`` dependency group."""
+    from pipenv.cli import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["six==1.17.0"]\n\n'
+        "[project.optional-dependencies]\n"
+        'cli = ["iniconfig==2.1.0"]\n\n'
+        "[dependency-groups]\n"
+        'cli = ["colorama==0.4.6"]\n',
+        encoding="utf-8",
+    )
+    pkgs = {
+        "six": _locked_dist("six", "1.17.0", "1" * 64),
+        "iniconfig": _locked_dist("iniconfig", "2.1.0", "2" * 64),
+        "colorama": _locked_dist("colorama", "0.4.6", "3" * 64),
+    }
+
+    def fake_resolve(deps, *, project, lockfile, pipfile_category="packages", **_kwargs):
+        section = (
+            "default"
+            if pipfile_category == "packages"
+            else "develop"
+            if pipfile_category == "dev-packages"
+            else pipfile_category
+        )
+        resolved = {}
+        for name in deps:
+            req = pkgs[name.lower()]
+            project.lockfile.remember_resolver_files(req)
+            resolved[req.name] = _lock_entry_from_req(req)
+        lockfile[section] = resolved
+        return resolved
+
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", fake_resolve)
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", lambda *a, **k: None
+    )
+
+    project = Project(chdir=False)
+    do_lock(
+        project,
+        RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True)),
+    )
+
+    installed = []
+    monkeypatch.setattr("pipenv.routines.sync.ensure_project", lambda *a, **k: None)
+    monkeypatch.setattr("pipenv.routines.install.ensure_project", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "pipenv.routines.install.batch_install",
+        lambda proj, ctx, deps_list, *a, **kw: installed.extend(
+            dep.name for dep, _ in deps_list
+        ),
+    )
+
+    monkeypatch.setattr(sys, "argv", ["pipenv", "sync", "--extras", "cli", "--bare"])
+    assert cli() == 0
+    assert set(installed) == {"six", "iniconfig"}
+    assert "colorama" not in installed
+
+    # Selecting the same-named dependency group installs only the group, not the extra.
+    installed.clear()
+    monkeypatch.setattr(sys, "argv", ["pipenv", "sync", "--categories", "cli", "--bare"])
+    assert cli() == 0
+    assert set(installed) == {"colorama"}
+    assert "iniconfig" not in installed

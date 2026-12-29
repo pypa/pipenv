@@ -91,6 +91,7 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
+        self._extras_data: dict | None = None
         # Only retain output bytes while an upgrade can roll back.
         self.published: dict[Path, bytes] | None = None
 
@@ -408,6 +409,35 @@ class Lockfile:
         key = resolver_files_key(locked.name, locked.version, locked.index)
         self._resolver_files[key] = tuple(locked.files)
 
+    def remember_extras_data(self, extras_data: dict | None) -> None:
+        """Keep resolved optional-dependency lock sections for ``pylock.toml``.
+
+        Passed out of band from ``Pipfile.lock`` content so user-defined
+        Pipfile categories (such as ``[_extras]``) never collide with internal
+        extras state. An empty dict explicitly clears previous extras; ``None``
+        lets :meth:`write` preserve existing locked extras on partial updates.
+        """
+        self._extras_data = extras_data
+
+    def load_pylock_extras(self, *, environment=None) -> dict:
+        """Read locked optional-dependency sections from ``pylock.toml``."""
+        path = self.pylock_location
+        if path is None:
+            return {}
+        pylock = PylockFile.from_path(path)
+        sources = self._project.sources
+        return pylock.extras_lock_sections(
+            environment=(
+                self._pylock_marker_environment() if environment is None else environment
+            ),
+            fallback_sources=[
+                sources.populate_source(source)
+                for source in sources.pipfile_sources(
+                    expand_vars=False, apply_mirror=False
+                )
+            ],
+        )
+
     def write(self, content) -> None:
         """Write out the lockfile (atomic).
 
@@ -417,16 +447,12 @@ class Lockfile:
         """
         project = self._project
         lock_format = project.settings.lock_format
-        # Resolver files belong to the lock being written now; take them so a
-        # later write() in the same process cannot reuse them (GH-6909).
+        # Resolver files and optional-dependency sections belong to the lock
+        # being written now; take them so a later write() in the same process
+        # cannot reuse them (GH-6909).
         resolver_files, self._resolver_files = self._resolver_files, {}
-        extras_data = content.get("_extras")
-        pipfile_lock_content = (
-            {k: v for k, v in content.items() if k != "_extras"}
-            if "_extras" in content
-            else content
-        )
-        s = project._lockfile_encoder.encode(pipfile_lock_content)
+        extras_data, self._extras_data = self._extras_data, None
+        s = project._lockfile_encoder.encode(content)
         if lock_format == "pipfile":
             target = Path(self.location)
             written = self._write_json(target, s)
@@ -434,6 +460,15 @@ class Lockfile:
                 self.published[target] = written
             return
         try:
+            if (
+                extras_data is None
+                and Path(project.pipfile.location).name == "pyproject.toml"
+                and self.pylock_exists
+            ):
+                try:
+                    extras_data = self.load_pylock_extras()
+                except Exception:
+                    extras_data = None
             encoded_extras = (
                 json.loads(project._lockfile_encoder.encode(extras_data))
                 if extras_data

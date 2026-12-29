@@ -111,13 +111,11 @@ class PylockFile:
 
         # Group names are PEP 735 normalized; category names are not, so
         # record which category each group came from for the way back.
-        if extras_data is None and isinstance(lockfile_data.get("_extras"), Mapping):
-            extras_data = lockfile_data["_extras"]
         dev_groups = list(dict.fromkeys(canonicalize_name(group) for group in dev_groups))
         category_groups = {"default": ["default"], "develop": dev_groups}
         group_categories = {"default": "default"}
         for section in dict.fromkeys(["develop", *lockfile_data]):
-            if section in {"_meta", "_extras", "default"}:
+            if section in {"_meta", "default"}:
                 continue
             groups = category_groups.setdefault(section, [canonicalize_name(section)])
             for group in groups:
@@ -1397,21 +1395,15 @@ class PylockFile:
                 lockfile[category][package["name"]] = entry
 
         if whole_lock and self.extras:
-            extras_sections: dict[str, dict[str, Any]] = {}
             for raw_extra in self.extras:
                 extra = canonicalize_name(raw_extra)
-                extras_sections[extra] = {}
                 packages = self._packages_for_extra(extra)
                 for package in self._narrow_package_entries(
                     environment, packages=packages
                 ):
-                    entry = _pipfile_package(package, self.path.parent)
                     index_name = index_names.get(package.get("index"))
                     if index_name is not None:
-                        entry["index"] = index_name
                         selected_indexes.add(index_name)
-                    extras_sections[extra][package["name"]] = entry
-            lockfile["_extras"] = extras_sections
 
         lockfile["_meta"]["sources"] = sources + [
             source
@@ -1419,6 +1411,41 @@ class PylockFile:
             if name in selected_indexes
         ]
         return lockfile
+
+    def extras_lock_sections(
+        self,
+        environment: dict[str, str] | None = None,
+        fallback_sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Return optional-dependency sections in Pipfile.lock entry shape.
+
+        Kept separate from :meth:`convert_to_pipenv_lockfile` so locked extras
+        cannot collide with user-defined Pipfile categories such as ``[_extras]``.
+        """
+        from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+
+        self.raise_for_malformed_fields()
+        if not self.extras:
+            return {}
+
+        default_sources = fallback_sources or [
+            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+        ]
+        _sources, index_names, _generated_sources = _pipenv_index_sources(
+            self.data.get("sources", default_sources), self.packages
+        )
+        extras_sections: dict[str, dict[str, Any]] = {}
+        for raw_extra in self.extras:
+            extra = canonicalize_name(raw_extra)
+            extras_sections[extra] = {}
+            packages = self._packages_for_extra(extra)
+            for package in self._narrow_package_entries(environment, packages=packages):
+                entry = _pipfile_package(package, self.path.parent)
+                index_name = index_names.get(package.get("index"))
+                if index_name is not None:
+                    entry["index"] = index_name
+                extras_sections[extra][package["name"]] = entry
+        return extras_sections
 
 
 def _record_lockfile_packages(
@@ -1898,56 +1925,83 @@ def _atom_dependency_groups(atom):
     return {canonicalize_name(term.value) for term in atom if isinstance(term, Value)}
 
 
-def _group_condition_satisfiable(marker, extras):
-    """Whether some dependency-group selection satisfies the marker.
+def _atom_extras(atom):
+    """Extra names one marker comparison mentions, if it is an extras atom."""
+    from pipenv.patched.pip._vendor.packaging.markers import Value, Variable
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
-    Group atoms are assigned one at a time and the marker is
-    re-evaluated under the partial assignment, pruning branches that
-    are already false under every completion. Conjunctions,
-    disjunctions and negations therefore resolve in a handful of
-    evaluations instead of enumerating all 2**n group subsets.
-    Environment atoms count as satisfiable, matching
-    ``_project_marker(...) is not False``: the projection keeps them,
-    so a branch carrying only environment terms survives. If the
-    evaluation budget runs out, the condition counts as satisfiable.
+    if not any(isinstance(term, Variable) and term.value == "extras" for term in atom):
+        return None
+    return {canonicalize_name(term.value) for term in atom if isinstance(term, Value)}
+
+
+def _group_condition_satisfiable(marker, extras):
+    """Whether some dependency-group and extra subset satisfies the marker.
+
+    Group and selectable-extra atoms are assigned one at a time and the marker
+    is re-evaluated under the partial assignment, pruning branches that are
+    already false under every completion. Conjunctions, disjunctions and
+    negations (such as ``'cli' in extras and 'web' not in extras``) therefore
+    resolve in a handful of evaluations instead of enumerating all subsets.
+    Extras not declared in ``extras`` are fixed to unselected. Environment
+    atoms count as satisfiable, matching ``_project_marker(...) is not False``:
+    the projection keeps them, so a branch carrying only environment terms
+    survives. If the evaluation budget runs out, the condition counts as
+    satisfiable.
     """
     from pipenv.patched.pip._vendor.packaging.markers import (
         InvalidMarker,
         Marker,
-        Variable,
     )
+    from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
     try:
         parsed = Marker(marker)
     except InvalidMarker:
         return False
     groups = sorted(_marker_dependency_groups(marker))
-    extras = frozenset(extras)
-    if not groups:
-        return _project_marker(marker, set(), extras) is not False
+    selectable_extras = {canonicalize_name(extra) for extra in extras}
+    marker_extras = sorted(_marker_extras(marker) & selectable_extras)
+    variables = [("group", group) for group in groups] + [
+        ("extra", extra) for extra in marker_extras
+    ]
+    if not variables:
+        return _project_marker(marker, set(), set()) is not False
     evaluations = 0
 
     def evaluate_atom(atom, assigned):
         atom_groups = _atom_dependency_groups(atom)
-        if atom_groups is None:
-            if any(
-                isinstance(term, Variable) and term.value == "extras" for term in atom
-            ):
-                environment = {"dependency_groups": frozenset(), "extras": extras}
-                return Marker._from_markers([atom]).evaluate(
-                    environment, context="lock_file"
-                )
-            return True
-        if not atom_groups <= assigned.keys():
-            return None
-        operator = getattr(atom[1], "value", None) if len(atom) == 3 else None
-        if operator not in ("in", "not in"):
-            # Leave exotic group comparisons to the exact projection
-            # once every group is assigned.
-            return None
-        selected = frozenset(group for group, value in assigned.items() if value)
-        environment = {"dependency_groups": selected, "extras": extras}
-        return Marker._from_markers([atom]).evaluate(environment, context="lock_file")
+        if atom_groups is not None:
+            if not all(("group", group) in assigned for group in atom_groups):
+                return None
+            operator = getattr(atom[1], "value", None) if len(atom) == 3 else None
+            if operator not in ("in", "not in"):
+                return None
+            selected_groups = frozenset(
+                name
+                for (kind, name), value in assigned.items()
+                if kind == "group" and value
+            )
+            environment = {"dependency_groups": selected_groups, "extras": frozenset()}
+            return Marker._from_markers([atom]).evaluate(environment, context="lock_file")
+
+        atom_extras = _atom_extras(atom)
+        if atom_extras is not None:
+            relevant_extras = atom_extras & selectable_extras
+            if not all(("extra", extra) in assigned for extra in relevant_extras):
+                return None
+            operator = getattr(atom[1], "value", None) if len(atom) == 3 else None
+            if operator not in ("in", "not in"):
+                return None
+            selected_extras = frozenset(
+                name
+                for (kind, name), value in assigned.items()
+                if kind == "extra" and value
+            )
+            environment = {"dependency_groups": frozenset(), "extras": selected_extras}
+            return Marker._from_markers([atom]).evaluate(environment, context="lock_file")
+
+        return True
 
     def evaluate(nodes, assigned):
         branches, terms = [], []
@@ -1980,12 +2034,21 @@ def _group_condition_satisfiable(marker, extras):
         result = evaluate(parsed._markers, assigned)
         if result is not None:
             return result
-        unassigned = [group for group in groups if group not in assigned]
+        unassigned = [var for var in variables if var not in assigned]
         if not unassigned:
-            selected = {group for group, value in assigned.items() if value}
-            return _project_marker(marker, selected, extras) is not False
-        group = unassigned[0]
-        return search({**assigned, group: True}) or search({**assigned, group: False})
+            selected_groups = {
+                name
+                for (kind, name), value in assigned.items()
+                if kind == "group" and value
+            }
+            selected_extras = {
+                name
+                for (kind, name), value in assigned.items()
+                if kind == "extra" and value
+            }
+            return _project_marker(marker, selected_groups, selected_extras) is not False
+        var = unassigned[0]
+        return search({**assigned, var: True}) or search({**assigned, var: False})
 
     return search({})
 

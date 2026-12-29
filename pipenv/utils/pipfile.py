@@ -124,7 +124,6 @@ DEFAULT_NEWLINES = "\n"
 
 # Sections that are not package categories (used by ``get_package_categories``).
 NON_CATEGORY_SECTIONS = {
-    "_optional_dependencies",
     "build-system",
     "pipenv",
     "requires",
@@ -794,9 +793,7 @@ class Pipfile:
         """Return declared optional-dependency extra names (canonicalized)."""
         if not self.exists or Path(self.location).name != "pyproject.toml":
             return []
-        from pipenv.utils.project_formats import OPTIONAL_DEPENDENCIES
-
-        return list(self.parsed.get(OPTIONAL_DEPENDENCIES, {}))
+        return list(self.get_optional_dependencies())
 
     def _get_included_categories(self):
         """Map each category to the categories it includes (PEP 735)."""
@@ -1541,33 +1538,36 @@ class Pipfile:
             return ""
 
         if Path(self.location).name == "pyproject.toml":
-            from pipenv.utils.project_formats import optional_dependency_refs
+            from pipenv.utils.project_formats import (
+                optional_dependency_refs,
+                read_optional_dependencies,
+            )
 
             raw = self.parsed
             doc = self._parse(self.read())
             includes = self._get_included_categories()
+            optional_deps = read_optional_dependencies(doc)
             extra_refs = optional_dependency_refs(doc)
-            if includes or extra_refs:
+            if includes:
                 raw = dict(raw)
-                if includes:
-                    # An include counts even if it doesn't add a package.
-                    raw["_includes"] = {name: sorted(includes[name]) for name in includes}
-                if extra_refs:
-                    # Self-references count even when the referenced extra is empty.
-                    raw["_optional_refs"] = extra_refs
-        else:
-            with open(self.location, encoding="utf-8-sig") as pf:
-                raw = pipfile_models.Pipfile.load(pf)._data
+                # An include counts even if it doesn't add a package.
+                raw["_includes"] = {name: sorted(includes[name]) for name in includes}
+            return self.hash_data(
+                raw,
+                optional_dependencies=optional_deps,
+                optional_refs=extra_refs,
+            )
+        with open(self.location, encoding="utf-8-sig") as pf:
+            raw = pipfile_models.Pipfile.load(pf)._data
         return self.hash_data(raw)
 
     @staticmethod
-    def hash_data(raw):
+    def hash_data(raw, *, optional_dependencies=None, optional_refs=None):
         """Hash normalized dependency data, including a staged migration."""
         import hashlib
         import json
 
         from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
-        from pipenv.utils.project_formats import OPTIONAL_DEPENDENCIES
 
         def _normalize_section(section):
             """Return a new dict with all keys canonicalized (PEP 503)."""
@@ -1584,13 +1584,15 @@ class Pipfile:
         for category, values in raw.items():
             if category in pipfile_models.HASH_EXCLUDED_SECTIONS:
                 continue
-            if category == OPTIONAL_DEPENDENCIES:
-                data[category] = {
-                    canonicalize_name(extra): _normalize_section(deps)
-                    for extra, deps in values.items()
-                }
-            else:
-                data[category] = _normalize_section(values)
+            data[category] = _normalize_section(values)
+        if optional_dependencies:
+            data["_meta"]["optional_dependencies"] = {
+                canonicalize_name(extra): _normalize_section(deps)
+                for extra, deps in optional_dependencies.items()
+            }
+        if optional_refs:
+            # Self-references count even when the referenced extra is empty.
+            data["_meta"]["optional_refs"] = optional_refs
 
         content = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(content.encode("utf-8")).hexdigest()

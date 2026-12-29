@@ -94,7 +94,8 @@ def _prepare_manifest(project, dest):
     text = write_manifest(doc, data, dest.parent)
     if before and before != doc["project"].get("requires-python"):
         raise PipenvUsageError("The projects specify different Python requirements.")
-    normalized = read_manifest(tomlkit.parse(text))
+    parsed_dest = tomlkit.parse(text)
+    normalized = read_manifest(parsed_dest)
     for key in ("scripts", "source", "pipenv", "requires"):
         if data.get(key) and data[key] != normalized.get(key):
             raise PipenvUsageError(f"Cannot preserve the Pipfile {key} section.")
@@ -103,7 +104,16 @@ def _prepare_manifest(project, dest):
         after_deps = {k: _comparable(v) for k, v in normalized.get(category, {}).items()}
         if before_deps != after_deps:
             raise PipenvUsageError(f"Cannot preserve {category} dependencies.")
-    return text, project.pipfile.hash_data(normalized)
+    from pipenv.utils.project_formats import (
+        optional_dependency_refs,
+        read_optional_dependencies,
+    )
+
+    return text, project.pipfile.hash_data(
+        normalized,
+        optional_dependencies=read_optional_dependencies(parsed_dest),
+        optional_refs=optional_dependency_refs(parsed_dest),
+    )
 
 
 def migrate(project, *, dry_run=False, keep_legacy=False):

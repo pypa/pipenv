@@ -22,11 +22,6 @@ from pipenv.vendor import tomlkit
 # be one of the reserved group names rejected by read_manifest().
 APPLICATION_GROUP = "app"
 
-# Internal key used by read_manifest() to store [project.optional-dependencies]
-# without colliding with any PEP 735 dependency group (valid PEP 735 names
-# cannot start with an underscore).
-OPTIONAL_DEPENDENCIES = "_optional_dependencies"
-
 # The keys that say where a direct reference comes from.
 _SOURCE_KEYS = ("path", "file", "git", "hg", "svn", "bzr", "ref", "subdirectory")
 
@@ -256,6 +251,11 @@ def _dependencies(lines, *, group=False):
     return result
 
 
+def read_optional_dependencies(doc):
+    """Return raw ``[project.optional-dependencies]`` entries keyed by canonical extra."""
+    return {extra: deps for extra, deps, _ in _iter_optional_dependencies(doc)}
+
+
 def read_manifest(doc):
     """Present standard dependencies to existing code.
 
@@ -288,9 +288,9 @@ def read_manifest(doc):
         "packages": _dependencies(project.get("dependencies", [])),
         "dev-packages": {},
     }
-    optional_deps = {extra: deps for extra, deps, _ in _iter_optional_dependencies(doc)}
-    if optional_deps:
-        data[OPTIONAL_DEPENDENCIES] = optional_deps
+    # Validate [project.optional-dependencies] without inserting it into the
+    # category mapping so it cannot collide with user-defined Pipfile categories.
+    read_optional_dependencies(doc)
     seen_groups = set()
     for name, lines in doc.get("dependency-groups", {}).items():
         normalized = canonicalize_name(name)
@@ -704,7 +704,6 @@ def write_manifest(doc, data, directory):
             "requires",
             "pipenv",
             "build-system",
-            OPTIONAL_DEPENDENCIES,
         }:
             continue
         if category == "packages":

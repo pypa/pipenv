@@ -354,10 +354,13 @@ def _lock_default_and_extras(
     non_empty_extras = {name: pkgs for name, pkgs in extras_packages.items() if pkgs}
     extras_lock = {name: {} for name in extras_packages}
     old_default_lock = lockfile.pop("default", None)
-    old_extras_lock = lockfile.pop("_extras", None) or {}
+    try:
+        old_extras_lock = project.lockfile.load_pylock_extras()
+    except Exception:
+        old_extras_lock = {}
 
     if not non_empty_extras:
-        lockfile["_extras"] = extras_lock
+        project.lockfile.remember_extras_data(extras_lock)
         if old_default_lock is not None:
             lockfile["default"] = old_default_lock
         return False
@@ -446,8 +449,47 @@ def _lock_default_and_extras(
             err.print(traceback.format_exc(), markup=False, emoji=False)
             sys.exit(1)
 
-    lockfile["_extras"] = extras_lock
+    project.lockfile.remember_extras_data(extras_lock)
     return True
+
+
+def _lock_optional_dependencies(
+    project,
+    lockfile,
+    lockfile_categories,
+    *,
+    clear,
+    pre,
+    system,
+    pypi_mirror,
+    extra_pip_args,
+    resolver_backend,
+    write,
+    quiet,
+):
+    """Lock ``[project.optional-dependencies]`` alongside default deps, or clear stale extras."""
+    if not (is_pyproject_backed(project) and "default" in lockfile_categories):
+        return False, None
+    extras_packages = project.pipfile.get_optional_dependencies()
+    if not extras_packages:
+        # Relocking default dependencies after removing the last optional
+        # dependency must clear stale extras from the previous lock.
+        project.lockfile.remember_extras_data({})
+        return False, None
+    locked = _lock_default_and_extras(
+        project,
+        lockfile,
+        extras_packages,
+        clear=clear,
+        pre=pre,
+        system=system,
+        pypi_mirror=pypi_mirror,
+        extra_pip_args=extra_pip_args,
+        resolver_backend=resolver_backend,
+        write=write,
+        quiet=quiet,
+    )
+    return locked, (lockfile.get("default", {}) if locked else None)
 
 
 def do_lock(project, ctx: RoutineContext):
@@ -561,32 +603,19 @@ def do_lock(project, ctx: RoutineContext):
     # Users can opt out via [pipenv] use_default_constraints = false in Pipfile.
     use_default_constraints = project.settings.get("use_default_constraints", True)
 
-    # After resolving "default", we collect the resolved pins (including
-    # transitive deps) to pass as constraints to subsequent categories.
-    resolved_default_deps = None
-
-    extras_packages = (
-        project.pipfile.get_optional_dependencies()
-        if is_pyproject_backed(project) and "default" in lockfile_categories
-        else {}
+    default_locked_with_extras, resolved_default_deps = _lock_optional_dependencies(
+        project,
+        lockfile,
+        lockfile_categories,
+        clear=clear,
+        pre=pre,
+        system=system,
+        pypi_mirror=pypi_mirror,
+        extra_pip_args=extra_pip_args,
+        resolver_backend=resolver_backend,
+        write=write,
+        quiet=quiet,
     )
-    default_locked_with_extras = False
-    if extras_packages:
-        default_locked_with_extras = _lock_default_and_extras(
-            project,
-            lockfile,
-            extras_packages,
-            clear=clear,
-            pre=pre,
-            system=system,
-            pypi_mirror=pypi_mirror,
-            extra_pip_args=extra_pip_args,
-            resolver_backend=resolver_backend,
-            write=write,
-            quiet=quiet,
-        )
-        if default_locked_with_extras:
-            resolved_default_deps = lockfile.get("default", {})
 
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:

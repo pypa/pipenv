@@ -77,7 +77,7 @@ def remove_extraneous_packages(project, dry_run=False, bare=False, system=False)
     locked_packages = {
         canonicalize_name(pkg)
         for section, packages in locked.items()
-        if section not in {"_meta", "_extras"} and isinstance(packages, dict)
+        if section != "_meta" and isinstance(packages, dict)
         for pkg in packages
     } | group_selectable
     for used_package in locked_packages:
