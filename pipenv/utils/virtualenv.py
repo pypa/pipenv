@@ -10,6 +10,7 @@ from pathlib import Path
 from pipenv import environments, exceptions
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import Confirm, console, err
+from pipenv.utils.benchmark_events import annotate, traced
 from pipenv.utils.dependencies import python_version
 from pipenv.utils.environment import ensure_environment
 from pipenv.utils.fileutils import create_tracked_tempdir
@@ -168,6 +169,7 @@ def remove_venv_redirect(project, venv_path, identity):
     return True
 
 
+@traced("environment")
 def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=None):
     """Creates a virtualenv."""
     err.print("[bold]Creating a virtualenv for this project[/bold]")
@@ -399,6 +401,7 @@ def ensure_virtualenv(project, python=None, site_packages=None, pypi_mirror=None
                     python = python.path.as_posix()
                 else:  # It's a Path object
                     python = python.as_posix()
+            annotate("project", reason="created")
             do_create_virtualenv(
                 project,
                 python=python,

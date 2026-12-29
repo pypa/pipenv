@@ -7,9 +7,11 @@ from pipenv.routines.clean import remove_extraneous_packages
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import do_init, do_install_dependencies
 from pipenv.utils import console, err, fileutils
+from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.project import ensure_project
 
 
+@traced("sync")
 def do_sync(project, ctx: RoutineContext):
     """Install packages from the lockfile into the virtualenv.
 
@@ -41,17 +43,21 @@ def do_sync(project, ctx: RoutineContext):
 
     # Ensure that virtualenv is available if not system.
     # sync only needs the lockfile, so skip Pipfile creation.
-    ensure_project(
-        project,
-        python=target.python,
-        validate=False,
-        system=target.system,
-        deploy=policy.deploy,
-        pypi_mirror=target.pypi_mirror,
-        clear=policy.clear,
-        site_packages=target.site_packages,
-        lockfile_only=True,
-    )
+    with span(
+        "project",
+        reason="disabled" if target.system else "reuse",
+    ):
+        ensure_project(
+            project,
+            python=target.python,
+            validate=False,
+            system=target.system,
+            deploy=policy.deploy,
+            pypi_mirror=target.pypi_mirror,
+            clear=policy.clear,
+            site_packages=target.site_packages,
+            lockfile_only=True,
+        )
 
     # Install everything.
     requirements_dir = fileutils.create_tracked_tempdir(
