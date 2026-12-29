@@ -379,6 +379,7 @@ def handle_new_packages(
             categories=tuple(pipfile_categories),
             dev=sel.dev,
             index=index,
+            resolver=exec_opts.resolver,
             extra_pip_args=tuple(extra_pip_args),
         )
         # On failure, do_install restores the Pipfile from its snapshot.

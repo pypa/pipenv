@@ -623,3 +623,17 @@ def test_failed_install_does_not_rewrite_untouched_locks(
         do_install(install_project, RoutineContext.from_cli(**flags))
     assert [path.stat().st_mtime_ns for path in locks] == before
     assert [path.read_bytes() for path in locks] == [b"original", b"original"]
+
+
+@pytest.mark.parametrize("resolver", ["uv", "pure-python", None])
+def test_install_forwards_resolver_to_package_update(tmp_path, monkeypatch, resolver):
+    from pipenv.routines.install import handle_new_packages
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    project = Project(chdir=False)
+    ctx = RoutineContext.from_cli(packages=("six",), resolver=resolver)
+    with mock.patch("pipenv.routines.update.do_update") as update:
+        handle_new_packages(project, ctx, perform_upgrades=True)
+
+    assert update.call_args.args[1].execution_options.resolver == resolver
