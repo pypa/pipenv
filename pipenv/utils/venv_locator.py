@@ -127,6 +127,15 @@ class VenvLocator:
         Was ``Project.get_location_for_virtualenv`` prior to T_D.4.
         """
         project = self._project
+        ram = getattr(project.s, "PIPENV_VENV_IN_RAM", False)
+        if ram is True:
+            from pipenv.utils.ram_venv import ram_venv_path
+
+            return ram_venv_path(self.name)
+        if isinstance(ram, str):
+            from pipenv.exceptions import VirtualenvException
+
+            raise VirtualenvException("PIPENV_VENV_IN_RAM must be a boolean.")
         # If there's no project yet, set location based on config.
         if not project.pipfile.project_directory:
             if self.is_venv_in_project():
@@ -254,8 +263,14 @@ class VenvLocator:
         sanitized, encoded_hash = self._get_virtualenv_hash(project.pipfile.name)
         suffix = ""
         if project.s.PIPENV_PYTHON:
-            if Path(project.s.PIPENV_PYTHON).is_absolute():
-                suffix = f"-{Path(project.s.PIPENV_PYTHON).name}"
+            interpreter = Path(project.s.PIPENV_PYTHON)
+            # RAM environments require a single component. Keep legacy
+            # disk names unchanged so existing environments remain reachable.
+            if (
+                interpreter.is_absolute()
+                or getattr(project.s, "PIPENV_VENV_IN_RAM", False) is True
+            ):
+                suffix = f"-{interpreter.name}"
             else:
                 suffix = f"-{project.s.PIPENV_PYTHON}"
 

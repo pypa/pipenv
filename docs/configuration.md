@@ -46,6 +46,7 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `PIPENV_VENV_IN_RAM` | Use a [disposable Linux tmpfs virtualenv](virtualenv.md#disposable-linux-environments-on-tmpfs) | `0` |
 | `PIPENV_VENV_IN_PROJECT` | Create virtualenv in project directory | `0` |
 | `PIPENV_IGNORE_VIRTUALENVS` | Ignore active virtualenvs | `0` |
 | `PIPENV_CUSTOM_VENV_NAME` | Use custom virtualenv name | None |
@@ -58,6 +59,7 @@ To disable a boolean option, set it to a false value: `"0"`, `"false"`, `"no"`, 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PIPENV_RESOLVE_VCS` | Resolve VCS dependencies | `1` |
+| `PIPENV_COMPILE_BYTECODE` | [Bytecode compilation](virtualenv.md#deferring-bytecode-compilation) during dependency installation (`eager` or `deferred`) | pip default |
 | `PIPENV_SKIP_LOCK` | Skip lock when installing | `0` |
 | `PIPENV_PYPI_MIRROR` | PyPI mirror URL | None |
 | `PIPENV_MAX_DEPTH` | Maximum depth for dependency resolution | `10` |

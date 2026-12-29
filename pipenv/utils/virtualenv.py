@@ -52,6 +52,10 @@ def warn_in_virtualenv(project):
 
 
 def _venv_redirect_enabled(project):
+    # A persistent redirect would keep selecting the disposable environment
+    # after the user unsets PIPENV_VENV_IN_RAM or the mount is cleared.
+    if getattr(getattr(project, "s", None), "PIPENV_VENV_IN_RAM", False) is True:
+        return False
     settings = getattr(project, "settings", None)
     if settings is not None:
         try:
@@ -203,6 +207,10 @@ def do_create_virtualenv(project, python=None, site_packages=None, pypi_mirror=N
     ):
         # A failed creator can leave files behind, changing the emptiness check.
         dest = _virtualenv_dest(project)
+        if getattr(project.s, "PIPENV_VENV_IN_RAM", False) is True:
+            from pipenv.utils.ram_venv import warn_if_low_memory
+
+            warn_if_low_memory(dest.parent)
         cmd = _create_virtualenv_cmd(project, python, dest, site_packages=site_packages)
 
         # Issue: https://github.com/pypa/pipenv/issues/6568

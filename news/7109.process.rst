@@ -1,0 +1,2 @@
+Defer bytecode compilation for disposable test installs in CI
+and use tmpfs for Linux test virtual environments when available (#7109).

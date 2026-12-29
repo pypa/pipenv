@@ -38,7 +38,15 @@ def load_dot_env(project, as_dict=False, quiet=False):
             ):
                 err.print("[bold]Loading .env environment variables...[/bold]")
 
+            # Keep explicit environment selection stable across commands,
+            # especially removal. Preserve normal dotenv precedence elsewhere.
+            ram_keys = ("PIPENV_VENV_IN_RAM", "PIPENV_NO_VENV_IN_RAM")
+            explicit = {key: os.environ[key] for key in ram_keys if key in os.environ}
             dotenv.load_dotenv(str(dotenv_file), override=True)
+            if explicit:
+                for key in ram_keys:
+                    os.environ.pop(key, None)
+                os.environ.update(explicit)
             project.s = environments.Setting()
     return None
 
