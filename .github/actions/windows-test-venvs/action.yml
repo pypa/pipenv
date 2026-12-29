@@ -1,0 +1,44 @@
+name: Windows test virtualenv storage
+description: Prefer an existing RAM drive or create one on the disposable hosted runner.
+runs:
+  using: composite
+  steps:
+    - name: Find an available RAM drive
+      id: probe
+      shell: pwsh
+      run: |
+        $drives = [IO.DriveInfo]::GetDrives()
+        $ram = $drives | Where-Object {
+          $_.DriveType -eq 'Ram' -and $_.IsReady -and $_.AvailableFreeSpace -ge 2GB
+        } | Select-Object -First 1
+        if ($ram) {
+          "root=$($ram.Name)" >> $env:GITHUB_OUTPUT
+        } elseif ($drives.Name -notcontains 'R:\' -and !(Get-PSDrive R -ErrorAction SilentlyContinue)) {
+          "create=true" >> $env:GITHUB_OUTPUT
+        }
+
+    - name: Create a 2 GiB NTFS RAM drive
+      id: mount
+      if: steps.probe.outputs.create == 'true' && runner.environment == 'github-hosted'
+      continue-on-error: true
+      uses: chad-golden/setup-ramdisk@28b3bf1bb823e71aca50edd1ea7361fb3c4a7664  # v1.0.1
+      with:
+        size-in-mb: '2048'
+        drive-letter: R
+
+    - name: Select test virtualenv directory
+      shell: pwsh
+      env:
+        RAM_ROOT: ${{ steps.probe.outputs.root }}
+        MOUNTED: ${{ steps.mount.outcome }}
+      run: |
+        $root = $env:RAM_ROOT
+        if ($env:MOUNTED -eq 'success') { $root = 'R:\' }
+        if ($root -and (Test-Path -LiteralPath $root -PathType Container)) {
+          $dir = Join-Path $root "pipenv-ci-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+          New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+          "WORKON_HOME=$dir" >> $env:GITHUB_ENV
+          Write-Host "Using $dir on a RAM drive for test virtualenvs"
+        } else {
+          Write-Host "::notice::No usable RAM drive. Using the default virtualenv directory."
+        }
