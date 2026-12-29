@@ -18,7 +18,7 @@ from typing import (
     Any,
     overload,
 )
-from urllib.parse import unquote, urlparse, urlsplit, urlunparse, urlunsplit
+from urllib.parse import unquote, urljoin, urlparse, urlsplit, urlunparse, urlunsplit
 
 from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 
@@ -2276,6 +2276,44 @@ def merge_items(target_list, sourced=False):
     return merged
 
 
+_NESTED_REQUIREMENTS_RE = re.compile(r"^(-[rc]|--(requirement|constraint)(?=[\s=]))")
+
+
+def _iter_requirements_lines(path, session, including=()):
+    """Yield ``(path, line number, line)`` for a requirements file, following the
+    files it includes with ``-r`` and ``-c`` in the order pip reads them.
+
+    The lines are raw: an index URL keeps its ``${VAR}`` references for the Pipfile.
+    """
+    from pipenv.patched.pip._internal.req.req_file import (
+        SCHEME_RE,
+        OptionParsingError,
+        get_file_content,
+        get_line_parser,
+        preprocess,
+    )
+
+    _, contents = get_file_content(path, session)
+    for lineno, line in enumerate(contents.split("\n"), start=1):
+        line = line.strip()
+        if not _NESTED_REQUIREMENTS_RE.match(line):
+            yield path, lineno, line
+            continue
+        for _, expanded in preprocess(line):
+            try:
+                _, options = get_line_parser(None)(expanded)
+            except OptionParsingError:
+                continue  # pip reports it when it parses the packages.
+            nested = (options.requirements or options.constraints)[0]
+            if SCHEME_RE.search(path):
+                nested = urljoin(path, nested)
+            elif not SCHEME_RE.search(nested):
+                nested = os.path.abspath(os.path.join(os.path.dirname(path), nested))
+            # pip reports the recursion too.
+            if nested not in including:
+                yield from _iter_requirements_lines(nested, session, (*including, nested))
+
+
 def import_requirements(
     project, r=None, dev=False, categories=None, replace_default_source=False
 ):
@@ -2293,11 +2331,6 @@ def import_requirements(
     # Default path, if none is provided.
     if r is None:
         r = project.pipfile.requirements_location
-    # Decode the file like pip does (BOMs, UTF-16 and coding cookies), not with the locale encoding
-    from pipenv.patched.pip._internal.req.req_file import _decode_req_file
-
-    with open(r, "rb") as f:
-        contents = _decode_req_file(f.read(), str(r))
     if categories is None:
         categories = []
 
@@ -2305,11 +2338,11 @@ def import_requirements(
     indexes = []
     primary_index = None
     trusted_hosts = []
-    for lineno, line in enumerate(contents.split("\n"), start=1):
+    for path, lineno, line in _iter_requirements_lines(str(r), PipSession()):
         try:
-            index, extra_index, trusted_host, _ = parse_indexes(line.strip(), strict=True)
+            index, extra_index, trusted_host, _ = parse_indexes(line, strict=True)
         except ValueError as exc:
-            raise RequirementsIndexError(f"{r}:{lineno}: {exc}") from exc
+            raise RequirementsIndexError(f"{path}:{lineno}: {exc}") from exc
         if index:
             indexes = [index]
             primary_index = index
