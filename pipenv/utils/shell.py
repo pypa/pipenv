@@ -145,45 +145,22 @@ def find_windows_executable(bin_path, exe_name):
     return Path(which_result) if which_result else None
 
 
-def walk_up(bottom):
-    """Mimic os.walk, but walk 'up' instead of down the directory tree."""
-    # Convert to Path object and resolve to absolute path
-    bottom_path = Path(bottom).resolve()
-
-    # Get files in current dir
-    try:
-        # Path.iterdir() returns Path objects for all children
-        path_objects = list(bottom_path.iterdir())
-    except Exception:
-        return
-
-    # Sort into directories and non-directories
-    dirs, nondirs = [], []
-    for path in path_objects:
-        if path.is_dir():
-            dirs.append(path.name)
-        else:
-            nondirs.append(path.name)
-
-    yield str(bottom_path), dirs, nondirs
-
-    # Get parent directory
-    new_path = bottom_path.parent.resolve()
-
-    # See if we are at the top (parent is same as current)
-    if new_path == bottom_path:
-        return
-
-    yield from walk_up(new_path)
+def find_in_parents(filename, max_depth):
+    """Returns the path of a file in the current directory or one of its parents."""
+    current = Path.cwd().resolve()
+    # The configured depth includes one extra level for the exclusive bound.
+    for directory in islice((current, *current.parents), max(0, max_depth - 1)):
+        candidate = directory / filename
+        # Unlike Path.is_file(), this never raises for a path it can't access.
+        if os.path.isfile(candidate):
+            return str(candidate)
+    return None
 
 
 def find_requirements(max_depth=3):
     """Returns the path of a requirements.txt file in parent directories."""
-    # The configured depth includes one extra level for the exclusive bound.
-    for directory, _, _ in islice(walk_up(os.getcwd()), max(0, max_depth - 1)):
-        candidate = Path(directory) / "requirements.txt"
-        if candidate.is_file():
-            return str(candidate)
+    if path := find_in_parents("requirements.txt", max_depth):
+        return path
 
     raise RuntimeError("No requirements.txt found!")
 

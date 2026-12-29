@@ -84,7 +84,6 @@ import itertools
 import os
 import re
 from dataclasses import dataclass, field
-from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -112,6 +111,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.internet import get_url_name, proper_case, url_scheme
 from pipenv.utils.markers import RequirementError
+from pipenv.utils.shell import find_in_parents
 from pipenv.utils.toml import (
     cleanup_toml,
     convert_toml_outline_tables,
@@ -155,45 +155,10 @@ def _normalize_package_name_case(value) -> str:
     return "off"
 
 
-def walk_up(bottom):
-    """mimic os.walk, but walk 'up' instead of down the directory tree."""
-    # Convert to Path object and resolve to absolute path
-    bottom_path = Path(bottom).resolve()
-
-    # Get files in current dir
-    try:
-        # Path.iterdir() returns Path objects for all children
-        path_objects = list(bottom_path.iterdir())
-    except Exception:
-        return
-
-    # Sort into directories and non-directories
-    dirs, nondirs = [], []
-    for path in path_objects:
-        if path.is_dir():
-            dirs.append(path.name)
-        else:
-            nondirs.append(path.name)
-
-    yield str(bottom_path), dirs, nondirs
-
-    # Get parent directory
-    new_path = bottom_path.parent.resolve()
-
-    # See if we are at the top (parent is same as current)
-    if new_path == bottom_path:
-        return
-
-    yield from walk_up(new_path)
-
-
 def find_pipfile(max_depth=3):
     """Returns the path of a Pipfile in parent directories."""
-    # The configured depth includes one extra level for the exclusive bound.
-    for directory, _, _ in islice(walk_up(Path.cwd()), max(0, max_depth - 1)):
-        candidate = Path(directory) / "Pipfile"
-        if candidate.is_file():
-            return str(candidate)
+    if path := find_in_parents("Pipfile", max_depth):
+        return path
 
     raise RuntimeError("No Pipfile found!")
 
