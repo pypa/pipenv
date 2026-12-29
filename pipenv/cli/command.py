@@ -652,7 +652,12 @@ def cmd_requirements(args, state):
 
 
 def cmd_pylock(args, state):
-    from pipenv.utils.pylock import PylockFile, PylockFormatError, PylockVersionError
+    from pipenv.utils.pylock import (
+        PylockFile,
+        PylockFormatError,
+        PylockGenerationError,
+        PylockVersionError,
+    )
 
     project = state.project
     groups = [g.strip() for g in args.dev_groups.split(",") if g.strip()]
@@ -663,11 +668,46 @@ def cmd_pylock(args, state):
             sys.exit(1)
         try:
             output_path = args.output or project.lockfile.pylock_output_path
+            raw_extras = project.pipfile.get_optional_dependency_names()
+            declared_extras = (
+                list(raw_extras) if isinstance(raw_extras, (list, tuple, set)) else []
+            )
+            extras_data = None
+            resolver_files = None
+            if declared_extras:
+                existing_pylock = (
+                    Path(output_path)
+                    if Path(output_path).exists()
+                    else project.lockfile.pylock_location
+                )
+                if existing_pylock is None:
+                    raise PylockGenerationError(
+                        "Cannot generate pylock.toml from Pipfile.lock alone because "
+                        "pyproject.toml declares [project.optional-dependencies] "
+                        f"({', '.join(declared_extras)}). Run 'pipenv lock' instead."
+                    )
+                loaded_extras = project.lockfile.load_pylock_extras(path=existing_pylock)
+                missing_extras = [
+                    name for name in declared_extras if name not in loaded_extras
+                ]
+                if missing_extras:
+                    raise PylockGenerationError(
+                        "Cannot generate pylock.toml from Pipfile.lock because "
+                        f"{existing_pylock} is missing locked optional dependencies "
+                        f"({', '.join(missing_extras)}). Run 'pipenv lock' instead."
+                    )
+                extras_data = {name: loaded_extras[name] for name in declared_extras}
+                resolver_files = project.lockfile.load_pylock_resolver_files(
+                    path=existing_pylock
+                )
             pylock_file = PylockFile.from_lockfile(
                 lockfile_path=project.lockfile.location,
                 pylock_path=output_path,
                 dev_groups=groups,
+                resolver_files=resolver_files,
+                extras_data=extras_data,
             )
+            project.lockfile.apply_pyproject_pylock_metadata(pylock_file)
             pylock_file.write()
             console.print(
                 f"Generated pylock.toml at {output_path}",

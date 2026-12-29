@@ -419,24 +419,56 @@ class Lockfile:
         """
         self._extras_data = extras_data
 
-    def load_pylock_extras(self, *, environment=None) -> dict:
-        """Read locked optional-dependency sections from ``pylock.toml``."""
-        path = self.pylock_location
-        if path is None:
-            return {}
-        pylock = PylockFile.from_path(path)
+    def _pylock_fallback_sources(self) -> list[dict]:
         sources = self._project.sources
+        return [
+            sources.populate_source(source)
+            for source in sources.pipfile_sources(expand_vars=False, apply_mirror=False)
+        ]
+
+    def load_pylock_extras(self, *, environment=None, path=None) -> dict:
+        """Read locked optional-dependency sections from ``pylock.toml``."""
+        raw_path = self.pylock_location if path is None else path
+        if raw_path is None:
+            return {}
+        target = Path(raw_path)
+        if not target.exists():
+            return {}
+        pylock = PylockFile.from_path(target)
         return pylock.extras_lock_sections(
             environment=(
                 self._pylock_marker_environment() if environment is None else environment
             ),
-            fallback_sources=[
-                sources.populate_source(source)
-                for source in sources.pipfile_sources(
-                    expand_vars=False, apply_mirror=False
-                )
-            ],
+            fallback_sources=self._pylock_fallback_sources(),
         )
+
+    def load_pylock_resolver_files(self, *, path=None) -> dict:
+        """Read recorded artifact metadata from ``pylock.toml`` as resolver files."""
+        raw_path = self.pylock_location if path is None else path
+        if raw_path is None:
+            return {}
+        target = Path(raw_path)
+        if not target.exists():
+            return {}
+        pylock = PylockFile.from_path(target)
+        return pylock.resolver_files_map(fallback_sources=self._pylock_fallback_sources())
+
+    def apply_pyproject_pylock_metadata(self, pylock: PylockFile) -> None:
+        """Stamp ``pyproject.toml`` metadata and application-group placement on *pylock*."""
+        if Path(self._project.pipfile.location).name != "pyproject.toml":
+            return
+        from pipenv.utils.project_formats import (
+            APPLICATION_GROUP,
+            is_application_manifest,
+        )
+
+        pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
+        if APPLICATION_GROUP in pylock.dependency_groups and is_application_manifest(
+            self._project.pipfile.location
+        ):
+            # PEP 751 keeps default and optional groups disjoint.
+            pylock.dependency_groups.remove(APPLICATION_GROUP)
+            pylock.default_groups.append(APPLICATION_GROUP)
 
     def write(self, content) -> None:
         """Write out the lockfile (atomic).
@@ -467,6 +499,8 @@ class Lockfile:
             ):
                 try:
                     extras_data = self.load_pylock_extras()
+                    for key, dists in self.load_pylock_resolver_files().items():
+                        resolver_files.setdefault(key, dists)
                 except Exception:
                     extras_data = None
             encoded_extras = (
@@ -482,20 +516,7 @@ class Lockfile:
                 lockfile_data=json.loads(s),
                 extras_data=encoded_extras,
             )
-            if Path(project.pipfile.location).name == "pyproject.toml":
-                from pipenv.utils.project_formats import (
-                    APPLICATION_GROUP,
-                    is_application_manifest,
-                )
-
-                pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
-                if (
-                    APPLICATION_GROUP in pylock.dependency_groups
-                    and is_application_manifest(project.pipfile.location)
-                ):
-                    # PEP 751 keeps default and optional groups disjoint.
-                    pylock.dependency_groups.remove(APPLICATION_GROUP)
-                    pylock.default_groups.append(APPLICATION_GROUP)
+            self.apply_pyproject_pylock_metadata(pylock)
             # A partial upgrade can leave a stale transitive pin in develop.
             # Check the combined install before replacing either lock. Avoid
             # overwriting a dev requirement without resolving its dependents.

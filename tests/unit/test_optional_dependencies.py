@@ -1080,3 +1080,68 @@ def test_cli_sync_same_named_extra_and_dependency_group_stay_separate(
     assert cli() == 0
     assert set(installed) == {"colorama"}
     assert "iniconfig" not in installed
+
+
+def test_pylock_generate_preserves_extras_and_rejects_missing(tmp_path, monkeypatch):
+    """``pipenv pylock --generate`` on a ``pyproject.toml`` project with
+    ``lock_format = "both"`` preserves locked extras from the existing
+    ``pylock.toml``, and refuses to generate a lock missing declared extras
+    when no existing ``pylock.toml`` can supply them."""
+    from pipenv.cli import cli
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["six==1.17.0"]\n\n'
+        "[project.optional-dependencies]\n"
+        'cli = ["iniconfig==2.1.0"]\n\n'
+        "[tool.pipenv]\n"
+        'lock_format = "both"\n',
+        encoding="utf-8",
+    )
+    pkgs = {
+        "six": _locked_dist("six", "1.17.0", "1" * 64),
+        "iniconfig": _locked_dist("iniconfig", "2.1.0", "2" * 64),
+    }
+
+    def fake_resolve(deps, *, project, lockfile, pipfile_category="packages", **_kwargs):
+        section = "default" if pipfile_category == "packages" else pipfile_category
+        resolved = {}
+        for name in deps:
+            req = pkgs[name.lower()]
+            project.lockfile.remember_resolver_files(req)
+            resolved[req.name] = _lock_entry_from_req(req)
+        lockfile[section] = resolved
+        return resolved
+
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", fake_resolve)
+    monkeypatch.setattr(
+        "pipenv.routines.install.install_build_system_packages", lambda *a, **k: None
+    )
+
+    project = Project(chdir=False)
+    do_lock(
+        project,
+        RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True)),
+    )
+    assert (tmp_path / "Pipfile.lock").exists()
+    pylock_path = tmp_path / "pylock.toml"
+    assert PylockFile.from_path(pylock_path).extras == ["cli"]
+
+    # Regenerating in place preserves extras and extra-only packages without network access.
+    monkeypatch.setattr(sys, "argv", ["pipenv", "pylock", "--generate"])
+    assert cli() == 0
+    regenerated = PylockFile.from_path(pylock_path)
+    regenerated.validate()
+    assert regenerated.extras == ["cli"]
+    assert {p["name"] for p in regenerated.packages} == {"six", "iniconfig"}
+    assert regenerated.data["tool"]["pipenv"]["generated_from"] == "pyproject.toml"
+
+    # Without an existing pylock.toml, Pipfile.lock alone cannot reconstruct extras.
+    pylock_path.unlink()
+    monkeypatch.setattr(sys, "argv", ["pipenv", "pylock", "--generate"])
+    with pytest.raises(SystemExit) as exc:
+        cli()
+    assert exc.value.code == 1
+    assert not pylock_path.exists()

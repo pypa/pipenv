@@ -1447,6 +1447,74 @@ class PylockFile:
                 extras_sections[extra][package["name"]] = entry
         return extras_sections
 
+    def resolver_files_map(
+        self,
+        fallback_sources: list[dict[str, Any]] | None = None,
+    ) -> dict[Any, tuple[Any, ...]]:
+        """Extract cached ``DistributionFile`` tuples from this pylock's artifacts."""
+        from pipenv.resolver.schema import DistributionFile
+
+        self.raise_for_malformed_fields()
+        default_sources = fallback_sources or [
+            {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}
+        ]
+        _sources, index_names, _generated_sources = _pipenv_index_sources(
+            self.data.get("sources", default_sources), self.packages
+        )
+        files_map: dict[Any, tuple[Any, ...]] = {}
+        for package in self.packages:
+            if not isinstance(package, dict):
+                continue
+            name = package.get("name")
+            version = package.get("version")
+            index_url = package.get("index")
+            if not (
+                isinstance(name, str)
+                and isinstance(version, str)
+                and isinstance(index_url, str)
+            ):
+                continue
+            artifacts = [
+                wheel for wheel in package.get("wheels") or () if isinstance(wheel, dict)
+            ]
+            sdist = package.get("sdist")
+            if isinstance(sdist, dict):
+                artifacts.append(sdist)
+            dist_files = []
+            for item in artifacts:
+                item_name = item.get("name")
+                item_url = item.get("url")
+                item_hashes = item.get("hashes")
+                if not (
+                    isinstance(item_name, str)
+                    and isinstance(item_url, str)
+                    and isinstance(item_hashes, dict)
+                    and item_hashes
+                ):
+                    continue
+                hashes = tuple(
+                    f"{alg}:{digest}"
+                    for alg, digest in item_hashes.items()
+                    if isinstance(alg, str) and isinstance(digest, str)
+                )
+                if not hashes:
+                    continue
+                dist_files.append(
+                    DistributionFile(
+                        name=item_name,
+                        url=item_url,
+                        index_url=index_url,
+                        hashes=hashes,
+                    )
+                )
+            if not dist_files:
+                continue
+            index_name = index_names.get(index_url)
+            key = resolver_files_key(name, f"=={version}", index_name)
+            existing = files_map.get(key, ())
+            files_map[key] = existing + tuple(dist_files)
+        return files_map
+
 
 def _record_lockfile_packages(
     output_packages: list[dict[str, Any]],
