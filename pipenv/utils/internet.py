@@ -211,16 +211,16 @@ def is_url_equal(url: str, other_url: str) -> bool:
     Compare two urls by scheme, host, and path, ignoring auth
 
     :param str url: The initial URL to compare
-    :param str url: Second url to compare to the first
+    :param str other_url: The second URL to compare
     :return: Whether the URLs are equal without **auth**, **query**, and **fragment**
     :rtype: bool
 
     >>> is_url_equal("https://user:pass@mydomain.com/some/path?some_query",
-                     "https://user2:pass2@mydomain.com/some/path")
+    ...                  "https://user2:pass2@mydomain.com/some/path")
     True
 
     >>> is_url_equal("https://user:pass@mydomain.com/some/path?some_query",
-                 "https://mydomain.com/some?some_query")
+    ...                  "https://mydomain.com/some?some_query")
     False
     """
     if not isinstance(url, str):
