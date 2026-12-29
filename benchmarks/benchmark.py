@@ -52,6 +52,12 @@ DIAGNOSTIC_PIPFILE_SHA256 = (
 )
 
 
+def approved_diagnostic_requirements(path: Path) -> bool:
+    # Git may check out the text fixture with CRLF on Windows.
+    content = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(content).hexdigest() == DIAGNOSTIC_REQUIREMENTS_SHA256
+
+
 def approved_diagnostic_pipfile(path: Path) -> bool:
     content = path.read_text(encoding="utf-8")
     content = re.sub(r"(?m)^resolver_backend\s*=.*\n?", "", content)
@@ -312,10 +318,9 @@ class PipenvBenchmark:
         env = subprocess_env(profile_resolver=profile_resolver)
         event_dir = None
         if os.environ.get("PIPENV_BENCHMARK_DIAGNOSTICS") == "1":
-            fixture_hash = hashlib.sha256(
-                (self.benchmark_dir / "requirements.txt").read_bytes()
-            ).hexdigest()
-            if fixture_hash != DIAGNOSTIC_REQUIREMENTS_SHA256:
+            if not approved_diagnostic_requirements(
+                self.benchmark_dir / "requirements.txt"
+            ):
                 raise ValueError("unapproved diagnostic requirements fixture")
             event_dir = self.timings_dir / "events" / f"{stat}-{iteration}"
             event_dir.mkdir(parents=True, mode=0o700, exist_ok=False)

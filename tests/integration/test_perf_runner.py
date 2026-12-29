@@ -148,6 +148,17 @@ def test_diagnostics_reject_unapproved_requirements(tmp_path, monkeypatch):
     assert not (tmp_path / "timings" / "events").exists()
 
 
+def test_diagnostics_accept_crlf_requirements_fixture(tmp_path):
+    from benchmarks.benchmark import approved_diagnostic_requirements
+
+    source = (Path(__file__).parents[2] / "benchmarks" / "requirements.txt").read_bytes()
+    fixture = tmp_path / "requirements.txt"
+    fixture.write_bytes(source.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert approved_diagnostic_requirements(fixture)
+    fixture.write_bytes(fixture.read_bytes() + b"other==1\r\n")
+    assert not approved_diagnostic_requirements(fixture)
+
+
 def test_diagnostics_accept_only_checked_pipfile(tmp_path):
     from benchmarks.benchmark import approved_diagnostic_pipfile
 
