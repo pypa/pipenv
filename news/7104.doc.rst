@@ -1,0 +1,1 @@
+Fix the multiline examples and second parameter name in the ``is_url_equal`` docstring.
