@@ -86,6 +86,7 @@ def test_overlapping_threads(journal):
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(work, range(4)))
     rows = _read(journal)
+    assert sorted(row["count"] for row in rows) == list(range(4))
     assert len({row["span"] for row in rows}) == 4
     assert all(row["parent"] is None for row in rows)
     assert max(row["start_ns"] for row in rows) <= min(row["end_ns"] for row in rows)

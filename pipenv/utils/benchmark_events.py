@@ -14,7 +14,11 @@ import time
 from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from functools import wraps
+from threading import Lock
 
+# Threads share a per-PID file. Serialize creation, validation and append,
+# leaving the measured work and timestamps outside the critical section.
+_journal_lock = Lock()
 _parent: ContextVar[str | None] = ContextVar("benchmark_parent", default=None)
 _current: ContextVar[tuple | None] = ContextVar("benchmark_fields", default=None)
 _PHASES = {
@@ -200,7 +204,7 @@ def _record(directory, trial, phase, fields):
             user = after.ru_utime - before.ru_utime
             system = after.ru_stime - before.ru_stime
         # An unavailable sink must never mask a command failure or change its result.
-        with suppress(OSError, ValueError, TypeError, OverflowError):
+        with suppress(OSError, ValueError, TypeError, OverflowError), _journal_lock:
             if _safe(fields):
                 _append(
                     directory,
