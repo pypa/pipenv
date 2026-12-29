@@ -466,6 +466,55 @@ def test_sdist_zip_escaping_symlink_rejected(tmp_path):
         inspect_distribution(sdist)
 
 
+@pytest.mark.parametrize(
+    "members",
+    [
+        # A Windows extractor reads ``\`` as a separator, so these land
+        # outside the top-level directory even though POSIX parsing sees
+        # a single in-root segment.
+        ["demo-1.0/PKG-INFO", "demo-1.0/..\\other-9.0\\pyproject.toml"],
+        ["demo-1.0/PKG-INFO", "demo-1.0/sub\\..\\..\\evil.py"],
+        ["PKG-INFO", "other-9.0\\pyproject.toml"],
+    ],
+)
+def test_sdist_zip_windows_separator_members_rejected(tmp_path, members):
+    sdist = tmp_path / "demo-1.0.zip"
+    with zipfile.ZipFile(sdist, "w") as archive:
+        for name in members:
+            data = (
+                "Name: demo\nVersion: 1.0\n"
+                if name.endswith("PKG-INFO")
+                else "[project]\n"
+            )
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="outside"):
+        inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "link_type,target",
+    [
+        (tarfile.SYMTYPE, "..\\..\\etc"),
+        (tarfile.LNKTYPE, "other-9.0\\pyproject.toml"),
+    ],
+)
+def test_sdist_tarball_windows_separator_link_rejected(tmp_path, link_type, target):
+    import io
+
+    sdist = tmp_path / "demo-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        data = b"Name: demo\nVersion: 1.0\n"
+        info = tarfile.TarInfo("demo-1.0/PKG-INFO")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("demo-1.0/link")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="points outside"):
+        inspect_distribution(sdist)
+
+
 def test_sdist_top_level_escaped_name_accepted(tmp_path):
     sdist = _make_sdist_tarball(tmp_path, top_dir="Demo_Pkg-1.0")
     assert inspect_distribution(sdist).normalized_name == "demo-pkg"

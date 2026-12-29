@@ -155,8 +155,14 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
 
     Returns ``None`` when the name is absolute or climbs above the
     archive root, so ``demo-1.0/../other-9.0/x`` is judged by where it
-    lands (``other-9.0/x``), not by its first segment.
+    lands (``other-9.0/x``), not by its first segment. Backslashes are
+    rejected outright: ``PurePosixPath`` treats them as ordinary
+    characters, but a Windows extractor reads them as separators, so
+    ``demo-1.0/..\\other-9.0/x`` would land outside the root while
+    looking like a single in-root segment here.
     """
+    if "\\" in name:
+        return None
     parts: list[str] = []
     for part in PurePosixPath(name).parts:
         if part == "/":
