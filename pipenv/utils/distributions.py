@@ -121,6 +121,7 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
                     f"{path.name}: multiple dist-info METADATA entries found: "
                     + ", ".join(sorted(matches))
                 )
+            _check_wheel_members(path, archive)
             return archive.read(matches[0]), PurePosixPath(matches[0]).parts[0]
     except (
         zipfile.BadZipFile,
@@ -133,6 +134,52 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
         raise DistributionError(
             f"{path.name}: not a readable wheel (zip) archive: {exc}"
         ) from exc
+
+
+def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
+    """Reject wheel members landing outside the archive root.
+
+    Wheels have no single top-level directory, so the boundary is the
+    archive root itself: a member (or symlink target) that normalizes
+    above it -- ``../evil.py``, ``demo/../../evil.py``, an absolute or
+    drive-letter path, or a backslash spelling a Windows extractor
+    reads as separators -- would be written outside the install root
+    by an extractor that does not re-check, so it must not pass
+    inspection as the release its METADATA names. Members that stay
+    inside after normalization (``demo/sub/../__init__.py``) and
+    in-root symlinks are fine.
+    """
+    for info in archive.infolist():
+        parts = _normalized_member_parts(info.filename)
+        if (
+            parts is None
+            or (not parts and ".." in PurePosixPath(info.filename).parts)
+            or (parts and len(parts[0]) == 2 and parts[0][1] == ":")
+        ):
+            raise DistributionError(
+                f"{path.name}: wheel member {info.filename!r} is outside the archive root"
+            )
+        # Unix symlink members carry the target as content.
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            target = archive.read(info).decode("utf-8", "surrogateescape")
+            prefix = parts[:-1] if parts else ()
+            joined = "/".join([*prefix, target]) if prefix else target
+            target_parts = PurePosixPath(target).parts
+            resolved = (
+                None
+                if PurePosixPath(target).is_absolute()
+                or (
+                    target_parts
+                    and len(target_parts[0]) == 2
+                    and target_parts[0][1] == ":"
+                )
+                else _normalized_member_parts(joined)
+            )
+            if resolved is None:
+                raise DistributionError(
+                    f"{path.name}: wheel link {info.filename!r} points "
+                    f"outside the archive root: {target!r}"
+                )
 
 
 def _sdist_member_candidates(names: Iterable[str]):
