@@ -1,0 +1,2 @@
+Fixed ``pipenv update --lock-only`` to update the lock file
+without installing the updated packages.

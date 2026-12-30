@@ -222,6 +222,7 @@ pipenv update [OPTIONS] [PACKAGES]...
 | `--categories TEXT` | Update packages in specified categories |
 | `--outdated` | List out-of-date dependencies |
 | `--dry-run` | Show what would happen without making changes |
+| `--lock-only` | Update the lock file without installing the updated packages |
 | `--python TEXT` | Specify which Python version to use |
 | `--clear` | Clear the dependency cache |
 
