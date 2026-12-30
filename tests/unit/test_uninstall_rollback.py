@@ -1008,3 +1008,60 @@ def test_uninstall_works_when_the_installed_packages_cannot_be_read(
     assert caught.value.code == 0
     assert set(project.lockfile.load()["default"]) == {"idna"}
     assert "Cannot read the installed packages" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "direct,current,installed_parent,keep",
+    [
+        (True, True, True, True),
+        (False, True, True, False),
+        (True, False, True, False),
+        (True, True, False, False),
+        (True, True, None, False),
+    ],
+    ids=["required", "not-direct", "stale", "not-installed", "invalid-entry"],
+)
+def test_uninstall_named_dependency(
+    project, resolve, pip_uninstall, graph, direct, current, installed_parent, keep
+):
+    if not direct:
+        project.pipfile.remove_package("six", category="packages")
+    if current:
+        lock = project.lockfile.load()
+        if installed_parent is None:
+            lock["default"]["idna"] = None
+        lock["_meta"] = project.lockfile.meta()
+        project.lockfile.write(lock)
+    resolve.side_effect = None
+    resolve.return_value = {"idna": {}, "six": {}}
+    if installed_parent:
+        graph.return_value.stdout = json.dumps([installed("idna", "six")])
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("Six",)))
+
+    assert caught.value.code == 0
+    assert "six" not in project.pipfile.get_section("packages")
+    assert "six" in project.lockfile.load()["default"]
+    if keep:
+        pip_uninstall.assert_not_called()
+    else:
+        pip_uninstall.assert_called_once_with(project, "six", system=False)
+
+
+def test_uninstall_keeps_the_dependencies_of_a_kept_package(
+    project, resolve, pip_uninstall, graph
+):
+    lock = project.lockfile.load()
+    lock["docs"].update(lock["default"])
+    lock["_meta"] = project.lockfile.meta()
+    project.lockfile.write(lock)
+    graph.return_value.stdout = json.dumps(
+        [installed("sphinx", "idna"), installed("idna", "six")]
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six", "idna")))
+
+    assert caught.value.code == 0
+    pip_uninstall.assert_not_called()
