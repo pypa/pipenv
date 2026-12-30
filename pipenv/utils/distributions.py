@@ -149,12 +149,24 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     inside after normalization (``demo/sub/../__init__.py``) and
     in-root symlinks are fine.
     """
+    seen: set[tuple[str, ...]] = set()
     for info in archive.infolist():
         parts = _normalized_member_parts(info.filename)
         if parts is None or (not parts and ".." in PurePosixPath(info.filename).parts):
             raise DistributionError(
                 f"{path.name}: wheel member {info.filename!r} is outside the archive root"
             )
+        # Two members landing on the same normalized path are ambiguous:
+        # extractors keep whichever copy they write last, so the artifact
+        # that installs is not the one inspection read. Directory entries
+        # carry no content and may repeat the directory they name.
+        if parts and not info.filename.endswith("/"):
+            if parts in seen:
+                raise DistributionError(
+                    f"{path.name}: duplicate wheel member {info.filename!r} "
+                    f"lands on {'/'.join(parts)!r}, already present in the archive"
+                )
+            seen.add(parts)
         # Unix symlink members carry the target as content.
         if (info.external_attr >> 16) & 0o170000 == 0o120000:
             target = archive.read(info).decode("utf-8", "surrogateescape")
@@ -233,7 +245,9 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
     return tuple(parts)
 
 
-def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> None:
+def _check_sdist_members(
+    path: Path, members: Iterable[tuple[str, bool]], root: str | None
+) -> None:
     """Reject sdist members outside PKG-INFO's top-level directory.
 
     The sdist specification requires a single top-level directory for
@@ -244,10 +258,20 @@ def _check_sdist_members(path: Path, names: Iterable[str], root: str | None) -> 
     first, so ``root/../other/...`` cannot smuggle a second root past
     the first-segment check.
     """
-    for name in names:
+    seen: set[tuple[str, ...]] = set()
+    for name, is_dir in members:
         parts = _normalized_member_parts(name)
         if parts is not None and not parts and ".." not in PurePosixPath(name).parts:
             continue
+        # As in wheels, two members landing on the same normalized path
+        # leave the extracted content to whichever copy is written last.
+        if parts and not is_dir:
+            if parts in seen:
+                raise DistributionError(
+                    f"{path.name}: duplicate sdist member {name!r} "
+                    f"lands on {'/'.join(parts)!r}, already present in the archive"
+                )
+            seen.add(parts)
         if root is None:
             outside = parts is None or len(parts) > 1
             expected = "the archive root"
@@ -313,7 +337,10 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(member.name).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
-                    _check_sdist_members(path, [m.name for m in members], root)
+                    # Tar directory names need not end in a slash.
+                    _check_sdist_members(
+                        path, ((m.name, m.isdir()) for m in members), root
+                    )
                     for link in members:
                         if link.issym() or link.islnk():
                             _check_sdist_link_target(
@@ -343,7 +370,9 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(candidate).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
-                    _check_sdist_members(path, archive.namelist(), root)
+                    _check_sdist_members(
+                        path, ((i.filename, i.is_dir()) for i in archive.infolist()), root
+                    )
                     for info in archive.infolist():
                         # Unix symlink members carry the target as content.
                         if (info.external_attr >> 16) & 0o170000 == 0o120000:

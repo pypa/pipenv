@@ -57,7 +57,13 @@ def _make_wheel(
 
 
 def _make_sdist_tarball(
-    directory: Path, version="1.0.0", *, metadata=None, filename=None, top_dir=None
+    directory: Path,
+    version="1.0.0",
+    *,
+    metadata=None,
+    filename=None,
+    top_dir=None,
+    directories=(),
 ):
     filename = filename or f"demo_pkg-{version}.tar.gz"
     top = top_dir or f"demo_pkg-{version}"
@@ -71,6 +77,10 @@ def _make_sdist_tarball(
         import io
 
         archive.addfile(info, io.BytesIO(meta))
+        for name in directories:
+            entry = tarfile.TarInfo(name)
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
     return path
 
 
@@ -571,6 +581,70 @@ def test_wheel_internal_dotdot_and_symlink_accepted(tmp_path):
         link.external_attr = 0o120777 << 16
         archive.writestr(link, "__init__.py")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "demo_pkg/__init__.py",
+        "demo_pkg/./__init__.py",
+        "demo_pkg/sub/../__init__.py",
+    ],
+)
+def test_wheel_duplicate_member_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/__init__.py", "A = 1\n")
+        archive.writestr(member, "A = 2\n")
+    with pytest.raises(DistributionError, match="duplicate wheel member"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "demo_pkg-1.0.0/demo.py",
+        "demo_pkg-1.0.0/./demo.py",
+        "demo_pkg-1.0.0/sub/../demo.py",
+    ],
+)
+def test_sdist_tarball_duplicate_member_rejected(tmp_path, member):
+    import io
+
+    sdist = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name, data in [
+            ("demo_pkg-1.0.0/PKG-INFO", meta),
+            ("demo_pkg-1.0.0/demo.py", b"A = 1\n"),
+            (member, b"A = 2\n"),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    with pytest.raises(DistributionError, match="duplicate sdist member"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_tarball_repeated_directory_accepted(tmp_path):
+    directory = "demo_pkg-1.0.0/sub"
+    sdist = _make_sdist_tarball(tmp_path, directories=(directory, directory))
+    assert inspect_distribution(sdist).normalized_name == "demo-pkg"
+
+
+def test_sdist_tarball_directory_outside_root_rejected(tmp_path):
+    sdist = _make_sdist_tarball(tmp_path, directories=("other/sub",))
+    with pytest.raises(DistributionError, match="outside the sdist top-level directory"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_zip_duplicate_member_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        archive.writestr("demo_pkg-1.0.0/demo.py", "A = 1\n")
+        archive.writestr("demo_pkg-1.0.0/./demo.py", "A = 2\n")
+    with pytest.raises(DistributionError, match="duplicate sdist member"):
+        inspect_distribution(sdist)
 
 
 def test_sdist_top_level_escaped_name_accepted(tmp_path):
