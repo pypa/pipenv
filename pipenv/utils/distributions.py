@@ -13,6 +13,7 @@ never write the archives' contents to disk.
 """
 
 import hashlib
+import stat
 import tarfile
 import zipfile
 import zlib
@@ -136,17 +137,24 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
         ) from exc
 
 
+# Zip stores the unix mode in the high 16 bits of external_attr; the
+# file-type portion of that mode identifies what the member is on disk.
+_ZIP_UNSET_TYPE = 0  # no unix type recorded (DOS-created archives)
 _ZIP_SPECIAL_TYPES = {
-    0o010000: "fifo",
-    0o020000: "character device",
-    0o060000: "block device",
-    0o140000: "socket",
+    stat.S_IFIFO: "fifo",
+    stat.S_IFCHR: "character device",
+    stat.S_IFBLK: "block device",
+    stat.S_IFSOCK: "socket",
 }
-_ZIP_ALLOWED_TYPES = {0, 0o040000, 0o100000, 0o120000}  # unset, dir, file, symlink
+_ZIP_ALLOWED_TYPES = {_ZIP_UNSET_TYPE, stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}
+
+
+def _zip_file_type(info: zipfile.ZipInfo) -> int:
+    return stat.S_IFMT(info.external_attr >> 16)
 
 
 def _zip_is_dir(info: zipfile.ZipInfo) -> bool:
-    return info.is_dir() or (info.external_attr >> 16) & 0o170000 == 0o040000
+    return info.is_dir() or _zip_file_type(info) == stat.S_IFDIR
 
 
 def _zip_special_member(info: zipfile.ZipInfo) -> str | None:
@@ -157,7 +165,7 @@ def _zip_special_member(info: zipfile.ZipInfo) -> str | None:
     one on disk, so inspection must not pass it. Members with no unix
     type recorded (DOS-created archives) are plain files.
     """
-    file_type = (info.external_attr >> 16) & 0o170000
+    file_type = _zip_file_type(info)
     if file_type in _ZIP_ALLOWED_TYPES:
         return None
     return _ZIP_SPECIAL_TYPES.get(file_type, "special file")
@@ -260,7 +268,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
                 f"{path.name}: conflicting wheel member {info.filename!r} {conflict}"
             )
         # Unix symlink members carry the target as content.
-        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+        if _zip_file_type(info) == stat.S_IFLNK:
             target = archive.read(info).decode("utf-8", "surrogateescape")
             prefix = parts[:-1] if parts else ()
             joined = "/".join([*prefix, target]) if prefix else target
@@ -491,7 +499,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     )
                     for info in archive.infolist():
                         # Unix symlink members carry the target as content.
-                        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                        if _zip_file_type(info) == stat.S_IFLNK:
                             target = archive.read(info).decode("utf-8", "surrogateescape")
                             _check_sdist_link_target(
                                 path,
