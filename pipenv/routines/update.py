@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from pipenv.exceptions import JSONParseError
+from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -339,6 +340,21 @@ def _contradicts_specifier(specifier, locked_version):
         return False
 
 
+def _is_left_out_of_pylock(project, entry):
+    """Whether ``pylock.toml`` cannot record this Pipfile entry.
+
+    An entry that its marker excludes is locked without a pin. With a specifier it
+    is still written, but with ``*`` there is no version to record.
+    """
+    if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
+        return False
+    marker = translate_markers(entry).get("markers")
+    if not marker:
+        return False
+    environment = project.lockfile._pylock_marker_environment()
+    return not Marker(marker).evaluate(environment=environment)
+
+
 def _get_unlocked_names(project, lockfile, resolutions):
     """Names of Pipfile entries that ``lockfile`` certainly does not cover.
 
@@ -383,12 +399,7 @@ def _get_unlocked_names(project, lockfile, resolutions):
                 if isinstance(locked_entry, Mapping)
             ):
                 continue  # Locked with the real name of the project.
-            elif not (
-                # pylock.toml is read without the entries for other platforms.
-                project.lockfile.pylock_is_primary
-                and is_table
-                and translate_markers(entry).get("markers")
-            ):
+            elif not (is_table and _is_left_out_of_pylock(project, entry)):
                 names.add(name)
     return sorted(names)
 

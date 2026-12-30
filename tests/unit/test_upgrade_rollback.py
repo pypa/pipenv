@@ -712,13 +712,36 @@ six = {version = "==9", markers = "sys_platform == 'none'"}
     assert project.lockfile.hash() == project.pipfile.calculate_hash()
 
 
-@pytest.mark.parametrize("pylock_is_primary, names", [(True, []), (False, ["other"])])
-def test_pylock_has_no_entries_for_other_platforms(pylock_is_primary, names):
+@pytest.mark.parametrize(
+    "version, marker, pylock_is_primary, environment, names",
+    [
+        ("*", "python_version < '3.8'", True, None, []),
+        ("*", "python_version < '3.8'", False, None, ["other"]),
+        ("*", "python_version >= '3.8'", True, None, ["other"]),
+        ("==2.6", "python_version >= '3.8'", True, None, ["other"]),
+        ("==2.6", "python_version < '3.8'", True, None, ["other"]),
+        ("*", "python_version < '3.8'", True, {"python_version": "3.7"}, ["other"]),
+        ("*", "python_version >= '3.8'", True, {"python_version": "3.7"}, []),
+    ],
+    ids=[
+        "excluded",
+        "excluded-in-pipfile-lock",
+        "active",
+        "active-pin",
+        "excluded-pin",
+        "active-in-virtualenv",
+        "excluded-in-virtualenv",
+    ],
+)
+def test_only_excluded_entries_may_be_missing_from_pylock(
+    version, marker, pylock_is_primary, environment, names
+):
     project = mock.Mock()
     project.pipfile.get_package_categories.return_value = ["packages"]
     project.pipfile.parsed = {
-        "packages": {"other": {"version": "*", "sys_platform": "== 'none'"}}
+        "packages": {"other": {"version": version, "markers": marker}}
     }
     project.lockfile.pylock_is_primary = pylock_is_primary
+    project.lockfile._pylock_marker_environment.return_value = environment
 
     assert _get_unlocked_names(project, {"default": {}}, {}) == names
