@@ -1627,8 +1627,12 @@ def test_zip_slash_spelled_file_without_child_accepted(tmp_path):
 def test_zip_directory_spellings_with_child_accepted(tmp_path):
     wheel = _make_wheel(tmp_path)
     with zipfile.ZipFile(wheel, "a") as archive:
-        # DOS-created directory: trailing slash, no unix type recorded.
-        archive.writestr("demo_pkg/dos/", "")
+        # DOS-created directory: trailing slash, DOS directory bit,
+        # unix type bits left unset.
+        entry = zipfile.ZipInfo("demo_pkg/dos/")
+        entry.create_system = 0
+        entry.external_attr = 0x10
+        archive.writestr(entry, b"")
         archive.writestr("demo_pkg/dos/child.py", "x")
         # Unix directory type, with and without the trailing slash.
         _zip_member(archive, "demo_pkg/unix/", 0o040755, "")
@@ -1636,6 +1640,17 @@ def test_zip_directory_spellings_with_child_accepted(tmp_path):
         _zip_member(archive, "demo_pkg/bare", 0o040755, "")
         archive.writestr("demo_pkg/bare/child.py", "x")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_wheel_second_slash_spelled_dist_info_rejected(tmp_path):
+    # Metadata discovery keeps the permissive spelling rule: an empty
+    # slash-spelled second .dist-info counts as a directory there even
+    # though its recorded unix type is a regular file.
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        _zip_member(archive, "other-1.0.dist-info/", 0o100644, "")
+    with pytest.raises(DistributionError, match=r"multiple \.dist-info directories"):
+        inspect_distribution(wheel)
 
 
 def test_wheel_empty_member_name_rejected(tmp_path):
