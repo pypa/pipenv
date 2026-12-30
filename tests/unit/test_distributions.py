@@ -797,3 +797,47 @@ def test_validate_selection_case_variant_duplicate_basename_rejected(tmp_path):
     wheel_b = _make_wheel(dir_b, filename="DEMO_PKG-1.0.0-py3-none-any.whl")
     with pytest.raises(DistributionError, match="duplicate filename"):
         validate_selection([wheel_a, wheel_b])
+
+
+@pytest.mark.parametrize(
+    "member_type", [tarfile.FIFOTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE]
+)
+def test_sdist_tarball_special_member_rejected(tmp_path, member_type):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        special = tarfile.TarInfo("demo_pkg-1.0.0/node")
+        special.type = member_type
+        special.devmajor = 1
+        special.devminor = 3
+        archive.addfile(special)
+    with pytest.raises(DistributionError, match="not a regular file"):
+        inspect_distribution(path)
+
+
+@pytest.mark.parametrize("mode", [0o010644, 0o020644, 0o060644, 0o140755])
+def test_wheel_special_member_rejected(tmp_path, mode):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg/node")
+        entry.create_system = 3
+        entry.external_attr = mode << 16
+        archive.writestr(entry, "")
+    with pytest.raises(DistributionError, match="not a regular file"):
+        inspect_distribution(wheel)
+
+
+def test_sdist_zip_special_member_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg-1.0.0/pipe")
+        entry.create_system = 3
+        entry.external_attr = 0o010644 << 16
+        archive.writestr(entry, "")
+    with pytest.raises(DistributionError, match="fifo, not a regular file"):
+        inspect_distribution(sdist)

@@ -136,6 +136,40 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
         ) from exc
 
 
+_ZIP_SPECIAL_TYPES = {
+    0o010000: "fifo",
+    0o020000: "character device",
+    0o060000: "block device",
+    0o140000: "socket",
+}
+_ZIP_ALLOWED_TYPES = {0, 0o040000, 0o100000, 0o120000}  # unset, dir, file, symlink
+
+
+def _zip_special_member(info: zipfile.ZipInfo) -> str | None:
+    """Label a zip member that is not a file, directory, or symlink.
+
+    A distribution artifact has no legitimate fifo, device, or socket
+    member; an extractor that honours the unix type bits would create
+    one on disk, so inspection must not pass it. Members with no unix
+    type recorded (DOS-created archives) are plain files.
+    """
+    file_type = (info.external_attr >> 16) & 0o170000
+    if file_type in _ZIP_ALLOWED_TYPES:
+        return None
+    return _ZIP_SPECIAL_TYPES.get(file_type, "special file")
+
+
+def _tar_special_member(member: tarfile.TarInfo) -> str | None:
+    """Label a tar member that is not a file, directory, or link."""
+    if member.isreg() or member.isdir() or member.issym() or member.islnk():
+        return None
+    return {
+        tarfile.FIFOTYPE: "fifo",
+        tarfile.CHRTYPE: "character device",
+        tarfile.BLKTYPE: "block device",
+    }.get(member.type, "special file")
+
+
 def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     """Reject wheel members landing outside the archive root.
 
@@ -151,6 +185,12 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     """
     seen: set[tuple[str, ...]] = set()
     for info in archive.infolist():
+        special = _zip_special_member(info)
+        if special is not None:
+            raise DistributionError(
+                f"{path.name}: wheel member {info.filename!r} is a {special}, "
+                "not a regular file"
+            )
         parts = _normalized_member_parts(info.filename)
         if parts is None or (not parts and ".." in PurePosixPath(info.filename).parts):
             raise DistributionError(
@@ -246,7 +286,7 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
 
 
 def _check_sdist_members(
-    path: Path, members: Iterable[tuple[str, bool]], root: str | None
+    path: Path, members: Iterable[tuple[str, bool, str | None]], root: str | None
 ) -> None:
     """Reject sdist members outside PKG-INFO's top-level directory.
 
@@ -259,7 +299,11 @@ def _check_sdist_members(
     the first-segment check.
     """
     seen: set[tuple[str, ...]] = set()
-    for name, is_dir in members:
+    for name, is_dir, special in members:
+        if special is not None:
+            raise DistributionError(
+                f"{path.name}: sdist member {name!r} is a {special}, not a regular file"
+            )
         parts = _normalized_member_parts(name)
         if parts is not None and not parts and ".." not in PurePosixPath(name).parts:
             continue
@@ -339,7 +383,9 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     root = parts[0] if len(parts) == 2 else None
                     # Tar directory names need not end in a slash.
                     _check_sdist_members(
-                        path, ((m.name, m.isdir()) for m in members), root
+                        path,
+                        ((m.name, m.isdir(), _tar_special_member(m)) for m in members),
+                        root,
                     )
                     for link in members:
                         if link.issym() or link.islnk():
@@ -371,7 +417,12 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     )
                     root = parts[0] if len(parts) == 2 else None
                     _check_sdist_members(
-                        path, ((i.filename, i.is_dir()) for i in archive.infolist()), root
+                        path,
+                        (
+                            (i.filename, i.is_dir(), _zip_special_member(i))
+                            for i in archive.infolist()
+                        ),
+                        root,
                     )
                     for info in archive.infolist():
                         # Unix symlink members carry the target as content.
