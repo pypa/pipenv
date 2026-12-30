@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import sys
 
 import pytest
@@ -411,3 +412,45 @@ six = {entry}
         assert c.returncode == 0, c.stderr
         assert "path" not in p.lockfile["default"]["six"]
         assert p.lockfile["default"]["six"]["version"].startswith("==")
+
+
+@pytest.mark.upgrade
+def test_upgrade_locks_a_package_from_the_default_index_again(
+    pipenv_instance_file_pypi, local_pypi_index_root
+):
+    with pipenv_instance_file_pypi() as p:
+        other_index = p.pipfile_path.parent / "other-index"
+        shutil.copytree(local_pypi_index_root / "six", other_index / "six")
+
+        def edit_pipfile(entry):
+            p.pipfile_path.write_text(
+                f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[[source]]
+url = "{other_index.as_uri()}"
+verify_ssl = true
+name = "alt"
+
+[packages]
+six = {entry}
+                """.strip()
+            )
+
+        edit_pipfile('{version = "*", index = "alt"}')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["six"]["index"] == "alt"
+
+        edit_pipfile('"*"')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        upgraded = p.lockfile
+        assert upgraded["default"]["six"]["index"] == "pypi"
+
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == upgraded
