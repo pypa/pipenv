@@ -955,6 +955,21 @@ twine = "*"
         result = dependencies.find_package_name_from_directory(str(package_dir))
         assert result == "mypackage"
 
+    @pytest.mark.utils
+    @pytest.mark.parametrize(
+        ("declaration", "encoding"),
+        [("# -*- coding: cp1251 -*-\n", "cp1251"), ("", "utf-8-sig")],
+    )
+    def test_find_package_name_from_directory_honors_setup_py_encoding(
+        self, tmp_path, declaration, encoding
+    ):
+        """Test that setup.py is decoded like Python does: PEP 263 cookie or BOM."""
+        source = f"{declaration}setup(name='mypackage', author='Иван')\n"
+        (tmp_path / "setup.py").write_bytes(source.encode(encoding))
+
+        result = dependencies.find_package_name_from_directory(str(tmp_path))
+        assert result == "mypackage"
+
 
 @pytest.mark.utils
 class TestPipConfigurationParsing:
