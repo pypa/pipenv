@@ -395,6 +395,9 @@ class LockedRequirement:
                 entry["version"] = str(req.specifier)
             if getattr(req, "link", None) is not None:
                 link = req.link
+                if req.is_direct and req.is_wheel_from_cache:
+                    # Record the requested artifact, not the wheel built from it.
+                    link = req.cached_wheel_source_link
                 if getattr(link, "is_file", False):
                     # Cached-wheel guard (locking.py:91-102): record the
                     # file ONLY when the Pipfile explicitly declares

@@ -968,7 +968,10 @@ class Resolver:
         return self._hash_finder
 
     def collect_hashes(self, ireq):
-        link = ireq.link  # Handle VCS and file links first
+        link = ireq.link
+        if link and ireq.is_direct and ireq.is_wheel_from_cache:
+            # The lock names the requested artifact, not the wheel built from it.
+            link = ireq.cached_wheel_source_link
         if link and (link.is_vcs or (link.is_file and link.is_existing_dir())):
             return set()
         if link and link.is_file and link.is_wheel and ireq.is_direct:

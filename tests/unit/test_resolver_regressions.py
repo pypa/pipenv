@@ -12,7 +12,13 @@ from pipenv.patched.pip._internal.index.package_finder import (
 )
 from pipenv.patched.pip._internal.models.link import Link
 from pipenv.patched.pip._internal.models.target_python import TargetPython
-from pipenv.patched.pip._internal.req.constructors import parse_editable
+from pipenv.patched.pip._internal.req.constructors import (
+    install_req_from_line,
+    parse_editable,
+)
+from pipenv.patched.pip._internal.resolution.resolvelib.candidates import (
+    make_install_req_from_link,
+)
 from pipenv.patched.pip._internal.resolution.resolvelib.provider import PipProvider
 from pipenv.patched.pip._vendor.resolvelib.structs import RequirementInformation
 from pipenv.utils.resolver import Resolver, _get_cool_down_timedelta
@@ -134,6 +140,67 @@ def _make_hash_resolver():
     resolver.project = mock.MagicMock()
     resolver.project.s.is_verbose.return_value = True
     return resolver
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("scheme", ["file", "https"])
+def test_collect_hashes_direct_sdist_with_cached_wheel(tmp_path, scheme):
+    resolver = _make_hash_resolver()
+    resolver.finder = mock.Mock()
+    resolver.project.sources.get_hash_from_link.return_value = "sha256:cached-wheel"
+    filename = "jdcal-1.4.tar.gz"
+    url = (
+        (tmp_path / filename).as_uri()
+        if scheme == "file"
+        else f"https://example.invalid/{filename}"
+    )
+    template = install_req_from_line(f"jdcal @ {url}")
+    sdist = template.link
+    wheel = Link((tmp_path / "jdcal-1.4-py3-none-any.whl").as_uri())
+    cached = make_install_req_from_link(wheel, template, source_link=sdist)
+    cached.cached_wheel_source_link = sdist
+
+    assert resolver.collect_hashes(template) == set()
+    assert resolver.collect_hashes(cached) == set()
+    assert resolver.project.sources.mock_calls == []
+    resolver.finder.assert_not_called()
+
+
+@pytest.mark.utils
+def test_collect_hashes_direct_local_wheel():
+    from pipenv.project import Project
+
+    resolver = _make_hash_resolver()
+    resolver.project = Project(chdir=False)
+    wheel = (
+        Path(__file__).resolve().parents[1] / "pypi/jdcal/jdcal-1.4-py2.py3-none-any.whl"
+    )
+    expected_hash = wheel.with_suffix(".whl.sha256").read_text().strip()
+    ireq = install_req_from_line(wheel.as_uri())
+
+    assert resolver.collect_hashes(ireq) == {f"sha256:{expected_hash}"}
+
+
+@pytest.mark.utils
+def test_collect_hashes_indexed_requirement_with_cached_wheel(tmp_path):
+    resolver = _make_hash_resolver()
+    index_hashes = {"sha256:sdist", "sha256:index-wheel"}
+    get_index_hashes = resolver.project.sources.get_hashes_from_pypi
+    get_index_hashes.return_value = index_hashes
+    sdist = Link("https://example.invalid/jdcal-1.4.tar.gz")
+    wheel = Link((tmp_path / "jdcal-1.4-py3-none-any.whl").as_uri())
+    template = install_req_from_line("jdcal==1.4")
+    uncached = make_install_req_from_link(sdist, template, source_link=sdist)
+    cached = make_install_req_from_link(wheel, template, source_link=sdist)
+    cached.cached_wheel_source_link = sdist
+
+    assert resolver.collect_hashes(uncached) == index_hashes
+    assert resolver.collect_hashes(cached) == index_hashes
+    assert get_index_hashes.call_args_list == [
+        mock.call(uncached, resolver.sources[0]),
+        mock.call(cached, resolver.sources[0]),
+    ]
+    resolver.project.sources.get_hash_from_link.assert_not_called()
 
 
 @pytest.mark.utils
@@ -718,7 +785,6 @@ def test_resolver_timeout_setting_defaults_when_env_invalid(monkeypatch):
 @pytest.mark.parametrize("include_failed", [True, False])
 def test_missing_release_hash_requires_matching_fallback(monkeypatch, include_failed):
     from pipenv.exceptions import ResolutionFailure
-    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
     from pipenv.project import Project
 
     resolver = _make_hash_resolver()
@@ -749,7 +815,6 @@ def test_missing_release_hash_requires_matching_fallback(monkeypatch, include_fa
 
 def test_direct_artifact_failure_reports_filename_not_url():
     from pipenv.exceptions import ResolutionFailure
-    from pipenv.patched.pip._internal.req.constructors import install_req_from_line
     from pipenv.project import Project
 
     resolver = _make_hash_resolver()
