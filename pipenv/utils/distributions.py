@@ -309,14 +309,12 @@ def _display_path(part: str) -> str:
 def _check_link_target_components(
     path: Path, kind: str, name: str, target: str, resolved: tuple[str, ...]
 ) -> None:
-    """Reject a link whose target names an uncreatable component.
+    """Apply the same portability rules to resolved link targets as to members.
 
-    Member names are held to that rule in ``_MemberPathTracker``; a link
-    target is not a member name, so without this check a symlink to
-    ``CON``, ``file.txt:stream`` (an alternate data stream), or an
-    over-255-byte component passes inspection even though the member
-    it spells could never land on disk as named.
-    Judged on the resolved path, so ``sub/../CON`` is caught too.
+    ``_MemberPathTracker`` checks member names separately. Check the resolved
+    target here to catch Windows-specific names such as ``sub/../CON`` and
+    ``file.txt:stream``, as well as components longer than 255 UTF-8 bytes
+    that would prevent extraction on filesystems such as ext4.
     """
     for part in resolved:
         uncreatable = _uncreatable_component(part)
