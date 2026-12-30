@@ -1980,3 +1980,236 @@ workflow = "release.yml"
     out, _ = capsys.readouterr()
     assert code == 1
     assert f"unverified {artifact}" in out
+
+
+def test_ambiguous_named_pylocks_exits_2_and_explicit_selection_works(
+    tmp_path, capsys, monkeypatch, transport
+):
+    from pipenv.project import Project
+
+    wheel = write_wheel(tmp_path)
+    real_sha = sha256_hex(wheel)
+    (tmp_path / "Pipfile").write_text('[packages]\nfoo = "*"\n', encoding="utf-8")
+    dev_lock = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{real_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "dev-org/repo"
+workflow = "dev.yml"
+""",
+        filename="pylock.dev.toml",
+    )
+    prod_lock = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{real_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "prod-org/repo"
+workflow = "release.yml"
+""",
+        filename="pylock.prod.toml",
+    )
+    assert dev_lock.is_file() and prod_lock.is_file()
+    _setup_single_wheel_index(transport)
+
+    prod_uri = (
+        "https://github.com/prod-org/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    )
+    cert_prod = _make_fulcio_cert(
+        san_uri=prod_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/prod-org/repo",
+        build_config_uri=prod_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_prod, filename=wheel.name, sha256=real_sha),
+    )
+
+    monkeypatch.chdir(tmp_path)
+    # 1. Ambiguous discovery with no --lockfile and no pylock_name -> exit 2
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        project=Project(),
+        require_attestation=True,
+    )
+    _, err = capsys.readouterr()
+    assert code == 2
+    assert "--lockfile" in err
+    assert "pylock_name" in err
+
+    # 2. Explicit --lockfile resolves ambiguity -> verified
+    code_explicit = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(prod_lock),
+        project=Project(),
+        require_attestation=True,
+    )
+    out_explicit, _ = capsys.readouterr()
+    assert code_explicit == 0
+    assert f"verified {wheel} (slsa-provenance)" in out_explicit
+
+    # 3. Configured [pipenv] pylock_name = "prod" resolves ambiguity -> verified
+    (tmp_path / "Pipfile").write_text(
+        '[pipenv]\npylock_name = "prod"\n\n[packages]\nfoo = "*"\n',
+        encoding="utf-8",
+    )
+    code_named = run_attest(
+        [str(wheel)],
+        publisher=None,
+        project=Project(),
+        require_attestation=True,
+    )
+    out_named, _ = capsys.readouterr()
+    assert code_named == 0
+    assert f"verified {wheel} (slsa-provenance)" in out_named
+
+    # 4. Configured pylock_name pointing to a missing file must NOT fall back
+    (tmp_path / "Pipfile").write_text(
+        '[pipenv]\npylock_name = "staging"\n\n[packages]\nfoo = "*"\n',
+        encoding="utf-8",
+    )
+    code_missing = run_attest(
+        [str(wheel)],
+        publisher=None,
+        project=Project(),
+        require_attestation=True,
+    )
+    _, err_missing = capsys.readouterr()
+    assert code_missing == 2
+    assert "pylock.staging.toml" in err_missing
+
+    # 5. Ambiguity is still rejected when Pipfile.lock also exists alongside
+    #    multiple named pylock.*.toml files.
+    (tmp_path / "Pipfile").write_text('[packages]\nfoo = "*"\n', encoding="utf-8")
+    (tmp_path / "Pipfile.lock").write_text("{}", encoding="utf-8")
+    code_with_pipfile_lock = run_attest(
+        [str(wheel)],
+        publisher=None,
+        project=Project(),
+        require_attestation=True,
+    )
+    _, err_with_pipfile_lock = capsys.readouterr()
+    assert code_with_pipfile_lock == 2
+    assert "--lockfile" in err_with_pipfile_lock
+    assert "pylock_name" in err_with_pipfile_lock
+
+
+def test_two_local_path_wheels_match_exact_and_reject_same_file_mismatch(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    real_sha = sha256_hex(wheel)
+    other_sha = "1" * 64
+    wrong_sha = "2" * 64
+
+    pylock_ok = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+path = './dist/foo-1.0-py3-none-any.whl'
+hashes = {{ sha256 = "{real_sha}" }}
+
+[[packages.wheels]]
+path = '.\\dist\\foo-1.0-cp312-cp312-win_amd64.whl'
+hashes = {{ sha256 = "{other_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+        filename="pylock.ok.toml",
+    )
+    pylock_bad = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+path = "./dist/foo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{wrong_sha}" }}
+
+[[packages.wheels]]
+path = "./dist/foo-1.0-cp312-cp312-win_amd64.whl"
+hashes = {{ sha256 = "{other_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+        filename="pylock.bad.toml",
+    )
+    _setup_single_wheel_index(transport)
+
+    uri = "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=real_sha),
+    )
+
+    code_ok = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock_ok),
+        require_attestation=True,
+    )
+    out_ok, _ = capsys.readouterr()
+    assert code_ok == 0
+    assert f"verified {wheel} (slsa-provenance)" in out_ok
+
+    code_bad = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock_bad),
+        require_attestation=True,
+    )
+    out_bad, _ = capsys.readouterr()
+    assert code_bad == 1
+    assert f"unverified {wheel}" in out_bad

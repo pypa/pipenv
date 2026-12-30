@@ -57,11 +57,13 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from importlib.util import find_spec
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from pipenv.exceptions import PipenvUsageError
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.utils import err
-from pipenv.utils.pylock import PylockError, PylockFile, find_pylock_file
+from pipenv.utils.pylock import PylockError, PylockFile
 from pipenv.utils.wheel_filename import (
     canonical_dist_name,
     parse_sdist_filename,
@@ -444,6 +446,9 @@ def _artifact_entry_filename(entry):
     name = entry.get("name")
     if isinstance(name, str) and name:
         return name
+    path = entry.get("path")
+    if isinstance(path, str) and path:
+        return os.path.basename(path.replace("\\", "/")) or None
     url = entry.get("url")
     if isinstance(url, str) and url:
         return unquote(os.path.basename(urlparse(url).path)) or None
@@ -627,17 +632,65 @@ def _resolve_locked_policy(pylock, *, name, version, filename, kind, sha256):
     return None, "; ".join(invalid_reasons) or "no usable attestation-identities"
 
 
+def _discover_unambiguous_pylock(directory):
+    """Return an unambiguous pylock file in *directory*, or ``None``.
+
+    Raises ``AttestError`` when multiple ``pylock.*.toml`` files exist and no
+    default ``pylock.toml`` disambiguates them.
+    """
+    base = Path(directory)
+    default = base / "pylock.toml"
+    if default.is_file():
+        return default
+    named = sorted(p for p in base.glob("pylock.*.toml") if p.is_file())
+    if len(named) > 1:
+        names = ", ".join(p.name for p in named)
+        raise AttestError(
+            f"multiple named pylock files found ({names}); "
+            "pass --lockfile PATH or set pylock_name"
+        )
+    if len(named) == 1:
+        return named[0]
+    return None
+
+
 def _load_pylock_for_attest(*, lockfile, project):
     """Load ``pylock.toml`` from ``--lockfile`` or the active project."""
     target = lockfile
     if target is None and project is not None:
         try:
-            target = project.lockfile.pylock_location
+            configured = Path(project.lockfile.pylock_output_path)
+        except PipenvUsageError as error:
+            raise AttestError(
+                f"{error} Pass --lockfile PATH or set pylock_name."
+            ) from error
         except Exception:
-            target = None
-        if target is None:
-            found = find_pylock_file(os.getcwd())
-            target = str(found) if found is not None else None
+            configured = None
+        else:
+            pylock_name = None
+            try:
+                pylock_name = project.settings.get("pylock_name")
+            except Exception:
+                pylock_name = None
+            if pylock_name:
+                if not configured.is_file():
+                    raise AttestError(
+                        f"configured pylock file not found: {configured}; "
+                        "pass --lockfile PATH or check pylock_name"
+                    )
+                target = str(configured)
+            elif configured.is_file():
+                target = str(configured)
+            else:
+                found = _discover_unambiguous_pylock(configured.parent)
+                if found is None and configured.parent.resolve() != Path.cwd().resolve():
+                    found = _discover_unambiguous_pylock(Path.cwd())
+                if found is not None:
+                    target = str(found)
+        if target is None and configured is None:
+            found = _discover_unambiguous_pylock(os.getcwd())
+            if found is not None:
+                target = str(found)
     if target is None:
         return None
     try:
