@@ -243,6 +243,34 @@ def test_write_toml_to_other_path_does_not_invalidate_cache(
     assert again is doc
 
 
+@pytest.mark.parametrize("category", ["packages", "tools"])
+@pytest.mark.parametrize(
+    "between",
+    ["", 'flask = "*"  # keep\n'],
+    ids=["adjacent", "split"],
+)
+def test_adding_a_package_merges_dotted_keys(project_bare, tmp_path, category, between):
+    path = tmp_path / "Pipfile"
+    path.write_text(
+        f"[{category}]\n"
+        '"zope.interface".version = "==7.2"\n'
+        f"{between}"
+        '"zope.interface".extras = ["test"]\n'
+        f"\n[{category}.other]\n"
+        'version = "==2"\n'
+    )
+
+    project_bare.pipfile.add_package("idna", "idna", category=category)
+
+    assert path.read_text().startswith(
+        f"[{category}]\n"
+        '"zope.interface" = {version = "==7.2", extras = ["test"]}\n'
+        f"{between}"
+        'idna = "*"\n'
+        'other = {version = "==2"}\n'
+    )
+
+
 # ---- read / is_empty ------------------------------------------------------
 
 

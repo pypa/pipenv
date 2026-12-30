@@ -11,9 +11,10 @@ import pytest
 from pipenv.cli import command
 from pipenv.exceptions import PipenvException
 from pipenv.project import Project
+from pipenv.routines import update
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import do_install
-from pipenv.routines.update import do_update
+from pipenv.routines.update import _get_unlocked_names, do_update, upgrade
 from pipenv.utils.pylock import PylockError
 
 PIPFILE = b"""\
@@ -112,6 +113,21 @@ def resolve(monkeypatch):
     )
     monkeypatch.setattr("pipenv.routines.update.venv_resolve_deps", resolve)
     return resolve
+
+
+def lock_every_package(deps, *, pipfile_category, lockfile, **kwargs):
+    section = {"packages": "default", "dev-packages": "develop"}.get(
+        pipfile_category, pipfile_category
+    )
+    locked = {name: {"version": "==2.0"} for name in deps}
+    lockfile[section] = locked
+    return locked
+
+
+@pytest.fixture(autouse=True)
+def lock_all(monkeypatch):
+    """Resolve the full lock that a project without one gets first."""
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", lock_every_package)
 
 
 def fail_in(category, failure):
@@ -574,3 +590,235 @@ def test_rollback_checks_each_published_lock(project, lock_format, edited):
         assert not Path("pylock.ci.toml").exists()
     else:
         assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+def test_dev_editable_is_added_to_dev_packages(project, resolve, tmp_path):
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "pyproject.toml").write_text(
+        '[project]\nname = "mylib"\nversion = "1.0"\n'
+    )
+    upgrade(project, editable_packages=["./lib"], dev=True)
+
+    pipfile = Project(chdir=False).pipfile.parsed
+    assert "mylib" not in pipfile["packages"]
+    assert pipfile["dev-packages"]["mylib"] == {"path": "./lib", "editable": True}
+    sections = {call.kwargs["pipfile_category"] for call in resolve.call_args_list}
+    assert sections == {"dev-packages"}
+
+
+@pytest.mark.parametrize(
+    "run, packages",
+    [(run_upgrade, ["six==2.0"]), (run_upgrade, []), (run_update, ["six==2.0"])],
+    ids=["upgrade-named", "upgrade-all", "update-named"],
+)
+def test_missing_lock_is_created_with_every_package(project, resolve, run, packages):
+    Path("Pipfile.lock").unlink()
+
+    run(project, packages=packages)
+
+    lock = Project(chdir=False).lockfile.load()
+    assert set(lock["default"]) == {"six", "idna"}
+    assert set(lock["docs"]) == {"sphinx"}
+    # The Pipfile's own "*" is not a locked entry.
+    entries = [*lock["default"].values(), *lock["docs"].values()]
+    assert entries == [{"version": "==2.0"}] * 3
+
+
+@both_commands
+def test_missing_lock_ignores_the_entry_being_replaced(
+    project, resolve, monkeypatch, run
+):
+    lock_all = mock.Mock(side_effect=lock_every_package)
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", lock_all)
+    Path("Pipfile").write_bytes(PIPFILE.replace(b'six = "*"', b"six = 1.11"))
+    Path("Pipfile.lock").unlink()
+
+    run(project, packages=["six==2.0"])
+
+    default = [
+        call.args[0]
+        for call in lock_all.call_args_list
+        if call.kwargs["pipfile_category"] == "packages"
+    ]
+    assert default == [{"six": "==2.0", "idna": "*"}]
+
+
+def test_missing_lock_constrains_dev_packages_by_default(project, monkeypatch):
+    """The upgrade resolves dev-packages alone; the lock must not reuse that result."""
+    Path("Pipfile").write_text('[packages]\nidna = "==1.0"\n[dev-packages]\nsix = "*"\n')
+    Path("Pipfile.lock").unlink()
+    requests = []
+
+    def run_resolver(*, request, **kwargs):
+        requests.append(request)
+        name = "idna" if request.category == "packages" else "six"
+        return [{"name": name, "version": "==1.0"}]
+
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.venv_resolve_deps", update.venv_resolve_deps
+    )
+    monkeypatch.setattr("pipenv.utils.resolver._run_resolver_subprocess", run_resolver)
+    monkeypatch.setattr(project.venv_locator, "_which", mock.Mock(return_value="python"))
+
+    upgrade(project, packages=["six"], dev=True)
+
+    assert requests[-1].category == "dev-packages"
+    constraints = requests[-1].resolved_default_deps.entries
+    assert [entry.name for entry in constraints] == ["idna"]
+
+
+def lock_current_pipfile(project):
+    lock = project.lockfile.load()
+    lock["_meta"] = project.lockfile.meta()
+    project.lockfile.write(lock)
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ('[packages]\nsix = "*"\n', '[packages]\nsix = "*"\nnew = "*"\n'),
+        ('[docs]\nsphinx = "*"\n', '[docs]\nsphinx = ">=5"\n'),
+        ("[docs]\n", '[dev-packages]\nnew = "*"\n\n[docs]\n'),
+    ],
+    ids=["new-package", "new-specifier", "new-category"],
+)
+def test_other_edits_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, capsys, run, before, after
+):
+    lock_current_pipfile(project)
+    pipfile = tmp_path / "Pipfile"
+    original = pipfile.read_text()
+    pipfile.write_text(original.replace(before, after))
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.load()["default"]["idna"] == {"version": "==2.0"}
+    assert project.lockfile.hash() != project.pipfile.calculate_hash()
+    # The lock has changed, so it must not look current without the edit either.
+    pipfile.write_text(original)
+    project = Project(chdir=False)
+    assert project.lockfile.hash() != project.pipfile.calculate_hash()
+    assert "Run pipenv lock" in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+def test_upgrading_the_edited_package_updates_the_hash(
+    project, resolve, tmp_path, capsys, run
+):
+    lock_current_pipfile(project)
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(pipfile.read_text().replace('idna = "*"', 'idna = ">=2"'))
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+    assert "Run pipenv lock" not in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "pipfile_entry, locked_name, locked",
+    [
+        (
+            '{git = "https://example.org/x.git", ref = "main"}',
+            "my-pkg",
+            {"ref": "0" * 40},
+        ),
+        ('"1.0"', "my-pkg", {"version": "==1.0"}),
+        ('">=1"', "my-pkg", {"version": "==2.0b1"}),
+        (
+            """{version = ">=1", markers = "sys_platform == 'none'"}""",
+            "my-pkg",
+            {"version": ">=1", "markers": "sys_platform == 'none'"},
+        ),
+        ('{path = "./x", editable = true}', "my-pkg", {"path": "./x"}),
+        ('{path = "./x", editable = true}', "real-name", {"path": "./x"}),
+    ],
+    ids=[
+        "branch",
+        "bare-version",
+        "prerelease",
+        "skipped-by-marker",
+        "path",
+        "other-name",
+    ],
+)
+def test_locked_entries_do_not_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, capsys, run, pipfile_entry, locked_name, locked
+):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(pipfile.read_text() + f"My_Pkg = {pipfile_entry}\n")
+    project = Project(chdir=False)
+    lock = project.lockfile.load()
+    lock["docs"][locked_name] = locked
+    project.lockfile.write(lock)
+    lock_current_pipfile(project)
+
+    # Like "pipenv install", which adds the package before it upgrades.
+    pipfile.write_text(pipfile.read_text().replace("[docs]", 'new = "*"\n\n[docs]'))
+    run(Project(chdir=False), packages=["new"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+    assert "Run pipenv lock" not in " ".join(capsys.readouterr().err.split())
+
+
+@both_commands
+def test_dev_entry_replaced_by_default_does_not_keep_the_lock_out_of_date(
+    project, resolve, tmp_path, run
+):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(
+        pipfile.read_text()
+        + """
+[dev-packages]
+six = {version = "==9", markers = "sys_platform == 'none'"}
+"""
+    )
+    project = Project(chdir=False)
+    lock = project.lockfile.load()
+    lock["develop"]["six"] = lock["default"]["six"]
+    project.lockfile.write(lock)
+
+    run(Project(chdir=False), packages=["idna"])
+
+    project = Project(chdir=False)
+    assert project.lockfile.hash() == project.pipfile.calculate_hash()
+
+
+@pytest.mark.parametrize(
+    "version, marker, pylock_is_primary, environment, names",
+    [
+        ("*", "python_version < '3.8'", True, None, []),
+        ("*", "python_version < '3.8'", False, None, ["other"]),
+        ("*", "python_version >= '3.8'", True, None, ["other"]),
+        ("==2.6", "python_version >= '3.8'", True, None, ["other"]),
+        ("==2.6", "python_version < '3.8'", True, None, ["other"]),
+        ("*", "python_version < '3.8'", True, {"python_version": "3.7"}, ["other"]),
+        ("*", "python_version >= '3.8'", True, {"python_version": "3.7"}, []),
+    ],
+    ids=[
+        "excluded",
+        "excluded-in-pipfile-lock",
+        "active",
+        "active-pin",
+        "excluded-pin",
+        "active-in-virtualenv",
+        "excluded-in-virtualenv",
+    ],
+)
+def test_only_excluded_entries_may_be_missing_from_pylock(
+    version, marker, pylock_is_primary, environment, names
+):
+    project = mock.Mock()
+    project.pipfile.get_package_categories.return_value = ["packages"]
+    project.pipfile.parsed = {
+        "packages": {"other": {"version": version, "markers": marker}}
+    }
+    project.lockfile.pylock_is_primary = pylock_is_primary
+    project.lockfile._pylock_marker_environment.return_value = environment
+
+    assert _get_unlocked_names(project, {"default": {}}, {}) == names

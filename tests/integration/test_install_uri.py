@@ -87,6 +87,32 @@ def test_file_urls_work(pipenv_instance_file_pypi):
         assert "six-1.11.0-py2.py3-none-any.whl" in p.lockfile["default"]["six"]["file"]
 
 
+@pytest.mark.urls
+@pytest.mark.files
+@pytest.mark.install
+@pytest.mark.needs_internet
+def test_file_sdist_install_reuses_cached_wheel(
+    pipenv_instance_pypi, monkeypatch, tmp_path
+):
+    archive = Path(__file__).resolve().parents[1] / "pypi/jdcal/jdcal-1.4.tar.gz"
+    cache_dir = tmp_path / "shared-cache"
+    monkeypatch.setenv("PIPENV_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("PIP_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("PIPENV_RESOLVER", "pip")
+
+    entries = []
+    for _ in range(2):
+        with pipenv_instance_pypi() as p:
+            c = p.pipenv(f'install "{archive.as_uri()}"')
+            assert c.returncode == 0
+            entries.append(p.lockfile["default"]["jdcal"])
+            assert any((cache_dir / "wheels").rglob("jdcal-1.4-*.whl"))
+
+    assert "file" in entries[0]
+    assert "hashes" not in entries[0]
+    assert entries[1] == entries[0]
+
+
 @pytest.mark.e
 @pytest.mark.vcs
 @pytest.mark.urls

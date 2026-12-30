@@ -1,5 +1,6 @@
 """Project discovery and the mapping between standard TOML and Pipenv categories."""
 
+import os
 from pathlib import Path
 
 from pipenv.exceptions import PipenvUsageError
@@ -16,9 +17,9 @@ def manifest_in(directory):
     directory = Path(directory)
     legacy = directory / "Pipfile"
     standard = directory / "pyproject.toml"
-    if legacy.is_file():
+    if os.path.isfile(legacy):
         return legacy
-    if standard.is_file():
+    if os.path.isfile(standard):
         import tomllib
 
         try:

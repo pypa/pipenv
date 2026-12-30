@@ -140,3 +140,41 @@ def test_all_dev_keeps_unresolved_changes_stale(pipenv_instance_file_pypi, lock_
         assert "pipenv lock" in result.stderr
         assert project.pipenv("verify").returncode == 1
         assert project.lockfile_path.exists() == (lock_format != "pylock")
+
+
+@pytest.mark.install
+@pytest.mark.uninstall
+def test_uninstall_extras(pipenv_instance_file_pypi):
+    """``--extras`` names a Pipfile category to uninstall from, next to [packages]."""
+    with pipenv_instance_file_pypi() as p:
+        p.pipfile_path.write_text(
+            f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = "*"
+
+[web]
+tomli = "*"
+attrs = "*"
+""".lstrip()
+        )
+        c = p.pipenv("install --extras web")
+        assert c.returncode == 0, c.stderr
+        c = p.pipenv('run python -c "import six, tomli, attr"')
+        assert c.returncode == 0, c.stderr
+
+        c = p.pipenv("uninstall tomli --extras web")
+        assert c.returncode == 0, c.stderr
+        assert "tomli" not in p.pipfile["web"]
+        assert "tomli" not in p.lockfile["web"]
+        assert "attrs" in p.lockfile["web"]
+        assert "six" in p.lockfile["default"]
+
+        c = p.pipenv('run python -c "import tomli"')
+        assert c.returncode != 0
+        c = p.pipenv('run python -c "import six, attr"')
+        assert c.returncode == 0, c.stderr

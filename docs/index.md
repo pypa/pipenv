@@ -97,6 +97,7 @@ virtualenv
 workflows
 best_practices
 security
+supply-chain
 troubleshooting
 specifiers
 indexes
@@ -106,6 +107,7 @@ shell
 docker
 scripts
 pylock
+publishing
 advanced
 diagnose
 changelog

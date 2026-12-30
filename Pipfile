@@ -6,9 +6,13 @@ name = "pypi"
 [dev-packages]
 urllib3 = ">=2.8.0"
 requests = ">=2.34.2"
-sphinx = "*"
-sphinx-click = "==4.*"
-sphinxcontrib-spelling = "==7.*"
+# Twine needs these on every supported Python, independently of Sphinx.
+docutils = ">=0.23.1"
+pygments = ">=2.19"
+# Sphinx 9.2 is the first release supporting patched Docutils.
+sphinx = {version = ">=9.2", markers = "python_version >= '3.13'"}
+sphinx-click = {version = "==4.*", markers = "python_version >= '3.13'"}
+sphinxcontrib-spelling = {version = "==7.*", markers = "python_version >= '3.13'"}
 click = "==8.0.3"
 stdeb = {version="*", sys_platform = "== 'linux'"}
 pre-commit = "==4.6.0"
@@ -18,7 +22,7 @@ typing-extensions = "==4.*"
 waitress = {version = "3.*", sys_platform = "== 'win32'"}
 gunicorn = {version = "27.0.*", sys_platform = "== 'linux'"}
 parse = "*"
-myst-parser = {extras = ["linkify"], version = "*"}
+myst-parser = {extras = ["linkify"], version = ">=5.2", markers = "python_version >= '3.13'"}
 invoke = "*"
 pyyaml = "==6.0.1"
 build = "*"

@@ -139,6 +139,7 @@ class TestDoUpdateFlagRouting:
         # No packages -> full re-lock (gh-6672): do_lock runs, upgrade
         # and do_outdated are skipped.
         assert patch_update_pipeline["do_lock"].called
+        patch_update_pipeline["do_sync"].assert_called_once()
         assert not patch_update_pipeline["upgrade"].called
         assert not patch_update_pipeline["do_outdated"].called
 
@@ -206,16 +207,21 @@ class TestDoUpdateFlagRouting:
         assert up_kwargs["system"] is True
         assert up_kwargs["pypi_mirror"] == "https://mirror.example.org/simple"
 
+    @pytest.mark.parametrize("lock_only", [False, True])
     def test_install_policy_fields_route_to_helpers(
-        self, project_stub, patch_update_pipeline
+        self, project_stub, patch_update_pipeline, lock_only
     ):
         from pipenv.routines.update import do_update
+
+        pipeline = mock.Mock()
+        pipeline.attach_mock(patch_update_pipeline["do_sync"], "do_sync")
+        pipeline.attach_mock(patch_update_pipeline["upgrade"], "upgrade")
 
         ctx = RoutineContext.from_cli(
             packages=("requests",),
             pre=True,
             clear=True,
-            lock_only=True,
+            lock_only=lock_only,
         )
         do_update(project_stub, ctx)
 
@@ -224,10 +230,27 @@ class TestDoUpdateFlagRouting:
 
         up_kwargs = patch_update_pipeline["upgrade"].call_args.kwargs
         assert up_kwargs["pre"] is True
-        assert up_kwargs["lock_only"] is True
+        assert up_kwargs["lock_only"] is lock_only
 
-        sync_ctx = patch_update_pipeline["do_sync"].call_args.args[1]
+        expected_calls = ["do_sync", "upgrade"]
+        if not lock_only:
+            expected_calls.append("do_sync")
+        assert [call[0] for call in pipeline.mock_calls] == expected_calls
+
+        sync_ctx = patch_update_pipeline["do_sync"].call_args_list[0].args[1]
         assert sync_ctx.install_policy.clear is True
+
+    def test_lock_only_without_packages_only_locks(
+        self, project_stub, patch_update_pipeline
+    ):
+        from pipenv.routines.update import do_update
+
+        do_update(project_stub, RoutineContext.from_cli(lock_only=True))
+
+        patch_update_pipeline["do_lock"].assert_called_once()
+        patch_update_pipeline["do_sync"].assert_not_called()
+        patch_update_pipeline["upgrade"].assert_not_called()
+        patch_update_pipeline["do_outdated"].assert_not_called()
 
     def test_packages_and_editables_routed_to_upgrade(
         self, project_stub, patch_update_pipeline
@@ -303,24 +326,27 @@ class TestDoUpdateFlagRouting:
         sync_ctx = patch_update_pipeline["do_sync"].call_args.args[1]
         assert sync_ctx.execution_options.bare is True
 
-    def test_dry_run_routes_to_do_outdated(self, project_stub, patch_update_pipeline):
+    @pytest.mark.parametrize("lock_only", [False, True])
+    def test_dry_run_routes_to_do_outdated(
+        self, project_stub, patch_update_pipeline, lock_only
+    ):
         """``--dry-run`` / ``--outdated`` collapse to a single intent and
         select ``do_outdated`` over the sync+upgrade path."""
         from pipenv.routines.update import do_update
 
         ctx = RoutineContext.from_cli(
             dry_run=True,
+            lock_only=lock_only,
             pre=True,
             clear=True,
             pypi_mirror="https://mirror.example.org/simple",
         )
         do_update(project_stub, ctx)
 
-        # do_outdated took the call, upgrade did not.
-        assert patch_update_pipeline["do_outdated"].called
-        assert not patch_update_pipeline["upgrade"].called
-        # do_sync should not be called when outdated path is taken.
-        assert not patch_update_pipeline["do_sync"].called
+        patch_update_pipeline["do_outdated"].assert_called_once()
+        patch_update_pipeline["upgrade"].assert_not_called()
+        patch_update_pipeline["do_lock"].assert_not_called()
+        patch_update_pipeline["do_sync"].assert_not_called()
 
         outdated_kwargs = patch_update_pipeline["do_outdated"].call_args.kwargs
         assert outdated_kwargs["clear"] is True

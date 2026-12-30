@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from contextlib import contextmanager
 from json.decoder import JSONDecodeError
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,8 +92,19 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
+        self._persist_repairs = True
         # Only retain output bytes while an upgrade can roll back.
         self.published: dict[Path, bytes] | None = None
+
+    @contextmanager
+    def without_persisting_repairs(self):
+        """Keep metadata repair in memory while reading this project's locks."""
+        previous = self._persist_repairs
+        self._persist_repairs = False
+        try:
+            yield
+        finally:
+            self._persist_repairs = previous
 
     # ---- location / existence ---------------------------------------------
 
@@ -362,7 +374,11 @@ class Lockfile:
 
         # With pylock.toml as the only lock file, repairing the in-memory
         # data must not write a lock built from it (GH-6910).
-        if lockfile_modified and not project.settings.pylock_only:
+        if (
+            lockfile_modified
+            and self._persist_repairs
+            and not project.settings.pylock_only
+        ):
             self.write(j)
 
         if expand_env_vars:
@@ -427,6 +443,7 @@ class Lockfile:
                 resolver_files=resolver_files,
                 # The JSON just encoded, so the data matches Pipfile.lock.
                 lockfile_data=json.loads(s),
+                record_attestation_identities=project.settings.record_attestation_identities,
             )
             if Path(project.pipfile.location).name == "pyproject.toml":
                 pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"

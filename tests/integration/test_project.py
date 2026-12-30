@@ -11,6 +11,20 @@ from pipenv.utils.shell import temp_environ
 
 
 @pytest.mark.project
+def test_integration_project_ignores_runner_virtualenv(
+    pipenv_instance_file_pypi, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("PIPENV_ACTIVE", raising=False)
+    monkeypatch.delenv("PIPENV_IGNORE_VIRTUALENVS", raising=False)
+    monkeypatch.setenv("PIPENV_VENV_IN_PROJECT", "1")
+    # A sentinel path, never the environment actually running pytest.
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "test-runner"))
+
+    with pipenv_instance_file_pypi() as project:
+        assert Project().venv_locator.location == project.pipfile_path.parent / ".venv"
+
+
+@pytest.mark.project
 @pytest.mark.sources
 @pytest.mark.environ
 def test_pipfile_envvar_expansion(pipenv_instance_file_pypi):

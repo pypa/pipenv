@@ -10,10 +10,12 @@ from pipenv.routines.update import (
     _clean_unused_dependencies,
     _detect_conflicts,
     _find_additional_categories,
+    _prepare_categories,
     _process_package_args,
     _requirement_name,
     do_update,
     get_reverse_dependencies,
+    upgrade,
 )
 
 
@@ -686,6 +688,75 @@ def test_update_matches_equivalent_names_in_other_categories():
 
 
 # ---------------------------------------------------------------------------
+# _prepare_categories - every name must become a lockfile section
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "categories, sections",
+    [
+        (["packages"], ["default"]),
+        (["dev-packages"], ["develop"]),
+        (["packages", "dev-packages"], ["default", "develop"]),
+        (["dev-packages", "packages"], ["default", "develop"]),
+        (["packages", "dev-packages", "docs"], ["default", "develop", "docs"]),
+        (["docs", "packages"], ["default", "docs"]),
+        (["docs", "tests"], ["docs", "tests"]),
+        (["default", "packages", "develop"], ["default", "develop"]),
+    ],
+)
+def test_prepare_categories_returns_lockfile_sections(categories, sections):
+    requested = list(categories)
+
+    assert _prepare_categories(categories, dev=False, packages=[]) == sections
+    assert categories == requested
+
+
+def test_upgrade_of_all_categories_updates_each_lock_section():
+    """``upgrade --all`` passes both built-in Pipfile names.
+
+    ``packages`` used to be left as is, so the lock kept the old default pins
+    under the hash of the new Pipfile.
+    """
+    project = MagicMock()
+    project.settings.get.side_effect = lambda key, default=None: default
+    project.pipfile.parsed = {
+        "packages": {"six": "==1.16.0"},
+        "dev-packages": {"iniconfig": "==2.0.0"},
+    }
+    project.lockfile.as_dict.side_effect = lambda: {
+        "_meta": {},
+        "default": {"six": {"version": "==1.15.0"}},
+        "develop": {"iniconfig": {"version": "==1.1.1"}},
+    }
+
+    def resolve(packages, **kwargs):
+        return {name: {"version": version} for name, version in packages.items()}
+
+    with (
+        patch("pipenv.routines.update.get_reverse_dependencies", return_value={}),
+        patch("pipenv.routines.update.venv_resolve_deps", side_effect=resolve) as solver,
+    ):
+        upgrade(project, categories=["packages", "dev-packages"])
+
+    (written,), _ = project.lockfile.write.call_args
+    del written["_meta"]
+    assert written == {
+        "default": {"six": {"version": "==1.16.0"}},
+        "develop": {"iniconfig": {"version": "==2.0.0"}},
+    }
+    # The dev packages are resolved against the new default pins.
+    dev_calls = [
+        c.kwargs
+        for c in solver.call_args_list
+        if c.kwargs["pipfile_category"] == "dev-packages"
+    ]
+    assert dev_calls
+    for kwargs in dev_calls:
+        assert kwargs["resolved_default_deps"] == written["default"]
+
+
+# ---------------------------------------------------------------------------
 # get_modified_pipfile_entries
 # ---------------------------------------------------------------------------
 
@@ -716,6 +787,101 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
     modified = get_modified_pipfile_entries(project, ["packages"])
 
     assert modified["default"] == {}
+
+
+_GIT = {"git": "https://example.org/pkg.git", "ref": "abc"}
+
+
+@pytest.mark.parametrize(
+    "entry, locked, is_modified",
+    [
+        # Another source than the locked one.
+        ("*", _GIT, True),
+        ({"version": "*"}, {"path": "./pkg", "editable": True}, True),
+        ("*", {"file": "https://example.org/pkg-1.0.zip"}, True),
+        ({"path": "./new"}, {"path": "./old"}, True),
+        ({"path": "./pkg"}, _GIT, True),
+        ({"path": "./pkg"}, {"version": "==1.0", "index": "pypi"}, True),
+        ({"file": "./b.whl"}, {"file": "./a.whl"}, True),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "pypi"},
+            True,
+        ),
+        # The same source.
+        (_GIT, _GIT, False),
+        ({"path": "./pkg", "editable": True}, {"path": "./pkg", "editable": True}, False),
+        ({"file": "./a.whl"}, {"file": "./a.whl"}, False),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "private"},
+            False,
+        ),
+        ("*", {"version": "==1.0", "index": "pypi"}, False),
+        ({"version": "*", "index": "pypi"}, {"version": "==1.0"}, False),
+        ({"version": "*", "index": "private"}, {"version": "==1.0"}, True),
+        # Without an index in the Pipfile, the first source is used.
+        ("*", {"version": "==1.0", "index": "private"}, True),
+        ({"version": "*"}, {"version": "==1.0", "index": "private"}, True),
+        ({"version": "*"}, {"version": "==1.0", "index": "pypi"}, False),
+        ({"version": "*"}, {"version": "==1.0"}, False),
+        # Another package requires this one from the repository.
+        ("*", {**_GIT, "index": "pypi"}, False),
+    ],
+)
+def test_get_modified_pipfile_entries_compares_the_source(entry, locked, is_modified):
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.sources.get_default_index.return_value = {"name": "pypi"}
+    project.pipfile.parsed = {"packages": {"pkg": entry}}
+    project.lockfile.as_dict.return_value = {"default": {"pkg": locked}}
+
+    modified = get_modified_pipfile_entries(project, ["packages"])
+
+    assert ("pkg" in modified["default"]) is is_modified
+
+
+_PRIVATE = {"version": "*", "index": "private"}
+
+
+@pytest.mark.parametrize(
+    "default, dev, locked_default, locked_dev, use_default_constraints, is_modified",
+    [
+        # The index of the dev entry was removed.
+        (None, "*", None, "private", True, True),
+        ("*", "*", "pypi", "private", False, True),
+        # The lock replaced the dev pin with the one from default.
+        ("*", _PRIVATE, "pypi", "pypi", True, False),
+        ("*", _PRIVATE, "pypi", "pypi", False, True),
+        # The dev entry uses the index that packages names.
+        (_PRIVATE, {"version": "*"}, "private", "private", False, False),
+        (_PRIVATE, "*", "private", "pypi", False, False),
+    ],
+)
+def test_get_modified_pipfile_entries_compares_the_index_of_dev_packages(
+    default, dev, locked_default, locked_dev, use_default_constraints, is_modified
+):
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.settings = {"use_default_constraints": use_default_constraints}
+    project.sources.get_default_index.return_value = {"name": "pypi"}
+    project.pipfile.get_package_categories.return_value = ["packages", "dev-packages"]
+    project.pipfile.parsed = {
+        "packages": {"Pkg": default} if default else {},
+        "dev-packages": {"pkg": dev},
+    }
+    project.lockfile.as_dict.return_value = {
+        "default": {"pkg": {"version": "==1.0", "index": locked_default}}
+        if locked_default
+        else {},
+        "develop": {"pkg": {"version": "==1.0", "index": locked_dev}},
+    }
+
+    modified = get_modified_pipfile_entries(project, ["dev-packages"])
+
+    assert ("pkg" in modified["develop"]) is is_modified
 
 
 # ---------------------------------------------------------------------------

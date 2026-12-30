@@ -1,3 +1,4 @@
+import json
 import shutil
 import sys
 from contextlib import suppress
@@ -5,6 +6,8 @@ from dataclasses import replace
 
 from pipenv import exceptions
 from pipenv.patched.pip._internal.utils.misc import get_runnable_pip
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
@@ -18,6 +21,7 @@ from pipenv.utils.dependencies import (
     get_pipfile_category_using_lockfile_section,
     pep423_name,
 )
+from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.exceptions import LockfileCorruptException
 from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
@@ -109,12 +113,80 @@ def _read_lock(project: Project, all_dev: bool):
     return pipfile_lock if pylock[1] is None or pipfile_lock[1] == current else pylock
 
 
+def _installed_requirements(project: Project, locked, system=False):
+    """Map the locked packages to what their installed releases require.
+
+    Another installed version says nothing about the pinned one. A requirement of
+    an extra is left out: the package that asked for the extra may be going away.
+    """
+    try:
+        result = run_command(
+            graph_command(project_python(project, system=system), "json"),
+            is_verbose=project.s.is_verbose(),
+        )
+        installed = json.loads(result.stdout)
+    except (
+        exceptions.PipenvCmdError,
+        json.JSONDecodeError,
+        OSError,
+        RuntimeError,
+    ) as exc:
+        err.print(
+            f"Cannot read the installed packages: {exc}\n"
+            "Packages that only a pinned release needs may be missing from the lock. "
+            "Run pipenv lock to refresh it.",
+            style="yellow",
+            markup=False,
+            emoji=False,
+        )
+        return {}
+
+    pins = {
+        canonicalize_name(name): entry.get("version") for name, entry in locked.items()
+    }
+    requirements = {}
+    for node in installed:
+        key = node["package"]["key"]
+        if key not in pins:
+            continue
+        try:
+            matches = not pins[key] or SpecifierSet(pins[key]).contains(
+                node["package"]["installed_version"], prereleases=True
+            )
+        except ValueError:  # an invalid specifier or version
+            matches = False
+        if matches:
+            requirements[key] = {
+                dep["key"] for dep in node["dependencies"] if "extra" not in dep
+            }
+    return requirements
+
+
+def _unused_dependencies(project: Project, locked, resolved, system=False):
+    """Return the locked packages that nothing left in the lock needs.
+
+    ``resolved`` has the newest versions the Pipfile allows, but the lock keeps its
+    pins. A pinned version can need packages that the newest one no longer does.
+    """
+    unused = {canonicalize_name(name): name for name in locked if name not in resolved}
+    pending = [canonicalize_name(name) for name in locked if name in resolved]
+    if not unused or not pending:
+        return list(unused.values())
+    requirements = _installed_requirements(project, locked, system=system)
+    while pending:
+        needed = unused.keys() & requirements.get(pending.pop(), ())
+        for key in needed:
+            del unused[key]
+        pending.extend(needed)
+    return list(unused.values())
+
+
 def do_uninstall(project: Project, ctx: RoutineContext):
     """Uninstall packages from the project.
 
     Per T_C.9: consumes :class:`~pipenv.routines.context.RoutineContext`
     for every user-facing input (``packages`` / ``editable_packages`` /
-    ``python`` / ``system`` / ``lock`` / ``all_dev`` / ``all`` / ``pre`` /
+    ``python`` / ``system`` / ``lock`` / ``skip_lock`` / ``all_dev`` / ``all`` / ``pre`` /
     ``pypi_mirror`` / ``categories``).
 
     The old ``ctx`` keyword (a Click context, distinct from
@@ -123,6 +195,13 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     section 3, and CLI usage errors at the click layer will fall back to
     Click's default presentation.
     """
+    if ctx.install_policy.skip_lock:
+        with project.lockfile.without_persisting_repairs():
+            return _do_uninstall(project, ctx)
+    return _do_uninstall(project, ctx)
+
+
+def _do_uninstall(project: Project, ctx: RoutineContext):
     target = ctx.target_env
     policy = ctx.install_policy
     sel = ctx.package_selection
@@ -134,6 +213,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     pypi_mirror = target.pypi_mirror
     pre = policy.pre
     lock = policy.lock
+    skip_lock = policy.skip_lock
     resolver = exec_opts.resolver
     all_dev = sel.all_dev
     all = sel.all
@@ -146,7 +226,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
     lockfile_content = {}
     if all_dev and not project.pipfile.exists:
         raise exceptions.PipfileNotFound
-    if all_dev or not all:
+    if not skip_lock and (all_dev or not all):
         # Use the same primary lock for the check and both writes.
         try:
             lockfile_content, recorded = _read_lock(project, all_dev)
@@ -193,7 +273,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
 
     # Setup can create the Pipfile and its lock, so take the snapshots first.
     pipfile_snapshot = project.pipfile.snapshot()
-    lock_snapshots = snapshot_locks(project)
+    lock_snapshots = {} if skip_lock else snapshot_locks(project)
     can_restore = True
     failure = False
 
@@ -203,8 +283,18 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 "Un-installing all [yellow]\\[dev-packages][/yellow]...",
                 style="bold",
             )
-            # Uninstall all dev-packages from environment
+            other_locked_packages = {
+                canonicalize_name(name)
+                for section, entries in lockfile_content.items()
+                if section not in {"_meta", "develop"} and isinstance(entries, dict)
+                for name in entries
+            }
             for package in dev_packages:
+                if canonicalize_name(package) in other_locked_packages:
+                    console.print(
+                        f"Keeping {rich_escape(str(package))}: another section of the lock needs it."
+                    )
+                    continue
                 if not _uninstall_from_environment(project, package, system=system):
                     failure = True
             # Remove the package from the Pipfile
@@ -215,12 +305,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 shortened = bool(lockfile_content.get("develop"))
                 lockfile_content["develop"] = {}
                 write_lock(lockfile_content)
-            # The dev packages are now gone from the environment and from both files,
-            # so a later failure must not bring them back. Until both snapshots are
-            # taken again there is nothing to restore.
+            # Keep the completed dev removal if a later named removal fails.
+            # Only enable rollback again once the snapshots are refreshed.
             can_restore = False
             pipfile_snapshot = project.pipfile.snapshot()
-            lock_snapshots = snapshot_locks(project)
+            if not skip_lock:
+                lock_snapshots = snapshot_locks(project)
             can_restore = True
 
         if all:
@@ -240,10 +330,14 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         package_names = {}
 
         if package_args:
-            # The resolution below runs in the project's interpreter.
+            # Use the project's interpreter for resolution and uninstall.
             ensure_project(
                 project, python=target.python, system=system, pypi_mirror=pypi_mirror
             )
+            if skip_lock:
+                # Setting up the environment reads the lock for the sources. An
+                # unreadable one must fail before the Pipfile changes.
+                project.environment  # noqa: B018
 
         # Determine packages and their dependencies for removal
         for category in categories:
@@ -266,7 +360,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 ):
                     console.print(f"Removed {normalized_name} from Pipfile.")
 
-            if not package_args:
+            if skip_lock or not package_args:
                 continue
 
             # Resolve once, after every named package is gone from the Pipfile: one of
@@ -288,9 +382,9 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             try:
                 current_lock_data = lockfile_content[category]
                 if current_lock_data:
-                    deps_to_remove = [
-                        dep for dep in current_lock_data if dep not in resolved_lock_data
-                    ]
+                    deps_to_remove = _unused_dependencies(
+                        project, current_lock_data, resolved_lock_data, system=system
+                    )
                     # Remove unnecessary dependencies from Pipfile and lockfile
                     for dep in deps_to_remove:
                         if (
@@ -312,7 +406,12 @@ def do_uninstall(project: Project, ctx: RoutineContext):
             # SystemExit when stderr is a closed pipe.
             with suppress(BaseException):
                 if project.pipfile.snapshot() != pipfile_snapshot:
-                    err.print("Restoring the Pipfile and lockfiles...", style="yellow")
+                    message = (
+                        "Restoring the Pipfile..."
+                        if skip_lock
+                        else "Restoring the Pipfile and lockfiles..."
+                    )
+                    err.print(message, style="yellow")
             restore_project_files(project, pipfile_snapshot, lock_snapshots)
         raise
 
@@ -321,7 +420,7 @@ def do_uninstall(project: Project, ctx: RoutineContext):
         if not _uninstall_from_environment(project, package, system=system):
             failure = True
 
-    if lock:
+    if lock and not skip_lock:
         # Build a lock-only ctx carrying the target env + pre flag from
         # the uninstall ctx; clear the package selection so do_lock
         # spans every configured Pipfile section.

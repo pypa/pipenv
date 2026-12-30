@@ -1,11 +1,16 @@
+import hashlib
+import json
 import os
+import shutil
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import mkdtemp
 
 import pytest
 
 from pipenv.utils.shell import temp_environ
+from tests.integration.package_fixtures import write_wheel
 
 
 @pytest.mark.lock
@@ -885,32 +890,66 @@ install_search_all_sources = true
         assert c.returncode == 0
 
 
+def _timed_index(root, name, releases, *, requires=()):
+    directory = root / name
+    files = []
+    for version, age in releases:
+        wheel = write_wheel(directory, name, version, requires=requires)
+        entry = {
+            "filename": wheel.name,
+            "url": wheel.name,
+            "hashes": {"sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()},
+        }
+        if age is not None:
+            uploaded = datetime.now(UTC) - timedelta(days=age)
+            entry["upload-time"] = uploaded.isoformat()
+        files.append(entry)
+    page = {"meta": {"api-version": "1.1"}, "name": name, "files": files}
+    (directory / "index.json").write_text(json.dumps(page), encoding="utf-8")
+
+
 @pytest.mark.lock
 @pytest.mark.requirements
-@pytest.mark.needs_internet
-def test_lock_respects_cool_down_period(pipenv_instance_pypi):
-    """cool-down-period in [pipenv] passes --uploaded-prior-to to the resolver.
-
-    Uses the real PyPI because it exposes upload-time metadata, which pip
-    requires when --uploaded-prior-to is supplied.  The 30-day window is wide
-    enough to always include a stable release of `six`.
-    """
+@pytest.mark.parametrize("backend", ["pip", "pure-python", "uv"])
+@pytest.mark.parametrize("case", ["both", "missing", "recent"])
+def test_lock_respects_cool_down_period(
+    pipenv_instance_pypi, local_package_server, backend, case
+):
+    """The same cutoff applies to direct and transitive dependencies."""
+    if backend == "uv" and shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    root, url = local_package_server
+    releases = {
+        "both": [("1.0", 60), ("2.0", 1)],
+        "missing": [("1.0", None)],
+        "recent": [("2.0", 1)],
+    }[case]
+    _timed_index(root, "parent", releases, requires=["child"])
+    _timed_index(root, "child", releases)
     with pipenv_instance_pypi() as p:
-        with open(p.pipfile_path, "w") as f:
-            f.write(
-                f"""
+        p.pipfile_path.write_text(
+            f"""
 [[source]]
-url = "{p.index_url}"
-verify_ssl = true
-name = "pypi"
+url = "{url}"
+verify_ssl = false
+name = "local"
 
 [packages]
-six = "*"
+parent = "*"
 
 [pipenv]
 cool-down-period = "30d"
 """
-            )
-        c = p.pipenv("lock")
+        )
+        c = p.pipenv(f"lock --backend {backend}")
+        if case == "recent" or (backend == "uv" and case == "missing"):
+            assert c.returncode != 0
+            assert "cool-down-period" in c.stderr
+            if case == "missing":
+                assert "upload time" in " ".join(c.stderr.split())
+            return
         assert c.returncode == 0, c.stderr
-        assert "six" in p.lockfile["default"]
+        assert {k: v["version"] for k, v in p.lockfile["default"].items()} == {
+            "parent": "==1.0",
+            "child": "==1.0",
+        }

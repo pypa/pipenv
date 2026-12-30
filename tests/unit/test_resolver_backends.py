@@ -234,6 +234,7 @@ class TestCliResolverRouting:
             packages=[],
             editables=[],
             lock_only=False,
+            skip_lock=False,
             dev=False,
             extra_pip_args=(),
         )
@@ -259,6 +260,7 @@ class TestCliResolverRouting:
         context = mock.sentinel.context
 
         with (
+            mock.patch.object(command, "apply_extra_categories"),
             mock.patch.object(command, "apply_default_categories"),
             mock.patch.object(
                 RoutineContext, "from_cli", return_value=context

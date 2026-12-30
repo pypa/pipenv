@@ -9,7 +9,8 @@ These benchmarks help validate that pipenv performance doesn't regress over time
 ## Operations Benchmarked
 
 - **tooling** - Installing pipenv using the current development version
-- **import** - Converting requirements.txt to Pipfile format
+- **import** - A complete `pipenv install -r requirements.txt`, including
+  environment creation, locking and installation
 - **lock** - Generating Pipfile.lock from dependencies
 - **install-cold** - Installing packages with empty cache
 - **install-warm** - Installing packages with populated cache
@@ -71,6 +72,9 @@ The benchmarks run automatically in GitHub Actions on the `ubuntu-latest` runner
 - `timings/` - Directory created during benchmarks to store timing data
 - `stats.csv` - Generated CSV with benchmark results
 - `benchmark-results.json` - Per-run command timings for local/CI comparison
+- `performance-diagnostics.json` - Optional sanitized phase counts and timing
+  spans from the CI benchmark. Enable locally with
+  `PIPENV_BENCHMARK_DIAGNOSTICS=1`. Raw events stay under `timings/`.
 
 ## Dependencies
 

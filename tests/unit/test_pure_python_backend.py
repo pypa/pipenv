@@ -1482,6 +1482,27 @@ class TestTranslateMappingAllDistfileHashes:
             f"sha256:{sdist_hash}",
         )
 
+    def test_cool_down_excludes_new_files_of_an_eligible_release(self):
+        from dataclasses import replace
+        from datetime import UTC, datetime
+
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        cutoff = datetime(2026, 1, 1, tzinfo=UTC)
+        wheel = self._wheel_with_hash("foo", "1.0", "a" * 64)
+        sdist = replace(self._sdist_with_hash("foo", "1.0", "b" * 64), upload_time=cutoff)
+        backend = PurePythonBackend(
+            cache=_FakeCache({(_INDEX, "foo"): (wheel, sdist)}),
+            fetcher=_FakeFetcher(),
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+        )
+        (locked,) = backend._translate_mapping(
+            {("foo", frozenset()): wheel}, [_INDEX], cool_down_cutoff=cutoff
+        )
+        assert locked.hashes == ("sha256:" + "a" * 64,)
+        assert [file.name for file in locked.files] == [wheel.filename]
+
     def test_only_matching_version_siblings_contribute(self):
         """Cache holds candidates at v1.0 AND v2.0; resolved is v1.0.
         Only v1.0 distfile hashes contribute.

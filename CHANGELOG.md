@@ -1,3 +1,306 @@
+2026.20.3 (2026-12-30)
+======================
+pipenv 2026.20.3 (2026-12-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Distribution inspection now rejects sdist hard links that do not resolve
+  to an earlier regular file using exact path spelling, including intermediate
+  links (PR #7141).
+- ``pipenv install -r`` no longer fails on a named editable VCS requirement, as in ``-e "name @ git+https://..."``.  `#7142 <https://github.com/pypa/pipenv/issues/7142>`_
+- Pipenv can write a Pipfile that sets several fields of a package with dotted keys, as in ``requests.version = "==2.31.0"`` and ``requests.extras = ["socks"]``.
+  The fields are written as one inline table instead of failing with ``KeyAlreadyPresent``.  `#7144 <https://github.com/pypa/pipenv/issues/7144>`_
+
+2026.20.2 (2026-12-30)
+======================
+pipenv 2026.20.2 (2026-12-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Distribution inspection now rejects link cycles that run through a
+  subpath (``a -> b/c`` with ``b -> a``).
+  A path can still use the same directory link more than once if it resolves successfully.
+- Distribution inspection now rejects wheel and sdist links that resolve in a cycle (including a link to itself), which previously passed the per-link target checks and would extract to names that resolve to nothing.
+- Distribution inspection now rejects wheel and sdist links whose target names a Windows-uncreatable path component (a reserved device name, a forbidden character such as the alternate-data-stream colon, or a trailing dot or space), matching the existing check on member names.
+- ``pipenv build``/``publish`` wheel inspection now normalizes member
+  paths and case-folds the ``.dist-info`` suffix when checking for
+  top-level metadata directories, rejecting extra ``.dist-info``
+  directories hidden via ``..`` traversal segments, mixed/uppercase
+  ``.DIST-INFO`` spellings, or Unix directory entries without a trailing
+  slash.
+- ``pipenv upgrade`` without package names now locks a package again when its path, file or index in the Pipfile has changed, or when it no longer comes from a repository, path or file.
+  Before, the lock kept the old source under the hash of the new Pipfile, so ``pipenv verify`` reported it as up to date.
+  This includes a transitive dependency added to the Pipfile with an explicit non-default index.
+- Fixed ``pipenv update --lock-only`` to update the lock file
+  without installing the updated packages.  `#7131 <https://github.com/pypa/pipenv/issues/7131>`_
+- ``pipenv uninstall --all-dev`` no longer uninstalls a development package
+  that another section of the lock file also lists.  `#7136 <https://github.com/pypa/pipenv/issues/7136>`_
+- ``pipenv lock`` records the same entry for a source archive given by URL or path
+  when pip already has a cached wheel built from it.  `#7138 <https://github.com/pypa/pipenv/issues/7138>`_
+
+2026.20.1 (2026-12-29)
+======================
+pipenv 2026.20.1 (2026-12-29)
+=============================
+
+
+Bug Fixes
+---------
+
+- Match ``--trusted-host`` entries against trailing-dot FQDN index hosts
+  (and vice versa), so ``private.repo.`` and ``private.repo`` are treated
+  as the same host when deciding whether to disable SSL verification.
+- Reject distribution artifacts whose archive members are fifos, devices, sockets, or other special files instead of regular files, directories, or links during ``inspect_distribution`` validation.
+- Reject distribution artifacts whose archive members conflict on disk -- a file and a directory landing on the same path, or a member landing under a file member -- during ``inspect_distribution`` validation.
+  Repeated wheel directory entries are accepted even when only the Unix mode identifies them as directories (#7118).
+- Reject distribution artifacts whose members collide under case-insensitive path comparison (case-variant duplicates and file/directory conflicts) or carry setuid/setgid permission bits, during ``inspect_distribution`` validation.
+  Collision errors show both original archive member names (#7119).
+- ``pipenv build``/``publish`` artifact inspection now also rejects
+  members whose path components contain characters Windows forbids in
+  file names (``<>:"|?*`` and control characters), including colon
+  spellings that name an alternate data stream instead of the file.
+- ``pipenv build``/``publish`` artifact inspection now rejects members
+  whose NFC/NFD spellings collide on normalization-insensitive
+  filesystems, members Windows cannot create as spelled (reserved
+  device names such as ``CON``/``con.py``, and components ending in a
+  dot or space), and link members with an empty target.
+- ``pipenv install -r`` now reads ``-i``, ``--extra-index-url`` and ``--trusted-host`` from the files a requirements file includes with ``-r`` or ``-c``.
+  Those options used to be ignored, so packages from a private index declared in an included file were not found.
+  Index options must still appear on their own lines, separate from include directives (#7115).
+- ``pipenv uninstall`` no longer removes a package from the lock file while the installed release of another locked package still needs it.
+  This happened when a newer release of that other package had dropped the dependency.
+- ``pipenv upgrade --dev -e <path>`` and ``pipenv update --dev -e <path>`` now add the package to ``[dev-packages]`` instead of ``[packages]``.
+- ``pipenv upgrade`` and ``pipenv update <package>`` now lock the whole Pipfile if there is no lock file yet.
+  They used to copy the other Pipfile entries into the new lock file unresolved, and ``pipenv sync`` could not install it.
+- ``pipenv upgrade``, ``pipenv update <package>`` and ``pipenv install <package>`` no longer mark the lock file as up to date while the Pipfile has other packages or version specifiers that are not locked yet.
+  ``pipenv verify`` and ``pipenv install --deploy`` accepted such a lock file and left packages out.
+- ``pipenv init`` no longer fails if it finds no ``python`` command and there is no virtualenv.  `#7124 <https://github.com/pypa/pipenv/issues/7124>`_
+- ``pipenv requirements`` without a lock file now fails instead of writing an empty one.  `#7127 <https://github.com/pypa/pipenv/issues/7127>`_
+
+2026.20.0 (2026-12-29)
+======================
+pipenv 2026.20.0 (2026-12-29)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- Add opt-in PEP 740 attestation identity recording for ``pylock.toml`` via ``[pipenv] record_attestation_identities = true`` (or ``[tool.pipenv]`` in ``pyproject.toml``), preserving existing identities from other tools, validating ``[[packages.attestation-identities]]``, and warning when relocking adds, removes, or changes a package's claimed publisher identities.  `#7069 <https://github.com/pypa/pipenv/issues/7069>`_
+- Set ``PIPENV_VENV_IN_RAM=1`` to use a disposable virtual environment on Linux tmpfs.
+  An explicit RAM selection takes precedence over the project's ``.env`` file.
+  Pipenv warns when a RAM environment starts with less than 256 MiB available.
+  Set ``PIPENV_COMPILE_BYTECODE=deferred`` on any platform to skip pip's
+  install-time bytecode compilation, following the installer work in #7102.  `#7109 <https://github.com/pypa/pipenv/issues/7109>`_
+
+Bug Fixes
+---------
+
+- Pipenv commands no longer fail with an ``OSError`` traceback when the current directory or one of its parents contains an entry that cannot be accessed, such as a stale mount or a socket on Windows.
+- Reject wheels whose members or symlink targets escape the archive
+  root during ``inspect_distribution``, matching the sdist member
+  checks: ``..`` segments, absolute or drive-letter paths, and
+  backslash spellings no longer pass publish/build inspection.
+- When a Pipfile script extends its ``PATH`` with ``$PATH`` or ``${PATH}``,
+  child processes can now find executables on the inherited path.
+  This also applies to individual steps in a list of commands.
+- When a command in a Pipfile script list sets its own ``PATH``, ``pipenv run`` now
+  looks for the executable of that step there first, and then on the original path.
+  Following commands still use the original path unless they override it.
+- ``inspect_distribution`` now rejects sdist members and link targets
+  that escape the top-level directory through ``..`` segments,
+  including a second root beside a legacy root-level ``PKG-INFO``
+  in zip sdists.
+- ``inspect_distribution`` now rejects sdists whose top-level directory
+  names a different project or version than their ``PKG-INFO`` metadata,
+  mirroring the wheel ``.dist-info`` identity check.
+- ``inspect_distribution`` now rejects wheels and sdists carrying two
+  content members that land on the same normalized path, where extraction
+  would keep whichever copy is written last.
+  Repeated directory entries remain valid (#7108).
+- ``pipenv graph`` no longer lists the dependencies of ``wheel`` and the other packages it leaves out under the package printed before them.
+  It also no longer breaks long lines when the output is piped to a file or another command.
+- ``pipenv upgrade --all`` and ``pipenv upgrade --categories "packages dev-packages"`` update the ``default`` section of the lock file.
+  Before, the old pins stayed there under the hash of the new Pipfile, so ``pipenv verify`` reported the lock as up to date.
+- Reuse hash-verified prefetched wheels during locked installs by advertising
+  them through a local package index. Keep the configured index available
+  for source distributions and wheels that prefetch could not supply.
+  When a lock entry has one compatible wheel, install it directly from the
+  prefetch directory and fall back to the configured index on failure.
+  Installs with custom ``--extra-pip-args`` keep the original pip invocation
+  so options such as ``--target`` and ``--report`` apply to the entire batch (#7102).  `#2027-prefetch <https://github.com/pypa/pipenv/issues/2027-prefetch>`_
+- ``pipenv install``, ``pipenv sync`` and ``pipenv uninstall`` use the ``--extras`` option again.
+  It was accepted but ignored since 2026.5.0, so the extra categories were not installed.
+  ``pipenv install --dev`` also installs the categories named with ``--extras`` or ``--categories``.  `#6034 <https://github.com/pypa/pipenv/issues/6034>`_
+- Honor ``--resolver`` when updating the lock after adding a package with ``pipenv install``.  `#7099 <https://github.com/pypa/pipenv/issues/7099>`_
+- ``pipenv uninstall --skip-lock`` no longer resolves dependencies
+  or removes packages from ``Pipfile.lock`` and ``pylock.toml``.  `#7113 <https://github.com/pypa/pipenv/issues/7113>`_
+- Serialize writes to the per-process benchmark journal so simultaneous downloads
+  can record their timing events without racing each other (#7102).  `#benchmark-journal <https://github.com/pypa/pipenv/issues/benchmark-journal>`_
+
+Improved Documentation
+----------------------
+
+- Correct the Pipfile examples for command sequences, Python calls and
+  environment variables in the scripts and advanced usage guides.
+- Fix the multiline examples and second parameter name in the ``is_url_equal`` docstring.  `#7104 <https://github.com/pypa/pipenv/issues/7104>`_
+
+Relates to dev process changes
+------------------------------
+
+- Add opt-in, sanitized phase diagnostics to the package-manager benchmark
+  while preserving its existing timing artifacts and CI job policy.
+- Defer bytecode compilation for disposable test installs in CI
+  and use tmpfs for Linux test virtual environments when available (#7109).
+- Use RAM-backed pip and Pipenv package caches when available on hosted
+  Windows CI runners (#7110).
+
+2026.19.0 (2026-12-28)
+======================
+pipenv 2026.19.0 (2026-12-28)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- Add ``pipenv attest`` to verify PEP 740 attestations for local wheels and
+  sdists against a simple repository index (default: PyPI). The command checks
+  each file against the attestations published for it (sigstore-verified, SLSA
+  provenance), reporting per-file ``verified``/``absent``/``unverified`` status
+  with exit codes 0/1/2; ``--strict`` requires verified SLSA provenance.
+  Install ``pipenv[attest]`` for Sigstore support. Use ``--require-attestation`` for
+  publisher enforcement, ``--require-slsa`` for provenance and ``--json`` for CI (#7036).
+- Add ``pipenv sbom``, a CycloneDX 1.6 SBOM of the locked dependencies
+  (CycloneDX JSON to stdout or ``--output-file``, diagnostics on stderr).
+  ``pipenv verify --artifacts DIR`` verifies a wheelhouse against the lock;
+  an sdist never satisfies a requirement and legacy ``Pipfile.lock`` entries
+  report package-level digest membership only. ``pipenv audit --locked``
+  accepts ``--lockfile PATH`` and works without a project. Opt-in policy
+  checks live in ``[tool.pipenv.supply-chain]`` (``pyproject.toml``) or
+  ``[pipenv.supply-chain]`` (``Pipfile``): ``allow-source``,
+  ``require-immutable-refs`` and ``require-hashes``, with CLI flags taking
+  precedence over configuration. Supply-chain commands share an exit-code
+  table: 0 for success, 1 for check failures, 2 for usage errors or
+  incomplete evaluation.
+  SBOMs and artifact checks use the default lock groups and project interpreter.
+  Use ``--all-groups`` or ``--target-python PATH`` to override the selection (#7035).
+  Verification requires a compatible wheel even for digest-only entries
+  and infers omitted pylock filenames from URLs or paths.
+  Inventory checks preserve distinct sources across lock sections
+  and recognize direct file URLs (#7035).
+  Wheel identities must match the locked package and version.
+  Source and revision policies also cover editable VCS dependencies.
+  Malformed SHA digests no longer count as usable evidence.
+- Show the sanitized title and detail from PEP 847 index errors when
+  the pure-Python resolver cannot find a top-level package (#7068).  `#7068 <https://github.com/pypa/pipenv/issues/7068>`_
+- The pure-python resolver now warns once per archived or deprecated project during locking
+  and explains when a project is quarantined, using PEP 792 index metadata (#7068).  `#7075 <https://github.com/pypa/pipenv/issues/7075>`_
+- Add ``pipenv build`` and ``pipenv publish`` commands for building and
+  uploading distributions.
+  ``pipenv build`` builds an sdist and wheel with the project's declared
+  build backend and records the artifacts in a saved selection under
+  ``PIPENV_CACHE_DIR/publish/``. ``pipenv publish`` uploads the saved selection
+  (or explicit file paths) to a package index with a ``--dry-run`` preview,
+  HTTPS enforcement, and credential handling via keyring, ``.pypirc``,
+  or ``TWINE_*`` environment variables. See ``docs/publishing.md`` for the
+  full guide (PR #7025).
+  Publishing keeps long artifact names intact in upload reports and accepts
+  credentials-only PyPI and TestPyPI sections in ``.pypirc``.  `#publishing <https://github.com/pypa/pipenv/issues/publishing>`_
+
+Behavior Changes
+----------------
+
+- Creating a new environment outside the project now writes a PEP 832
+  ``.venv`` redirect file pointing at it, unless ``[pipenv] venv_redirect``
+  is ``false``. ``pipenv --rm`` removes only the redirect Pipenv created
+  for the removed environment. See issue 7067.  `#7067 <https://github.com/pypa/pipenv/issues/7067>`_
+- ``pipenv publish`` exits with code 2 when ``TWINE_REPOSITORY`` or
+  ``TWINE_REPOSITORY_URL`` is empty or contains only whitespace.
+  Unset both variables to use the default PyPI destination (#7025).  `#publish-destination <https://github.com/pypa/pipenv/issues/publish-destination>`_
+
+Bug Fixes
+---------
+
+- Distribution inspection for ``pipenv build`` and ``pipenv publish``
+  now reports encrypted or unsupported-compression archives as
+  ordinary distribution errors instead of tracebacks, rejects
+  sdists with multiple ``PKG-INFO`` candidates and metadata with
+  duplicate ``Name``/``Version`` fields, and treats case-variant
+  basenames as duplicate selections.
+- Exclude unrequested PEP 751 extras when converting ``pylock.toml`` entries and validating the target environment on the default install path, so packages guarded by ``'<extra>' in extras`` or ``'<extra>' not in extras`` are evaluated consistently with no extras enabled.
+- Fixed package-name discovery for ``setup.py`` files using
+  ``name=about["__title__"]``: the literal key ``__title__`` was reported
+  as the package name. Statically known dict values are now resolved, and
+  an ``exec()``-filled ``about`` dict leaves the name undetermined instead.
+- Keep Windows-style path sources in CycloneDX SBOMs to their basename so absolute paths recorded in a lock file do not leak into the BOM.
+- Keep the environment marker out of the revision and URL when ``pipenv install`` or ``pipenv upgrade`` is given a VCS direct reference,
+  such as ``pipenv install "six @ git+https://github.com/benjaminp/six.git@1.16.0 ; sys_platform == 'win32'"``.
+  The marker was added to the line a second time, and locking failed with ``Expected end of marker expression``.
+- Pipfile marker alternatives written without spaces around ``or``
+  (or separated by tabs, or carried on a shorthand marker key)
+  are now grouped before being combined with the other marker
+  constraints, instead of silently widening the combined marker.
+- Reject wheels whose .dist-info directory names a different project or version than their METADATA during build/publish artifact validation.
+- Reject wheels with multiple top-level ``.dist-info`` directories during
+  ``pipenv build`` and ``pipenv publish``, even when only one contains
+  ``METADATA`` (follow-up to #7090).
+- Resolve literal dictionary updates when reading a package name from ``setup.py``.
+  If a later assignment makes the name unknown, allow metadata discovery to continue
+  instead of using the earlier name (#7088).
+- Supply-chain source matching now resolves dot segments and
+  percent-encoded path segments before applying ``allow-source``
+  prefixes, so ``/simple/../evil`` can no longer satisfy a
+  ``/simple`` allowlist entry.  IPv6 source references keep their
+  brackets, pylock entries whose names canonicalize to the same
+  project are rejected as duplicates, and a usable artifact digest
+  is no longer dropped when an unusable case-variant spelling of
+  its algorithm appears first.
+- ``--python`` accepts a relative path again, for example ``--python ../python/bin/python3``.
+  Since 2026.2.2, no virtualenv could be created from it, and an existing one was deleted first (#7059).
+- Keep the ``git`` user when importing ``-e git+ssh://git@...`` lines from a requirements file.
+  ``pipenv install -r`` wrote ``ssh://****@...`` into the Pipfile, and git could not clone from that.  `#5599 <https://github.com/pypa/pipenv/issues/5599>`_
+- Honor ``cool-down-period`` when locking direct and transitive dependencies
+  with the pure-Python and uv resolvers (#7064).
+  Report the cutoff on resolution failure and warn when uv skips undated files.  `#7064 <https://github.com/pypa/pipenv/issues/7064>`_
+- Resolve relative paths from the physical ``.venv`` redirect file and report invalid
+  redirects. Bare names still select ``WORKON_HOME`` environments when there is
+  no adjacent virtual environment (#7067).  `#7067 <https://github.com/pypa/pipenv/issues/7067>`_
+- Compare Python version bounds in ``reduce_specifier_specs`` using PEP 440 ``Version`` ordering instead of raw tuples with string micro versions, so multi-digit patch and pre-release bounds such as ``>=3.10.2, >=3.10.10`` and ``>=3.11.0, >=3.11.0rc1`` keep the tightest bound.  `#7077 <https://github.com/pypa/pipenv/issues/7077>`_
+- Match ``trusted-host`` entries against the index host without regard to letter case, and keep the case of ``${ENV_VAR}`` placeholders when ``--trusted-host`` lines are imported from ``requirements.txt``.  `#7081 <https://github.com/pypa/pipenv/issues/7081>`_
+- Keep emoji codes such as ``:package:`` literal in script names and commands
+  listed by ``pipenv scripts`` so they can be copied verbatim.  `#7082 <https://github.com/pypa/pipenv/issues/7082>`_
+- Retry transient Git connection failures during package name discovery in CI
+  using the existing ``PIPENV_MAX_RETRIES`` limit (observed on PR #6894).
+  Ignore a virtualenv that disappears while Pipenv scans sibling environments on Windows.  `#ci-git-retry <https://github.com/pypa/pipenv/issues/ci-git-retry>`_
+- Show interactive Twine credential prompts before waiting for input.
+  Correctly report uploads of packages named ``distributions`` (#7025).  `#publish-prompts <https://github.com/pypa/pipenv/issues/publish-prompts>`_
+
+Vendored Libraries
+------------------
+
+- Add ``cyclonedx-python-lib`` (``>=11,<12``) as a runtime dependency.
+  Pipenv will use it to emit CycloneDX SBOMs; it is not vendored.
+
+Relates to dev process changes
+------------------------------
+
+- Update development locks to Docutils 0.23.2 for Dependabot alerts #213 and #214.
+  Documentation builds now require Python 3.13 or newer for Sphinx 9.2.
+  Pipenv and its test suite still support Python 3.11 and 3.12.
+- Fall back to GitHub release notes if Claude changelog generation fails
+  or returns no usable notes, as seen during the v2026.18.0 release.
+  Call Claude directly to avoid downloading Bun during release generation.
+  Maintainers can regenerate notes for an existing tag from the Generate Changelog workflow.
+- Keep Windows smoke and matrix tests running when a hosted runner
+  cannot configure Defender exclusions, as seen in CI run 5692.
+
 2026.18.0 (2026-12-27)
 ======================
 pipenv 2026.18.0 (2026-12-27)

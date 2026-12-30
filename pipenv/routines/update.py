@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from pipenv.exceptions import JSONParseError
+from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -24,11 +25,12 @@ from pipenv.utils.dependencies import (
     expansive_install_req_from_line,
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
+    translate_markers,
 )
 from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
-from pipenv.utils.resolver import venv_resolve_deps
+from pipenv.utils.resolver import _resolution_cache, venv_resolve_deps
 
 
 def do_update(project, ctx: RoutineContext):
@@ -136,16 +138,15 @@ def do_update(project, ctx: RoutineContext):
                     resolver=exec_opts.resolver,
                 )
 
-    if not outdated:
-        # Finally sync packages after lock/upgrade
-        do_sync(project, sync_ctx)
-    else:
+    if outdated:
         do_outdated(
             project,
             clear=policy.clear,
             pre=policy.pre,
             pypi_mirror=target.pypi_mirror,
         )
+    elif not policy.lock_only:
+        do_sync(project, sync_ctx)
 
 
 def get_reverse_dependencies(project) -> dict[str, set[tuple[str, str]]]:
@@ -247,6 +248,54 @@ def _locked_version_satisfies_pipfile_specifier(pipfile_specifier, locked_versio
         return pipfile_specifier == locked_version
 
 
+def _names_index(project, package_name, pipfile_entry, pipfile_category, index):
+    """Whether locking a Pipfile entry again can give it the same index."""
+    if isinstance(pipfile_entry, Mapping) and pipfile_entry.get("index"):
+        return pipfile_entry["index"] == index
+    if index == project.sources.get_default_index()["name"]:
+        return True
+    if pipfile_category == "packages":
+        return False
+    # Categories other than packages also use an index named in another category.
+    key = canonicalize_name(package_name)
+    return any(
+        canonicalize_name(name) == key
+        and isinstance(entry, Mapping)
+        and entry.get("index") == index
+        for category in project.pipfile.get_package_categories()
+        for name, entry in project.pipfile.parsed.get(category, {}).items()
+    )
+
+
+def _has_new_source(project, package_name, pipfile_entry, locked_entry, pipfile_category):
+    """Whether a Pipfile entry names another path, file or index than the lock.
+
+    Changes from one VCS source to another are left to the caller.
+    """
+    sources = (*VCS_LIST, "path", "file")
+    entry = pipfile_entry if isinstance(pipfile_entry, Mapping) else {}
+    if not any(key in entry for key in sources):
+        if any(key in locked_entry for key in sources):
+            # With an index, the lock already had a plain version from the Pipfile,
+            # and another package asked for the repository or file.
+            return "index" not in locked_entry
+        index = locked_entry.get("index")
+        if not index:
+            # Transitive pins can lack an index. A new direct requirement
+            # may explicitly select a different source.
+            requested = entry.get("index")
+            return (
+                bool(requested)
+                and requested != project.sources.get_default_index()["name"]
+            )
+        return not _names_index(
+            project, package_name, pipfile_entry, pipfile_category, index
+        )
+    return any(
+        entry[key] != locked_entry.get(key) for key in ("path", "file") if key in entry
+    )
+
+
 def get_modified_pipfile_entries(project, pipfile_categories):
     """
     Detect Pipfile entries that have been modified since the last lock.
@@ -256,9 +305,17 @@ def get_modified_pipfile_entries(project, pipfile_categories):
     - It's new (not in lockfile)
     - Its version specifier has changed such that the locked version no longer satisfies it
     - Its VCS URL, ref, or extras have changed
+    - Its path, file or index has changed, or it is no longer installed from a
+      repository, path or file
     """
     modified = defaultdict(dict)
     lockfile = project.lockfile.as_dict()
+    default_pins = {}
+    if project.settings.get("use_default_constraints", True):
+        default_pins = {
+            canonicalize_name(name): entry
+            for name, entry in lockfile.get("default", {}).items()
+        }
 
     for pipfile_category in pipfile_categories:
         lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
@@ -275,7 +332,15 @@ def get_modified_pipfile_entries(project, pipfile_categories):
                 continue
 
             locked_entry = locked_packages[locked_name]
-            is_modified = False
+            # Pins from default replace those of other categories, so their source
+            # says nothing about this Pipfile entry.
+            is_default_pin = (
+                lockfile_category != "default"
+                and default_pins.get(canonicalize_name(package_name)) == locked_entry
+            )
+            is_modified = not is_default_pin and _has_new_source(
+                project, package_name, pipfile_entry, locked_entry, pipfile_category
+            )
             locked_version = locked_entry.get("version", "")
 
             # For string entries (version specifier only)
@@ -325,6 +390,83 @@ def get_modified_pipfile_entries(project, pipfile_categories):
     return modified
 
 
+def _contradicts_specifier(specifier, locked_version):
+    """Whether a pin is certainly not allowed by a specifier.
+
+    False for anything that is not a specifier and a pin: ``*``, a bare ``1.0``, or
+    an entry skipped on this platform, which is locked with its own specifier.
+    """
+    try:
+        version = Version(locked_version.removeprefix("=="))
+        return not SpecifierSet(specifier).contains(version, prereleases=True)
+    except ValueError:
+        return False
+
+
+def _is_left_out_of_pylock(project, entry):
+    """Whether ``pylock.toml`` cannot record this Pipfile entry.
+
+    An entry that its marker excludes is locked without a pin. With a specifier it
+    is still written, but with ``*`` there is no version to record.
+    """
+    if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
+        return False
+    marker = translate_markers(entry).get("markers")
+    if not marker:
+        return False
+    environment = project.lockfile._pylock_marker_environment()
+    return not Marker(marker).evaluate(environment=environment)
+
+
+def _get_unlocked_names(project, lockfile, resolutions):
+    """Names of Pipfile entries that ``lockfile`` certainly does not cover.
+
+    Unlike get_modified_pipfile_entries, this must not report anything right after
+    ``pipenv lock``: the lock would stay out of date for no reason. So it ignores
+    refs (a branch is locked as a commit), extras and markers.
+    """
+    names = set()
+    default = {
+        canonicalize_name(name): entry
+        for name, entry in lockfile.get("default", {}).items()
+    }
+    for category in project.pipfile.get_package_categories():
+        section = get_lockfile_section_using_pipfile_category(category)
+        locked = {
+            canonicalize_name(name): entry
+            for name, entry in lockfile.get(section, {}).items()
+        }
+        resolved = resolutions.get(section)
+        resolved_names = {canonicalize_name(name) for name in resolved or ()}
+
+        for name, entry in project.pipfile.parsed.get(category, {}).items():
+            key = canonicalize_name(name)
+            is_table = isinstance(entry, Mapping)
+            if isinstance(locked.get(key), Mapping):
+                if section != "default" and locked[key] == default.get(key):
+                    continue  # Replaced with the pin from default.
+                specifier = entry.get("version") if is_table else entry
+                locked_version = locked[key].get("version")
+                if (
+                    isinstance(specifier, str)
+                    and isinstance(locked_version, str)
+                    and _contradicts_specifier(specifier, locked_version)
+                ):
+                    names.add(name)
+            elif resolved and key not in resolved_names:
+                continue  # A new lock would not have this name either.
+            elif is_table and any(
+                source in entry and locked_entry.get(source) == entry[source]
+                for source in (*VCS_LIST, "path", "file")
+                for locked_entry in locked.values()
+                if isinstance(locked_entry, Mapping)
+            ):
+                continue  # Locked with the real name of the project.
+            elif not (is_table and _is_left_out_of_pylock(project, entry)):
+                names.add(name)
+    return sorted(names)
+
+
 def _prepare_categories(categories, dev, packages):
     """Prepare and normalize categories for upgrade."""
     if not categories:
@@ -335,15 +477,13 @@ def _prepare_categories(categories, dev, packages):
         else:
             return ["default"]
 
-    result = categories.copy()
-    if "dev-packages" in result:
-        result.remove("dev-packages")
-        result.insert(0, "develop")
-    elif "packages" in result:
-        result.remove("packages")
-        result.insert(0, "default")
-
-    return result
+    # Every name has to be a lockfile section: a leftover "packages" would be
+    # written to the lock as a section of its own, and "default" not updated.
+    sections = dict.fromkeys(
+        get_lockfile_section_using_pipfile_category(category) for category in categories
+    )
+    # The other sections are resolved against the pins of "default".
+    return sorted(sections, key=lambda section: section != "default")
 
 
 _REQUIREMENT_NAME_RE = re.compile(
@@ -709,6 +849,8 @@ def upgrade(
         k: v.copy() if isinstance(v, dict) else v for k, v in lockfile.items()
     }
 
+    was_stale = project.lockfile.hash() != project.pipfile.calculate_hash()
+
     if not pre:
         pre = project.settings.get("allow_prereleases")
 
@@ -725,7 +867,7 @@ def upgrade(
     )
 
     # Prepare categories
-    categories = _prepare_categories(categories, dev, packages)
+    categories = _prepare_categories(categories, dev, packages or editable_packages)
 
     # Get current dependency graph
     reverse_deps = get_reverse_dependencies(project)
@@ -847,6 +989,14 @@ def upgrade(
         if not has_package_args:
             package_args = []
 
+    if not project.lockfile.any_exists:
+        # Only the requested packages were resolved. Without a lock, as_dict() fills
+        # the rest with raw Pipfile entries, which cannot be installed.
+        # The cache does not know which "default" pins a category was resolved with.
+        _resolution_cache.clear()
+        do_lock(project, helper_ctx)
+        return
+
     # Overwrite any non-default category packages with default packages,
     # but only when use_default_constraints is enabled.
     if use_default_constraints:
@@ -861,7 +1011,21 @@ def upgrade(
                 )
 
     # Update and write lockfile
-    lockfile.update({"_meta": project.lockfile.meta()})
+    meta = project.lockfile.meta()
+    if was_stale:
+        # Only the requested packages were resolved. With other Pipfile edits left,
+        # the current hash would make verify and --deploy accept an incomplete lock.
+        unlocked = _get_unlocked_names(project, lockfile, category_resolutions)
+        if unlocked:
+            err.print(
+                f"Lockfile is out of date for {rich_escape(', '.join(unlocked))}. "
+                "Run pipenv lock to refresh it.",
+                style="yellow",
+            )
+            # The recorded hash would match again if the Pipfile edits are undone,
+            # but this lock has changed since.
+            meta["hash"] = {"sha256": "stale"}
+    lockfile["_meta"] = meta
     from pipenv.utils.pylock import PylockError
 
     try:

@@ -260,6 +260,11 @@ the `docs/` directory of the codebase. They're written in
 [MarkDown](https://www.markdownguide.org/), and use [Sphinx](http://sphinx-doc.org/index.html) to generate the full suite of
 documentation.
 
+Use a fresh Python 3.13 or newer virtual environment to build the docs.
+From the repository root, run `python -m pip install -r docs/requirements.txt`
+and then `make -C docs html`. Use Python 3.13 or newer when regenerating
+the development locks so Pipenv resolves the documentation tools.
+
 When contributing documentation, please do your best to follow the style of the
 documentation files. This means a soft-limit of 79 characters wide in your text
 files and a semi-formal, yet friendly and approachable, prose style.
