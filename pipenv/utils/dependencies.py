@@ -918,13 +918,8 @@ def dependency_as_pip_install_line(
         include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
         # legacy format is the only format supported for editable installs https://github.com/pypa/pip/issues/9106
         if dep.get("editable") and ("file://" in vcs_url or is_editable_path(dep[vcs])):
-            editable_url = f"{include_vcs}{vcs_url}"
-            if "#egg=" not in vcs_url:
-                # Extras must not be in the #egg= fragment (pip validates it as
-                # a PEP 508 project name). Append extras after the egg fragment.
-                git_req = f"-e {editable_url}#egg={dep_name}"
-            else:
-                git_req = f"-e {editable_url}"
+            editable_url = _vcs_url_with_egg(f"{include_vcs}{vcs_url}", dep_name)
+            git_req = f"-e {editable_url}"
             if "subdirectory" in dep:
                 git_req += f"&subdirectory={dep['subdirectory']}"
             git_req += extras
@@ -1855,6 +1850,15 @@ def _vcs_url_with_subdirectory(vcs_url, subdirectory=""):
     return f"{vcs_url}{separator}subdirectory={subdirectory}"
 
 
+def _vcs_url_with_egg(vcs_url, package_name):
+    """Append an egg field to the URL fragment unless it already has one."""
+    _, hash_mark, fragment = vcs_url.partition("#")
+    if "#egg=" in vcs_url or "&egg=" in fragment:
+        return vcs_url
+    separator = "&" if hash_mark else "#"
+    return f"{vcs_url}{separator}egg={package_name}"
+
+
 class VCSURLProcessor:
     """Handles processing and environment variable expansion in VCS URLs."""
 
@@ -2509,11 +2513,11 @@ def requirement_from_lockfile(
             )
             subdirectory = package_info.get("subdirectory", "")
             include_vcs = "" if f"{vcs}+" in vcs_url else f"{vcs}+"
-            egg_fragment = "" if "#egg=" in vcs_url else f"#egg={package_name}"
             if package_info.get("editable"):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                pip_line = f"-e {include_vcs}{vcs_url}{egg_fragment}"
+                url = _vcs_url_with_egg(f"{include_vcs}{vcs_url}", package_name)
+                pip_line = f"-e {url}"
                 pip_line += f"&subdirectory={subdirectory}" if subdirectory else ""
                 pip_line += extras
             else:
@@ -2654,12 +2658,12 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
             vcs_url = _vcs_url_with_ref(vcs_type, vcs_url, ref)
             prefix = f"{vcs_type}+"
             export_url = vcs_url if vcs_url.startswith(prefix) else prefix + vcs_url
-            egg_fragment = f"#egg={package_name}" if "#egg=" not in vcs_url else ""
 
             if package_spec.get("editable"):
                 # Extras must not be in the #egg= fragment (pip validates it as
                 # a PEP 508 project name). Append extras after the egg fragment.
-                line = f"-e {export_url}{egg_fragment}"
+                url = _vcs_url_with_egg(export_url, package_name)
+                line = f"-e {url}"
                 if subdirectory:
                     line += f"&subdirectory={subdirectory}"
                 line += extras
