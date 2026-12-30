@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pipenv.resolver.candidate import Candidate
+from pipenv.resolver.project_status import ProjectStatus
 
 #: Outcome label for a simple-API fetch that did not fail outright.
 #:
@@ -96,6 +97,7 @@ class SimplePageResponse:
     last_modified: str | None
     raw_meta: dict
     status: SimplePageStatus
+    project_status: ProjectStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +131,7 @@ class FetchError:
     url: str
     message: str
     original: BaseException | None = None
+    has_problem_details: bool = False
 
 
 __all__ = [

@@ -8,6 +8,16 @@ from pipenv.utils.shell import cmd_list_to_shell, safe_expandvars, system_which
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
 
 
+def _extract_script_env(script, path):
+    """Expand an inline PATH against the path prepared for the child."""
+    script, inline = script.with_extracted_env_vars()
+    if "PATH" in inline:
+        # A script may launch other programs. Expand only its PATH reference,
+        # leaving other assignments and unknown variable names literal.
+        inline["PATH"] = safe_expandvars(inline["PATH"], env={"PATH": path})
+    return script, inline
+
+
 def _expand_script_args(script, env):
     """Expand env vars in script args, preserving a call script's ``-c`` source."""
     args = script.args
@@ -143,7 +153,7 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     # Extract any inline env var assignments that prefix the real command,
     # e.g. `pipenv run FOO=bar cmd` or a [scripts] entry `FOO='a b' cmd`.
     # They are added directly to *env* so the child process inherits them.
-    script, inline_env = script.with_extracted_env_vars()
+    script, inline_env = _extract_script_env(script, path)
     env.update(inline_env)
 
     if script.is_sequence:
@@ -180,8 +190,10 @@ def _run_script_sequence(script, env, verbose=False):
     for sub in script._sequence:
         # Inline env vars are scoped to each individual sub-command so they
         # don't bleed into subsequent steps.
-        sub, sub_inline_env = sub.with_extracted_env_vars()
+        sub, sub_inline_env = _extract_script_env(sub, path)
         sub_string_env = {**string_env, **sub_inline_env}
+        # Keep the original lookup fallback even for steps that replace PATH.
+        search_path = os.pathsep.join(p for p in (sub_inline_env.get("PATH"), path) if p)
 
         expanded_args = _expand_script_args(sub, sub_string_env)
         cmd_args = [sub.command] + expanded_args
@@ -196,7 +208,7 @@ def _run_script_sequence(script, env, verbose=False):
         if os.name == "nt":
             # On Windows mirror _launch_windows_subprocess: try direct
             # CreateProcess first, fall back to shell=True.
-            command_path = system_which(sub.command, path=path)
+            command_path = system_which(sub.command, path=search_path)
             sub.cmd_args[1:] = expanded_args
             if command_path:
                 try:
@@ -214,7 +226,7 @@ def _run_script_sequence(script, env, verbose=False):
                     sub.cmdify(), shell=True, env=sub_string_env, check=False
                 )
         else:
-            command_path = system_which(sub.command, path=path)
+            command_path = system_which(sub.command, path=search_path)
             if command_path:
                 result = subprocess.run(
                     [command_path, *expanded_args],

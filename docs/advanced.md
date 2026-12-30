@@ -404,11 +404,12 @@ $ pipenv run test tests/test_api.py -v
 
 ### Complex Script Definitions
 
-You can define more complex scripts using the extended syntax:
+Use a list of command strings to run several commands in order, or an inline
+table with a `call` key to call a Python function.
 
 ```toml
 [scripts]
-start = {cmd = "python app.py"}
+check = ["flake8 .", "pytest"]
 complex = {call = "package.module:function('arg1', 'arg2')"}
 ```
 

@@ -53,6 +53,7 @@ class InstallState:
         self.extra_pip_args = []
         self.config_settings = []
         self.categories = []
+        self.extras = None
         self.skip_lock = False
         self.all_categories = False
         self.groups = []
@@ -162,6 +163,287 @@ def _add_extras_option(p):
     )
 
 
+_EXIT_CODES_HELP = (
+    "Exit codes: 0 ok, 1 check failed (violations), "
+    "2 usage error or incomplete evaluation."
+)
+
+
+def _add_audit_subparser(subs):
+    # ── audit ─────────────────────────────────────────────────────────────────
+    p = subs.add_parser(
+        "audit",
+        add_help=False,
+        help="Audit packages for security vulnerabilities using pip-audit.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "--output",
+        "-f",
+        dest="output",
+        choices=["columns", "json", "cyclonedx-json", "cyclonedx-xml", "markdown"],
+        default="columns",
+    )
+    p.add_argument(
+        "--vulnerability-service",
+        "-s",
+        dest="vulnerability_service",
+        choices=["pypi", "osv"],
+        default="pypi",
+    )
+    p.add_argument(
+        "--ignore",
+        "--ignore-vuln",
+        "-i",
+        dest="ignore",
+        action="append",
+        help="Ignore an advisory ID or alias (repeatable).",
+    )
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Fix installed packages, or re-lock and verify the full lock with --locked.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview remediation without applying it (requires --fix).",
+    )
+    p.add_argument("--strict", dest="strict", action="store_true", default=False)
+    p.add_argument(
+        "--skip-editable", dest="skip_editable", action="store_true", default=False
+    )
+    p.add_argument(
+        "--no-deps",
+        "--disable-pip",
+        dest="no_deps",
+        action="store_true",
+        help="With --locked, omit hashes unless --require-hashes is set.",
+    )
+    p.add_argument(
+        "--require-hashes",
+        action="store_true",
+        help="Require hashes for every selected lock entry.",
+    )
+    p.add_argument(
+        "--lockfile",
+        dest="lockfile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Audit this lock file (Pipfile.lock or pylock.toml) instead of the "
+            "project lock. Works without a project and takes precedence over "
+            "--locked; pip-audit is probed with this interpreter and is not "
+            "auto-installed; the pipenv audit-ignore config is not read "
+            "when no project exists. " + _EXIT_CODES_HELP
+        ),
+    )
+    _add_categories_option(p)
+    p.add_argument("--local", dest="local", action="store_true", default=False)
+    p.add_argument("--desc", dest="desc", action="store_true", default=False)
+    p.add_argument("--aliases", dest="aliases", action="store_true", default=False)
+    p.add_argument("--output-file", "-o", dest="output_file", default=None)
+    p.add_argument(
+        "--locked",
+        action="store_true",
+        help="Audit all lock categories or the ones selected by --categories.",
+    )
+    _add_common_options(p)
+    _add_system_option(p)
+
+
+def _add_verify_subparser(subs):
+    p = subs.add_parser(
+        "verify", add_help=False, help="Verify the hash in Pipfile.lock is up-to-date."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "--artifacts",
+        dest="artifacts",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Verify the wheelhouse directory DIR (top level only) against the "
+            "lock instead of checking the Pipfile.lock hash. Requires --lockfile "
+            "outside a project. " + _EXIT_CODES_HELP
+        ),
+    )
+    _add_lock_selection_options(p)
+    p.add_argument(
+        "--strict",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help=(
+            "Exit 2 (and report no pass) when any locked entry has "
+            "unverifiable evidence; unrelated/invalid wheelhouse files also fail. "
+            + _EXIT_CODES_HELP
+        ),
+    )
+    _add_supply_chain_policy_options(p)
+
+
+def _add_sbom_subparser(subs):
+    p = subs.add_parser(
+        "sbom",
+        add_help=False,
+        help="Emit a CycloneDX JSON SBOM of the locked dependencies.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    _add_lock_selection_options(p)
+    p.add_argument(
+        "--output-file",
+        dest="output_file",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Write the SBOM to PATH atomically instead of stdout; on any "
+            "failure no file is created or overwritten. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--strict",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help=(
+            "Emit nothing and exit 2 when any locked entry has unverifiable "
+            "evidence. " + _EXIT_CODES_HELP
+        ),
+    )
+    _add_supply_chain_policy_options(p)
+
+
+def _add_attest_subparser(subs):
+    p = subs.add_parser(
+        "attest",
+        add_help=False,
+        help="Verify PEP 740 attestations for local wheels/sdists against a simple index.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="Wheel or sdist file(s) to verify.",
+    )
+    p.add_argument(
+        "--publisher",
+        dest="publisher",
+        default=None,
+        metavar="URI",
+        help=(
+            "Expected signing identity URI, e.g. a GitHub Actions workflow URI "
+            "such as https://github.com/OWNER/REPO/.github/workflows/release.yml"
+            "@refs/heads/main. No default; required. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Emit a JSON report on stdout.",
+    )
+    p.add_argument(
+        "--require-attestation",
+        action="store_true",
+        help="Exit 1 unless every artifact has a verified publisher attestation.",
+    )
+    p.add_argument(
+        "--strict",
+        "--require-slsa",
+        dest="strict",
+        action="store_true",
+        default=False,
+        help=(
+            "Exit 1 when any file is absent or unverified, and require at "
+            "least one verified SLSA provenance attestation per file. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--repository",
+        dest="repository",
+        default="https://pypi.org/simple",
+        metavar="URL",
+        help=(
+            "Simple repository index root to query "
+            "(default: https://pypi.org/simple). " + _EXIT_CODES_HELP
+        ),
+    )
+
+
+def _add_lock_selection_options(p):
+    p.add_argument(
+        "--lockfile",
+        dest="lockfile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Read this lock file (Pipfile.lock or pylock.toml) instead of the "
+            "project lock; works without a project. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--target-python",
+        metavar="PATH",
+        help="Interpreter for marker and wheel compatibility checks.",
+    )
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--all-groups",
+        action="store_true",
+        help="Include all dependency groups instead of the lock defaults.",
+    )
+    selection.add_argument(
+        "--categories",
+        dest="categories",
+        default=None,
+        help=("Space/comma-separated list of dependency categories. " + _EXIT_CODES_HELP),
+    )
+    p.add_argument(
+        "--extras",
+        dest="extras",
+        default=None,
+        metavar="EXTRAS",
+        help=("Comma/space-separated list of extras to select. " + _EXIT_CODES_HELP),
+    )
+
+
+def _add_supply_chain_policy_options(p):
+    p.add_argument(
+        "--allow-source",
+        dest="allow_source",
+        action="append",
+        default=None,
+        metavar="SOURCE",
+        help=(
+            "Allow a package source as 'scheme://host' plus an optional "
+            "path prefix (repeatable); overrides the configured allow-source list. "
+            + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--require-immutable-refs",
+        dest="require_immutable_refs",
+        action="store_true",
+        default=None,
+        help=(
+            "Require VCS references to be full commit SHAs; branch and tag "
+            "refs are treated as mutable. " + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--require-hashes",
+        dest="require_hashes",
+        action="store_true",
+        default=None,
+        help=(
+            "Require a usable recorded digest (sha256/sha384/sha512) for "
+            "every recorded artifact. " + _EXIT_CODES_HELP
+        ),
+    )
+
+
 def _add_all_categories_option(p):
     p.add_argument(
         "--all",
@@ -174,7 +456,11 @@ def _add_all_categories_option(p):
 
 def _add_pre_option(p):
     p.add_argument(
-        "--pre", dest="pre", action="store_true", default=None, help="Allow pre-releases."
+        "--pre",
+        dest="pre",
+        action="store_true",
+        default=None,
+        help="Allow pre-releases.",
     )
 
 
@@ -332,51 +618,29 @@ def _add_skip_lock_option(p):
 
 
 def _add_resolver_option(p):
-    """T_F.5: pluggable resolver backend selection.
-
-    Maintainer sign-off 2026-05-12 fixed the flag name as ``--resolver
-    NAME``.  The flag is used only for non-default selection; with no
-    flag, no env var, and no Pipfile field the dispatcher picks
-    ``pip`` (the existing behaviour).
-    """
     p.add_argument(
         "--resolver",
         dest="resolver",
         default=None,
         metavar="NAME",
         help=(
-            "Select the resolver backend (T_F.5 scaffolding; pip is the "
-            "only backend shipped today). Overrides PIPENV_RESOLVER and "
-            "the [pipenv] resolver Pipfile setting."
+            "Select the resolver backend. Overrides PIPENV_RESOLVER and "
+            "the Pipfile's resolver setting."
         ),
     )
 
 
 def _add_backend_option(p):
-    """T_PLUMBING (Initiative G phase 3): constrained backend selector.
-
-    User-facing surface for the pluggable resolver-backend dispatcher.
-    ``--backend NAME`` is the documented spelling on ``pipenv lock``;
-    accepted values are ``pip`` (default), ``pure-python`` and ``uv``.  Unlike
-    ``--resolver NAME`` (kept for back-compat with T_F.5 scaffolding),
-    this flag validates the value at parse time via ``choices=`` so
-    typos fail with an actionable error instead of falling through to
-    the dispatcher's KeyError → InternalError translation.
-
-    When both flags are supplied, ``--backend`` wins (it's the
-    constrained form; ``--resolver`` is a free-form passthrough kept
-    for the older T_F.5 surface).  When neither is set, the dispatcher
-    falls through to PIPENV_RESOLVER / ``[pipenv] resolver_backend`` /
-    ``[pipenv] resolver`` / ``"pip"``.
-    """
+    """Select a registered backend on ``pipenv lock``."""
     p.add_argument(
         "--backend",
         dest="backend",
         choices=("pip", "pure-python", "uv"),
         default=None,
         help=(
-            "Resolver backend to use.  Defaults to "
-            "[pipenv] resolver_backend in Pipfile, then 'pip'."
+            "Select the resolver backend. Overrides --resolver, "
+            "PIPENV_RESOLVER, and the Pipfile's resolver setting. "
+            "The default backend is 'pure-python'."
         ),
     )
 
@@ -478,6 +742,143 @@ def _add_uninstall_options(p):
 def _add_upgrade_options(p):
     _add_lock_only_option(p)
     _add_group_optional_options(p)
+
+
+def _add_pylock_subparser(subs):
+    p = subs.add_parser(
+        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument("--generate", action="store_true", default=False)
+    p.add_argument(
+        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
+    )
+    p.add_argument("--validate", action="store_true", default=False)
+    p.add_argument("--output", "-o", dest="output", default=None)
+    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
+    _add_common_options(p)
+
+
+def _add_build_subparser(subs):
+    """Add the ``build`` subparser (see the ``build`` CLI surface in the plan)."""
+    p = subs.add_parser(
+        "build",
+        add_help=False,
+        help="Build source and wheel distributions for the project.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "--wheel-only",
+        dest="wheel_only",
+        action="store_true",
+        default=False,
+        help="Build only a wheel (mutually exclusive with --sdist-only).",
+    )
+    p.add_argument(
+        "--sdist-only",
+        dest="sdist_only",
+        action="store_true",
+        default=False,
+        help="Build only an sdist (mutually exclusive with --wheel-only).",
+    )
+    p.add_argument(
+        "--outdir",
+        dest="outdir",
+        default="dist",
+        metavar="DIR",
+        help="Directory to write built distributions to (default: dist).",
+    )
+    p.add_argument(
+        "--no-isolation",
+        dest="no_isolation",
+        action="store_true",
+        default=False,
+        help="Build without isolation (pass --no-isolation to the build backend).",
+    )
+    p.add_argument(
+        "--json",
+        dest="json",
+        action="store_true",
+        default=False,
+        help="Emit the result as JSON on stdout.",
+    )
+
+
+def _add_publish_subparser(subs):
+    """Add the ``publish`` subparser (see the ``publish`` CLI surface in the plan)."""
+    p = subs.add_parser(
+        "publish",
+        add_help=False,
+        help="Upload distributions to a package index.",
+    )
+    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    p.add_argument(
+        "paths",
+        nargs="*",
+        default=[],
+        metavar="PATH",
+        help="Distribution files to upload. With no paths, the saved build "
+        "selection is used.",
+    )
+    p.add_argument(
+        "--repository",
+        dest="repository",
+        default=None,
+        metavar="NAME",
+        help="Named repository from the twine configuration (e.g. pypi, "
+        "testpypi), or a named section in .pypirc "
+        "(mutually exclusive with --repository-url).",
+    )
+    p.add_argument(
+        "--repository-url",
+        dest="repository_url",
+        default=None,
+        metavar="URL",
+        help="Direct URL of the repository to upload to "
+        "(mutually exclusive with --repository).",
+    )
+    p.add_argument(
+        "--config-file",
+        dest="config_file",
+        default=None,
+        metavar="PATH",
+        help="Path to a twine configuration file (default: ~/.pypirc).",
+    )
+    p.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        default=False,
+        help="Check the distributions without uploading them.",
+    )
+    p.add_argument(
+        "--skip-existing",
+        dest="skip_existing",
+        action="store_true",
+        default=False,
+        help="Skip files that already exist on the index (PyPI/TestPyPI only).",
+    )
+    p.add_argument(
+        "--non-interactive",
+        dest="non_interactive",
+        action="store_true",
+        default=False,
+        help="Never prompt; fail instead of asking for confirmation or credentials.",
+    )
+    p.add_argument(
+        "--build",
+        dest="build",
+        action="store_true",
+        default=False,
+        help="Build the project first, then publish the built distributions.",
+    )
+    p.add_argument(
+        "--json",
+        dest="json",
+        action="store_true",
+        default=False,
+        help="Emit the result as JSON on stdout.",
+    )
 
 
 # ── PIPENV_ environment variable overlay ─────────────────────────────────────
@@ -933,7 +1334,11 @@ def build_parser():
     # command name — including flags that happen to collide with pipenv's own
     # options like ``-h`` — is captured verbatim and passed through unchanged.
     p.add_argument(
-        "run_command", metavar="command", nargs="?", default=None, help="Command to run."
+        "run_command",
+        metavar="command",
+        nargs="?",
+        default=None,
+        help="Command to run.",
     )
     p.add_argument("run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
@@ -970,7 +1375,10 @@ def build_parser():
     p.add_argument("--exit-code", dest="exit_code", action="store_true", default=True)
     p.add_argument("--continue-on-error", dest="exit_code", action="store_false")
     p.add_argument(
-        "--audit-and-monitor", dest="audit_and_monitor", action="store_true", default=True
+        "--audit-and-monitor",
+        dest="audit_and_monitor",
+        action="store_true",
+        default=True,
     )
     p.add_argument(
         "--disable-audit-and-monitor", dest="audit_and_monitor", action="store_false"
@@ -997,73 +1405,7 @@ def build_parser():
     _add_common_options(p)
     _add_system_option(p)
 
-    # ── audit ─────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "audit",
-        add_help=False,
-        help="Audit packages for security vulnerabilities using pip-audit.",
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument(
-        "--output",
-        "-f",
-        dest="output",
-        choices=["columns", "json", "cyclonedx-json", "cyclonedx-xml", "markdown"],
-        default="columns",
-    )
-    p.add_argument(
-        "--vulnerability-service",
-        "-s",
-        dest="vulnerability_service",
-        choices=["pypi", "osv"],
-        default="pypi",
-    )
-    p.add_argument(
-        "--ignore",
-        "--ignore-vuln",
-        "-i",
-        dest="ignore",
-        action="append",
-        help="Ignore an advisory ID or alias (repeatable).",
-    )
-    p.add_argument(
-        "--fix",
-        action="store_true",
-        help="Fix installed packages, or re-lock and verify the full lock with --locked.",
-    )
-    p.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview remediation without applying it (requires --fix).",
-    )
-    p.add_argument("--strict", dest="strict", action="store_true", default=False)
-    p.add_argument(
-        "--skip-editable", dest="skip_editable", action="store_true", default=False
-    )
-    p.add_argument(
-        "--no-deps",
-        "--disable-pip",
-        dest="no_deps",
-        action="store_true",
-        help="With --locked, omit hashes unless --require-hashes is set.",
-    )
-    p.add_argument(
-        "--require-hashes",
-        action="store_true",
-        help="Require hashes for every selected lock entry.",
-    )
-    _add_categories_option(p)
-    p.add_argument("--local", dest="local", action="store_true", default=False)
-    p.add_argument("--desc", dest="desc", action="store_true", default=False)
-    p.add_argument("--aliases", dest="aliases", action="store_true", default=False)
-    p.add_argument("--output-file", "-o", dest="output_file", default=None)
-    p.add_argument(
-        "--locked",
-        action="store_true",
-        help="Audit all lock categories or the ones selected by --categories.",
-    )
-    _add_common_options(p)
-    _add_system_option(p)
+    _add_audit_subparser(subs)
 
     # ── update ────────────────────────────────────────────────────────────────
     p = subs.add_parser("update", add_help=False, help="Run lock, then sync.")
@@ -1132,10 +1474,13 @@ def build_parser():
     _add_scripts_parser(subs)
 
     # ── verify ────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "verify", add_help=False, help="Verify the hash in Pipfile.lock is up-to-date."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
+    _add_verify_subparser(subs)
+
+    # ── sbom ─────────────────────────────────────────────────────────────────
+    _add_sbom_subparser(subs)
+
+    # ── attest ───────────────────────────────────────────────────────────────
+    _add_attest_subparser(subs)
 
     # ── requirements ──────────────────────────────────────────────────────────
     p = subs.add_parser(
@@ -1160,19 +1505,13 @@ def build_parser():
     p.add_argument("--no-lock", dest="no_lock", action="store_true", default=False)
     _add_pypi_mirror_option(p)
 
-    # ── pylock ────────────────────────────────────────────────────────────────
-    p = subs.add_parser(
-        "pylock", add_help=False, help="Manage PEP 751 pylock.toml files."
-    )
-    p.add_argument("-h", "--help", dest="help", action="store_true", default=False)
-    p.add_argument("--generate", action="store_true", default=False)
-    p.add_argument(
-        "--from-pyproject", dest="from_pyproject", action="store_true", default=False
-    )
-    p.add_argument("--validate", action="store_true", default=False)
-    p.add_argument("--output", "-o", dest="output", default=None)
-    p.add_argument("--dev-groups", dest="dev_groups", default="dev")
-    _add_common_options(p)
+    _add_pylock_subparser(subs)
+
+    # ── build ───────────────────────────────────────────────────────────────
+    _add_build_subparser(subs)
+
+    # ── publish ──────────────────────────────────────────────────────────────
+    _add_publish_subparser(subs)
 
     return parser
 
@@ -1286,11 +1625,40 @@ def build_state(args):
     raw_categories = getattr(args, "categories", None)
     if raw_categories:
         state.installstate.categories = parse_categories(raw_categories)
+    state.installstate.extras = getattr(args, "extras", None)
 
     # ── LockOptions ──────────────────────────────────────────────────────────
     state.lockoptions.dev_only = bool(getattr(args, "dev_only", None))
 
     return state
+
+
+def apply_extra_categories(args, state):
+    """Add the ``--extras`` names to the categories of a Pipfile project.
+
+    A ``pyproject.toml`` or ``pylock.toml`` can define an extra and a
+    dependency group with the same name, so ``--extras`` must not select
+    groups there.  ``installstate.extras`` keeps the names as given.
+    """
+    project, installstate = state.project, state.installstate
+    extras = parse_categories(installstate.extras)
+    if not extras:
+        return
+    if Path(project.pipfile.location).name == "pyproject.toml":
+        return
+    if not project.pipfile.exists and project.lockfile.uses_pylock:
+        return
+    # --extras adds to the default selection. With --dev, install and
+    # uninstall write to [dev-packages] only, and do_install itself adds
+    # [packages] when it installs. sync uses the list as it is.
+    if not installstate.dev:
+        selected = ["packages"]
+    elif args.command == "sync":
+        selected = ["packages", "dev-packages"]
+    else:
+        selected = ["dev-packages"]
+    selected += installstate.categories + extras
+    installstate.categories = list(dict.fromkeys(selected))
 
 
 def apply_default_categories(args, state):

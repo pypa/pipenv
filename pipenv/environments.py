@@ -366,6 +366,12 @@ class Setting:
         [Requests docs](https://requests.readthedocs.io/en/latest/user/advanced/#timeouts).
         """
 
+        self.PIPENV_VENV_IN_RAM = get_from_env("VENV_IN_RAM", default=False)
+        """Use a disposable virtualenv on an existing Linux tmpfs."""
+
+        self.PIPENV_COMPILE_BYTECODE = os.environ.get("PIPENV_COMPILE_BYTECODE")
+        """Override the Pipfile compile_bytecode setting (eager or deferred)."""
+
         self.PIPENV_VENV_IN_PROJECT = get_from_env("VENV_IN_PROJECT")
         """ When set True, will create or use the ``.venv`` in your project directory.
         When Set False, will ignore the .venv in your project directory even if it exists.
@@ -466,20 +472,7 @@ class Setting:
         # Internal, for testing the resolver without using subprocess
         self.PIPENV_RESOLVER_PARENT_PYTHON = get_from_env("RESOLVER_PARENT_PYTHON")
 
-        # T_F.5: pluggable resolver backend selection.
-        #
-        # ``PIPENV_RESOLVER`` selects which resolver backend pipenv
-        # dispatches to.  The precedence chain is:
-        #
-        #     CLI ``--resolver NAME`` > ``PIPENV_RESOLVER`` env var >
-        #     ``[pipenv] resolver`` in Pipfile > default (``"pip"``).
-        #
-        # T_F.5 in this PR is scaffolding only (see the maintainer
-        # sign-off in ``docs/dev/initiative-f-backends-design.md``,
-        # 2026-05-12).  The only backend shipped is ``"pip"``; selecting
-        # an unknown backend yields a structured ``InternalError``
-        # response with a clear message.  Future releases will register
-        # additional backends.
+        # The environment override takes precedence over the Pipfile.
         self.PIPENV_RESOLVER = get_from_env("RESOLVER", check_for_negation=False)
 
         _resolver_timeout_raw = get_from_env(

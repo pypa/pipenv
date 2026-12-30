@@ -1,5 +1,4 @@
 import contextlib
-import os
 import sys
 import traceback
 from pathlib import Path
@@ -8,6 +7,7 @@ from pipenv.exceptions import ResolutionFailure
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.manifest_routing import is_pyproject_backed
 from pipenv.utils import err
+from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
     disjoint_platforms,
     filter_disjoint_platform_constraints,
@@ -492,6 +492,7 @@ def _lock_optional_dependencies(
     return locked, (lockfile.get("default", {}) if locked else None)
 
 
+@traced("lock")
 def do_lock(project, ctx: RoutineContext):
     """Executes the freeze functionality.
 
@@ -500,6 +501,8 @@ def do_lock(project, ctx: RoutineContext):
     ``write`` / ``quiet`` / ``pypi_mirror`` / ``categories`` /
     ``extra_pip_args``).
     """
+    from pipenv.utils.resolver import _selected_backend_for_request
+
     target = ctx.target_env
     policy = ctx.install_policy
     sel = ctx.package_selection
@@ -514,35 +517,7 @@ def do_lock(project, ctx: RoutineContext):
     extra_pip_args = list(exec_opts.extra_pip_args) if exec_opts.extra_pip_args else None
     categories = list(sel.categories) if sel.categories else None
 
-    # T_PLUMBING (Initiative G phase 3): backend selection.
-    #
-    # Precedence (matching :func:`pipenv.resolver.core._selected_backend_name`
-    # but evaluated parent-side so the choice can ride on the typed
-    # ``ResolverRequest.options.backend`` field):
-    #
-    #     1. CLI flag (``--backend NAME`` or back-compat ``--resolver NAME``)
-    #        → ``ctx.execution_options.resolver``
-    #     2. ``[pipenv] resolver_backend`` Pipfile setting (T_PLUMBING)
-    #     3. ``[pipenv] resolver`` Pipfile setting (T_F.5 back-compat)
-    #     4. ``None`` (== empty wire sentinel) — the dispatcher's
-    #        env/Pipfile/default chain in the child / in-process branch
-    #        still applies.
-    #
-    # We do NOT default to ``"pip"`` here: the empty wire sentinel keeps
-    # the default-path resolve byte-identical to today (no
-    # ``ResolverOptions.backend`` field set on the request, so
-    # ``ResolverRequest.to_json_dict`` strips it).
-    resolver_backend = exec_opts.resolver
-    if not resolver_backend:
-        try:
-            resolver_backend = project.settings.get("resolver_backend") or None
-        except Exception:  # noqa: BLE001 — Pipfile-read failure defers to default
-            resolver_backend = None
-    if not resolver_backend:
-        try:
-            resolver_backend = project.settings.get("resolver") or None
-        except Exception:  # noqa: BLE001
-            resolver_backend = None
+    resolver_backend = _selected_backend_for_request(project, exec_opts.resolver)
 
     # T17: ``--clear`` must invalidate our parsed-manifest cache in
     # addition to pip's HTTP/resolution caches.  Runs at the top of
@@ -583,16 +558,12 @@ def do_lock(project, ctx: RoutineContext):
             if not hasattr(v, "keys"):
                 del lockfile[category][k]
 
-    # Fan out top-level index lookups for pure-Python resolves.  The
-    # backend consumes the parsed cache; pip remains opt-in.  Best-effort:
-    # failures fall through to normal resolution, and --clear skips it.
+    # The pure-Python backend consumes the parsed index cache.
     _prefetch_index_manifests_if_enabled(
         project,
         lockfile_categories,
         clear=clear,
-        default_enabled=(
-            (resolver_backend or os.environ.get("PIPENV_RESOLVER")) == "pure-python"
-        ),
+        default_enabled=resolver_backend == "pure-python",
     )
 
     # Determine whether to enforce default constraints on non-default categories.
@@ -617,6 +588,13 @@ def do_lock(project, ctx: RoutineContext):
         quiet=quiet,
     )
 
+    from pipenv.utils.resolver import (
+        LockContext,
+        _get_cool_down_cutoff,
+        venv_resolve_deps,
+    )
+
+    lock_context = LockContext(_get_cool_down_cutoff(project))
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
         if category == "default" and default_locked_with_extras:
@@ -662,8 +640,6 @@ def do_lock(project, ctx: RoutineContext):
             # with) and unchanged for non-default categories.
             continue
 
-        from pipenv.utils.resolver import venv_resolve_deps
-
         # For non-default categories, pass resolved default deps as constraints
         # so the resolver produces compatible version pins.
         category_default_deps = None
@@ -692,13 +668,8 @@ def do_lock(project, ctx: RoutineContext):
                 old_lock_data=old_lock_data,
                 extra_pip_args=extra_pip_args,
                 resolved_default_deps=category_default_deps,
-                # T_PLUMBING (Initiative G phase 3): pass the resolved
-                # backend name down to the resolver-subprocess argv /
-                # in-process driver.  ``None`` is the "not specified"
-                # sentinel; the wire-shape stays empty-string so the
-                # default ``--backend pip``-or-unset path is
-                # byte-identical to today.
                 resolver_backend=resolver_backend,
+                lock_context=lock_context,
             )
         except RuntimeError:
             sys.exit(1)
@@ -726,20 +697,32 @@ def do_lock(project, ctx: RoutineContext):
             if lockfile.get(category):
                 lockfile[category].update(
                     overwrite_with_default(
-                        lockfile.get("default", {}), lockfile[category]
+                        lockfile.get("default", {}),
+                        lockfile[category],
+                        dev_statuses=lock_context.statuses.get(category),
                     )
                 )
+    # Several categories can lock the same project. Keep stdout machine-readable.
+    lock_statuses = {
+        name: status
+        for category, statuses in lock_context.statuses.items()
+        for name, status in statuses.items()
+        if name in lockfile.get(category, {})
+    }
+    for name, status in sorted(lock_statuses.items()):
+        err.print(f"Warning: {name} is {status}.", markup=False, emoji=False)
     if write:
         lockfile.update({"_meta": project.lockfile.meta()})
         from pipenv.utils.pylock import PylockError
 
         try:
-            project.lockfile.write(lockfile)
+            with span("write"):
+                project.lockfile.write(lockfile)
         except PylockError:
             sys.exit(1)
         if not quiet:
             lock_name = (
-                os.path.basename(project.lockfile.pylock_output_path)
+                Path(project.lockfile.pylock_output_path).name
                 if project.settings.pylock_only
                 else "Pipfile.lock"
             )
@@ -752,8 +735,11 @@ def do_lock(project, ctx: RoutineContext):
     return None
 
 
-def overwrite_with_default(default, dev):
+def overwrite_with_default(default, dev, *, dev_statuses=None):
     for pkg in set(dev) & set(default):
         if not disjoint_platforms(default[pkg], dev[pkg]):
             dev[pkg] = default[pkg]
+            # The replaced source's status no longer applies to this pin.
+            if dev_statuses is not None:
+                dev_statuses.pop(pkg, None)
     return dev

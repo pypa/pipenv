@@ -1,11 +1,11 @@
 # Resolver Backends
 
-Pipenv resolves your `Pipfile` into a `Pipfile.lock` using a pluggable resolver backend. The backend decides *how* dependencies are resolved; the lockfile it produces has the same format whichever backend you use.
+Pipenv resolves your `Pipfile` into a lock file using a pluggable resolver backend. The backend decides *how* dependencies are resolved; the lockfile it produces has the same format whichever backend you use.
 
 | Backend | Description |
 |---------|-------------|
-| `pip` | The default. Pipenv's vendored, patched copy of pip's resolver. |
-| `pure-python` | An in-tree resolver that reads index metadata directly. |
+| `pure-python` | The default as of Pipenv 2027. An in-tree resolver that reads index metadata directly. |
+| `pip` | Pipenv's vendored, patched copy of pip's resolver. |
 | `uv` | Delegates resolution to [uv](https://docs.astral.sh/uv/), a fast resolver written in Rust. Requires `uv` on your `$PATH`. |
 
 ## Selecting a Backend
@@ -32,9 +32,17 @@ In order of precedence:
    resolver_backend = "uv"
    ```
 
-If none of these is set, the `pip` backend is used.
+If none of these is set, Pipenv uses `pure-python`. To use the previous
+default for one lock, run `pipenv lock --backend pip`. To keep using it for
+a project, set `resolver_backend = "pip"` in the `[pipenv]` section of its
+`Pipfile`.
 
 ## The pure-python Backend
+
+Upgrading Pipenv does not require regenerating a committed `Pipfile.lock`.
+Use `pipenv sync` to install its pins. An explicit relock can add source
+metadata such as `"index": "pypi"` to transitive packages, even when their
+versions and hashes stay the same.
 
 The pure-python backend resolves dependencies with Pipenv's own in-tree
 resolver, reading the configured indexes' simple (PEP 503/691) metadata.
@@ -50,6 +58,14 @@ subdirectories, extras and markers. The lockfile records them as
 If a direct reference cannot be prepared (e.g. the VCS or archive cannot
 be fetched, or its metadata cannot be built), the lock fails with a
 `--backend pip` hint instead of silently falling back.
+
+When the index reports a [PEP 792](https://peps.python.org/pep-0792/) project
+status, `pipenv lock --backend pure-python` warns on stderr once per archived
+or deprecated project, even if several categories use it.
+This does not affect version selection or lockfile contents.
+If a quarantined project has no available files, the resolution error includes
+the index's reason when provided.
+The pip and uv backends retain their own reporting behavior.
 
 ## The uv Backend
 

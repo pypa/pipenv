@@ -1,94 +1,125 @@
 """Select audit inputs and persist verified replacement locks."""
 
-import re
 from pathlib import Path
 
-from pipenv.patched.pip._vendor.packaging.markers import Marker
-from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
-from pipenv.patched.pip._vendor.packaging.version import Version
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.utils import err
-from pipenv.utils.dependencies import (
-    get_lockfile_section_using_pipfile_category,
-    parse_categories,
-    requirement_from_lockfile,
+from pipenv.utils.dependencies import requirement_from_lockfile
+from pipenv.utils.supply_chain import (
+    SUPPORTED_DIGEST_ALGORITHMS,
+    SupplyChainError,
+    requirement_lines,
+    select_inventory,
 )
-
-
-def _sections(lock, categories):
-    available = [key for key in lock if key != "_meta"]
-    if not available:
-        raise ValueError("Lock contains no dependency categories.")
-    selected = [
-        get_lockfile_section_using_pipfile_category(key)
-        for key in parse_categories(categories)
-    ]
-    if categories and not selected:
-        raise ValueError("Select at least one lock category.")
-    for key in dict.fromkeys(selected or available):
-        if key not in available or not isinstance(lock[key], dict):
-            raise ValueError(f"Unknown or invalid lock category: {key}")
-        yield lock[key]
 
 
 def locked_requirements(
     lock, categories, environment, skip_editable, require_hashes, no_deps=False
 ):
-    """Return applicable pins without consulting package indexes or executing builds."""
-    include_hashes = require_hashes or not no_deps
-    pins = {}
-    for section in _sections(lock, categories):
-        for name, entry in section.items():
-            if isinstance(entry, str):
-                entry = {"version": "==" + entry.removeprefix("==")}
-            if skip_editable and entry.get("editable"):
-                continue
-            if any(
-                entry.get(key) and not Marker(entry[key]).evaluate(environment)
-                for key in ("markers", "os_markers")
-            ):
-                continue
-            version = entry.get("version", "")
-            if not version.startswith("==") or "*" in version:
-                raise ValueError(
-                    f"Cannot audit {name} without an exact locked version. "
-                    "Select other categories or audit the installed environment."
-                )
-            key = canonicalize_name(name, validate=True)
-            pin = Version(version[2:])
-            if key in pins and pins[key]["version"] != pin:
-                raise ValueError(
-                    f"Conflicting locked versions of {name}. "
-                    "Audit each category separately with --categories."
-                )
-            hashes = pins.setdefault(key, {"version": pin, "hashes": set()})["hashes"]
-            values = entry.get("hashes", [])
-            if not isinstance(values, list) or any(
-                not isinstance(value, str)
-                or not re.fullmatch(r"[a-zA-Z0-9_-]+:[a-fA-F0-9]+", value)
-                for value in values
-            ):
-                raise ValueError(f"Invalid locked hashes for {name}.")
-            if require_hashes and not values:
-                raise ValueError(f"Missing locked hashes for {name}.")
-            if include_hashes:
-                hashes.update(values)
-
-    # pip-audit treats any hash as enabling hash mode for the entire input.
-    hashed = include_hashes and all(entry["hashes"] for entry in pins.values())
-    if not hashed and any(entry["hashes"] for entry in pins.values()):
-        err.print("Some pins have no hashes. Auditing exact versions only.")
-
-    lines = []
-    for name, pin_data in pins.items():
-        entry = {"version": f"=={pin_data['version']}"}
-        if hashed:
-            entry["hashes"] = sorted(pin_data["hashes"])
-        lines.append(requirement_from_lockfile(name, entry))
-    return lines, hashed
+    """Return applicable pins without consulting package indexes or builds."""
+    return requirement_lines(
+        lock,
+        categories,
+        environment,
+        skip_editable,
+        require_hashes=require_hashes,
+        no_deps=no_deps,
+    )
 
 
 def locked_command(command, path, lock, **options):
     lines, hashed = locked_requirements(lock, **options)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return [
+        *command,
+        "-r",
+        str(path),
+        "--disable-pip",
+        "--require-hashes" if hashed else "--no-deps",
+    ]
+
+
+def inventory_requirement_lines(inventory, require_hashes, no_deps=False):
+    """Render requirement lines from an inventory, pip-hash style.
+
+    Mirrors ``requirement_lines`` semantics: when hash mode is requested and
+    every selected entry carries at least one usable (sha256/384/512) digest,
+    every line carries ``--hash=`` and the result reports ``hashed=True``; if
+    any digest is missing or unsupported, none do and the caller audits exact
+    pins only. Selection errors raise :class:`SupplyChainError` (exit-2
+    family) instead of the ``ValueError`` used by the Pipfile.lock path.
+    """
+    include_hashes = require_hashes or not no_deps
+    per_entry = []
+    for entry in inventory.entries:
+        digests = sorted(
+            f"{algo}:{digest}"
+            for algo, values in entry.hashes.items()
+            if algo in SUPPORTED_DIGEST_ALGORITHMS
+            for digest in values
+        )
+        per_entry.append((entry, digests))
+    hashed = include_hashes and all(digests for _, digests in per_entry)
+    if include_hashes and not hashed and any(digests for _, digests in per_entry):
+        err.print("Some pins have no hashes. Auditing exact versions only.")
+    lines = []
+    for entry, digests in per_entry:
+        version = entry.version or ""
+        try:
+            Version(version)
+        except InvalidVersion:
+            raise SupplyChainError(
+                f"Cannot audit {entry.name}: locked version {version!r} is not "
+                "an exact version. Audit each category separately or pin an "
+                "exact version in the lock file."
+            ) from None
+        info = {"version": f"=={version}"}
+        if entry.markers:
+            info["markers"] = entry.markers
+        if hashed:
+            info["hashes"] = digests
+        lines.append(requirement_from_lockfile(entry.name, info))
+    return lines, hashed
+
+
+def locked_requirements_for_lockfile(
+    lock_path, categories, environment, skip_editable, require_hashes, no_deps=False
+):
+    """Return requirement lines for an explicit lock file (no project needed).
+
+    Format detection and selection are delegated to ``select_inventory``;
+    failures there (missing file, directory, ``-``, unknown group,
+    environment mismatch, unparseable lock) raise ``SupplyChainError``.
+    """
+    inventory = select_inventory(
+        lock_path=lock_path,
+        environment=environment,
+        categories=categories or None,
+        skip_editable=skip_editable,
+    )
+    return inventory_requirement_lines(inventory, require_hashes, no_deps=no_deps)
+
+
+def locked_command_for_lockfile(
+    command,
+    path,
+    lock_path,
+    *,
+    categories,
+    environment,
+    skip_editable,
+    require_hashes,
+    no_deps=False,
+):
+    """Build the pip-audit command for an explicit lock file."""
+    lines, hashed = locked_requirements_for_lockfile(
+        lock_path,
+        categories,
+        environment,
+        skip_editable,
+        require_hashes,
+        no_deps=no_deps,
+    )
     path.write_text("\n".join(lines), encoding="utf-8")
     return [
         *command,

@@ -117,7 +117,7 @@ Features
 -   Automatically adds/removes packages to a `Pipfile` when they are installed/uninstalled.
 -   Automatically loads `.env` files, if they exist.
 
-For command reference, see [Commands](https://pipenv.pypa.io/en/latest/commands/).
+For command reference, see [Commands](https://pipenv.pypa.io/en/latest/commands.html).
 
 ### Basic Concepts
 

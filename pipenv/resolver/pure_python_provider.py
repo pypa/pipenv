@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace as _dataclass_replace
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
@@ -61,6 +62,16 @@ __all__ = ["PurePythonProvider", "_SdistEncountered", "_drive_resolver"]
 # Wheels for one release share an immutable version across platforms,
 # candidate filtering, sorting and backtracking.
 _parsed_version = lru_cache(maxsize=4096)(Version)
+
+
+def _uploaded_too_recently(candidate, cutoff: datetime) -> bool:
+    """Match pip's strict cutoff while retaining files without an upload time."""
+    uploaded = getattr(candidate, "upload_time", None)
+    if uploaded is None:
+        return False
+    if uploaded.tzinfo is None:
+        uploaded = uploaded.replace(tzinfo=UTC)
+    return uploaded >= cutoff
 
 
 def _strip_extra_clauses(marker: Marker) -> Marker | None:
@@ -234,6 +245,7 @@ class PurePythonProvider(AbstractProvider):
         index_urls: Sequence[str] = ("https://pypi.org/simple",),
         restricted_indexes: Mapping[str, tuple[str, ...]] | None = None,
         allow_prereleases: bool = False,
+        cool_down_cutoff: datetime | None = None,
         constraints: Mapping[str, Requirement] | None = None,
         direct_refs: dict[Identifier, PreparedDirectRef] | None = None,
         # Called with ``(parsed_requirement, parent_name)`` for each
@@ -266,6 +278,7 @@ class PurePythonProvider(AbstractProvider):
         # specifier itself opts in (e.g. ``>=2.0a1``) — same semantics
         # as pip's ``--pre``.
         self._allow_prereleases: bool = bool(allow_prereleases)
+        self._cool_down_cutoff = cool_down_cutoff
         # T_PARITY_REAL extras-work follow-up (2026-05-13): track
         # conflict-promotion state across :meth:`narrow_requirement_selection`
         # calls.  Mirrors pip's ``_conflict_counts`` /
@@ -305,6 +318,9 @@ class PurePythonProvider(AbstractProvider):
         # ``_collect_cached_candidates``; first index wins when the same
         # artefact is served by several indexes).
         self._provenance: dict[Any, str] = {}
+        # Keep the exact index listings used by this resolve. Another process
+        # can clear or replace the disk cache before the lock is written.
+        self._manifests: dict[tuple[str, str], Any] = {}
         # Per-resolve snapshot of parsed manifest candidates, keyed by
         # project name.  ``find_matches`` runs for the same identifier on
         # every backtracking round; re-reading and re-parsing the on-disk
@@ -476,6 +492,11 @@ class PurePythonProvider(AbstractProvider):
         seen: set[tuple[str, str, str]] = set()
         unique: list[Any] = []
         for cand in cached:
+            # A newly uploaded wheel must not hide an older sdist.
+            if self._cool_down_cutoff and _uploaded_too_recently(
+                cand, self._cool_down_cutoff
+            ):
+                continue
             key = (cand.name, cand.version, cand.filename)
             if key in seen:
                 continue
@@ -632,6 +653,7 @@ class PurePythonProvider(AbstractProvider):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
+            self._manifests[index_url, name] = manifest
             # With one source the lock translator already defaults to
             # that index. Avoid hashing every artifact just to repeat it.
             if len(self._index_urls) > 1:

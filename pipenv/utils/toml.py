@@ -129,7 +129,14 @@ def convert_toml_outline_tables(parsed: TOMLDocument, project) -> TOMLDocument:
                 # by tomlkit's Container and does not add a dict entry).
                 result.append(key, value)
                 continue
-            if hasattr(value, "keys") and not isinstance(value, InlineTable):
+            if key.is_dotted():
+                # `pkg.version` and `pkg.extras` are items of their own in the
+                # body: write one inline table with all fields of the package.
+                if key.key not in result:
+                    table = tomlkit.inline_table()
+                    table.update(section[key.key])
+                    result.append(key.key, table)
+            elif hasattr(value, "keys") and not isinstance(value, InlineTable):
                 table = tomlkit.inline_table()
                 table.update(value.value)
                 key.sep = " = "  # add separator because it did not exist before

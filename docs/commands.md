@@ -16,6 +16,8 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 | `update` | Update dependencies and install them (lock + sync) |
 | `upgrade` | Update the lock of specified dependencies without installing |
 | `check` | Check for security vulnerabilities and PEP 508 compliance (use `--scan` for enhanced scanning) |
+| `audit` | Audit locked dependencies for known vulnerabilities via pip-audit |
+| `sbom` | Emit a CycloneDX JSON SBOM of the locked dependencies |
 | `shell` | Spawn a shell within the virtual environment |
 | `run` | Run a command within the virtual environment |
 | `graph` | Display dependency graph information |
@@ -25,6 +27,8 @@ This document provides a comprehensive reference for all Pipenv commands, includ
 | `requirements` | Generate a requirements.txt from Pipfile.lock |
 | `scripts` | List scripts defined in the environment |
 | `open` | Open a Python module in your editor |
+| `build` | Build source and wheel distributions for the project |
+| `publish` | Upload distributions to a package index |
 
 ## init
 
@@ -399,6 +403,7 @@ $ pipenv update --outdated
 | Option | Description |
 |--------|-------------|
 | `--outdated` | List out-of-date dependencies |
+| `--lock-only` | Update the lock file without installing the updated packages |
 | `--dev` | Update development packages |
 | `--categories` | Update packages in specified categories |
 
@@ -481,6 +486,52 @@ $ pipenv check --output json
 | `--scan` | Enable the newer version of the check command with improved functionality. |
 
 **Note**: The legacy check implementation is deprecated and will be removed in v2027.0.0. Use `pipenv audit` for vulnerability scanning, or use `pipenv check --scan` to run Safety's newer scan command during the transition.
+
+## sbom
+
+The `sbom` command emits a CycloneDX 1.6 JSON document of the locked dependencies for the target interpreter. Diagnostics go to stderr; the document goes to stdout, or to `--output-file` (written atomically). The SBOM describes the *planned* environment recorded in the lock — never an attestation of origin. See [Supply Chain Security](supply-chain.md).
+
+### Basic Usage
+
+```bash
+$ pipenv sbom
+$ pipenv sbom --lockfile pylock.toml
+$ pipenv sbom --lockfile pylock.toml --output-file sbom.json
+$ pipenv sbom --strict
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--all-groups` | Include all groups instead of the lock defaults. |
+| `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
+| `--categories CATEGORIES` | Space/comma-separated list of dependency categories to include. |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select. |
+| `--output-file PATH` | Write the SBOM to `PATH` atomically instead of stdout; on any failure no file is created or overwritten. |
+| `--strict` | Emit nothing and exit 2 when any locked entry has unverifiable evidence. |
+| `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
+| `--require-immutable-refs` | Require VCS references to be full commit SHAs; branch and tag refs are treated as mutable. |
+| `--require-hashes` | Require a usable recorded digest (sha256/sha384/sha512) for every recorded artifact. |
+
+Exit codes: `0` ok, `1` policy violation, `2` usage error or incomplete evaluation.
+
+## audit
+
+The `audit` command audits dependencies for known vulnerabilities using pip-audit. With `--locked` it audits the versions recorded in the lock instead of the installed environment.
+
+### Basic Usage
+
+```bash
+$ pipenv audit
+$ pipenv audit --locked
+$ pipenv audit --locked --lockfile pylock.toml
+```
+
+`--lockfile PATH` audits an explicit lock file instead of the project lock and works without a project. Outside a project, pip-audit is probed with the current interpreter and is never auto-installed; if it is missing the command exits with code 2 and a message naming pip-audit. `[pipenv] audit_ignore` is ignored without a project; only CLI `--ignore` applies. `--fix` is rejected with `--lockfile` (exit code 2).
+
+Exit codes: `0` ok, `1` vulnerabilities found, `2` usage error or incomplete evaluation. Selection, parse and environment errors map to exit 2.
 
 ## run
 
@@ -566,7 +617,7 @@ $ pipenv graph --reverse
 
 ## requirements
 
-The `requirements` command generates a requirements.txt file from your Pipfile.lock.
+The `requirements` command prints your locked packages in requirements.txt format. It needs a lock file (Pipfile.lock or a pylock file), unless you use `--no-lock` to read the Pipfile instead.
 
 ### Basic Usage
 
@@ -665,6 +716,31 @@ $ pipenv verify
 
 This command is useful in CI/CD pipelines to ensure that the lock file is synchronized with the Pipfile before deployment.
 
+### Verifying a wheelhouse
+
+`--artifacts DIR` verifies every recorded artifact of the selected locked dependencies against the wheels in the top level of `DIR`, instead of checking the lock freshness. The check is wheel-only: an sdist never satisfies a requirement. Foreign-platform wheels are hash-checked but do not satisfy an entry; entries whose recorded wheels are all foreign-platform report `not-applicable`. Legacy `Pipfile.lock` entries report package-level digest membership (the lock records no filenames). The directory itself is never modified.
+
+```bash
+$ pipenv verify --artifacts dist/wheels --lockfile pylock.toml
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--artifacts DIR` | Verify the wheelhouse directory `DIR` (top level only) against the lock instead of checking the `Pipfile.lock` hash. Requires `--lockfile` outside a project. |
+| `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. |
+| `--all-groups` | Include all groups instead of the lock defaults. |
+| `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
+| `--categories CATEGORIES` | Space/comma-separated list of dependency categories. |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select. |
+| `--strict` | Exit 2 when any locked entry has unverifiable evidence; unrelated/invalid wheelhouse files also fail (exit 1). |
+| `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
+| `--require-immutable-refs` | Require VCS references to be full commit SHAs; branch and tag refs are treated as mutable. |
+| `--require-hashes` | Require a usable recorded digest (sha256/sha384/sha512) for every recorded artifact. |
+
+Bare `pipenv verify` (no `--artifacts`) is unchanged. With no `--artifacts`, the supply-chain flags exit with code 2. Exit codes: `0` ok, `1` a check failed (missing, mismatch, filename-mismatch, rejected file, or unrelated/invalid file under `--strict`), `2` usage error or incomplete evaluation.
+
 ## scripts
 
 The `scripts` command lists scripts defined in the current environment configuration.
@@ -694,3 +770,104 @@ $ pipenv open requests
 ```
 
 **Note**: This command uses the `EDITOR` environment variable to determine which editor to use.
+
+## build
+
+The `build` command builds distributions for the project using the build backend declared in `pyproject.toml`. By default it builds an sdist and then a wheel from that sdist (the default behavior of PyPA `build`), writing the artifacts to `dist/`. It never reads the Pipfile or lock file, and never runs your package's install-time dependencies.
+
+Builds stage into a temporary `<outdir>/.pipenv-build-*` directory and are moved into place only after every artifact validates. Pre-existing files in the output directory with the same bytes are silently replaced; files with different bytes abort the whole build before anything is moved; unrelated files are never touched. Every build — successful or failed — invalidates the saved selection used by `pipenv publish`.
+
+### Basic Usage
+
+```bash
+$ pipenv build
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--wheel-only` | Build only a wheel (mutually exclusive with `--sdist-only`) |
+| `--sdist-only` | Build only an sdist (mutually exclusive with `--wheel-only`) |
+| `--outdir` | Directory to write the built distributions to (default: `dist`) |
+| `--no-isolation` | Build without an isolated environment; build dependencies must be preinstalled |
+| `--json` | Emit the result as JSON on stdout (logs stay on stderr) |
+
+### Examples
+
+Build an sdist and a wheel:
+
+```bash
+$ pipenv build
+```
+
+Build only a wheel into a custom directory:
+
+```bash
+$ pipenv build --wheel-only --outdir out
+```
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Build succeeded |
+| `1` | Build or validation failure |
+| `2` | Usage error (for example, `--wheel-only` combined with `--sdist-only`) |
+
+Requires [PyPA `build`](https://build.pypa.io/) to be installed (`python -m pip install build`). See [Publishing](publishing.md) for the full guide.
+
+## publish
+
+The `publish` command uploads distributions to a package index via Twine. With no arguments it uploads the saved selection recorded by the last `pipenv build`; with explicit paths it uploads exactly those files (pipenv never globs `dist/` for you). HTTPS is required for remote hosts; pipenv never derives the target from your configured package index.
+
+### Basic Usage
+
+```bash
+$ pipenv publish [files...]
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `PATH...` | Distribution files to upload; with no paths the saved build selection is used |
+| `--repository` | Named repository — a built-in name (`pypi`, `testpypi`) or a section in `.pypirc` |
+| `--repository-url` | Direct URL of the repository (mutually exclusive with `--repository`) |
+| `--config-file` | Path to a twine configuration file (default: `~/.pypirc`, or `TWINE_CONFIG_FILE`) |
+| `--dry-run` | Check the distributions and show what would be uploaded, without uploading; performs no network or credential access |
+| `--skip-existing` | Skip files that already exist on the index (`upload.pypi.org` / `test.pypi.org` only) |
+| `--non-interactive` | Never prompt; fail instead of asking for confirmation |
+| `--build` | Build first, then publish the freshly built distributions (interactive only; rejected with `--dry-run`, explicit paths, or `--non-interactive`) |
+| `--json` | Emit the result as JSON on stdout (logs stay on stderr) |
+
+### Examples
+
+Preview the upload without uploading anything:
+
+```bash
+$ pipenv publish --dry-run
+```
+
+Upload the saved build selection to TestPyPI, then to PyPI:
+
+```bash
+$ pipenv publish --repository testpypi
+$ pipenv publish --repository pypi
+```
+
+Upload explicit files:
+
+```bash
+$ pipenv publish dist/pkg-1.0.tar.gz dist/pkg-1.0-py3-none-any.whl
+```
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | All files uploaded (or skipped via `--skip-existing`), or the dry run completed |
+| `1` | Failure — `twine check` failed, upload failed, selected files changed before upload, `twine` missing, or unparseable Twine output |
+| `2` | Usage/selection error — conflicting options, nothing selected, saved selection failed verification, bad repository configuration, insecure URL, `--skip-existing` for a non-PyPI host, or the confirmation was refused |
+
+Requires [Twine](https://twine.readthedocs.io/) (`python -m pip install twine`). Credentials are resolved by Twine from keyring, `.pypirc`, or `TWINE_*` environment variables and are never stored or printed by pipenv. See [Publishing](publishing.md) for the full guide, including CI usage and the saved-selection model.

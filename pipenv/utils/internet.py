@@ -154,6 +154,21 @@ def download_file(url, filename, max_retries=1):
                 f.write(chunk)
 
 
+def _extract_host_port(url):
+    parsed = _urllib3_util().parse_url(url)
+    host = parsed.host
+    if not host:
+        return None, None
+    if "$" in host:
+        _, sep, rest = url.partition("//")
+        authority = re.split(r"[/?#]", rest if sep else url, maxsplit=1)[0]
+        hostport = authority.rpartition("@")[2]
+        start = hostport.lower().rfind(host)
+        if start != -1:
+            host = hostport[start : start + len(host)]
+    return host, parsed.port
+
+
 def get_host_and_port(url):
     """Get the host, or the host:port pair if port is explicitly included, for the given URL.
 
@@ -174,8 +189,8 @@ def get_host_and_port(url):
     :param url: the URL string to parse
     :return: a string with the host:port pair if the URL includes port number explicitly; otherwise, returns host only
     """
-    url = _urllib3_util().parse_url(url)
-    return f"{url.host}:{url.port}" if url.port else url.host
+    host, port = _extract_host_port(url)
+    return f"{host}:{port}" if host and port else host
 
 
 def get_url_name(url):
@@ -196,16 +211,16 @@ def is_url_equal(url: str, other_url: str) -> bool:
     Compare two urls by scheme, host, and path, ignoring auth
 
     :param str url: The initial URL to compare
-    :param str url: Second url to compare to the first
+    :param str other_url: The second URL to compare
     :return: Whether the URLs are equal without **auth**, **query**, and **fragment**
     :rtype: bool
 
     >>> is_url_equal("https://user:pass@mydomain.com/some/path?some_query",
-                     "https://user2:pass2@mydomain.com/some/path")
+    ...                  "https://user2:pass2@mydomain.com/some/path")
     True
 
     >>> is_url_equal("https://user:pass@mydomain.com/some/path?some_query",
-                 "https://mydomain.com/some?some_query")
+    ...                  "https://mydomain.com/some?some_query")
     False
     """
     if not isinstance(url, str):

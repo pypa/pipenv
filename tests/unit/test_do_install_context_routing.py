@@ -123,6 +123,26 @@ class TestDoInstallFlagRouting:
         )
         assert deps_ctx.package_selection.dev is True
 
+    def test_dev_installs_selected_categories_too(
+        self, project_stub, patch_install_pipeline
+    ):
+        from pipenv.routines.install import do_install
+
+        ctx = RoutineContext.from_cli(dev=True, categories=("dev-packages", "web"))
+        do_install(project_stub, ctx)
+
+        def categories(helper):
+            helper_ctx = patch_install_pipeline[helper].call_args.args[1]
+            return helper_ctx.package_selection.categories
+
+        assert categories("do_install_dependencies") == (
+            "packages",
+            "dev-packages",
+            "web",
+        )
+        # A new package must not be added to [packages].
+        assert categories("handle_new_packages") == ("dev-packages", "web")
+
     def test_explicit_categories_override_default(
         self, project_stub, patch_install_pipeline
     ):
@@ -623,3 +643,17 @@ def test_failed_install_does_not_rewrite_untouched_locks(
         do_install(install_project, RoutineContext.from_cli(**flags))
     assert [path.stat().st_mtime_ns for path in locks] == before
     assert [path.read_bytes() for path in locks] == [b"original", b"original"]
+
+
+@pytest.mark.parametrize("resolver", ["uv", "pure-python", None])
+def test_install_forwards_resolver_to_package_update(tmp_path, monkeypatch, resolver):
+    from pipenv.routines.install import handle_new_packages
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    project = Project(chdir=False)
+    ctx = RoutineContext.from_cli(packages=("six",), resolver=resolver)
+    with mock.patch("pipenv.routines.update.do_update") as update:
+        handle_new_packages(project, ctx, perform_upgrades=True)
+
+    assert update.call_args.args[1].execution_options.resolver == resolver

@@ -1,4 +1,5 @@
 import queue
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -28,6 +29,114 @@ def test_batch_install_reports_missing_index_without_masking_error(monkeypatch):
             queue.Queue(maxsize=1),
             None,
         )
+
+
+@pytest.mark.parametrize(
+    ("source_count", "extra_pip_args"),
+    [
+        (2, ()),
+        (1, ("--no-binary", ":all:")),
+        (1, ("--target", "vendor")),
+        (1, ("--report=install.json",)),
+    ],
+)
+def test_batch_install_keeps_custom_pip_invocation_intact(
+    monkeypatch, source_count, extra_pip_args
+):
+    project = MagicMock()
+    project.settings = {}
+    project.environment.is_satisfied.return_value = False
+    sources = [
+        {"name": f"index-{i}", "url": f"https://index-{i}.example/simple"}
+        for i in range(source_count)
+    ]
+    project.sources.default = sources[0]
+    dependency = MagicMock()
+    dependency.name = "example"
+    dependency.markers = None
+    calls = []
+    monkeypatch.setattr(install, "get_source_list", lambda *args, **kwargs: sources)
+    monkeypatch.setattr(
+        install,
+        "batch_install_iteration",
+        lambda project, ctx, dependencies, sources, procs, requirements_dir: calls.append(
+            (dependencies, ctx.execution_options.extra_pip_args)
+        ),
+    )
+    monkeypatch.setattr(
+        "pipenv.utils.prefetch.prefetch_wheels",
+        lambda *args, **kwargs: pytest.fail(
+            "prefetch must keep the ordinary source path"
+        ),
+    )
+
+    install.batch_install(
+        project,
+        RoutineContext.from_cli(system=True, no_deps=True, extra_pip_args=extra_pip_args),
+        [(dependency, "example==1.0")],
+        {"example": {"version": "==1.0", "hashes": ["sha256:abc"]}},
+        queue.Queue(maxsize=1),
+        None,
+    )
+    assert calls == [(["example==1.0"], extra_pip_args)]
+
+
+@pytest.mark.parametrize("local_failure", [False, True])
+def test_batch_install_uses_single_prefetched_wheel_then_falls_back(
+    monkeypatch, tmp_path, local_failure
+):
+    project = MagicMock()
+    project.settings = {}
+    project.environment.is_satisfied.return_value = False
+    source = {"name": "pypi", "url": "https://index.example/simple"}
+    project.sources.default = source
+    dependencies = []
+    for name in ("covered", "other"):
+        dep = MagicMock()
+        dep.name = name
+        dep.markers = None
+        dep.link = None
+        dependencies.append((dep, f"{name}==1.0"))
+
+    prefetch_dir = tmp_path / "prefetched"
+    marker = prefetch_dir / "single-wheel" / "covered"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    calls = []
+
+    def fake_iteration(project, ctx, dependencies, sources, procs, requirements_dir):
+        calls.append((dependencies, ctx.execution_options.extra_pip_args))
+        if local_failure and "--no-index" in ctx.execution_options.extra_pip_args:
+            raise install.exceptions.InstallError("covered")
+
+    monkeypatch.setattr(install, "get_source_list", lambda *args, **kwargs: [source])
+    monkeypatch.setattr(install, "batch_install_iteration", fake_iteration)
+    monkeypatch.setattr(
+        "pipenv.utils.prefetch.prefetch_wheels",
+        lambda *args, **kwargs: str(prefetch_dir),
+    )
+
+    install.batch_install(
+        project,
+        RoutineContext.from_cli(system=True, no_deps=True),
+        dependencies,
+        {
+            name: {"version": "==1.0", "hashes": ["sha256:abc"]}
+            for name in ("covered", "other")
+        },
+        queue.Queue(maxsize=1),
+        None,
+    )
+
+    assert calls[0] == (
+        ["covered==1.0"],
+        ("--no-index", "--find-links", str(prefetch_dir)),
+    )
+    assert calls[1][0] == (
+        ["covered==1.0", "other==1.0"] if local_failure else ["other==1.0"]
+    )
+    assert "--extra-index-url" in calls[1][1]
+    assert Path(prefetch_dir).exists() is False
 
 
 REMOTE_REQUIREMENTS_URL = "https://example.com/requirements.txt"

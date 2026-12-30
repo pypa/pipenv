@@ -512,6 +512,8 @@ def test_pip_install_verbose_preserves_brackets(
     python_project.s.is_verbose.return_value = True
     python_project.s.PIPENV_CACHE_DIR = str(tmp_path)
     python_project.s.PIPENV_KEYRING_PROVIDER = None
+    python_project.s.PIPENV_COMPILE_BYTECODE = None
+    python_project.settings = {}
     python_project.s.PIP_EXISTS_ACTION = "[x]"
     pip_output = "Collecting requests[socks]\nIgnoring /tmp/[/x]/lib\n"
     process = SimpleNamespace(stdout=io.StringIO(pip_output))
@@ -684,7 +686,7 @@ def test_resolution_error_shows_no_markup(capsys, in_process, from_exception):
                     schema_version=schema.SCHEMA_VERSION,
                     category="default",
                     packages=schema.PackageSpecs(specs={}),
-                    options=schema.ResolverOptions(),
+                    options=schema.ResolverOptions(backend="pip"),
                     sources=(),
                 )
             )

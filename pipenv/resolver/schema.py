@@ -77,7 +77,7 @@ class Source:
 
 @dataclass(frozen=True)
 class ResolverOptions:
-    """Boolean / verbosity options that today are argv flags.
+    """Resolver flags and settings passed to the selected backend.
 
     Today: ``--pre`` / ``--clear`` / ``--system`` / ``--verbose``
     (F.1 §3.1).  Verbosity translates on the child side to the
@@ -98,6 +98,8 @@ class ResolverOptions:
     system: bool = False
     verbose: bool = False
     backend: str = ""
+    # UTC instant shared by all categories in a lock, in ISO 8601 format.
+    cool_down_cutoff: str | None = None
 
 
 @dataclass(frozen=True)
@@ -393,6 +395,9 @@ class LockedRequirement:
                 entry["version"] = str(req.specifier)
             if getattr(req, "link", None) is not None:
                 link = req.link
+                if req.is_direct and req.is_wheel_from_cache:
+                    # Record the requested artifact, not the wheel built from it.
+                    link = req.cached_wheel_source_link
                 if getattr(link, "is_file", False):
                     # Cached-wheel guard (locking.py:91-102): record the
                     # file ONLY when the Pipfile explicitly declares
@@ -689,6 +694,8 @@ class Diagnostics:
     elapsed_seconds: float = 0.0
     pip_version: str = ""
     resolver_log: Sequence[str] = ()
+    # PEP 792 diagnostics are keyed by canonical name across lock categories.
+    project_statuses: Mapping[str, str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -717,6 +724,8 @@ class ResolverRequest:
     def to_json_dict(self) -> dict:
         """Return a deterministic JSON-ready dict (no None values)."""
         options_dict = _dataclass_to_dict(self.options)
+        if self.options.cool_down_cutoff is None:
+            options_dict.pop("cool_down_cutoff")
         # T_F.5: ``backend`` is an additive field defaulting to the empty
         # string (the "unset / use default" sentinel).  Suppress it on
         # the wire when empty so older fixtures and wire-shape goldens
@@ -846,6 +855,7 @@ class ResolverResponse:
                 elapsed_seconds=float(diag_data.get("elapsed_seconds", 0.0)),
                 pip_version=diag_data.get("pip_version", ""),
                 resolver_log=tuple(diag_data.get("resolver_log", ())),
+                project_statuses=diag_data.get("project_statuses"),
             )
         else:
             diagnostics = Diagnostics()

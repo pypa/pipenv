@@ -136,32 +136,18 @@ def test_venv_file(venv_name, pipenv_instance_file_pypi):
 
 
 @pytest.mark.dotvenv
-def test_empty_venv_file(pipenv_instance_file_pypi):
-    """Tests virtualenv creation when an empty .venv file exists at the project root"""
+@pytest.mark.parametrize("data", [b"", b"one\ntwo", b"\xff"])
+def test_invalid_venv_file(data, pipenv_instance_file_pypi, tmp_path, monkeypatch):
+    """A broken redirect must not silently select or create a different environment."""
     with pipenv_instance_file_pypi() as p:
-        file_path = os.path.join(p.path, ".venv")
-        with open(file_path, "w"):
-            pass
-
-        with (
-            temp_environ(),
-            TemporaryDirectory(
-                prefix="pipenv-", suffix="temp_workon_home"
-            ) as workon_home,
-        ):
-            os.environ["WORKON_HOME"] = workon_home
-
-            c = p.pipenv("install")
-            assert c.returncode == 0
-
-            c = p.pipenv("--venv")
-            assert c.returncode == 0
-            venv_loc = Path(c.stdout.strip()).absolute()
-            assert venv_loc.exists()
-            assert venv_loc.joinpath(".project").exists()
-            venv_path = Path(venv_loc)
-            venv_path_parent = Path(venv_path.parent)
-            assert venv_path_parent == Path(workon_home)
+        home = tmp_path / "central"
+        monkeypatch.setenv("WORKON_HOME", str(home))
+        (Path(p.path) / ".venv").write_bytes(data)
+        c = p.pipenv("install")
+        assert c.returncode != 0
+        assert ".venv" in c.stderr
+        assert "Traceback" not in c.stderr
+        assert not home.exists() or not list(home.iterdir())
 
 
 @pytest.mark.dotvenv
@@ -200,14 +186,19 @@ def test_rm_prefers_workon_home_venv_over_dot_venv_dir(pipenv_instance_file_pypi
         TemporaryDirectory(prefix="pipenv-", suffix="temp_workon_home") as workon_home,
     ):
         os.environ["WORKON_HOME"] = workon_home
+        # Opt out of the PEP 832 redirect so this test sets up the
+        # independent .venv directory scenario explicitly; otherwise
+        # creation would already occupy .venv with a redirect file.
+        with open(p.pipfile_path, "a") as f:
+            f.write("\n[pipenv]\nvenv_redirect = false\n")
         # Step 1: create the pipenv-managed virtualenv in WORKON_HOME.
         c = p.pipenv("install")
         assert c.returncode == 0
         c = p.pipenv("--venv")
         assert c.returncode == 0
-        pipenv_venv = Path(c.stdout.strip())
+        pipenv_venv = Path(c.stdout.strip()).resolve()
         assert pipenv_venv.exists()
-        assert str(pipenv_venv).startswith(workon_home)
+        assert pipenv_venv.is_relative_to(Path(workon_home).resolve())
 
         # Step 2: user independently creates a .venv dir in the project root.
         dot_venv = Path(p.path) / ".venv"
@@ -216,7 +207,7 @@ def test_rm_prefers_workon_home_venv_over_dot_venv_dir(pipenv_instance_file_pypi
         # Step 3: `--venv` should still report the pipenv-managed venv.
         c = p.pipenv("--venv")
         assert c.returncode == 0
-        reported_venv = Path(c.stdout.strip())
+        reported_venv = Path(c.stdout.strip()).resolve()
         assert reported_venv == pipenv_venv, (
             f"Expected pipenv-managed venv {pipenv_venv}, got {reported_venv}"
         )
@@ -226,6 +217,59 @@ def test_rm_prefers_workon_home_venv_over_dot_venv_dir(pipenv_instance_file_pypi
         assert c.returncode == 0
         assert not pipenv_venv.exists(), "pipenv-managed venv should have been removed"
         assert dot_venv.exists(), "user-created .venv dir must NOT be removed"
+
+
+@pytest.mark.dotvenv
+@pytest.mark.parametrize("absolute", [False, True])
+def test_rm_preserves_preexisting_redirect(pipenv_instance_file_pypi, absolute):
+    """A matching target does not prove that Pipenv created the redirect."""
+    with (
+        temp_environ(),
+        pipenv_instance_file_pypi() as p,
+        TemporaryDirectory(prefix="pipenv-", suffix="-manual") as manual_parent,
+    ):
+        manual_env = Path(manual_parent) / "manual-env"
+        scripts = manual_env / ("Scripts" if os.name == "nt" else "bin")
+        scripts.mkdir(parents=True)
+        (scripts / ("activate.bat" if os.name == "nt" else "activate")).touch()
+        (manual_env / "pyvenv.cfg").touch()
+        with open(p.pipfile_path, "a") as f:
+            f.write("\n[pipenv]\nvenv_redirect = false\n")
+        redirect = Path(p.path) / ".venv"
+        target = str(manual_env) if absolute else os.path.relpath(manual_env, p.path)
+        redirect.write_text(f"{target}\n", encoding="utf-8")
+
+        c = p.pipenv("--venv")
+        assert c.returncode == 0
+        assert Path(c.stdout.strip()).resolve() == manual_env.resolve()
+
+        c = p.pipenv("--rm")
+        assert c.returncode == 0
+        assert not manual_env.exists()
+        assert redirect.read_text(encoding="utf-8") == f"{target}\n"
+
+
+@pytest.mark.dotvenv
+def test_rm_removes_pipenv_generated_redirect(pipenv_instance_file_pypi):
+    """Removal still cleans up the absolute redirect Pipenv wrote."""
+    with (
+        temp_environ(),
+        pipenv_instance_file_pypi() as p,
+        TemporaryDirectory(prefix="pipenv-", suffix="temp_workon_home") as workon_home,
+    ):
+        os.environ["WORKON_HOME"] = workon_home
+        c = p.pipenv("install")
+        assert c.returncode == 0
+        c = p.pipenv("--venv")
+        assert c.returncode == 0
+        pipenv_venv = Path(c.stdout.strip()).resolve()
+        redirect = Path(p.path) / ".venv"
+        assert redirect.read_text(encoding="utf-8") == f"{pipenv_venv}\n"
+
+        c = p.pipenv("--rm")
+        assert c.returncode == 0
+        assert not pipenv_venv.exists()
+        assert not redirect.exists()
 
 
 @pytest.mark.dotenv

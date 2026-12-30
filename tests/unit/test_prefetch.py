@@ -22,6 +22,8 @@ import hashlib
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 from pipenv.utils.prefetch import (
     _download_and_verify,
     _pick_wheel,
@@ -307,7 +309,8 @@ class TestPrefetchWheelsHappyPath:
     """Mock the network seams and verify the orchestration writes the
     expected wheel files to a returned dir."""
 
-    def test_reuses_manifest_from_resolve(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("alternatives", [0, 1])
+    def test_reuses_manifest_from_resolve(self, tmp_path, monkeypatch, alternatives):
         from pipenv.resolver.candidate import Candidate, Hash
         from pipenv.resolver.manifest_cache import ParsedManifestCache
 
@@ -317,24 +320,22 @@ class TestPrefetchWheelsHappyPath:
         filename = "foo-1.0-py3-none-any.whl"
         cache_root = tmp_path / "pipenv-manifests"
         cache = ParsedManifestCache(cache_root)
-        cache.put(
-            index_url,
-            "foo",
-            [
-                Candidate.from_filename(
-                    filename,
-                    name="foo",
-                    version="1.0",
-                    url=f"https://pypi.org/packages/{filename}",
-                    hashes=frozenset({Hash("sha256", digest)}),
-                    requires_python=None,
-                    yanked=False,
-                    yanked_reason=None,
-                    upload_time=None,
-                )
-            ],
-            etag=None,
-        )
+        candidates = [
+            Candidate.from_filename(
+                wheel_name,
+                name="foo",
+                version="1.0",
+                url=f"https://pypi.org/packages/{wheel_name}",
+                hashes=frozenset({Hash("sha256", digest)}),
+                requires_python=None,
+                yanked=False,
+                yanked_reason=None,
+                upload_time=None,
+            )
+            for wheel_name in [filename]
+            + (["foo-1.0-py2.py3-none-any.whl"] if alternatives else [])
+        ]
+        cache.put(index_url, "foo", candidates, etag=None)
 
         monkeypatch.setattr(
             "pipenv.utils.prefetch._query_target_tags",
@@ -369,6 +370,9 @@ class TestPrefetchWheelsHappyPath:
 
         assert result is not None
         assert (Path(result) / filename).read_bytes() == body
+        page = Path(result) / "simple" / "foo" / "index.html"
+        assert f"../../{filename}#sha256={digest}" in page.read_text()
+        assert (Path(result) / "single-wheel" / "foo").is_file() is (not alternatives)
         assert cache.get(index_url, "foo") is not None
 
     def test_missing_manifest_skips_network(self, tmp_path, monkeypatch):
@@ -491,6 +495,8 @@ class TestPrefetchWheelsHappyPath:
         assert (
             result_dir / "bar-2.0-cp311-cp311-linux_x86_64.whl"
         ).read_bytes() == bar_body
+        assert (result_dir / "simple" / "foo" / "index.html").is_file()
+        assert (result_dir / "simple" / "bar" / "index.html").is_file()
 
     def test_no_matching_wheel_returns_none(self, tmp_path, monkeypatch):
         # Target tag doesn't match any candidate → pre-fetch returns

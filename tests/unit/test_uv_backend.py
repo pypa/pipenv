@@ -484,6 +484,24 @@ class TestResolve:
         assert cmd[cmd.index("--allow-insecure-host") + 1] == "private.example.com"
         assert cmd[cmd.index("--prerelease") + 1] == "explicit"
 
+    def test_cool_down_warns_when_uv_skips_undated_files(self):
+        from dataclasses import replace
+
+        request = _request({"six": "six"})
+        cutoff = "2026-01-01T00:00:00+00:00"
+        request = replace(
+            request, options=replace(request.options, cool_down_cutoff=cutoff)
+        )
+        response, run = _run_resolve(
+            request,
+            stdout="six==1.0",
+            stderr="warning: six-2.0.tar.gz is missing an upload date, but user provided: ...",
+        )
+        cmd = run.call_args.args[0]
+        assert cmd[cmd.index("--exclude-newer") + 1] == cutoff
+        assert isinstance(response.result, ResolverSuccess)
+        assert "without an upload time" in response.diagnostics.warnings[0]
+
     def test_resolved_default_deps_become_constraints(self):
         resolved = ResolvedDeps(
             entries=(

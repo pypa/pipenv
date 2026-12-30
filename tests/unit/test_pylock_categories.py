@@ -262,6 +262,59 @@ def test_install_validates_custom_group_python_requirement(tmp_path):
         _check_pylock_environment(project, ["lint"], allow_global=True)
 
 
+@pytest.mark.parametrize(
+    "marker, should_install",
+    [
+        ("'cli' in extras", False),
+        ("'cli' not in extras", True),
+    ],
+)
+def test_install_validation_matches_default_extra_selection(
+    tmp_path, monkeypatch, marker, should_install
+):
+    from unittest.mock import Mock
+
+    from pipenv.exceptions import PipenvException
+    from pipenv.routines import install as install_routine
+
+    pylock = PylockFile(
+        tmp_path / "pylock.toml",
+        {
+            "lock-version": "1.0",
+            "created-by": "test",
+            "extras": ["cli"],
+            "default-groups": ["default"],
+            "packages": [
+                {
+                    "name": "iniconfig",
+                    "version": "2.0.0",
+                    "marker": marker,
+                    "requires-python": ">=3.13",
+                }
+            ],
+        },
+    )
+    pylock.write()
+    converted = pylock.convert_to_pipenv_lockfile(
+        environment=PY312, categories=["default"]
+    )
+    assert ("iniconfig" in converted["default"]) is should_install
+
+    project = Mock()
+    project.lockfile.pylock_location = str(pylock.path)
+    monkeypatch.setattr(
+        install_routine, "_target_marker_environment", lambda *a, **kw: PY312
+    )
+
+    if should_install:
+        with pytest.raises(PipenvException, match="of package 'iniconfig'"):
+            install_routine._check_pylock_environment(
+                project, ["default"], allow_global=True
+            )
+    else:
+        install_routine._check_pylock_environment(project, ["default"], allow_global=True)
+
+
 def test_lock_data_keeps_unselected_pylock_categories(tmp_path, monkeypatch):
     """Locking a subset of categories must not empty the others it writes back."""
     from pipenv.project import Project

@@ -18,7 +18,7 @@ from typing import (
     Any,
     overload,
 )
-from urllib.parse import unquote, urlparse, urlsplit, urlunparse, urlunsplit
+from urllib.parse import unquote, urljoin, urlparse, urlsplit, urlunparse, urlunsplit
 
 from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
 
@@ -616,7 +616,8 @@ def _merge_markers(existing, extra):
     """
     if not existing or not existing.strip():
         return extra
-    if extra in existing:
+    # The resolver and Pipfile can quote the same marker differently.
+    if extra in existing or Marker(extra) == Marker(existing):
         return existing
     if " or " in existing:
         existing = f"({existing})"
@@ -1008,20 +1009,86 @@ def parse_pkginfo_file(content: str):
     return None
 
 
+def _setup_string(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _update_setup_dict(values, mapping):
+    """Keep only string values still known after a dictionary update."""
+    if not isinstance(mapping, ast.Dict):
+        values.clear()
+        return
+    for key, value in zip(mapping.keys, mapping.values, strict=True):
+        name = _setup_string(key)
+        if name is None:  # An unpack or computed key can replace any earlier value.
+            values.clear()
+        else:
+            values[name] = _setup_string(value)
+
+
 def parse_setup_file(content):
-    # A dictionary to store variable names and their values
     variables = {}
+    dict_variables = {}
     try:
         tree = ast.parse(content)
-        for node in ast.walk(tree):
-            # Extract variable assignments and store them
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
+        # ast.walk is breadth-first. A later assignment must not precede an
+        # earlier update() or setup() call just because it is less nested.
+        nodes = (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign, ast.Call))
+        )
+        for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign)):
+                value = node.value if isinstance(node, ast.Assign) else None
+                targets = (
+                    [node.target] if isinstance(node, ast.AugAssign) else node.targets
+                )
+                for target in targets:
                     if isinstance(target, ast.Name):
-                        if isinstance(node.value, ast.Constant) and isinstance(
-                            node.value.value, str
-                        ):
-                            variables[target.id] = node.value.value
+                        variables.pop(target.id, None)
+                        dict_variables.pop(target.id, None)
+                        if isinstance(value, ast.Dict):
+                            _update_setup_dict(
+                                dict_variables.setdefault(target.id, {}), value
+                            )
+                        elif (literal := _setup_string(value)) is not None:
+                            variables[target.id] = literal
+                    elif isinstance(target, ast.Subscript) and isinstance(
+                        target.value, ast.Name
+                    ):
+                        values = dict_variables.setdefault(target.value.id, {})
+                        key = _setup_string(target.slice)
+                        if key is None:
+                            values.clear()
+                        else:
+                            values[key] = _setup_string(value)
+
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in dict_variables
+            ):
+                values = dict_variables[node.func.value.id]
+                if node.func.attr == "update":
+                    for arg in node.args:
+                        _update_setup_dict(values, arg)
+                    for kw in node.keywords:
+                        if kw.arg is None:
+                            _update_setup_dict(values, kw.value)
+                        else:
+                            values[kw.arg] = _setup_string(kw.value)
+                elif node.func.attr == "pop" and node.args:
+                    key = _setup_string(node.args[0])
+                    if key is None:
+                        values.clear()
+                    else:
+                        values.pop(key, None)
+                elif node.func.attr in ("clear", "popitem"):
+                    values.clear()
 
             # Check function calls to extract the 'name' attribute from the setup function
             if isinstance(node, ast.Call):
@@ -1043,15 +1110,22 @@ def parse_setup_file(content):
                                 keyword.value.value, str
                             ):
                                 return keyword.value.value
-                            # Handle name=about["__title__"] style definitions
+                            # Handle name=about["__title__"] style definitions:
+                            # resolve the key against a statically known dict.
+                            # The usual exec()-filled about dict is not
+                            # statically known, so the name stays undetermined
+                            # (None) rather than the literal key "__title__".
                             elif isinstance(keyword.value, ast.Subscript):
                                 if (
                                     isinstance(keyword.value.value, ast.Name)
                                     and isinstance(keyword.value.slice, ast.Constant)
-                                    and keyword.value.value.id == "about"
+                                    and isinstance(keyword.value.slice.value, str)
                                 ):
-                                    if isinstance(keyword.value.slice.value, str):
-                                        return keyword.value.slice.value
+                                    name = dict_variables.get(
+                                        keyword.value.value.id, {}
+                                    ).get(keyword.value.slice.value)
+                                    if name:
+                                        return name
     except (ValueError, SyntaxError):
         pass  # We will not exec unsafe code to determine the name pre-resolver
 
@@ -2203,6 +2277,52 @@ def merge_items(target_list, sourced=False):
     return merged
 
 
+_NESTED_REQUIREMENTS_RE = re.compile(r"^(-[rc]|--(requirement|constraint)(?=[\s=]))")
+
+
+def _iter_requirements_lines(path, session, including=(), *, constraint=False):
+    """Yield ``(path, line number, line)`` for a requirements file, following the
+    files it includes with ``-r`` and ``-c`` in the order pip reads them.
+
+    Continued lines are joined and keep the number of their first line. Variables are
+    not expanded: an index URL keeps its ``${VAR}`` references for the Pipfile.
+    """
+    from pipenv.patched.pip._internal.req.req_file import (
+        SCHEME_RE,
+        OptionParsingError,
+        get_file_content,
+        get_line_parser,
+        join_lines,
+        preprocess,
+    )
+
+    _, contents = get_file_content(path, session, constraint=constraint)
+    for lineno, line in join_lines(enumerate(contents.splitlines(), start=1)):
+        line = line.strip()
+        # Validate index options on the include line before opening the next file.
+        yield path, lineno, line
+        if not _NESTED_REQUIREMENTS_RE.match(line):
+            continue
+        for _, expanded in preprocess(line):
+            try:
+                _, options = get_line_parser(None)(expanded)
+            except OptionParsingError:
+                continue  # pip reports it when it parses the packages.
+            nested = (options.requirements or options.constraints)[0]
+            if SCHEME_RE.search(path):
+                nested = urljoin(path, nested)
+            elif not SCHEME_RE.search(nested):
+                nested = os.path.abspath(os.path.join(os.path.dirname(path), nested))
+            # pip reports the recursion too.
+            if nested not in including:
+                yield from _iter_requirements_lines(
+                    nested,
+                    session,
+                    (*including, nested),
+                    constraint=not options.requirements,
+                )
+
+
 def import_requirements(
     project, r=None, dev=False, categories=None, replace_default_source=False
 ):
@@ -2220,11 +2340,6 @@ def import_requirements(
     # Default path, if none is provided.
     if r is None:
         r = project.pipfile.requirements_location
-    # Decode the file like pip does (BOMs, UTF-16 and coding cookies), not with the locale encoding
-    from pipenv.patched.pip._internal.req.req_file import _decode_req_file
-
-    with open(r, "rb") as f:
-        contents = _decode_req_file(f.read(), str(r))
     if categories is None:
         categories = []
 
@@ -2232,11 +2347,11 @@ def import_requirements(
     indexes = []
     primary_index = None
     trusted_hosts = []
-    for lineno, line in enumerate(contents.split("\n"), start=1):
+    for path, lineno, line in _iter_requirements_lines(str(r), PipSession()):
         try:
-            index, extra_index, trusted_host, _ = parse_indexes(line.strip(), strict=True)
+            index, extra_index, trusted_host, _ = parse_indexes(line, strict=True)
         except ValueError as exc:
-            raise RequirementsIndexError(f"{r}:{lineno}: {exc}") from exc
+            raise RequirementsIndexError(f"{path}:{lineno}: {exc}") from exc
         if index:
             indexes = [index]
             primary_index = index
@@ -2308,7 +2423,19 @@ def import_requirements(
                 package.index = primary_index_name
             if package.link is not None:
                 if package.editable:
-                    package_string = f"-e {package.link}"
+                    # str(link) would use pip's redaction, which also hides "git@".
+                    target = redact_auth_from_url(package.link.url)
+                    if (
+                        package.link.is_vcs
+                        and package.link.egg_fragment is None
+                        and package.name
+                    ):
+                        # Pipfile entry generation reparses the line in CLI form.
+                        name = package.name
+                        if package.extras:
+                            name += f"[{','.join(sorted(package.extras))}]"
+                        target = f"{name} @ {target}"
+                    package_string = f"-e {target}"
                 else:
                     package_string = unquote(
                         redact_auth_from_url(package.original_link.url)

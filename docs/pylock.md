@@ -186,6 +186,48 @@ use_pylock = true
 pylock_name = "dev"  # This will generate pylock.dev.toml
 ```
 
+### Recording attestation identities
+
+Pipenv can record PEP 740 publisher identities from the index under
+`[[packages.attestation-identities]]` when generating `pylock.toml`. Recording
+is opt-in and off by default. Enable it per project in `Pipfile`:
+
+```toml
+[pipenv]
+lock_format = "pylock"
+record_attestation_identities = true
+```
+
+or in `pyproject.toml`:
+
+```toml
+[tool.pipenv]
+record_attestation_identities = true
+```
+
+When both files set `record_attestation_identities`, the `Pipfile` value wins.
+Because this setting changes lock contents, it has no environment variable
+override.
+
+- With recording off (default), locking makes no extra provenance requests.
+- With recording on, Pipenv fetches each locked file's PEP 740 provenance
+  document (when advertised in the Simple API JSON response) and records every
+  publisher table (`kind` and all publisher keys) unchanged under
+  `[[packages.attestation-identities]]`.
+- Packages without published attestations remain valid and omit
+  `attestation-identities`. Failing to fetch an advertised provenance document
+  is reported as an error rather than treated as "no attestation".
+- Existing `attestation-identities` in a `pylock.toml` written by another tool
+  are preserved for unchanged locked releases.
+- When relocking against an existing `pylock.toml`, Pipenv warns on stderr
+  whenever a package's recorded identities are added, removed, or changed,
+  showing the previous and new identities before writing the updated lock.
+
+> **Security note:** Recorded `attestation-identities` capture only what the
+> package index claimed at lock time. They are **not** cryptographically
+> verified during locking and do not require Sigstore. Use `pipenv attest` to
+> verify attestation signatures against artifact bytes.
+
 `Pipfile.lock` records packages whose markers exclude the platform it was locked
 on without a pinned version (for example `colorama` with a
 `sys_platform == 'win32'` marker on Linux). Such an entry has no version,
@@ -318,7 +360,8 @@ marker = "'dev' in dependency_groups"
 - ✅ VCS package support (`packages.vcs`)
 - ✅ Local directory support (`packages.directory`)
 - ✅ Direct archive support (`packages.archive`)
+- ✅ Opt-in PEP 740 attestation identity recording (`packages.attestation-identities`)
 
 ### Future Enhancements
 
-- Attestation identities support
+- Using locked `packages.attestation-identities` directly in `pipenv attest`

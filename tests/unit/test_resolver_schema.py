@@ -110,6 +110,7 @@ class TestEnvelopeRoundtrip:
         wire = req.to_json_dict()
         round = ResolverRequest.from_json_dict(wire)
         assert round == req
+        assert "cool_down_cutoff" not in wire["options"]
 
     def test_request_all_optionals_roundtrip(self):
         from pipenv.resolver.schema import (
@@ -117,6 +118,7 @@ class TestEnvelopeRoundtrip:
             LockedRequirement,
             RequestMetadata,
             ResolvedDeps,
+            ResolverOptions,
             ResolverRequest,
         )
 
@@ -128,7 +130,7 @@ class TestEnvelopeRoundtrip:
             schema_version=SCHEMA_VERSION,
             category="dev",
             packages=self._sample_packages(),
-            options=self._sample_options(),
+            options=ResolverOptions(cool_down_cutoff="2026-01-01T00:00:00+00:00"),
             sources=self._sample_sources(),
             python_marker_override="3.10",
             extra_pip_args=("--no-deps", "--no-build-isolation"),

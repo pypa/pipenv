@@ -1625,6 +1625,7 @@ class TestLockedRequirementFromInstallRequirement:
         req.name = name
         req.extras = extras or []
         req.markers = markers
+        req.is_wheel_from_cache = False
 
         if link_url:
             req.link = Link(link_url)
@@ -1734,6 +1735,23 @@ class TestLockedRequirementFromInstallRequirement:
         )
         assert lr.version is None
         assert lr.index is None
+
+    @pytest.mark.utils
+    @pytest.mark.parametrize("url", ["file:///srv/", "https://example.org/"])
+    def test_transitive_url_with_cached_wheel_keeps_the_url(self, url):
+        from pipenv.patched.pip._internal.models.link import Link
+        from pipenv.patched.pip._internal.req.constructors import install_req_from_line
+        from pipenv.resolver.schema import LockedRequirement
+
+        url += "jdcal-1.4.tar.gz"
+        req = install_req_from_line(f"jdcal @ {url}")
+        req.cached_wheel_source_link = req.link
+        req.link = Link("file:///cache/wheels/jdcal-1.4-py2.py3-none-any.whl")
+
+        lr = LockedRequirement.from_install_requirement(req)
+
+        assert lr.file == url
+        assert lr.version is None
 
     @pytest.mark.utils
     def test_regular_pypi_package_no_file_key(self):

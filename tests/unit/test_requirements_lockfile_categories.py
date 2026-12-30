@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.exceptions import LockfileNotFound
+from pipenv.project import Project
+from pipenv.routines.requirements import generate_requirements
+
 SOURCE = {"url": "https://pypi.org/simple", "name": "pypi", "verify_ssl": True}
 PIPFILE = (
     '[[source]]\nurl = "https://pypi.org/simple"\nname = "pypi"\nverify_ssl = true\n'
@@ -19,6 +23,34 @@ LOCK = {
     "default": {"requests": {"version": "==2.32.3"}, "idna": {"version": "==3.10"}},
     "develop": {"pytest": {"version": "==8.3.4"}, "pluggy": {"version": "==1.5.0"}},
 }
+
+
+@pytest.fixture
+def unlocked_project(tmp_path, monkeypatch):
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text(PIPFILE)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
+    return Project(chdir=False)
+
+
+def test_generate_requirements_without_lock(unlocked_project, capsys):
+    with pytest.raises(LockfileNotFound):
+        generate_requirements(unlocked_project)
+
+    assert capsys.readouterr() == ("", "")
+    assert not unlocked_project.lockfile.any_exists
+
+
+def test_generate_requirements_no_lock_without_lock(unlocked_project, capsys):
+    with pytest.raises(SystemExit) as exc:
+        generate_requirements(unlocked_project, no_lock=True)
+
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "-i https://pypi.org/simple",
+        "requests==2.32.3",
+    ]
+    assert not unlocked_project.lockfile.any_exists
 
 
 def _requirements(tmp_path, pipfile, lock, *options):

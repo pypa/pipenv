@@ -1,10 +1,12 @@
 import json
 import os
+import shutil
 import sys
 
 import pytest
 
 from pipenv.cli.command import cli
+from tests.integration.package_fixtures import add_to_index
 
 
 @pytest.mark.upgrade
@@ -339,3 +341,161 @@ def test_failed_upgrade_keeps_pipfile_and_lock_in_step(
         assert p.lockfile_path.read_bytes() == lockfile
         c = p.pipenv("install --deploy")
         assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.upgrade
+@pytest.mark.parametrize("option", ["--all", '--categories "packages dev-packages"'])
+def test_upgrade_all_categories_locks_an_edited_pipfile(
+    pipenv_instance_file_pypi, option
+):
+    with pipenv_instance_file_pypi() as p:
+        contents = f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = "==1.11.0"
+
+[dev-packages]
+colorama = "*"
+        """.strip()
+        p.pipfile_path.write_text(contents)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        develop = p.lockfile["develop"]
+
+        p.pipfile_path.write_text(contents.replace("==1.11.0", "==1.12.0"))
+        c = p.pipenv(f"upgrade {option}")
+        assert c.returncode == 0, c.stderr
+
+        lockfile = p.lockfile
+        assert set(lockfile) == {"_meta", "default", "develop"}
+        assert lockfile["default"]["six"]["version"] == "==1.12.0"
+        assert lockfile["develop"] == develop
+
+
+@pytest.mark.upgrade
+def test_upgrade_locks_a_package_from_its_new_source(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        for version in ("1.11.0", "1.12.0"):
+            project_dir = p.pipfile_path.parent / f"six-{version}"
+            project_dir.mkdir()
+            project_dir.joinpath("setup.py").write_text(
+                f"from setuptools import setup\nsetup(name='six', version='{version}')\n"
+            )
+
+        def edit_pipfile(entry):
+            p.pipfile_path.write_text(
+                f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = {entry}
+                """.strip()
+            )
+
+        edit_pipfile('{path = "./six-1.11.0"}')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+
+        edit_pipfile('{path = "./six-1.12.0"}')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["six"]["path"] == "./six-1.12.0"
+
+        edit_pipfile('"*"')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        assert "path" not in p.lockfile["default"]["six"]
+        assert p.lockfile["default"]["six"]["version"].startswith("==")
+
+
+@pytest.mark.upgrade
+def test_upgrade_locks_a_package_from_the_default_index_again(
+    pipenv_instance_file_pypi, local_pypi_index_root
+):
+    with pipenv_instance_file_pypi() as p:
+        other_index = p.pipfile_path.parent / "other-index"
+        shutil.copytree(local_pypi_index_root / "six", other_index / "six")
+
+        def edit_pipfile(entry):
+            p.pipfile_path.write_text(
+                f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[[source]]
+url = "{other_index.as_uri()}"
+verify_ssl = true
+name = "alt"
+
+[packages]
+six = {entry}
+                """.strip()
+            )
+
+        edit_pipfile('{version = "*", index = "alt"}')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["six"]["index"] == "alt"
+
+        edit_pipfile('"*"')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        upgraded = p.lockfile
+        assert upgraded["default"]["six"]["index"] == "pypi"
+
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == upgraded
+
+
+@pytest.mark.upgrade
+def test_upgrade_uses_explicit_index_for_transitive_dependency(
+    pipenv_instance_file_pypi, tmp_path
+):
+    default = tmp_path / "default"
+    alt = tmp_path / "alt"
+    add_to_index(default, "app", "1.0", requires=["shared"])
+    add_to_index(default, "shared", "1.0")
+    add_to_index(alt, "shared", "2.0")
+
+    with pipenv_instance_file_pypi() as p:
+        pipfile = f"""
+[[source]]
+url = "{default.as_uri()}"
+verify_ssl = true
+name = "pypi"
+
+[[source]]
+url = "{alt.as_uri()}"
+verify_ssl = true
+name = "alt"
+
+[packages]
+app = "*"
+"""
+        p.pipfile_path.write_text(pipfile)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        shared = p.lockfile["default"]["shared"]
+        assert shared["version"] == "==1.0"
+        assert "index" not in shared
+
+        p.pipfile_path.write_text(pipfile + 'shared = {version = "*", index = "alt"}\n')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        upgraded = p.lockfile
+        assert upgraded["default"]["shared"]["version"] == "==2.0"
+        assert upgraded["default"]["shared"]["index"] == "alt"
+
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == upgraded

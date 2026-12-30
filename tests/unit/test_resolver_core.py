@@ -45,7 +45,7 @@ def _build_request(**overrides) -> ResolverRequest:
         "schema_version": SCHEMA_VERSION,
         "category": "default",
         "packages": PackageSpecs(specs={"requests": "requests==2.31.0"}),
-        "options": ResolverOptions(),
+        "options": ResolverOptions(backend="pip"),
         "sources": (Source(name="pypi", url="https://pypi.org/simple", verify_ssl=True),),
     }
     kwargs.update(overrides)

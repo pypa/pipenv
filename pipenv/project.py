@@ -407,7 +407,12 @@ class Project:
                     "python"
                 ) or self.venv_locator.which("python")
             else:
-                required_python = self.venv_locator.which("python")
+                # Without a ``python`` command or an active environment, use the
+                # interpreter that runs Pipenv.
+                active_env = os.environ.get("VIRTUAL_ENV", "")
+                required_python = self.venv_locator.which(
+                    "python", allow_global=not os.path.isdir(active_env)
+                )
         version = python_version(required_python) or self.s.PIPENV_DEFAULT_PYTHON_VERSION
         if version:
             data["requires"] = {"python_version": ".".join(version.split(".")[:2])}

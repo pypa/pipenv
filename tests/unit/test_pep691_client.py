@@ -37,6 +37,7 @@ T8 contract pinning (where the brief leaves wiggle room):
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -1206,3 +1207,343 @@ class TestPerRequestTLSMaterial:
         assert kwargs["cert"] == ("/c.pem", "/k.pem")
         # No conditional-GET header was added.
         assert "If-None-Match" not in kwargs["headers"]
+
+
+# ---------------------------------------------------------------------------
+# PEP 847 index error details (application/problem+json)
+# ---------------------------------------------------------------------------
+
+
+class TestPEP847ProblemDetails:
+    def test_403_with_problem_json_title_and_detail(self):
+        body = json.dumps(
+            {
+                "type": "https://index.example/errors/policy",
+                "title": "Policy Violation",
+                "detail": "blocked by policy",
+            }
+        ).encode("utf-8")
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "HTTP 403" in result.message
+        assert "Policy Violation" in result.message
+        assert "blocked by policy" in result.message
+
+    def test_403_with_problem_json_charset_and_case(self):
+        body = json.dumps({"title": "Forbidden", "detail": "Token expired"}).encode(
+            "utf-8"
+        )
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "Application/Problem+JSON; charset=utf-8"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "Forbidden" in result.message
+        assert "Token expired" in result.message
+
+    def test_503_with_problem_json_transient(self):
+        body = json.dumps(
+            {"title": "Maintenance", "detail": "Index is read-only"}
+        ).encode("utf-8")
+        response = _make_response(
+            status=503,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "transient"
+        assert "HTTP 503" in result.message
+        assert "Maintenance" in result.message
+        assert "Index is read-only" in result.message
+
+    def test_title_only_and_detail_only(self):
+        for payload, expected in (
+            ({"title": "Access Denied"}, "Access Denied"),
+            ({"detail": "Package quarantined by org"}, "Package quarantined by org"),
+        ):
+            response = _make_response(
+                status=403,
+                headers={"Content-Type": "application/problem+json"},
+                data=json.dumps(payload).encode("utf-8"),
+            )
+            client = PEP691Client(_make_session(response))
+
+            result = client.fetch("https://index.example/simple/", "pkg")
+
+            assert isinstance(result, FetchError)
+            assert result.message == f"HTTP 403: {expected}"
+
+    @pytest.mark.parametrize(
+        "content_type",
+        [
+            "application/json",
+            "text/plain",
+            "application/problem+json-extra",
+            "",
+        ],
+    )
+    def test_non_problem_content_type_ignored(self, content_type):
+        body = json.dumps({"title": "Ignored", "detail": "Should not parse"}).encode(
+            "utf-8"
+        )
+        headers = {"Content-Type": content_type} if content_type else {}
+        response = _make_response(status=403, headers=headers, data=body)
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert result.message == "HTTP 403"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b"not-json",
+            b"\xff\xfe\xfd",
+            b"[]",
+            b'{"title": 123, "detail": null}',
+            b"{}",
+            b"",
+            None,
+        ],
+    )
+    def test_malformed_problem_body_falls_back(self, body):
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert result.message == "HTTP 403"
+
+    def test_oversized_problem_body_falls_back(self):
+        body = json.dumps({"title": "Too Big", "detail": "x" * (70 * 1024)}).encode(
+            "utf-8"
+        )
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.message == "HTTP 403"
+
+    def test_long_problem_message_is_bounded(self):
+        body = json.dumps({"title": "Policy", "detail": "a" * 2000}).encode("utf-8")
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.message.startswith("HTTP 403: Policy")
+        assert result.message.endswith("...")
+        assert len(result.message) <= 600
+
+    def test_rich_markup_and_control_chars_sanitized(self):
+        body = json.dumps(
+            {
+                "title": "\x1b[31m[bold red]Blocked[/bold red]\x1b[0m",
+                "detail": "line1\r\n\x07\x1b]0;evil\x07line2",
+            }
+        ).encode("utf-8")
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert "\x1b" not in result.message
+        assert "\x07" not in result.message
+        assert "\r" not in result.message
+        assert "\n" not in result.message
+        assert r"\[bold red]Blocked" in result.message
+        assert "line1" in result.message
+        assert "line2" in result.message
+
+    def test_url_credentials_redacted_in_problem_details_and_url(self):
+        body = json.dumps(
+            {
+                "title": "Auth failed",
+                "detail": "Denied for https://alice:supersecret@private.example/simple/pkg/",
+            }
+        ).encode("utf-8")
+        response = _make_response(
+            status=401,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://alice:supersecret@private.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "supersecret" not in result.url
+        assert "supersecret" not in result.message
+        assert "https://private.example/simple/pkg/" in result.message
+
+    def test_404_with_problem_json_still_returns_missing(self):
+        body = json.dumps(
+            {"title": "Not Found", "detail": "Package does not exist"}
+        ).encode("utf-8")
+        response = _make_response(
+            status=404,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "missing-pkg")
+
+        assert isinstance(result, SimplePageResponse)
+        assert result.status == "missing"
+
+    def test_requests_style_response_with_problem_json(self):
+        class _RequestsLikeResponse:
+            status_code = 403
+            headers = {"Content-Type": "application/problem+json"}
+            content = json.dumps(
+                {"title": "Blocked", "detail": "Denied by firewall"}
+            ).encode("utf-8")
+
+        client = PEP691Client(_make_session(_RequestsLikeResponse()))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "Blocked" in result.message
+        assert "Denied by firewall" in result.message
+
+    def test_url_credentials_with_at_sign_redacted_and_path_at_preserved(self):
+        body = json.dumps(
+            {
+                "title": "Auth failed",
+                "detail": (
+                    "Denied for https://alice@corp.com:supersecret@private.example/simple/pkg/ "
+                    "see https://docs.example/help/user@host?contact=ops@example.com"
+                ),
+            }
+        ).encode("utf-8")
+        response = _make_response(
+            status=401,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://private.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "alice" not in result.message
+        assert "corp.com" not in result.message
+        assert "supersecret" not in result.message
+        assert "https://private.example/simple/pkg/" in result.message
+        assert (
+            "https://docs.example/help/user@host?contact=ops@example.com"
+            in result.message
+        )
+
+    def test_content_length_exceeding_limit_skips_reading_body(self):
+        class _ExplodingBodyResponse:
+            status_code = 403
+            headers = {
+                "Content-Type": "application/problem+json",
+                "Content-Length": str(64 * 1024 + 1),
+            }
+
+            @property
+            def content(self):
+                raise AssertionError(
+                    "body should not be read when Content-Length exceeds limit"
+                )
+
+        client = PEP691Client(_make_session(_ExplodingBodyResponse()))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert result.message == "HTTP 403"
+
+    def test_c1_csi_escape_sequences_stripped(self):
+        body = json.dumps(
+            {
+                "title": "\x9b31mBlocked\x9b0m",
+                "detail": "Policy \x9b2Jviolation",
+            }
+        ).encode("utf-8")
+        response = _make_response(
+            status=403,
+            headers={"Content-Type": "application/problem+json"},
+            data=body,
+        )
+        client = PEP691Client(_make_session(response))
+
+        result = client.fetch("https://index.example/simple/", "pkg")
+
+        assert isinstance(result, FetchError)
+        assert result.kind == "auth"
+        assert "\x9b" not in result.message
+        assert "31m" not in result.message
+        assert "2J" not in result.message
+        assert "Blocked: Policy violation" in result.message
+
+    def test_streamed_problem_without_content_length_is_bounded(self):
+        from io import BytesIO
+
+        from pipenv.patched.pip._vendor.requests import Response
+        from pipenv.patched.pip._vendor.urllib3.response import HTTPResponse
+
+        response = Response()
+        response.status_code = 403
+        response.headers["Content-Type"] = "application/problem+json"
+        response.raw = HTTPResponse(
+            body=BytesIO(b'{"title":"Denied"}' + b" " * 100000), preload_content=False
+        )
+        session = _make_session(response)
+        result = PEP691Client(session).fetch("https://index.example/simple/", "pkg")
+
+        assert session.request.call_args.kwargs["stream"] is True
+        assert response.raw.tell() == 64 * 1024 + 1
+        assert response.raw.closed
+        assert result.message == "HTTP 403"
