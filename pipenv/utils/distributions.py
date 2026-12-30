@@ -222,8 +222,14 @@ _WINDOWS_RESERVED_NAMES = {
     "prn",
     "aux",
     "nul",
+    "conin$",
+    "conout$",
     *(f"com{digit}" for digit in range(1, 10)),
     *(f"lpt{digit}" for digit in range(1, 10)),
+    # Windows also reserves the superscript spellings of COM1-3/LPT1-3
+    # (ntpath.isreserved), e.g. COM¹ and LPT².
+    *(f"com{superscript}" for superscript in "¹²³"),
+    *(f"lpt{superscript}" for superscript in "¹²³"),
 }
 
 
