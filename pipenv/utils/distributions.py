@@ -145,6 +145,10 @@ _ZIP_SPECIAL_TYPES = {
 _ZIP_ALLOWED_TYPES = {0, 0o040000, 0o100000, 0o120000}  # unset, dir, file, symlink
 
 
+def _zip_is_dir(info: zipfile.ZipInfo) -> bool:
+    return info.is_dir() or (info.external_attr >> 16) & 0o170000 == 0o040000
+
+
 def _zip_special_member(info: zipfile.ZipInfo) -> str | None:
     """Label a zip member that is not a file, directory, or symlink.
 
@@ -242,16 +246,14 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
         # extractors keep whichever copy they write last, so the artifact
         # that installs is not the one inspection read. Directory entries
         # carry no content and may repeat the directory they name.
-        if parts and not info.filename.endswith("/"):
+        is_dir = _zip_is_dir(info)
+        if parts and not is_dir:
             if parts in seen:
                 raise DistributionError(
                     f"{path.name}: duplicate wheel member {info.filename!r} "
                     f"lands on {'/'.join(parts)!r}, already present in the archive"
                 )
             seen.add(parts)
-        is_dir = info.filename.endswith("/") or (
-            (info.external_attr >> 16) & 0o170000 == 0o040000
-        )
         conflict = tracker.conflict(parts, is_dir)
         if conflict is not None:
             raise DistributionError(
@@ -482,12 +484,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     _check_sdist_members(
                         path,
                         (
-                            (
-                                i.filename,
-                                i.is_dir()
-                                or (i.external_attr >> 16) & 0o170000 == 0o040000,
-                                _zip_special_member(i),
-                            )
+                            (i.filename, _zip_is_dir(i), _zip_special_member(i))
                             for i in archive.infolist()
                         ),
                         root,

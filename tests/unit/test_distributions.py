@@ -927,3 +927,15 @@ def test_sdist_zip_path_conflict_rejected(tmp_path, members):
             archive.writestr(name, data)
     with pytest.raises(DistributionError, match="conflicting sdist member"):
         inspect_distribution(sdist)
+
+
+def test_wheel_repeated_unix_directory_without_trailing_slash(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        for name in ("demo_pkg", "./demo_pkg"):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = 0o040755 << 16
+            archive.writestr(entry, "")
+        archive.writestr("demo_pkg/module.py", "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
