@@ -172,7 +172,15 @@ def _zip_file_type(info: zipfile.ZipInfo) -> int:
 
 
 def _zip_is_dir(info: zipfile.ZipInfo) -> bool:
-    return info.is_dir() or _zip_file_type(info) == stat.S_IFDIR
+    file_type = _zip_file_type(info)
+    if file_type == stat.S_IFDIR:
+        return True
+    # A trailing slash spells a directory only when no unix type is
+    # recorded (the DOS-created convention). A member whose recorded
+    # type is a regular file or a symlink still extracts as that file
+    # or link, so a child member under it cannot land -- the same
+    # rule the tar path applies to slash-spelled file members.
+    return file_type == _ZIP_UNSET_TYPE and info.is_dir()
 
 
 def _zip_special_member(info: zipfile.ZipInfo) -> str | None:

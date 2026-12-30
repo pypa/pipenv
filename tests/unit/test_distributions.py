@@ -1552,6 +1552,92 @@ def test_sdist_slash_spelled_file_without_child_accepted(tmp_path):
     assert inspect_distribution(path).normalized_name == "demo-pkg"
 
 
+def _zip_member(archive, name, mode, data):
+    entry = zipfile.ZipInfo(name)
+    entry.create_system = 3
+    entry.external_attr = mode << 16
+    archive.writestr(entry, data)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # A trailing slash does not turn a zip regular file into a
+        # directory when the recorded unix type says file: extraction
+        # creates the file, then the child cannot land under it.
+        [
+            ("demo_pkg/sub/", 0o100644, "data"),
+            ("demo_pkg/sub/child.py", None, "x"),
+        ],
+        # The same holds for symlink members spelled with a slash: a
+        # child under the link would be written through it, landing
+        # wherever the target points instead of under the link name.
+        [
+            ("demo_pkg/real.py", None, "x"),
+            ("demo_pkg/alias/", 0o120777, "real.py"),
+            ("demo_pkg/alias/child.py", None, "x"),
+        ],
+    ],
+)
+def test_wheel_member_under_slash_spelled_file_rejected(tmp_path, members):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        for name, mode, data in members:
+            if mode is None:
+                archive.writestr(name, data)
+            else:
+                _zip_member(archive, name, mode, data)
+    with pytest.raises(DistributionError, match="lands under file member"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [
+            ("demo_pkg-1.0.0/sub/", 0o100644, "data"),
+            ("demo_pkg-1.0.0/sub/child.py", None, "x"),
+        ],
+        [
+            ("demo_pkg-1.0.0/real.py", None, "x"),
+            ("demo_pkg-1.0.0/alias/", 0o120777, "real.py"),
+            ("demo_pkg-1.0.0/alias/child.py", None, "x"),
+        ],
+    ],
+)
+def test_sdist_zip_member_under_slash_spelled_file_rejected(tmp_path, members):
+    path = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(path, "a") as archive:
+        for name, mode, data in members:
+            if mode is None:
+                archive.writestr(name, data)
+            else:
+                _zip_member(archive, name, mode, data)
+    with pytest.raises(DistributionError, match="lands under file member"):
+        inspect_distribution(path)
+
+
+def test_zip_slash_spelled_file_without_child_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        _zip_member(archive, "demo_pkg/sub/", 0o100644, "data")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_zip_directory_spellings_with_child_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        # DOS-created directory: trailing slash, no unix type recorded.
+        archive.writestr("demo_pkg/dos/", "")
+        archive.writestr("demo_pkg/dos/child.py", "x")
+        # Unix directory type, with and without the trailing slash.
+        _zip_member(archive, "demo_pkg/unix/", 0o040755, "")
+        archive.writestr("demo_pkg/unix/child.py", "x")
+        _zip_member(archive, "demo_pkg/bare", 0o040755, "")
+        archive.writestr("demo_pkg/bare/child.py", "x")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
 def test_wheel_empty_member_name_rejected(tmp_path):
     wheel = _make_wheel(tmp_path)
     with zipfile.ZipFile(wheel, "a") as archive:
