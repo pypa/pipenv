@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from pipenv.exceptions import JSONParseError
+from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -24,6 +25,7 @@ from pipenv.utils.dependencies import (
     expansive_install_req_from_line,
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
+    translate_markers,
 )
 from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.processes import run_command
@@ -323,6 +325,83 @@ def get_modified_pipfile_entries(project, pipfile_categories):
                 modified[lockfile_category][package_name] = pipfile_entry
 
     return modified
+
+
+def _contradicts_specifier(specifier, locked_version):
+    """Whether a pin is certainly not allowed by a specifier.
+
+    False for anything that is not a specifier and a pin: ``*``, a bare ``1.0``, or
+    an entry skipped on this platform, which is locked with its own specifier.
+    """
+    try:
+        version = Version(locked_version.removeprefix("=="))
+        return not SpecifierSet(specifier).contains(version, prereleases=True)
+    except ValueError:
+        return False
+
+
+def _is_left_out_of_pylock(project, entry):
+    """Whether ``pylock.toml`` cannot record this Pipfile entry.
+
+    An entry that its marker excludes is locked without a pin. With a specifier it
+    is still written, but with ``*`` there is no version to record.
+    """
+    if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
+        return False
+    marker = translate_markers(entry).get("markers")
+    if not marker:
+        return False
+    environment = project.lockfile._pylock_marker_environment()
+    return not Marker(marker).evaluate(environment=environment)
+
+
+def _get_unlocked_names(project, lockfile, resolutions):
+    """Names of Pipfile entries that ``lockfile`` certainly does not cover.
+
+    Unlike get_modified_pipfile_entries, this must not report anything right after
+    ``pipenv lock``: the lock would stay out of date for no reason. So it ignores
+    refs (a branch is locked as a commit), extras and markers.
+    """
+    names = set()
+    default = {
+        canonicalize_name(name): entry
+        for name, entry in lockfile.get("default", {}).items()
+    }
+    for category in project.pipfile.get_package_categories():
+        section = get_lockfile_section_using_pipfile_category(category)
+        locked = {
+            canonicalize_name(name): entry
+            for name, entry in lockfile.get(section, {}).items()
+        }
+        resolved = resolutions.get(section)
+        resolved_names = {canonicalize_name(name) for name in resolved or ()}
+
+        for name, entry in project.pipfile.parsed.get(category, {}).items():
+            key = canonicalize_name(name)
+            is_table = isinstance(entry, Mapping)
+            if isinstance(locked.get(key), Mapping):
+                if section != "default" and locked[key] == default.get(key):
+                    continue  # Replaced with the pin from default.
+                specifier = entry.get("version") if is_table else entry
+                locked_version = locked[key].get("version")
+                if (
+                    isinstance(specifier, str)
+                    and isinstance(locked_version, str)
+                    and _contradicts_specifier(specifier, locked_version)
+                ):
+                    names.add(name)
+            elif resolved and key not in resolved_names:
+                continue  # A new lock would not have this name either.
+            elif is_table and any(
+                source in entry and locked_entry.get(source) == entry[source]
+                for source in (*VCS_LIST, "path", "file")
+                for locked_entry in locked.values()
+                if isinstance(locked_entry, Mapping)
+            ):
+                continue  # Locked with the real name of the project.
+            elif not (is_table and _is_left_out_of_pylock(project, entry)):
+                names.add(name)
+    return sorted(names)
 
 
 def _prepare_categories(categories, dev, packages):
@@ -707,6 +786,8 @@ def upgrade(
         k: v.copy() if isinstance(v, dict) else v for k, v in lockfile.items()
     }
 
+    was_stale = project.lockfile.hash() != project.pipfile.calculate_hash()
+
     if not pre:
         pre = project.settings.get("allow_prereleases")
 
@@ -859,7 +940,21 @@ def upgrade(
                 )
 
     # Update and write lockfile
-    lockfile.update({"_meta": project.lockfile.meta()})
+    meta = project.lockfile.meta()
+    if was_stale:
+        # Only the requested packages were resolved. With other Pipfile edits left,
+        # the current hash would make verify and --deploy accept an incomplete lock.
+        unlocked = _get_unlocked_names(project, lockfile, category_resolutions)
+        if unlocked:
+            err.print(
+                f"Lockfile is out of date for {rich_escape(', '.join(unlocked))}. "
+                "Run pipenv lock to refresh it.",
+                style="yellow",
+            )
+            # The recorded hash would match again if the Pipfile edits are undone,
+            # but this lock has changed since.
+            meta["hash"] = {"sha256": "stale"}
+    lockfile["_meta"] = meta
     from pipenv.utils.pylock import PylockError
 
     try:
