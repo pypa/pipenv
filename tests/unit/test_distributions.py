@@ -1363,6 +1363,7 @@ def test_sdist_self_link_rejected(tmp_path, link_type, target):
         # to a/c, then a/c/c, never landing on a real member.
         [("demo_pkg/a", "b/c"), ("demo_pkg/b", "a")],
         [("demo_pkg/a", "a/x")],
+        [("demo_pkg/a", "alias/alias/a"), ("demo_pkg/alias", ".")],
     ],
 )
 def test_wheel_link_subpath_cycle_rejected(tmp_path, links):
@@ -1380,4 +1381,13 @@ def test_wheel_link_through_directory_link_accepted(tmp_path):
         archive.writestr("demo_pkg/sub/real.py", "x")
         _wheel_symlink(archive, "demo_pkg/dirlink", "sub")
         _wheel_symlink(archive, "demo_pkg/a", "dirlink/real.py")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_wheel_repeated_directory_link_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/real.py", "x")
+        _wheel_symlink(archive, "demo_pkg/a", "alias/alias/real.py")
+        _wheel_symlink(archive, "demo_pkg/alias", ".")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
