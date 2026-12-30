@@ -873,7 +873,7 @@ def do_attest(
         try:
             pylock = _load_pylock_for_attest(lockfile=lockfile, project=project)
         except AttestError as error:
-            err.print(f"pipenv attest: {error}", markup=False)
+            err.print(f"pipenv attest: {error}", markup=False, soft_wrap=True)
             sys.exit(2)
         if pylock is None:
             err.print(

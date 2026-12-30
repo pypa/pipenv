@@ -1,0 +1,2 @@
+Keep lockfile paths on one line in ``pipenv attest`` error messages
+so users can copy them from narrow terminals. (#7161)
