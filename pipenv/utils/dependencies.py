@@ -2423,7 +2423,18 @@ def import_requirements(
             if package.link is not None:
                 if package.editable:
                     # str(link) would use pip's redaction, which also hides "git@".
-                    package_string = f"-e {redact_auth_from_url(package.link.url)}"
+                    target = redact_auth_from_url(package.link.url)
+                    if (
+                        package.link.is_vcs
+                        and package.link.egg_fragment is None
+                        and package.name
+                    ):
+                        # Pipfile entry generation reparses the line in CLI form.
+                        name = package.name
+                        if package.extras:
+                            name += f"[{','.join(sorted(package.extras))}]"
+                        target = f"{name} @ {target}"
+                    package_string = f"-e {target}"
                 else:
                     package_string = unquote(
                         redact_auth_from_url(package.original_link.url)
