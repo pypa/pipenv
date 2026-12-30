@@ -1179,13 +1179,18 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
         ">=3.10"     → "python_version >= '3.10'"
         ">=3.8,<4"   → "python_version >= '3.8' and python_version < '4'"
         ">=3.8.1"    → "python_full_version >= '3.8.1'"
+        "==3.*"      → "python_version >= '3.0' and python_version < '4.0'"
         None / ""    → None
         unparseable  → None  (defensive)
 
     The emitted clause order follows the source string (pip's
     behaviour), and trailing ``.*`` wildcards on ``==``/``!=`` are
-    dropped, matching how pip stringifies these markers.
+    dropped, matching how pip stringifies these markers.  A major-only
+    wildcard keeps its meaning: ``python_version`` is ``3.12``, so it is
+    never equal to ``3``.
     """
+    from pipenv.utils.markers import _expand_major_wildcard
+
     if not requires_python:
         return None
     try:
@@ -1193,14 +1198,18 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
     except (InvalidSpecifier, ValueError):
         return None
     parts: list[str] = []
-    for raw in requires_python.split(","):
-        chunk = raw.strip()
+    chunks = [
+        chunk
+        for raw in requires_python.split(",")
+        for chunk in _expand_major_wildcard(raw.strip())
+    ]
+    for chunk in chunks:
         m = _SPEC_PART_RE.match(chunk)
         if not m:
             continue
         op, ver = m.groups()
         ver = ver.strip().strip("'").strip('"')
-        if op in ("==", "!=") and ver.endswith(".*"):
+        if op in ("==", "!=") and ver.endswith(".*") and ver.count(".") > 1:
             ver = ver[:-2]
         # ``python_version`` is only ``X.Y``, so a bound that names a micro
         # version must compare against ``python_full_version`` (as the pip
