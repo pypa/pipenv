@@ -88,13 +88,15 @@ def test_revalidation_keeps_status(tmp_path):
     assert cached.project_status.status == "archived"
 
 
-def resolve(root, status, *, pin="1.0", fallback=False, dependency=False, **kwargs):
+def resolve(root, status, *, pin="1.0", use_extra=False, dependency=False, **kwargs):
     session = Mock()
     sources = [Source(name="test", url=INDEX, verify_ssl=True)]
-    if fallback:
+    spec = f"sample=={pin}"
+    if use_extra:
         sources.append(
             Source(name="extra", url="https://extra.org/simple", verify_ssl=True)
         )
+        spec += f" -i {sources[-1].url}"
     requires = b"Requires-Dist: child\n" if dependency else b""
     metadata = SimpleNamespace(
         status=200,
@@ -120,7 +122,7 @@ def resolve(root, status, *, pin="1.0", fallback=False, dependency=False, **kwar
     request_data = ResolverRequest(
         schema_version=SCHEMA_VERSION,
         category="default",
-        packages=PackageSpecs(specs={"sample": f"sample=={pin}"}),
+        packages=PackageSpecs(specs={"sample": spec}),
         options=ResolverOptions(),
         sources=tuple(sources),
     )
@@ -138,11 +140,12 @@ def test_status_only_changes_diagnostics(tmp_path, status):
 
 
 def test_quarantine_only_explains_missing_candidates(tmp_path):
-    failed = resolve(tmp_path / "conflict", "quarantined", fallback=True, pin="2.0")
+    failed = resolve(tmp_path / "conflict", "quarantined", use_extra=True, pin="2.0")
     assert failed.result.kind == "resolution_error"
     assert "quarantined" not in failed.result.pip_message
-    success = resolve(tmp_path / "ok", "quarantined", fallback=True)
+    success = resolve(tmp_path / "ok", "quarantined", use_extra=True)
     assert success.result.kind == "success"
+    assert success.result.locked[0].index == "extra"
     assert not success.diagnostics.project_statuses
 
 

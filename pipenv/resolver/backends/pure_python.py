@@ -184,6 +184,10 @@ class PurePythonBackend:
         # to the backend's configured default.
         request_index_urls = tuple(s.url for s in request.sources) or self._index_urls
 
+        # Match pip's restricted index search. Only an explicit package pin
+        # may select another source, including for transitive dependencies.
+        default_indexes = request_index_urls[:1]
+
         # T_M4 (Initiative G Phase 3b): URL→name map for the lockfile
         # ``index`` field.  Pip writes ``index=<source-name>`` (e.g.
         # ``"pypi"``) per the Pipfile ``[[source]]`` block, NOT the raw
@@ -308,7 +312,7 @@ class PurePythonBackend:
         targets = [
             (idx, name)
             for name in top_level_names
-            for idx in restricted.get(canonicalize_name(name), request_index_urls)
+            for idx in restricted.get(canonicalize_name(name), default_indexes)
         ]
         # Skip the pre-fetch entirely when every top-level requirement is
         # a direct reference — there is nothing to populate from the
@@ -349,7 +353,7 @@ class PurePythonBackend:
         def quarantine_details(names):
             details = []
             for name in sorted(set(names)):
-                indexes = restricted.get(canonicalize_name(name), request_index_urls)
+                indexes = restricted.get(canonicalize_name(name), default_indexes)
                 manifests = [self._cache.get(url, name) for url in indexes]
                 if any(getattr(m, "candidates", ()) for m in manifests):
                     continue
@@ -365,7 +369,7 @@ class PurePythonBackend:
         problem_details = []
         for name in top_level_names:
             saw_any = False
-            for idx in restricted.get(canonicalize_name(name), request_index_urls):
+            for idx in restricted.get(canonicalize_name(name), default_indexes):
                 manifest = self._cache.get(idx, name)
                 if manifest is None:
                     continue
@@ -426,7 +430,7 @@ class PurePythonBackend:
             fetcher=self._fetcher,
             metadata_fetcher=_metadata_fetcher,
             target_env=self._resolved_target_env(),
-            index_urls=request_index_urls,
+            index_urls=default_indexes,
             restricted_indexes=restricted,
             allow_prereleases=bool(request.options.pre),
             constraints=self._default_constraints(request),
@@ -494,6 +498,8 @@ class PurePythonBackend:
                 url_to_name,
                 direct_refs=direct_prepared,
                 index_provenance=provider._provenance,
+                indexed_names={canonicalize_name(n) for n in top_level_names}
+                | set(restricted),
                 project_statuses=project_statuses,
                 cool_down_cutoff=cool_down_cutoff,
                 manifests=provider._manifests,
@@ -830,6 +836,7 @@ class PurePythonBackend:
         project_statuses: dict[str, str] | None = None,
         cool_down_cutoff: datetime | None = None,
         manifests: dict[tuple[str, str], Any] | None = None,
+        indexed_names: set[str] | None = None,
     ) -> tuple[LockedRequirement, ...]:
         """Translate the resolvelib ``Result`` into typed
         :class:`LockedRequirement` entries.
@@ -859,7 +866,8 @@ class PurePythonBackend:
           :func:`_introducing_marker_for` for the per-source rules.
         * ``hashes`` and ``files`` cover every artifact for the selected
           version on the selected index, including other platforms.
-        * ``index`` is the source name, falling back to the URL if unmapped.
+        * ``index`` records the source for direct requirements and explicit
+          pins. Unpinned transitive dependencies omit it, as in pip.
 
         Backward-compat: callers that hand us a bare ``.mapping`` dict
         (older test fixtures pre-T_M3 used ``_FakeResult(mapping=...)``
@@ -1006,7 +1014,11 @@ class PurePythonBackend:
                 hashes_iter.update(_artifact_hashes(candidate))
             hashes_tuple = tuple(sorted(hashes_iter))
 
-            index_value = url_to_name.get(source_url, source_url) if source_url else None
+            index_value = None
+            if source_url and (
+                indexed_names is None or canonicalize_name(cand_name) in indexed_names
+            ):
+                index_value = url_to_name.get(source_url, source_url)
 
             locked.append(
                 LockedRequirement(
