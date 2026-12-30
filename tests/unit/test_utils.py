@@ -1,5 +1,6 @@
 import os
 import sys
+import zipfile
 from unittest import mock
 
 import pytest
@@ -968,6 +969,19 @@ twine = "*"
         (tmp_path / "setup.py").write_bytes(source.encode(encoding))
 
         result = dependencies.find_package_name_from_directory(str(tmp_path))
+        assert result == "mypackage"
+
+    @pytest.mark.utils
+    def test_find_package_name_from_zipfile_with_bom_setup_py(self, tmp_path):
+        """Test the archive path from #5661: setup.py with a UTF-8 BOM inside a ZIP."""
+        archive = tmp_path / "mypackage-1.0.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr(
+                "mypackage-1.0/setup.py",
+                "setup(name='mypackage')\n".encode("utf-8-sig"),
+            )
+
+        result = dependencies.find_package_name_from_zipfile(str(archive))
         assert result == "mypackage"
 
 
