@@ -14,7 +14,14 @@ from pipenv.utils.supply_chain import (
 
 
 def locked_requirements(
-    lock, categories, environment, skip_editable, require_hashes, no_deps=False
+    lock,
+    categories,
+    environment,
+    skip_editable,
+    require_hashes,
+    no_deps=False,
+    *,
+    extra_sections=None,
 ):
     """Return applicable pins without consulting package indexes or builds."""
     return requirement_lines(
@@ -24,6 +31,7 @@ def locked_requirements(
         skip_editable,
         require_hashes=require_hashes,
         no_deps=no_deps,
+        extra_sections=extra_sections,
     )
 
 
@@ -130,15 +138,17 @@ def locked_command_for_lockfile(
     ]
 
 
-def resolve_candidate(project, system, pypi_mirror, original):
+def resolve_candidate(project, system, pypi_mirror, original, original_extras):
     """Only re-lock a project whose Pipfile describes the current primary lock."""
     from pipenv.routines.context import RoutineContext
     from pipenv.routines.lock import do_lock
+    from pipenv.routines.manifest_routing import is_pyproject_backed
 
     lock = project.lockfile
+    pylock_is_primary = lock.pylock_is_primary
     recorded = (
         lock.pylock_pipfile_hash
-        if lock.pylock_is_primary
+        if pylock_is_primary
         else original.get("_meta", {}).get("hash", {}).get("sha256")
     )
     if (
@@ -149,9 +159,9 @@ def resolve_candidate(project, system, pypi_mirror, original):
         raise ValueError(
             "Run pipenv lock with the current Pipfile before --locked --fix."
         )
-    if not lock.pylock_is_primary and not {"default", "develop"} <= original.keys():
+    if not pylock_is_primary and not {"default", "develop"} <= original.keys():
         raise ValueError("Run pipenv lock to repair missing lock sections before --fix.")
-    if lock.pylock_is_primary and (
+    if pylock_is_primary and (
         project.settings.lock_format == "pipfile"
         or Path(lock.pylock_location) != Path(lock.pylock_output_path)
     ):
@@ -166,17 +176,27 @@ def resolve_candidate(project, system, pypi_mirror, original):
         write=False,
     )
     candidate = do_lock(project, ctx)
-    if not any(entries for key, entries in candidate.items() if key != "_meta"):
+    extras = {}
+    if pylock_is_primary:
+        extras = lock.pending_extras_data
+        if extras is None:
+            # A pyproject write preserves locked extras when none were resolved.
+            extras = original_extras if is_pyproject_backed(project) else {}
+    has_category_pins = any(
+        entries for key, entries in candidate.items() if key != "_meta"
+    )
+    if not has_category_pins and not any(extras.values()):
         raise ValueError("Refusing to replace the lock with an empty resolution.")
     candidate["_meta"] = lock.meta()
     if candidate["_meta"]["hash"]["sha256"] != recorded:
         raise ValueError("Pipfile changed during resolution. Run pipenv lock again.")
-    return candidate
+    return candidate, extras
 
 
-def show_pin_changes(original, candidate):
+def show_pin_changes(original, candidate, *, prefix=""):
     """Preview all changed pins, including unrelated updates from a full lock."""
     for category in sorted((original.keys() | candidate.keys()) - {"_meta"}):
+        label = f"{prefix}{category}"
         before = original.get(category, {})
         after = candidate.get(category, {})
         for name in sorted(before.keys() | after.keys()):
@@ -186,6 +206,6 @@ def show_pin_changes(original, candidate):
             new_pin = new if isinstance(new, str) else new.get("version")
             if old_pin != new_pin:
                 err.print(
-                    f"{category}: {name} {old_pin or '(absent)'} -> {new_pin or '(absent)'}",
+                    f"{label}: {name} {old_pin or '(absent)'} -> {new_pin or '(absent)'}",
                     markup=False,
                 )

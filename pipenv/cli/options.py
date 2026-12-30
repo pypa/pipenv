@@ -246,7 +246,8 @@ def _add_audit_subparser(subs):
     p.add_argument(
         "--locked",
         action="store_true",
-        help="Audit all lock categories or the ones selected by --categories.",
+        help="Audit all lock categories and project pylock extras, "
+        "or only the categories selected by --categories.",
     )
     _add_common_options(p)
     _add_system_option(p)

@@ -272,3 +272,155 @@ hashes = {{sha256 = "{"0" * 64}"}}
         cli()
 
     return exc.value.code, scanned, capsys.readouterr().err
+
+
+@pytest.fixture
+def audit_pylock_extras(tmp_path, monkeypatch):
+    from pipenv.project import Project
+
+    monkeypatch.chdir(tmp_path)
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text("""[project]
+name = "demo"
+version = "0.1"
+dependencies = ["idna==3.10"]
+
+[project.optional-dependencies]
+cli = ["six>=1.16"]
+
+[tool.pipenv]
+lock_format = "pylock"
+""")
+    monkeypatch.setenv("PIPENV_PIPFILE", str(manifest))
+    project = Project(chdir=False)
+    path = tmp_path / "pylock.toml"
+    path.write_text(f"""lock-version = "1.0"
+created-by = "test"
+extras = ["cli"]
+default-groups = ["default"]
+
+[tool.pipenv]
+pipfile_hash = "{project.pipfile.calculate_hash()}"
+
+[[packages]]
+name = "idna"
+version = "3.10"
+
+[[packages]]
+name = "six"
+version = "1.16.0"
+marker = "'cli' in extras and python_version >= '3.99'"
+""")
+    monkeypatch.setattr(audit, "project_python", lambda *a, **kw: sys.executable)
+    monkeypatch.setattr(audit, "is_pip_audit_installed", lambda *a, **kw: True)
+    return project, path
+
+
+@pytest.mark.parametrize(
+    ("categories", "expected"),
+    [("", ["idna==3.10", "six==1.16.0"]), ("packages", ["idna==3.10"])],
+)
+def test_audit_primary_pylock_extras(
+    monkeypatch, audit_pylock_extras, categories, expected
+):
+    project, _ = audit_pylock_extras
+    scanned = []
+
+    def run(cmd, **kwargs):
+        if "-I" in cmd:
+            return SimpleNamespace(stdout='{"python_version": "3.99"}')
+        scanned.extend(Path(cmd[cmd.index("-r") + 1]).read_text().splitlines())
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        audit.do_audit(
+            project, system=True, use_lockfile=True, categories=categories, quiet=True
+        )
+
+    assert exc.value.code == 0
+    assert scanned == expected
+
+
+def test_audit_extra_conflicting_with_a_group(monkeypatch, audit_pylock_extras, capsys):
+    project, path = audit_pylock_extras
+    with path.open("a") as file:
+        file.write("""
+[[packages]]
+name = "six"
+version = "1.15.0"
+marker = "'dev' in dependency_groups"
+""")
+    text = path.read_text()
+    path.write_text(
+        text.replace('extras = ["cli"]', 'extras = ["cli"]\ndependency-groups = ["dev"]')
+    )
+    probe = SimpleNamespace(stdout='{"python_version": "3.99"}')
+    monkeypatch.setattr(audit.subprocess, "run", lambda *a, **kw: probe)
+    with pytest.raises(SystemExit) as exc:
+        audit.do_audit(project, system=True, use_lockfile=True, quiet=True)
+
+    assert exc.value.code == 2
+    error = " ".join(capsys.readouterr().err.split())
+    assert "Conflicting locked versions of six" in error
+    assert "That option leaves out extras." in error
+
+
+@pytest.mark.parametrize("changed_on_disk", [False, True])
+def test_audit_fix_scans_candidate_extras(
+    monkeypatch, audit_pylock_extras, capsys, changed_on_disk
+):
+    from pipenv.routines import lock
+
+    project, path = audit_pylock_extras
+    original = path.read_text()
+    updated = original.replace('version = "1.16.0"', 'version = "1.16.1"')
+    candidate_version = "1.17.0" if changed_on_disk else "1.16.0"
+
+    def do_lock(project, ctx):
+        project.lockfile.remember_extras_data(
+            {"cli": {"six": {"version": f"=={candidate_version}"}}}
+        )
+        default = {} if changed_on_disk else {"idna": {"version": "==3.10"}}
+        return {"default": default, "develop": {}}
+
+    scanned = []
+
+    def run(cmd, **kwargs):
+        if "-I" in cmd:
+            return SimpleNamespace(stdout='{"python_version": "3.99"}')
+        pins = Path(cmd[cmd.index("-r") + 1]).read_text().splitlines()
+        scanned.append(pins)
+        vulnerable = "six==1.16.0" in pins
+        if len(scanned) == 1:
+            dependencies = (
+                [{"name": "six", "vulns": [{"id": "TEST-1"}]}] if vulnerable else []
+            )
+            return SimpleNamespace(
+                returncode=int(vulnerable),
+                stdout=json.dumps({"dependencies": dependencies}),
+            )
+        if changed_on_disk:
+            path.write_text(updated)
+        return SimpleNamespace(returncode=int(vulnerable))
+
+    monkeypatch.setattr(lock, "do_lock", do_lock)
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        audit.do_audit(
+            project, system=True, use_lockfile=True, fix=True, quiet=True, verbose=True
+        )
+
+    candidate_pins = [] if changed_on_disk else ["idna==3.10"]
+    assert scanned == [
+        ["idna==3.10", "six==1.16.0"],
+        [*candidate_pins, f"six=={candidate_version}"],
+    ]
+    assert exc.value.code == 1
+    assert path.read_text() == (updated if changed_on_disk else original)
+    stderr = capsys.readouterr().err
+    if changed_on_disk:
+        assert "six ==1.16.0 -> ==1.17.0" in stderr
+        assert "Project changed during the audit" in stderr
+    else:
+        assert "Candidate audit failed" in stderr
