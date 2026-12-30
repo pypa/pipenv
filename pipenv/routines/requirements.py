@@ -2,6 +2,7 @@ import re
 import sys
 from collections.abc import Mapping
 
+from pipenv import exceptions
 from pipenv.patched.pip._vendor.packaging.markers import (
     InvalidMarker,
     Marker,
@@ -197,6 +198,9 @@ def generate_requirements(
             pypi_mirror=pypi_mirror,
         )
         return
+
+    if not project.lockfile.any_exists:
+        raise exceptions.LockfileNotFound("Pipfile.lock")
 
     lockfile = project.lockfile.load_primary()
     pipfile_package_names = project.pipfile.package_names
