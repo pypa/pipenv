@@ -463,6 +463,11 @@ def cmd_update(args, state):
         state.installstate.categories = state.project.pipfile.get_package_categories()
     else:
         apply_default_categories(args, state)
+        # Keep any configured default categories when adding extras.
+        # With a named --dev update, putting [packages] first would add new
+        # packages there instead of in [dev-packages].
+        if not state.installstate.packages and not state.installstate.editables:
+            apply_extra_categories(args, state)
 
     # ``--outdated`` and ``--dry-run`` collapse downstream into a single
     # boolean (``outdated || bool(dry_run)``). ``RoutineContext`` does

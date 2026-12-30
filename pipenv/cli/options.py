@@ -1650,10 +1650,10 @@ def apply_extra_categories(args, state):
         return
     # --extras adds to the default selection. With --dev, install and
     # uninstall write to [dev-packages] only, and do_install itself adds
-    # [packages] when it installs. sync uses the list as it is.
+    # [packages] when it installs. sync and update use this list directly.
     if not installstate.dev:
         selected = ["packages"]
-    elif args.command == "sync":
+    elif args.command in {"sync", "update"}:
         selected = ["packages", "dev-packages"]
     else:
         selected = ["dev-packages"]

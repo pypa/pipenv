@@ -995,7 +995,7 @@ def test_extras_option(tmp_path, monkeypatch, has_pylock, command, options, expe
 
 
 @pytest.mark.core
-@pytest.mark.parametrize("command", ["install", "sync", "uninstall"])
+@pytest.mark.parametrize("command", ["install", "sync", "uninstall", "update"])
 @pytest.mark.parametrize("options, expected", [([], []), (["--categories=ci"], ["ci"])])
 @pytest.mark.parametrize("manifest", ["pylock.toml", "pyproject.toml"])
 def test_extras_are_not_categories_without_pipfile(
@@ -1013,6 +1013,30 @@ def test_extras_are_not_categories_without_pipfile(
     apply_extra_categories(args, state)
     assert state.installstate.extras == "cli"
     assert state.installstate.categories == expected
+
+
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        ([], ["packages", "docs", "web"]),
+        (["--dev"], ["packages", "dev-packages", "web"]),
+        (["--categories", "ci"], ["packages", "ci", "web"]),
+        (["six"], ["docs"]),
+        (["-e", "./demo"], ["docs"]),
+    ],
+)
+def test_update_extras(tmp_path, monkeypatch, options, expected):
+    from pipenv.cli.command import cmd_update
+    from pipenv.cli.options import build_parser, build_state
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "docs")
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    args = build_parser().parse_args(["update", "--extras", "web", *options])
+    with patch("pipenv.routines.update.do_update") as update:
+        cmd_update(args, build_state(args))
+    assert list(update.call_args.args[1].package_selection.categories) == expected
 
 
 # --- Tests for shell detection (GH-5478) ---

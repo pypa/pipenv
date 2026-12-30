@@ -259,3 +259,28 @@ def test_upgrade_dotted_name_warns_and_updates_parent(
         assert p.lockfile["default"]["parent"]["version"] == "==2"
         assert p.lockfile["default"]["foo-bar"]["version"] == "==4"
         assert set(p.lockfile["default"]) == {"parent", "foo-bar"}
+
+
+@pytest.mark.update
+def test_update_extras_locks_and_installs(pipenv_instance_pypi, tmp_path):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "app", "1.0")
+    add_to_index(tmp_path, "optional", "1.0")
+    add_to_index(tmp_path, "optional", "2.0")
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        p._pipfile.install("app", "*")
+        contents = p.pipfile_path.read_text() + '\n[web]\noptional = "==1.0"\n'
+        p.pipfile_path.write_text(contents)
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["web"]["optional"]["version"] == "==1.0"
+
+        p.pipfile_path.write_text(contents.replace("==1.0", "==2.0"))
+        result = p.pipenv("update --extras web")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["web"]["optional"]["version"] == "==2.0"
+        result = p.pipenv("run pip freeze")
+        assert result.returncode == 0, result.stderr
+        assert "app==1.0" in result.stdout.splitlines()
+        assert "optional==2.0" in result.stdout.splitlines()
