@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 
 from pipenv.cli import command
-from pipenv.exceptions import PipenvException
+from pipenv.exceptions import PipenvException, ResolutionFailure
 from pipenv.project import Project
 from pipenv.routines import update
 from pipenv.routines.context import RoutineContext
@@ -668,6 +668,86 @@ def test_missing_lock_constrains_dev_packages_by_default(project, monkeypatch):
     assert requests[-1].category == "dev-packages"
     constraints = requests[-1].resolved_default_deps.entries
     assert [entry.name for entry in constraints] == ["idna"]
+
+
+def default_pins_used_for(resolve, category):
+    calls = [call.kwargs for call in resolve.call_args_list]
+    return [
+        call["resolved_default_deps"]
+        for call in calls
+        if call["pipfile_category"] == category
+    ]
+
+
+@both_commands
+@pytest.mark.parametrize("category", ["dev-packages", "docs"])
+def test_other_categories_use_the_locked_default_pins(project, resolve, run, category):
+    default = project.lockfile.as_dict()["default"]
+
+    run(project, packages=["new"], categories=[category])
+
+    pins = default_pins_used_for(resolve, category)
+    assert pins
+    assert all(used == default for used in pins)
+    assert not default_pins_used_for(resolve, "packages")
+
+
+@pytest.mark.parametrize(
+    "reason, explained",
+    [
+        ("The conflict is caused by: new 1.0 depends on idna>=2", True),
+        ("No matching distribution found for new", False),
+    ],
+)
+def test_a_conflict_with_the_default_pins_is_explained(
+    project, resolve, capsys, reason, explained
+):
+    resolve.side_effect = ResolutionFailure(reason)
+
+    with pytest.raises(ResolutionFailure):
+        run_upgrade(project, packages=["new"], categories=["docs"])
+
+    message = " ".join(capsys.readouterr().err.split())
+    hint = "[docs] has to work with the versions locked for [packages]"
+    assert (hint in message) is explained
+    assert Path("Pipfile").read_bytes() == PIPFILE
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
+def test_other_categories_can_ignore_the_default_pins(project, resolve):
+    settings = b"[pipenv]\nuse_default_constraints = false\n\n"
+    Path("Pipfile").write_bytes(settings + PIPFILE)
+
+    upgrade(project, packages=["new"], dev=True)
+
+    pins = default_pins_used_for(resolve, "dev-packages")
+    assert pins
+    assert all(used is None for used in pins)
+
+
+def test_default_pins_for_another_platform_are_not_used(project, resolve):
+    lock = project.lockfile.load()
+    lock["default"]["six"]["markers"] = "sys_platform == 'win32'"
+    project.lockfile.write(lock)
+    Path("Pipfile").write_bytes(
+        PIPFILE + b'[dev-packages]\nsix = {version = "==2.0", '
+        b"markers = \"sys_platform == 'linux'\"}\n"
+    )
+
+    upgrade(project, packages=["new"], dev=True)
+
+    pins = default_pins_used_for(resolve, "dev-packages")
+    assert pins
+    assert all(set(used) == {"idna"} for used in pins)
+
+
+def test_a_package_also_in_default_is_upgraded_there_first(project, resolve):
+    upgrade(project, packages=["six"], dev=True)
+
+    pins = default_pins_used_for(resolve, "dev-packages")
+    assert pins
+    # The old pin would hold the dev package back.
+    assert all(used["six"] == {"version": "==2.0"} for used in pins)
 
 
 def lock_current_pipfile(project):

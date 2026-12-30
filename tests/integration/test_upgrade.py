@@ -499,3 +499,87 @@ app = "*"
         c = p.pipenv("lock")
         assert c.returncode == 0, c.stderr
         assert p.lockfile == upgraded
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("command", ["install", "upgrade", "update"])
+def test_dev_package_is_locked_against_the_default_pins(
+    pipenv_instance_file_pypi, tmp_path, command, backend
+):
+    index = tmp_path / "index"
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+    add_to_index(index, "tool", "2.0", requires=["shared>=2"])
+
+    with pipenv_instance_file_pypi() as p:
+        p.pipfile_path.write_text(
+            f"""
+[[source]]
+url = "{index.as_uri()}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+app = "*"
+            """.strip()
+        )
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+
+        c = p.pipenv(f"{command} --dev --resolver {backend} tool")
+        assert c.returncode == 0, c.stderr
+        lockfile = p.lockfile
+        assert lockfile["default"]["shared"]["version"] == "==1.0"
+        assert lockfile["develop"]["shared"]["version"] == "==1.0"
+        # tool 2.0 requires shared>=2.
+        assert lockfile["develop"]["tool"]["version"] == "==1.0"
+
+        c = p.pipenv(f"update --categories dev-packages --resolver {backend}")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == lockfile
+
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == lockfile
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize(
+    "command", ["upgrade --dev tool", "lock --categories dev-packages"]
+)
+def test_unlocked_default_entry_constrains_dev_packages(
+    pipenv_instance_file_pypi, tmp_path, command
+):
+    index = tmp_path / "index"
+    add_to_index(index, "other", "1.0")
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+    add_to_index(index, "tool", "2.0", requires=["shared>=2"])
+
+    with pipenv_instance_file_pypi() as p:
+        pipfile = f"""
+[[source]]
+url = "{index.as_uri()}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+other = "*"
+"""
+        p.pipfile_path.write_text(pipfile)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+
+        p.pipfile_path.write_text(
+            pipfile + 'shared = "<2"\n\n[dev-packages]\ntool = "*"\n'
+        )
+        c = p.pipenv(command)
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["develop"]["shared"]["version"] == "==1.0"
+        assert p.lockfile["develop"]["tool"]["version"] == "==1.0"

@@ -2119,6 +2119,26 @@ def get_constraints_from_resolved_deps(resolved_deps):
     return constraints
 
 
+def get_default_pins(lockfile, pipfile_packages):
+    """Get the "default" pins for resolving another category without "default".
+
+    A ``[packages]`` entry that was added after the last lock has no pin yet.
+    Its Pipfile specifier still constrains the other categories.
+    """
+    pins = dict(lockfile.get("default", {}))
+    locked = {canonicalize_name(name) for name in pins}
+    for name, entry in pipfile_packages.items():
+        canonical = canonicalize_name(name)
+        if canonical in locked or not isinstance(entry, (str, Mapping)):
+            continue
+        for constraint in get_constraints_from_deps({name: entry}):
+            specifier = constraint.removeprefix(canonical)
+            if specifier:
+                fields = entry if isinstance(entry, Mapping) else {}
+                pins[canonical] = {**fields, "version": specifier}
+    return pins
+
+
 def prepare_constraint_file(
     constraints,
     directory=None,

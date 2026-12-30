@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from pipenv.exceptions import JSONParseError
+from pipenv.exceptions import JSONParseError, ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
@@ -35,6 +35,8 @@ from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
     add_index_to_pipfile_with_trust_check,
     expansive_install_req_from_line,
+    filter_disjoint_platform_constraints,
+    get_default_pins,
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
     translate_markers,
@@ -1088,6 +1090,8 @@ def upgrade(
             packages, lockfile, categories
         )
     categories.extend(additional_categories)
+    # The other sections are resolved against the pins of "default".
+    categories.sort(key=lambda section: section != "default")
 
     # Installed requirements can change when dependents are upgraded together.
     # Only the resolver can decide whether the Pipfile permits that upgrade.
@@ -1102,7 +1106,13 @@ def upgrade(
     # Process each category
     requested_packages = defaultdict(dict)
     category_resolutions = {}
-    resolved_default_deps = None
+    # When "default" is not upgraded, its locked pins still constrain the others.
+    # Without a lock, as_dict() has raw Pipfile entries here instead of pins.
+    resolved_default_deps = (
+        get_default_pins(lockfile, project.pipfile.packages)
+        if project.lockfile.any_exists
+        else None
+    )
 
     for category in categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
@@ -1132,20 +1142,37 @@ def upgrade(
 
         # For non-default categories, pass resolved default deps as constraints
         category_default_deps = None
-        if category != "default" and use_default_constraints:
-            category_default_deps = resolved_default_deps
+        if (
+            category != "default"
+            and use_default_constraints
+            and resolved_default_deps is not None
+        ):
+            category_default_deps = filter_disjoint_platform_constraints(
+                resolved_default_deps,
+                project.pipfile.get_section(pipfile_category),
+            )
 
         # Resolve dependencies and update lockfile
-        upgrade_lock_data = _resolve_and_update_lockfile(
-            project,
-            helper_ctx,
-            requested_packages=requested_packages,
-            pipfile_category=pipfile_category,
-            category=category,
-            package_args=package_args,
-            lockfile=lockfile,
-            resolved_default_deps=category_default_deps,
-        )
+        try:
+            upgrade_lock_data = _resolve_and_update_lockfile(
+                project,
+                helper_ctx,
+                requested_packages=requested_packages,
+                pipfile_category=pipfile_category,
+                category=category,
+                package_args=package_args,
+                lockfile=lockfile,
+                resolved_default_deps=category_default_deps,
+            )
+        except ResolutionFailure as exc:
+            if category_default_deps and "conflict" in str(exc).lower():
+                err.print(
+                    f"\\[{pipfile_category}] has to work with the versions locked for "
+                    "\\[packages]. If one of them is too old, run pipenv update and "
+                    "try again.",
+                    style="yellow",
+                )
+            raise
 
         # Store the full resolution for this category
         if upgrade_lock_data:

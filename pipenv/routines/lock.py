@@ -11,6 +11,7 @@ from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
     disjoint_platforms,
     filter_disjoint_platform_constraints,
+    get_default_pins,
     get_pipfile_category_using_lockfile_section,
 )
 from pipenv.utils.project_formats import combine_default_and_extras
@@ -586,6 +587,12 @@ def do_lock(project, ctx: RoutineContext):
         resolver_backend=resolver_backend,
         write=write,
         quiet=quiet,
+    )
+    # When "default" is not locked again, the pins it already has are used.
+    resolved_default_deps = (
+        get_default_pins(lockfile, project.pipfile.packages)
+        if "default" not in lockfile_categories and project.lockfile.any_exists
+        else resolved_default_deps
     )
 
     from pipenv.utils.resolver import (
