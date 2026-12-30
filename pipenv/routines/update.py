@@ -248,6 +248,54 @@ def _locked_version_satisfies_pipfile_specifier(pipfile_specifier, locked_versio
         return pipfile_specifier == locked_version
 
 
+def _names_index(project, package_name, pipfile_entry, pipfile_category, index):
+    """Whether locking a Pipfile entry again can give it the same index."""
+    if isinstance(pipfile_entry, Mapping) and pipfile_entry.get("index"):
+        return pipfile_entry["index"] == index
+    if index == project.sources.get_default_index()["name"]:
+        return True
+    if pipfile_category == "packages":
+        return False
+    # Categories other than packages also use an index named in another category.
+    key = canonicalize_name(package_name)
+    return any(
+        canonicalize_name(name) == key
+        and isinstance(entry, Mapping)
+        and entry.get("index") == index
+        for category in project.pipfile.get_package_categories()
+        for name, entry in project.pipfile.parsed.get(category, {}).items()
+    )
+
+
+def _has_new_source(project, package_name, pipfile_entry, locked_entry, pipfile_category):
+    """Whether a Pipfile entry names another path, file or index than the lock.
+
+    Changes from one VCS source to another are left to the caller.
+    """
+    sources = (*VCS_LIST, "path", "file")
+    entry = pipfile_entry if isinstance(pipfile_entry, Mapping) else {}
+    if not any(key in entry for key in sources):
+        if any(key in locked_entry for key in sources):
+            # With an index, the lock already had a plain version from the Pipfile,
+            # and another package asked for the repository or file.
+            return "index" not in locked_entry
+        index = locked_entry.get("index")
+        if not index:
+            # Transitive pins can lack an index. A new direct requirement
+            # may explicitly select a different source.
+            requested = entry.get("index")
+            return (
+                bool(requested)
+                and requested != project.sources.get_default_index()["name"]
+            )
+        return not _names_index(
+            project, package_name, pipfile_entry, pipfile_category, index
+        )
+    return any(
+        entry[key] != locked_entry.get(key) for key in ("path", "file") if key in entry
+    )
+
+
 def get_modified_pipfile_entries(project, pipfile_categories):
     """
     Detect Pipfile entries that have been modified since the last lock.
@@ -257,9 +305,17 @@ def get_modified_pipfile_entries(project, pipfile_categories):
     - It's new (not in lockfile)
     - Its version specifier has changed such that the locked version no longer satisfies it
     - Its VCS URL, ref, or extras have changed
+    - Its path, file or index has changed, or it is no longer installed from a
+      repository, path or file
     """
     modified = defaultdict(dict)
     lockfile = project.lockfile.as_dict()
+    default_pins = {}
+    if project.settings.get("use_default_constraints", True):
+        default_pins = {
+            canonicalize_name(name): entry
+            for name, entry in lockfile.get("default", {}).items()
+        }
 
     for pipfile_category in pipfile_categories:
         lockfile_category = get_lockfile_section_using_pipfile_category(pipfile_category)
@@ -276,7 +332,15 @@ def get_modified_pipfile_entries(project, pipfile_categories):
                 continue
 
             locked_entry = locked_packages[locked_name]
-            is_modified = False
+            # Pins from default replace those of other categories, so their source
+            # says nothing about this Pipfile entry.
+            is_default_pin = (
+                lockfile_category != "default"
+                and default_pins.get(canonicalize_name(package_name)) == locked_entry
+            )
+            is_modified = not is_default_pin and _has_new_source(
+                project, package_name, pipfile_entry, locked_entry, pipfile_category
+            )
             locked_version = locked_entry.get("version", "")
 
             # For string entries (version specifier only)

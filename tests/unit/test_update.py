@@ -789,6 +789,101 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
     assert modified["default"] == {}
 
 
+_GIT = {"git": "https://example.org/pkg.git", "ref": "abc"}
+
+
+@pytest.mark.parametrize(
+    "entry, locked, is_modified",
+    [
+        # Another source than the locked one.
+        ("*", _GIT, True),
+        ({"version": "*"}, {"path": "./pkg", "editable": True}, True),
+        ("*", {"file": "https://example.org/pkg-1.0.zip"}, True),
+        ({"path": "./new"}, {"path": "./old"}, True),
+        ({"path": "./pkg"}, _GIT, True),
+        ({"path": "./pkg"}, {"version": "==1.0", "index": "pypi"}, True),
+        ({"file": "./b.whl"}, {"file": "./a.whl"}, True),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "pypi"},
+            True,
+        ),
+        # The same source.
+        (_GIT, _GIT, False),
+        ({"path": "./pkg", "editable": True}, {"path": "./pkg", "editable": True}, False),
+        ({"file": "./a.whl"}, {"file": "./a.whl"}, False),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "private"},
+            False,
+        ),
+        ("*", {"version": "==1.0", "index": "pypi"}, False),
+        ({"version": "*", "index": "pypi"}, {"version": "==1.0"}, False),
+        ({"version": "*", "index": "private"}, {"version": "==1.0"}, True),
+        # Without an index in the Pipfile, the first source is used.
+        ("*", {"version": "==1.0", "index": "private"}, True),
+        ({"version": "*"}, {"version": "==1.0", "index": "private"}, True),
+        ({"version": "*"}, {"version": "==1.0", "index": "pypi"}, False),
+        ({"version": "*"}, {"version": "==1.0"}, False),
+        # Another package requires this one from the repository.
+        ("*", {**_GIT, "index": "pypi"}, False),
+    ],
+)
+def test_get_modified_pipfile_entries_compares_the_source(entry, locked, is_modified):
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.sources.get_default_index.return_value = {"name": "pypi"}
+    project.pipfile.parsed = {"packages": {"pkg": entry}}
+    project.lockfile.as_dict.return_value = {"default": {"pkg": locked}}
+
+    modified = get_modified_pipfile_entries(project, ["packages"])
+
+    assert ("pkg" in modified["default"]) is is_modified
+
+
+_PRIVATE = {"version": "*", "index": "private"}
+
+
+@pytest.mark.parametrize(
+    "default, dev, locked_default, locked_dev, use_default_constraints, is_modified",
+    [
+        # The index of the dev entry was removed.
+        (None, "*", None, "private", True, True),
+        ("*", "*", "pypi", "private", False, True),
+        # The lock replaced the dev pin with the one from default.
+        ("*", _PRIVATE, "pypi", "pypi", True, False),
+        ("*", _PRIVATE, "pypi", "pypi", False, True),
+        # The dev entry uses the index that packages names.
+        (_PRIVATE, {"version": "*"}, "private", "private", False, False),
+        (_PRIVATE, "*", "private", "pypi", False, False),
+    ],
+)
+def test_get_modified_pipfile_entries_compares_the_index_of_dev_packages(
+    default, dev, locked_default, locked_dev, use_default_constraints, is_modified
+):
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.settings = {"use_default_constraints": use_default_constraints}
+    project.sources.get_default_index.return_value = {"name": "pypi"}
+    project.pipfile.get_package_categories.return_value = ["packages", "dev-packages"]
+    project.pipfile.parsed = {
+        "packages": {"Pkg": default} if default else {},
+        "dev-packages": {"pkg": dev},
+    }
+    project.lockfile.as_dict.return_value = {
+        "default": {"pkg": {"version": "==1.0", "index": locked_default}}
+        if locked_default
+        else {},
+        "develop": {"pkg": {"version": "==1.0", "index": locked_dev}},
+    }
+
+    modified = get_modified_pipfile_entries(project, ["dev-packages"])
+
+    assert ("pkg" in modified["develop"]) is is_modified
+
+
 # ---------------------------------------------------------------------------
 # get_reverse_dependencies
 # ---------------------------------------------------------------------------
