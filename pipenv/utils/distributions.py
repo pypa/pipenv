@@ -306,7 +306,7 @@ def _check_link_cycles(
     path: Path,
     kind: str,
     links: list[tuple[str, tuple[str, ...], tuple[str, ...]]],
-) -> None:
+) -> dict[tuple[str, ...], tuple[str, ...]]:
     """Reject links that resolve in a cycle, including a link to itself.
 
     Each target is already judged inside the archive root on its own,
@@ -353,6 +353,48 @@ def _check_link_cycles(
                 active.add(current)
                 stack.append((current, iter(targets[current])))
                 current = ()
+    return resolved
+
+
+def _check_hardlink_targets(
+    path: Path,
+    members: list[tarfile.TarInfo],
+    resolved: dict[tuple[str, ...], tuple[str, ...]],
+) -> None:
+    """Reject a hard link that does not land on a regular file member.
+
+    Unlike a symlink, a hard link cannot dangle: its target must name
+    an existing file in the archive, or extraction fails partway --
+    a target naming no member, a directory, or a path through a
+    regular file member (``real.py/sub``) can never be created.
+    Judged on the fully resolved target, so a hard link through a
+    symlink (or another hard link) to a regular file member is fine.
+    """
+    regular_files = {
+        tuple(
+            map(
+                _folded_component,
+                _normalized_member_parts(member.name) or (),
+            )
+        )
+        for member in members
+        if member.isreg()
+    }
+    for member in members:
+        if not member.islnk():
+            continue
+        own = tuple(
+            map(
+                _folded_component,
+                _normalized_member_parts(member.name) or (),
+            )
+        )
+        if resolved.get(own) not in regular_files:
+            raise DistributionError(
+                f"{path.name}: sdist hard link {member.name!r} points at "
+                f"{member.linkname!r}, which is not a regular file member "
+                "of the archive"
+            )
 
 
 class _MemberPathTracker:
@@ -662,7 +704,8 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                                     resolved,
                                 )
                             )
-                    _check_link_cycles(path, "sdist", links)
+                    resolved_links = _check_link_cycles(path, "sdist", links)
+                    _check_hardlink_targets(path, members, resolved_links)
                     return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
