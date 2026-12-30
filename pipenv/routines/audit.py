@@ -15,6 +15,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from pipenv.utils import console, err
+from pipenv.utils.dependencies import (
+    get_lockfile_section_using_pipfile_category,
+    parse_categories,
+)
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
 from pipenv.utils.shell import project_python
@@ -188,6 +192,28 @@ def _findings(cmd, ignore):
             markup=False,
         )
     return affected
+
+
+def _load_selected_lock(project, categories, read_options):
+    """Read the primary lock, with selected pylock groups evaluated together."""
+    lockfile = project.lockfile
+    if not (categories and lockfile.pylock_is_primary):
+        return lockfile.load_primary(**read_options)
+
+    from pipenv.utils.pylock import PylockFile
+
+    # Check the names first, then convert only the requested categories:
+    # conversion would create an empty section for an unknown name.
+    pylock = PylockFile.from_path(lockfile.pylock_location)
+    known = pylock.categories()
+    selected = [
+        get_lockfile_section_using_pipfile_category(category)
+        for category in parse_categories(categories)
+    ]
+    for category in selected:
+        if category not in known:
+            raise ValueError(f"Unknown or invalid lock category: {category}")
+    return lockfile.load_primary(categories=selected, pylock_file=pylock, **read_options)
 
 
 def do_audit(  # noqa: PLR0913
@@ -383,7 +409,7 @@ def do_audit(  # noqa: PLR0913
                             no_deps=no_deps,
                         )
                     else:
-                        lock = project.lockfile.load_primary(**read_options)
+                        lock = _load_selected_lock(project, categories, read_options)
                         scan = locked_command(cmd, path, lock, **lock_options)
                 except (SupplyChainError, PylockError, ValueError) as error:
                     err.print(

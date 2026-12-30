@@ -1269,6 +1269,11 @@ class PylockFile:
             categories.setdefault(category, set()).add(group)
         return categories
 
+    def categories(self) -> set[str]:
+        """Return the Pipfile.lock category names this pylock maps to."""
+        self.raise_for_malformed_fields()
+        return set(self._category_groups())
+
     def groups_for_categories(self, categories: Iterable[str]) -> set[str]:
         """Translate an install's category selection without enabling other groups."""
         category_groups = self._category_groups()

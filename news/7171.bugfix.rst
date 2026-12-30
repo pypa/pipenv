@@ -1,0 +1,2 @@
+Include packages that require multiple selected dependency groups
+when auditing a primary ``pylock.toml`` with ``pipenv audit --locked``.
