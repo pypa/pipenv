@@ -1,0 +1,2 @@
+Pipenv now separates the editable VCS package name from existing URL fragment fields with ``&``.
+Pip can then read the correct subdirectory from requirements exported with or without a lockfile.
