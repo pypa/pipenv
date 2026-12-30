@@ -8,20 +8,26 @@ from pipenv.utils.pipfile import find_pipfile
 from pipenv.utils.shell import find_requirements
 
 
-@pytest.mark.parametrize("find", [find_pipfile, find_requirements])
-def test_no_inherit_skips_parents(tmp_path, monkeypatch, find):
+@pytest.mark.parametrize(
+    ("find", "filenames"),
+    [
+        (find_pipfile, ("Pipfile", "pyproject.toml")),
+        (find_requirements, ("requirements.txt",)),
+    ],
+)
+def test_no_inherit_skips_parents(tmp_path, monkeypatch, find, filenames):
     monkeypatch.chdir(tmp_path)
     checked = []
     isfile = os.path.isfile
 
     def record_check(path):
-        checked.append(Path(path).parent)
+        checked.append(Path(path))
         return isfile(path)
 
     monkeypatch.setattr(os.path, "isfile", record_check)
     with pytest.raises(RuntimeError):
         find(max_depth=2)
-    assert checked == [tmp_path.resolve()]
+    assert checked == [tmp_path.resolve() / name for name in filenames]
 
 
 @pytest.mark.parametrize(

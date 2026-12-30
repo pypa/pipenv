@@ -111,7 +111,10 @@ class Lockfile:
     @property
     def location(self) -> str:
         """Returns the canonical ``Pipfile.lock`` path (``<Pipfile>.lock``)."""
-        return f"{self._project.pipfile.location}.lock"
+        manifest = Path(self._project.pipfile.location)
+        if manifest.name == "pyproject.toml":
+            return str(manifest.with_name("Pipfile.lock"))
+        return f"{manifest}.lock"
 
     @property
     def exists(self) -> bool:
@@ -194,7 +197,17 @@ class Lockfile:
                 Path(self._project.pipfile.project_directory)
                 / f"pylock.{pylock_name}.toml"
             )
-        return str(Path(self._project.pipfile.project_directory) / "pylock.toml")
+        directory = Path(self._project.pipfile.project_directory)
+        default = directory / "pylock.toml"
+        if not default.exists() and not self.exists:
+            named = sorted(directory.glob("pylock.*.toml"))
+            if len(named) > 1:
+                from pipenv.exceptions import PipenvUsageError
+
+                raise PipenvUsageError("Multiple named locks found. Set pylock_name.")
+            if named:
+                return str(named[0])
+        return str(default)
 
     # ---- content readers --------------------------------------------------
 
@@ -247,12 +260,9 @@ class Lockfile:
 
         Was ``Project.lockfile_content`` before T_D.5.
         """
-        # TODO(pylock): format-detection seam. The pylock-vs-Pipfile.lock
-        # dispatch will move into a dedicated format layer in 2027.
-        if self.pylock_exists or self._project.settings.use_pylock:
+        if self.uses_pylock:
             try:
-                if self.pylock_exists:
-                    return self.load_pylock()
+                return self.load_pylock()
             except Exception as e:
                 err.print(
                     f"Error loading pylock.toml: {e}",
@@ -293,6 +303,12 @@ class Lockfile:
                 # An unreadable pylock falls through to deriving lock data
                 # from the Pipfile, matching the legacy fallback behavior.
                 pass
+        if (
+            not lockfile_loaded
+            and Path(project.pipfile.location).name == "pyproject.toml"
+        ):
+            lockfile = {"_meta": self.meta()}
+            lockfile_loaded = True
         if not lockfile_loaded:
             with open(project.pipfile.location, encoding="utf-8-sig") as pf:
                 model_lock = pipfile_models.Lockfile.with_meta_from(
@@ -429,6 +445,8 @@ class Lockfile:
                 lockfile_data=json.loads(s),
                 record_attestation_identities=project.settings.record_attestation_identities,
             )
+            if Path(project.pipfile.location).name == "pyproject.toml":
+                pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
             # A partial upgrade can leave a stale transitive pin in develop.
             # Check the combined install before replacing either lock. Avoid
             # overwriting a dev requirement without resolving its dependents.

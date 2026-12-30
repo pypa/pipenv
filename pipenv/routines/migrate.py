@@ -1,0 +1,188 @@
+"""Explicit, reversible migration of a Pipfile checkout."""
+
+import json
+import stat
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from pipenv.exceptions import PipenvUsageError
+from pipenv.patched.pip._vendor.packaging.markers import Marker
+from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.utils import console
+from pipenv.utils.project_formats import read_manifest, write_manifest
+from pipenv.utils.pylock import PylockFile
+from pipenv.vendor import tomlkit
+
+
+def _check_pins(original, staged):
+    converted = staged.convert_to_pipenv_lockfile()
+    for category, entries in original.items():
+        if category == "_meta":
+            continue
+        actual = {canonicalize_name(k): v for k, v in converted.get(category, {}).items()}
+        for name, item in entries.items():
+            target = actual.get(canonicalize_name(name))
+            # A marker-excluded placeholder has no artifact to export.
+            if (
+                item.get("version") == "*"
+                and item.get("markers")
+                and not item.get("hashes")
+            ):
+                continue
+            keys = (
+                "version",
+                "git",
+                "svn",
+                "hg",
+                "bzr",
+                "ref",
+                "editable",
+                "path",
+                "file",
+            )
+            if target is None or any(item[k] != target.get(k) for k in keys if k in item):
+                raise PipenvUsageError(f"Cannot preserve the pin for {category}.{name}.")
+            if set(item.get("hashes", [])) != set(target.get("hashes", [])):
+                raise PipenvUsageError(f"Cannot preserve hashes for {category}.{name}.")
+
+
+def _comparable(entry):
+    spec = {"version": entry} if isinstance(entry, str) else dict(entry)
+    version = spec.pop("version", "*")
+    if version != "*":
+        spec["version"] = SpecifierSet(version)
+    if "markers" in spec:
+        spec["markers"] = Marker(spec["markers"])
+    if "extras" in spec:
+        spec["extras"] = sorted(spec["extras"])
+    return spec
+
+
+def _prepare_manifest(project, dest):
+    doc = (
+        tomlkit.parse(dest.read_text(encoding="utf-8-sig"))
+        if dest.exists()
+        else tomlkit.document()
+    )
+    data = project.pipfile.parsed.unwrap()
+    settings = data.setdefault("pipenv", {})
+    for key in ("lock_format", "use_pylock", "pylock_name"):
+        settings.pop(key, None)
+    if "build-system" in data:
+        if "build-system" in doc and doc["build-system"] != data["build-system"]:
+            raise PipenvUsageError("Conflicting build-system settings.")
+        doc["build-system"] = data["build-system"]
+    if "dev" in data:
+        raise PipenvUsageError("Rename the custom dev category before migrating.")
+    if "pipenv" in doc.get("tool", {}) or doc.get("dependency-groups"):
+        raise PipenvUsageError(
+            "Existing Pipenv settings or dependency groups need a manual merge."
+        )
+    metadata = doc.get("project", {})
+    if metadata.get("dependencies") or "dependencies" in metadata.get("dynamic", []):
+        raise PipenvUsageError("Existing project dependencies need a manual merge.")
+    before = metadata.get("requires-python")
+    text = write_manifest(doc, data, dest.parent)
+    if before and before != doc["project"].get("requires-python"):
+        raise PipenvUsageError("The projects specify different Python requirements.")
+    normalized = read_manifest(tomlkit.parse(text))
+    for key in ("scripts", "source", "pipenv", "requires"):
+        if data.get(key) and data[key] != normalized.get(key):
+            raise PipenvUsageError(f"Cannot preserve the Pipfile {key} section.")
+    for category in project.pipfile.get_package_categories():
+        before_deps = {k: _comparable(v) for k, v in data.get(category, {}).items()}
+        after_deps = {k: _comparable(v) for k, v in normalized.get(category, {}).items()}
+        if before_deps != after_deps:
+            raise PipenvUsageError(f"Cannot preserve {category} dependencies.")
+    return text, project.pipfile.hash_data(normalized)
+
+
+def migrate(project, *, dry_run=False, keep_legacy=False):
+    manifest = Path(project.pipfile.location)
+    if manifest.name != "Pipfile" or not manifest.is_file():
+        raise PipenvUsageError("A Pipfile is required for migration.")
+    directory = manifest.parent
+    lock = directory / "Pipfile.lock"
+    dest = directory / "pyproject.toml"
+    pylock = directory / "pylock.toml"
+    legacy = [manifest] + ([lock] if lock.exists() else [])
+    if any(p.is_symlink() for p in (manifest, lock, dest, pylock)):
+        raise PipenvUsageError("Migration requires regular project files.")
+    if project.lockfile.pylock_exists:
+        raise PipenvUsageError("An existing pylock file needs a manual merge.")
+    backups = {p: p.with_name(p.name + ".bak") for p in legacy} if not keep_legacy else {}
+    if any(p.exists() or p.is_symlink() for p in backups.values()):
+        raise PipenvUsageError("Move existing .bak files before migrating.")
+
+    # Reading artifact metadata can take some time. Check for concurrent
+    # edits again before publishing the staged pair.
+    originals = {
+        p: p.read_bytes() if p.exists() else None for p in (manifest, lock, dest, pylock)
+    }
+    text, digest = _prepare_manifest(project, dest)
+    with TemporaryDirectory(dir=directory) as tmp:
+        stage = Path(tmp)
+        new_manifest = stage / dest.name
+        new_manifest.write_text(text, encoding="utf-8")
+        new_manifest.chmod(
+            stat.S_IMODE(manifest.stat().st_mode)
+            & (dest.stat().st_mode if dest.exists() else 0o666)
+        )
+        outputs = {dest: new_manifest}
+        if lock.exists():
+            data = json.loads(lock.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict) or not all(
+                isinstance(entries, dict) for entries in data.values()
+            ):
+                raise PipenvUsageError("Malformed Pipfile.lock. Run pipenv lock first.")
+            if (
+                data.get("_meta", {}).get("hash", {}).get("sha256")
+                != project.pipfile.calculate_hash()
+            ):
+                raise PipenvUsageError("Pipfile.lock is stale. Run pipenv lock first.")
+            data["_meta"]["hash"]["sha256"] = digest
+            staged = PylockFile.from_lockfile(
+                lock, pylock_path=stage / pylock.name, lockfile_data=data
+            )
+            staged.write()
+            loaded = PylockFile.from_path(staged.path)
+            loaded.validate()
+            _check_pins(data, loaded)
+            staged.path.chmod(stat.S_IMODE(lock.stat().st_mode))
+            outputs[pylock] = staged.path
+
+        summary = ", ".join(p.name for p in outputs)
+        if dry_run:
+            console.print(f"Would write {summary}. No files changed.")
+        else:
+            # Install validated files on the same filesystem. Undo each
+            # successful rename if a later operation fails.
+            for path, original in originals.items():
+                if (
+                    path.is_symlink()
+                    or (path.read_bytes() if path.exists() else None) != original
+                ):
+                    raise PipenvUsageError(f"{path.name} changed during migration.")
+            with ExitStack() as rollback:
+                if dest.exists():
+                    saved = stage / "original.toml"
+                    dest.replace(saved)
+                    rollback.callback(saved.replace, dest)
+                for path, source in outputs.items():
+                    source.replace(path)
+                    rollback.callback(path.unlink)
+                for path, backup in backups.items():
+                    if backup.exists() or backup.is_symlink():
+                        raise PipenvUsageError(f"{backup.name} already exists.")
+                    path.replace(backup)
+                    rollback.callback(backup.replace, path)
+                rollback.pop_all()
+            console.print(f"Wrote {summary}.")
+        if keep_legacy:
+            console.print("Pipfile remains active until you move the legacy files.")
+        else:
+            console.print(
+                "Legacy backups: " + ", ".join(p.name for p in backups.values())
+            )

@@ -145,11 +145,16 @@ def find_windows_executable(bin_path, exe_name):
     return Path(which_result) if which_result else None
 
 
-def find_in_parents(filename, max_depth):
-    """Returns the path of a file in the current directory or one of its parents."""
+def iter_search_directories(max_depth):
+    """Return the current directory and parents within the search depth."""
     current = Path.cwd().resolve()
     # The configured depth includes one extra level for the exclusive bound.
-    for directory in islice((current, *current.parents), max(0, max_depth - 1)):
+    return islice((current, *current.parents), max(0, max_depth - 1))
+
+
+def find_in_parents(filename, max_depth):
+    """Returns the path of a file in the current directory or one of its parents."""
+    for directory in iter_search_directories(max_depth):
         candidate = directory / filename
         # Unlike Path.is_file(), this never raises for a path it can't access.
         if os.path.isfile(candidate):

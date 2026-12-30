@@ -13,15 +13,88 @@ The pylock.toml file is a standardized lock file format introduced in PEP 751. I
 
 ## Using pylock.toml with Pipenv
 
-Pipenv can automatically detect and use pylock.toml files in your project. When both a Pipfile.lock and a pylock.toml file exist, Pipenv will prioritize the pylock.toml file.
+In Pipenv 2027, a new project in an empty directory uses `pyproject.toml` and
+`pylock.toml`. If your repository already contains a Pipfile, keep using
+`pipenv sync` and `pipenv install --deploy` as before. Upgrading Pipenv does
+not convert your project.
 
-### Reading pylock.toml Files
+### How Pipenv chooses files
 
-When you run commands like `pipenv install` or `pipenv sync`, Pipenv will check for a pylock.toml file in your project directory. If found, it will use the dependencies specified in the pylock.toml file instead of Pipfile.lock.
+| Project files | Default behavior |
+| --- | --- |
+| Empty directory | `pipenv init --yes` creates `pyproject.toml`. Run `pipenv lock` to write `pylock.toml`. |
+| Pipfile with or without Pipfile.lock | Continue writing Pipfile.lock. A sibling pyproject.toml does not take over. |
+| Pipfile with only pylock.toml | Continue using pylock.toml. |
+| Pipfile with both locks | Prefer Pipfile.lock unless explicitly configured to use pylock. |
+| pyproject.toml with project metadata or dependency groups | Read standard dependencies and write pylock.toml. |
 
-Pipenv looks for pylock.toml files in the following order:
-1. A file named `pylock.toml` in the project directory
-2. A file matching the pattern `pylock.*.toml` in the project directory
+An explicit `PIPENV_PIPFILE` takes precedence. Automatic imports of an existing
+`requirements.txt` and directories with only unrelated tool configuration
+retain the Pipfile creation workflow. Set `pylock_name` when choosing between
+multiple named locks. A single named lock is reused when it is the only lock.
+
+### Migrating a Pipfile project
+
+Start from a clean checkout. If there is a lock, check it with `pipenv verify`.
+Preview the conversion before changing files.
+
+```console
+$ pipenv migrate --dry-run
+$ pipenv migrate
+$ pipenv verify
+$ pipenv sync
+```
+
+A preview stages and validates the conversion. It may contact package indexes
+to match recorded hashes to distribution files. Migration uses existing pins
+without resolving new versions. For a project without a lock, run `pipenv lock`
+after migration before verifying and syncing.
+
+Pipenv keeps the originals as `Pipfile.bak` and `Pipfile.lock.bak`. Review the
+diff before committing. Keep backups out of version control, especially if a
+source URL contains credentials. To roll back, move the generated files aside,
+restore any previous pyproject.toml from version control, and rename the
+backups to their original names. Use `pipenv migrate --keep-legacy` to leave the
+original files in place for comparison. Pipenv continues to select the Pipfile
+while it is present. The two sets of files are independent.
+
+Migration stops for a stale lock, conflicting dependencies or Python
+requirements, existing pylocks, or a pin that cannot be preserved. Resolve
+those conflicts explicitly. Existing unrelated TOML tables and comments are
+retained. A new project table gets a directory-derived name and version
+`0.1.0`. Review these values before publishing a distribution.
+
+### Editing a standard project
+
+```toml
+[project]
+name = "example"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["requests>=2"]
+
+[dependency-groups]
+dev = ["pytest"]
+docs = ["sphinx"]
+
+[tool.pipenv]
+resolver_backend = "pip"
+
+[tool.pipenv.scripts]
+test = "pytest -q"
+```
+
+`pipenv install` manages `project.dependencies`. Use `--dev` for the dev group
+and `--categories docs` for the docs group. Optional distribution extras remain
+separate. Pipenv records source definitions, scripts, and interpreter settings
+under `tool.pipenv`. Its `overrides` table stores per-package index selection,
+editable flags and local paths. Other installers may ignore these extensions.
+Use `pipenv sync` to reproduce the complete environment.
+
+This version requires static dependency lists. Dynamic dependencies, group
+includes and duplicate package requirements within a group require manual
+conversion. Keep using the Pipfile workflow if the standard representation
+cannot express your project yet.
 
 ### Example pylock.toml File
 
@@ -82,13 +155,13 @@ With this setting, whenever Pipenv updates the Pipfile.lock file (e.g., when run
 
 | `lock_format` | Writes |
 | --- | --- |
-| `"pipfile"` (default) | `Pipfile.lock` only |
+| `"pipfile"` (legacy default) | `Pipfile.lock` only |
 | `"both"` | `Pipfile.lock` and `pylock.toml` |
 | `"pylock"` | `pylock.toml` only |
 
 `use_pylock = true` is the older spelling of `lock_format = "both"` and keeps working. When both are set, `lock_format` wins. Any other value is an error.
 
-Pipenv plans to make `pylock.toml` the default lock format in 2027. To use it as your project’s only lock file today, set the following in your Pipfile.
+To use `pylock.toml` as the only lock file while continuing to manage dependencies in a Pipfile, add the following setting.
 
 ```toml
 [pipenv]

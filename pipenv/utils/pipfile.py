@@ -111,7 +111,7 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.internet import get_url_name, proper_case, url_scheme
 from pipenv.utils.markers import RequirementError
-from pipenv.utils.shell import find_in_parents
+from pipenv.utils.shell import iter_search_directories
 from pipenv.utils.toml import (
     cleanup_toml,
     convert_toml_outline_tables,
@@ -156,9 +156,13 @@ def _normalize_package_name_case(value) -> str:
 
 
 def find_pipfile(max_depth=3):
-    """Returns the path of a Pipfile in parent directories."""
-    if path := find_in_parents("Pipfile", max_depth):
-        return path
+    """Return the nearest supported project manifest."""
+    from pipenv.utils.project_formats import manifest_in
+
+    for directory in iter_search_directories(max_depth):
+        candidate = manifest_in(directory)
+        if candidate is not None:
+            return str(candidate)
 
     raise RuntimeError("No Pipfile found!")
 
@@ -220,7 +224,11 @@ def ensure_pipfile(
                 "[/bold] version, instead."
             )
         else:
-            err.print("Creating a Pipfile for this project...", style="bold")
+            err.print(
+                f"Creating {Path(project.pipfile.location).name} for this project...",
+                style="bold",
+                markup=False,
+            )
             # Create the pipfile if it doesn't exist.
             project.create_pipfile(python=python)
     # Validate the Pipfile's contents.
@@ -661,6 +669,10 @@ class Pipfile:
             return self._parsed_cache
         contents = self.read()
         parsed = self._parse(contents)
+        if Path(self.location).name == "pyproject.toml":
+            from pipenv.utils.project_formats import read_manifest
+
+            parsed = read_manifest(parsed)
         self._parsed_cache = parsed
         self._parsed_mtime_ns = mtime_ns
         return parsed
@@ -819,6 +831,18 @@ class Pipfile:
         """
         if path is None:
             path = self.location
+        if Path(path).name == "pyproject.toml" and Path(path) == Path(self.location):
+            from pipenv.utils.locking import atomic_open_for_write
+            from pipenv.utils.project_formats import write_manifest
+
+            document = tomlkit.parse(self.read())
+            rendered = write_manifest(document, data, Path(path).parent)
+            with atomic_open_for_write(
+                path, encoding="utf-8", newline=self._newlines
+            ) as f:
+                f.write(rendered)
+            self._parsed_cache = self._parsed_mtime_ns = None
+            return
         data = convert_toml_outline_tables(data, self._project)
         try:
             formatted_data = tomlkit.dumps(data).rstrip()
@@ -1420,6 +1444,16 @@ class Pipfile:
         if not self.exists:
             return ""
 
+        if Path(self.location).name == "pyproject.toml":
+            raw = self.parsed
+        else:
+            with open(self.location, encoding="utf-8-sig") as pf:
+                raw = pipfile_models.Pipfile.load(pf)._data
+        return self.hash_data(raw)
+
+    @staticmethod
+    def hash_data(raw):
+        """Hash normalized dependency data, including a staged migration."""
         import hashlib
         import json
 
@@ -1429,10 +1463,6 @@ class Pipfile:
             """Return a new dict with all keys canonicalized (PEP 503)."""
             return {canonicalize_name(k): v for k, v in section.items()}
 
-        with open(self.location, encoding="utf-8-sig") as pf:
-            p = pipfile_models.Pipfile.load(pf)
-
-        raw = p._data
         data = {
             "_meta": {
                 "sources": raw.get("source", {}),
