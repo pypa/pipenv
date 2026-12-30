@@ -170,6 +170,47 @@ def _tar_special_member(member: tarfile.TarInfo) -> str | None:
     }.get(member.type, "special file")
 
 
+class _MemberPathTracker:
+    """Track archive member paths for file/directory conflicts.
+
+    Duplicate detection alone misses members that cannot coexist on
+    disk: a file and a directory landing on the same path, a file
+    landing where other members already live underneath it, or a
+    member landing underneath a file (or link) member. Extractors
+    resolve those by write order -- or fail partway -- so the tree
+    that installs is not the one inspection read. Explicit directory
+    entries may repeat and may name a directory other members already
+    imply; everything else must land on a path no member uses as a
+    file, a directory, or a parent.
+    """
+
+    def __init__(self) -> None:
+        self._files: set[tuple[str, ...]] = set()
+        self._dirs: set[tuple[str, ...]] = set()
+        self._parents: set[tuple[str, ...]] = set()
+
+    def conflict(self, parts: tuple[str, ...], is_dir: bool) -> str | None:
+        """Register one member; return why it conflicts, or ``None``."""
+        if not parts:
+            return None
+        for depth in range(1, len(parts)):
+            if parts[:depth] in self._files:
+                return f"lands under file member {'/'.join(parts[:depth])!r}"
+        if is_dir:
+            if parts in self._files:
+                return "is a directory where a file member already lands"
+            self._dirs.add(parts)
+        else:
+            if parts in self._dirs:
+                return "is a file where a directory member already lands"
+            if parts in self._parents:
+                return "is a file where other members already live under it"
+            self._files.add(parts)
+        for depth in range(1, len(parts)):
+            self._parents.add(parts[:depth])
+        return None
+
+
 def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     """Reject wheel members landing outside the archive root.
 
@@ -184,6 +225,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     in-root symlinks are fine.
     """
     seen: set[tuple[str, ...]] = set()
+    tracker = _MemberPathTracker()
     for info in archive.infolist():
         special = _zip_special_member(info)
         if special is not None:
@@ -207,6 +249,14 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
                     f"lands on {'/'.join(parts)!r}, already present in the archive"
                 )
             seen.add(parts)
+        is_dir = info.filename.endswith("/") or (
+            (info.external_attr >> 16) & 0o170000 == 0o040000
+        )
+        conflict = tracker.conflict(parts, is_dir)
+        if conflict is not None:
+            raise DistributionError(
+                f"{path.name}: conflicting wheel member {info.filename!r} {conflict}"
+            )
         # Unix symlink members carry the target as content.
         if (info.external_attr >> 16) & 0o170000 == 0o120000:
             target = archive.read(info).decode("utf-8", "surrogateescape")
@@ -299,6 +349,7 @@ def _check_sdist_members(
     the first-segment check.
     """
     seen: set[tuple[str, ...]] = set()
+    tracker = _MemberPathTracker()
     for name, is_dir, special in members:
         if special is not None:
             raise DistributionError(
@@ -325,6 +376,11 @@ def _check_sdist_members(
         if outside:
             raise DistributionError(
                 f"{path.name}: sdist member {name!r} is outside {expected}"
+            )
+        conflict = tracker.conflict(parts or (), is_dir)
+        if conflict is not None:
+            raise DistributionError(
+                f"{path.name}: conflicting sdist member {name!r} {conflict}"
             )
 
 
@@ -384,7 +440,14 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     # Tar directory names need not end in a slash.
                     _check_sdist_members(
                         path,
-                        ((m.name, m.isdir(), _tar_special_member(m)) for m in members),
+                        (
+                            (
+                                m.name,
+                                m.isdir() or m.name.endswith("/"),
+                                _tar_special_member(m),
+                            )
+                            for m in members
+                        ),
                         root,
                     )
                     for link in members:
@@ -419,7 +482,12 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     _check_sdist_members(
                         path,
                         (
-                            (i.filename, i.is_dir(), _zip_special_member(i))
+                            (
+                                i.filename,
+                                i.is_dir()
+                                or (i.external_attr >> 16) & 0o170000 == 0o040000,
+                                _zip_special_member(i),
+                            )
                             for i in archive.infolist()
                         ),
                         root,

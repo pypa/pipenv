@@ -841,3 +841,89 @@ def test_sdist_zip_special_member_rejected(tmp_path):
         archive.writestr(entry, "")
     with pytest.raises(DistributionError, match="fifo, not a regular file"):
         inspect_distribution(sdist)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("demo_pkg", "x"), ("demo_pkg/", "")],
+        [("demo_pkg/", ""), ("demo_pkg", "x")],
+        [("demo_pkg", "x"), ("demo_pkg/__init__.py", "")],
+        [("demo_pkg/__init__.py", ""), ("demo_pkg", "x")],
+        [("demo_pkg", "x"), ("demo_pkg/sub/", "")],
+        [("demo_pkg/sub/__init__.py", ""), ("demo_pkg/sub", "x")],
+    ],
+)
+def test_wheel_path_conflict_rejected(tmp_path, members):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="conflicting wheel member"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_directory_entries_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/__init__.py", "")
+        # Directory entries may repeat and may follow the files under
+        # them; neither is a path conflict.
+        archive.writestr("demo_pkg/", "")
+        archive.writestr("demo_pkg/", "")
+        archive.writestr("demo_pkg/sub/", "")
+        archive.writestr("demo_pkg/sub/module.py", "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("demo_pkg-1.0.0/demo", b"x", False), ("demo_pkg-1.0.0/demo", b"", True)],
+        [("demo_pkg-1.0.0/demo", b"", True), ("demo_pkg-1.0.0/demo", b"x", False)],
+        [
+            ("demo_pkg-1.0.0/demo", b"x", False),
+            ("demo_pkg-1.0.0/demo/module.py", b"", False),
+        ],
+        [
+            ("demo_pkg-1.0.0/demo/module.py", b"", False),
+            ("demo_pkg-1.0.0/demo", b"x", False),
+        ],
+    ],
+)
+def test_sdist_tarball_path_conflict_rejected(tmp_path, members):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        for name, data, is_dir in members:
+            entry = tarfile.TarInfo(name)
+            if is_dir:
+                entry.type = tarfile.DIRTYPE
+                archive.addfile(entry)
+            else:
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+    with pytest.raises(DistributionError, match="conflicting sdist member"):
+        inspect_distribution(path)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("demo_pkg-1.0.0/demo", "x"), ("demo_pkg-1.0.0/demo/", "")],
+        [("demo_pkg-1.0.0/demo/", ""), ("demo_pkg-1.0.0/demo", "x")],
+        [("demo_pkg-1.0.0/demo", "x"), ("demo_pkg-1.0.0/demo/module.py", "")],
+    ],
+)
+def test_sdist_zip_path_conflict_rejected(tmp_path, members):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="conflicting sdist member"):
+        inspect_distribution(sdist)

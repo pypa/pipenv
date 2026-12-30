@@ -1,0 +1,1 @@
+Reject distribution artifacts whose archive members conflict on disk -- a file and a directory landing on the same path, or a member landing under a file member -- during ``inspect_distribution`` validation.
