@@ -541,7 +541,7 @@ def _check_sdist_members(
 
 def _check_sdist_link_target(
     path: Path, name: str, target: str, root: str | None, *, relative_to_member: bool
-) -> None:
+) -> tuple[str, ...]:
     """Reject a link member whose target lands outside the top-level root.
 
     A symlink inside the root pointing out of it (plus a later member
