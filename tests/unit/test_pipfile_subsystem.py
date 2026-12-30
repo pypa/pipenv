@@ -25,6 +25,7 @@ import pytest
 from pipenv.project import Project
 from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, LegacyPipfile, Pipfile
 from pipenv.utils.pipfile_models import DataValidationError
+from pipenv.vendor import tomlkit
 
 PIPFILE_BARE = """\
 [[source]]
@@ -991,3 +992,20 @@ def test_replaced_package_table_becomes_one_entry(tmp_path, monkeypatch, old):
     packages = pipfile.parsed["packages"]
     assert set(packages) == {"requests", "zipp"}
     assert packages["requests"] == "==2.1"
+
+
+def test_set_entry_renames_key_in_all_tomlkit_views():
+    """Guard the use of tomlkit internals: check before anything is serialized."""
+    section = tomlkit.parse('[packages]\nMy_Tool = "*"  # build\nzipp = "*"\n')[
+        "packages"
+    ]
+
+    Pipfile._set_entry(section, "my-tool", "==1")
+
+    # dict.keys() reads the stored dict, which tomlkit's own methods can bypass.
+    for view in (section, section.value):
+        assert set(dict.keys(view)) == {"my-tool", "zipp"}
+        assert dict.__getitem__(view, "my-tool") == "==1"
+        assert view["my-tool"] == "==1"
+        assert "My_Tool" not in view
+    assert section.as_string() == 'my-tool = "==1"  # build\nzipp = "*"\n'
