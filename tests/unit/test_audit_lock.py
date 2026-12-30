@@ -187,6 +187,48 @@ wheels = [{{name = "six-1.11.0-py3-none-any.whl", hashes = {{sha256 = "abc"}}}}]
 def test_audit_primary_pylock_combined_groups(
     tmp_path, monkeypatch, capsys, categories, expected
 ):
+    code, scanned, error = _audit_pylock(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        categories,
+        {"1.0": "'lint' in dependency_groups and 'docs' in dependency_groups"},
+    )
+
+    assert code == (0 if expected else 2)
+    assert scanned == expected
+    if not expected:
+        assert "Unknown or invalid lock category: unknown" in error
+
+
+@pytest.mark.parametrize(
+    ("categories", "code", "expected", "message"),
+    [
+        ("lint,docs", 0, [[f"demo==1.0 --hash=sha256:{'0' * 64}"]], ""),
+        ("lint", 2, [], "Package 'demo' has 2 entries"),
+        ("lint,unknown", 2, [], "Unknown or invalid lock category: unknown"),
+    ],
+)
+def test_audit_primary_pylock_converts_only_the_selection(
+    tmp_path, monkeypatch, capsys, categories, code, expected, message
+):
+    result = _audit_pylock(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        categories,
+        {
+            "1.0": "'lint' in dependency_groups",
+            "2.0": "'lint' in dependency_groups and 'docs' not in dependency_groups",
+        },
+    )
+
+    assert result[:2] == (code, expected)
+    assert message in result[2]
+
+
+def _audit_pylock(tmp_path, monkeypatch, capsys, categories, markers):
+    """Audit ``demo`` locked once per marker; return exit code, scans and stderr."""
     from pipenv.cli import cli
     from pipenv.pep508checker import lookup
 
@@ -195,19 +237,23 @@ def test_audit_primary_pylock_combined_groups(
     pipfile.write_text("[packages]\n[lint]\n[docs]\n[unknown]\n")
     monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
     monkeypatch.setenv("PIPENV_DONT_LOAD_ENV", "1")
-    (tmp_path / "pylock.toml").write_text(f"""lock-version = "1.0"
-created-by = "test"
-dependency-groups = ["lint", "docs"]
-
+    entries = "".join(
+        f"""
 [[packages]]
 name = "demo"
-version = "1.0"
-marker = "'lint' in dependency_groups and 'docs' in dependency_groups"
+version = "{version}"
+marker = "{marker}"
 
 [[packages.wheels]]
-url = "https://example.invalid/demo-1.0-py3-none-any.whl"
+url = "https://example.invalid/demo-{version}-py3-none-any.whl"
 hashes = {{sha256 = "{"0" * 64}"}}
-""")
+"""
+        for version, marker in markers.items()
+    )
+    (tmp_path / "pylock.toml").write_text(
+        'lock-version = "1.0"\ncreated-by = "test"\n'
+        'dependency-groups = ["lint", "docs"]\n' + entries
+    )
     monkeypatch.setattr(audit, "project_python", lambda *a, **kw: sys.executable)
     monkeypatch.setattr(audit, "is_pip_audit_installed", lambda *a, **kw: True)
     scanned = []
@@ -225,7 +271,4 @@ hashes = {{sha256 = "{"0" * 64}"}}
     with pytest.raises(SystemExit) as exc:
         cli()
 
-    assert exc.value.code == (0 if expected else 2)
-    assert scanned == expected
-    if not expected:
-        assert "Unknown or invalid lock category: unknown" in capsys.readouterr().err
+    return exc.value.code, scanned, capsys.readouterr().err

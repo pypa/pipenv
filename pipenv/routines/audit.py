@@ -202,17 +202,17 @@ def _load_selected_lock(project, categories, read_options):
 
     from pipenv.utils.pylock import PylockFile
 
-    # Check the names and select from one read of the file.
+    # Check the names first, then convert only the requested categories:
+    # conversion would create an empty section for an unknown name.
     pylock = PylockFile.from_path(lockfile.pylock_location)
-    lock = lockfile.load_primary(pylock_file=pylock, **read_options)
+    known = pylock.categories()
     selected = [
         get_lockfile_section_using_pipfile_category(category)
         for category in parse_categories(categories)
     ]
-    # Keep the original sections for an invalid selection, so that it is
-    # reported: conversion creates an empty section for an unknown name.
-    if not selected or not all(key in lock and key != "_meta" for key in selected):
-        return lock
+    for category in selected:
+        if category not in known:
+            raise ValueError(f"Unknown or invalid lock category: {category}")
     return lockfile.load_primary(categories=selected, pylock_file=pylock, **read_options)
 
 
