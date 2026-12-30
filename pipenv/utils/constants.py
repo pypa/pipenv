@@ -27,6 +27,7 @@ VCS_SCHEMES = [
     "hg+file",
     "svn+http",
     "svn+https",
+    "svn+ssh",
     "svn+svn",
     "svn+file",
     "bzr+http",

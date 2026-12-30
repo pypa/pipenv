@@ -1,0 +1,1 @@
+``pipenv install -r`` no longer fails on a named editable VCS requirement, as in ``-e "name @ git+https://..."``.
