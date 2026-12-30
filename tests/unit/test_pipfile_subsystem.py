@@ -1152,11 +1152,12 @@ def test_replaced_package_with_several_dotted_keys_and_another_spelling(
     ],
     ids=["dotted", "split-section", "array-of-tables"],
 )
+@pytest.mark.parametrize("sort", [False, True])
 def test_replaced_package_with_another_spelling_and_layout(
-    tmp_path, monkeypatch, batch, packages
+    tmp_path, monkeypatch, batch, packages, sort
 ):
     path = tmp_path / "Pipfile"
-    path.write_text(packages)
+    path.write_text(packages + f"\n[pipenv]\nsort_pipfile = {str(sort).lower()}\n")
     monkeypatch.setenv("PIPENV_PIPFILE", str(path))
     pipfile = Project(chdir=False).pipfile
 

@@ -1339,7 +1339,9 @@ class Pipfile:
         self._set_entry(parsed_pipfile, category, normalized_name, entry)
 
         if sort:
-            parsed_pipfile[category] = self._sort_category(section, comments)
+            parsed_pipfile[category] = self._sort_category(
+                parsed_pipfile[category], comments
+            )
 
         # Write Pipfile.
         self.write_toml(parsed_pipfile)
