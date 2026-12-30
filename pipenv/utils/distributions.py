@@ -302,6 +302,41 @@ def _folded_component(part: str) -> str:
     return unicodedata.normalize("NFC", part.casefold())
 
 
+def _check_link_cycles(
+    path: Path,
+    kind: str,
+    links: list[tuple[str, tuple[str, ...], tuple[str, ...]]],
+) -> None:
+    """Reject links that resolve in a cycle, including a link to itself.
+
+    Each target is already judged inside the archive root on its own,
+    but ``a -> b`` with ``b -> a`` (or ``a -> a``) still passes those
+    checks one link at a time. Extracted, the cycle resolves to nothing:
+    opening either name fails with ELOOP, and a later member written
+    through it cannot land. Follow the chain of link members -- keyed
+    folded, the way the member tracker compares paths -- and reject a
+    chain that revisits a link.
+    """
+    by_own = {
+        tuple(_folded_component(part) for part in own): (name, resolved)
+        for name, own, resolved in links
+    }
+    for name, own, resolved in links:
+        seen = {tuple(_folded_component(part) for part in own)}
+        current = resolved
+        while True:
+            key = tuple(_folded_component(part) for part in current)
+            if key in seen:
+                raise DistributionError(
+                    f"{path.name}: {kind} link {name!r} resolves in a cycle"
+                )
+            nxt = by_own.get(key)
+            if nxt is None:
+                break
+            seen.add(key)
+            current = nxt[1]
+
+
 class _MemberPathTracker:
     """Track archive member paths for file/directory conflicts.
 
@@ -375,6 +410,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     in-root symlinks are fine.
     """
     tracker = _MemberPathTracker(path, "wheel")
+    links = []
     for info in archive.infolist():
         special = _zip_special_member(info)
         if special is not None:
@@ -414,6 +450,8 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
                     f"outside the archive root: {target!r}"
                 )
             _check_link_target_components(path, "wheel", info.filename, target, resolved)
+            links.append((info.filename, parts, resolved))
+    _check_link_cycles(path, "wheel", links)
 
 
 def _sdist_member_candidates(names: Iterable[str]):
@@ -520,7 +558,7 @@ def _check_sdist_members(
 
 def _check_sdist_link_target(
     path: Path, name: str, target: str, root: str | None, *, relative_to_member: bool
-) -> None:
+) -> tuple[str, ...]:
     """Reject a link member whose target lands outside the top-level root.
 
     A symlink inside the root pointing out of it (plus a later member
@@ -548,6 +586,7 @@ def _check_sdist_link_target(
             f"{path.name}: sdist link {name!r} points outside {expected}: {target!r}"
         )
     _check_link_target_components(path, "sdist", name, target, resolved or ())
+    return resolved or ()
 
 
 def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
@@ -588,15 +627,24 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         ),
                         root,
                     )
+                    links = []
                     for link in members:
                         if link.issym() or link.islnk():
-                            _check_sdist_link_target(
+                            resolved = _check_sdist_link_target(
                                 path,
                                 link.name,
                                 link.linkname,
                                 root,
                                 relative_to_member=link.issym(),
                             )
+                            links.append(
+                                (
+                                    link.name,
+                                    _normalized_member_parts(link.name) or (),
+                                    resolved,
+                                )
+                            )
+                    _check_link_cycles(path, "sdist", links)
                     return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
@@ -630,17 +678,26 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         ),
                         root,
                     )
+                    links = []
                     for info in archive.infolist():
                         # Unix symlink members carry the target as content.
                         if _zip_file_type(info) == stat.S_IFLNK:
                             target = archive.read(info).decode("utf-8", "surrogateescape")
-                            _check_sdist_link_target(
+                            resolved = _check_sdist_link_target(
                                 path,
                                 info.filename,
                                 target,
                                 root,
                                 relative_to_member=True,
                             )
+                            links.append(
+                                (
+                                    info.filename,
+                                    _normalized_member_parts(info.filename) or (),
+                                    resolved,
+                                )
+                            )
+                    _check_link_cycles(path, "sdist", links)
                     return archive.read(candidate), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"
