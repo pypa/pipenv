@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from pipenv.patched.pip._vendor import certifi
+import pipenv.patched.pip._vendor.certifi as certifi
 
 
 class TestCertifi(unittest.TestCase):

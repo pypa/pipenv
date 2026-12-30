@@ -1,0 +1,21 @@
+--- a/__init__.py
++++ b/__init__.py
+@@ -15,7 +15,8 @@
+
+ __author__ = "Eric Larson"
+ __email__ = "eric@ionrock.org"
+-__version__ = importlib.metadata.version("cachecontrol")
++# pip patch: this won't work when vendored, so just patch it out as it's unused
++# __version__ = importlib.metadata.version("cachecontrol")
+
+ __all__ = [
+     "__author__",
+--- a/controller.py
++++ b/controller.py
+@@ -170,5 +170,5 @@
+             if result is None and body_file is not None:
+                 body_file.close()
+         if result is None:
+-            logger.debug("Cache entry deserialization failed, entry ignored")
++            logger.warning("Cache entry deserialization failed, entry ignored")
+         return result

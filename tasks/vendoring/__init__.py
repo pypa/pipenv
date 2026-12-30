@@ -25,6 +25,7 @@ TASK_NAME = "update"
 PIP_VENDOR_PINS = Path(__file__).with_name("pip-vendor.txt")
 
 LIBRARY_DIRNAMES = {
+    "CacheControl": "cachecontrol",
     "python-dotenv": "dotenv",
     "setuptools": "pkg_resources",
 }
@@ -332,7 +333,7 @@ def apply_patches(ctx, patched=False, pre=False):
 def vendor(ctx, vendor_dir, package=None, rewrite=True):
     if package:
         name = re.split(r"[=<>~!]", package)[0].lower().replace("_", "-")
-        if name in _pip_vendor_overrides():
+        if name in {pin.lower() for pin in _pip_vendor_overrides()}:
             raise ValueError(f"Use inv vendoring.revendor-pip --latest {name}")
     log("Reinstalling vendored libraries")
     is_patched = vendor_dir.name == "patched"
@@ -673,12 +674,26 @@ def _prepare_pip_override(source, target):
         for path in source.glob("*.py"):
             if not (target / path.name).is_file():
                 path.unlink()
+    if module == "pygments":
+        # pip bundles only the Python lexer and supporting modules.
+        for path in source.rglob("*"):
+            if path.is_file() and not (target / path.relative_to(source)).is_file():
+                path.unlink()
+        mapping = source / "lexers" / "_mapping.py"
+        mapping.write_text(
+            mapping.read_text().replace(
+                "'pygments.lexers.", "'pipenv.patched.pip._vendor.pygments.lexers."
+            )
+        )
     imports = {module: f"pipenv.patched.pip._vendor.{module}"}
     if module == "urllib3":
         imports["idna"] = "pipenv.patched.pip._vendor.idna"
+    if module == "cachecontrol":
+        for dependency in ("requests", "urllib3", "msgpack"):
+            imports[dependency] = f"pipenv.patched.pip._vendor.{dependency}"
     rewrite_imports(source, imports)
     # Apply module patches on both full and individual override refreshes.
-    if module in {"distlib", "urllib3"}:
+    if module in {"cachecontrol", "certifi", "distlib", "pygments", "urllib3"}:
         patch = Path(__file__).parent / "patches/patched/overrides" / f"{module}.patch"
         root = Path(__file__).resolve().parents[2]
         subprocess.run(
@@ -711,7 +726,8 @@ def revendor_pip(ctx, latest=None):
     manifest = vendor_dir / "vendor.txt"
     overrides = _pip_vendor_overrides()
     if latest:
-        latest = latest.replace("_", "-")
+        latest = latest.replace("_", "-").lower()
+        latest = next((pin for pin in overrides if pin.lower() == latest), latest)
     if latest and latest not in overrides:
         raise ValueError(f"No pip vendor override for {latest!r}")
 
@@ -719,7 +735,7 @@ def revendor_pip(ctx, latest=None):
         if latest and name != latest:
             continue
         # Only opt in pure Python packages with a single, matching import root.
-        module = name.replace("-", "_")
+        module = LIBRARY_DIRNAMES.get(name, name.replace("-", "_"))
         target = vendor_dir / module
         pattern = rf"(?m)^([ \t]*){re.escape(name)}==[^\s]+$"
         contents = manifest.read_text()

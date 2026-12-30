@@ -9,7 +9,7 @@ from pipenv.patched.pip._vendor.cachecontrol.adapter import CacheControlAdapter
 from pipenv.patched.pip._vendor.cachecontrol.cache import DictCache
 
 if TYPE_CHECKING:
-    from pipenv.patched.pip._vendor import requests
+    import pipenv.patched.pip._vendor.requests as requests
 
     from pipenv.patched.pip._vendor.cachecontrol.cache import BaseCache
     from pipenv.patched.pip._vendor.cachecontrol.controller import CacheController

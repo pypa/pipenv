@@ -8,18 +8,18 @@
       "type": "library"
     },
     {
-      "bom-ref": "pkg:pypi/CacheControl@0.14.4",
+      "bom-ref": "pkg:pypi/CacheControl@0.15.0",
       "name": "CacheControl",
-      "purl": "pkg:pypi/CacheControl@0.14.4",
+      "purl": "pkg:pypi/CacheControl@0.15.0",
       "type": "library",
-      "version": "0.14.4"
+      "version": "0.15.0"
     },
     {
-      "bom-ref": "pkg:pypi/certifi@2026.10.23",
+      "bom-ref": "pkg:pypi/certifi@2026.11.20",
       "name": "certifi",
-      "purl": "pkg:pypi/certifi@2026.10.23",
+      "purl": "pkg:pypi/certifi@2026.11.20",
       "type": "library",
-      "version": "2026.10.23"
+      "version": "2026.11.20"
     },
     {
       "bom-ref": "pkg:pypi/distlib@0.4.5",
@@ -64,11 +64,11 @@
       "version": "4.16.0"
     },
     {
-      "bom-ref": "pkg:pypi/pygments@2.21.0",
+      "bom-ref": "pkg:pypi/pygments@2.21.1",
       "name": "pygments",
-      "purl": "pkg:pypi/pygments@2.21.0",
+      "purl": "pkg:pypi/pygments@2.21.1",
       "type": "library",
-      "version": "2.21.0"
+      "version": "2.21.1"
     },
     {
       "bom-ref": "pkg:pypi/pyproject-hooks@1.3.3",
@@ -137,15 +137,15 @@
   "dependencies": [
     {
       "dependsOn": [
-        "pkg:pypi/CacheControl@0.14.4",
-        "pkg:pypi/certifi@2026.10.23",
+        "pkg:pypi/CacheControl@0.15.0",
+        "pkg:pypi/certifi@2026.11.20",
         "pkg:pypi/distlib@0.4.5",
         "pkg:pypi/distro@1.9.0",
         "pkg:pypi/idna@3.22",
         "pkg:pypi/msgpack@1.2.4",
         "pkg:pypi/packaging@26.4",
         "pkg:pypi/platformdirs@4.16.0",
-        "pkg:pypi/pygments@2.21.0",
+        "pkg:pypi/pygments@2.21.1",
         "pkg:pypi/pyproject-hooks@1.3.3",
         "pkg:pypi/requests@2.34.2",
         "pkg:pypi/resolvelib@1.2.1",
@@ -159,10 +159,10 @@
       "ref": "bom-ref:pip"
     },
     {
-      "ref": "pkg:pypi/CacheControl@0.14.4"
+      "ref": "pkg:pypi/CacheControl@0.15.0"
     },
     {
-      "ref": "pkg:pypi/certifi@2026.10.23"
+      "ref": "pkg:pypi/certifi@2026.11.20"
     },
     {
       "ref": "pkg:pypi/distlib@0.4.5"
@@ -183,7 +183,7 @@
       "ref": "pkg:pypi/platformdirs@4.16.0"
     },
     {
-      "ref": "pkg:pypi/pygments@2.21.0"
+      "ref": "pkg:pypi/pygments@2.21.1"
     },
     {
       "ref": "pkg:pypi/pyproject-hooks@1.3.3"

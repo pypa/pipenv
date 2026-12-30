@@ -2,17 +2,7 @@ import re
 from abc import ABCMeta, abstractmethod
 from typing import Iterator, Mapping, Optional, Pattern
 
-_posix_variable: Pattern[str] = re.compile(
-    r"""
-    \$\{
-        (?P<name>[^\}:]*)
-        (?::-
-            (?P<default>[^\}]*)
-        )?
-    \}
-    """,
-    re.VERBOSE,
-)
+_name_end: Pattern[str] = re.compile(r"[}:]")
 
 
 class Atom(metaclass=ABCMeta):
@@ -68,19 +58,43 @@ class Variable(Atom):
 
 
 def parse_variables(value: str) -> Iterator[Atom]:
-    cursor = 0
+    """
+    Split a value into literals and `${name}` or `${name:-default}` variables.
 
-    for match in _posix_variable.finditer(value):
-        (start, end) = match.span()
-        name = match["name"]
-        default = match["default"]
+    This scans the value once, which is faster than searching with a regex.
+    """
+    cursor = 0
+    search_from = 0
+
+    while True:
+        start = value.find("${", search_from)
+        if start == -1:
+            break
+
+        name_end = _name_end.search(value, start + 2)
+        if name_end is None:
+            break
+
+        end = name_end.start()
+        name = value[start + 2 : end]
+        default: Optional[str] = None
+
+        if value[end] == ":":
+            if not value.startswith(":-", end):
+                # Any other `${` before this colon would fail here too.
+                search_from = end
+                continue
+            default_start = end + 2
+            end = value.find("}", default_start)
+            if end == -1:
+                break
+            default = value[default_start:end]
 
         if start > cursor:
             yield Literal(value=value[cursor:start])
 
         yield Variable(name=name, default=default)
-        cursor = end
+        cursor = search_from = end + 1
 
-    length = len(value)
-    if cursor < length:
-        yield Literal(value=value[cursor:length])
+    if cursor < len(value):
+        yield Literal(value=value[cursor:])
