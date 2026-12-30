@@ -97,18 +97,28 @@ def _kind_for(filename: str) -> str:
 def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
     try:
         with zipfile.ZipFile(path) as archive:
-            # ZIP directories can be implicit. Count top-level .dist-info
-            # directories even when only one of them contains METADATA.
+            # ZIP directories can be implicit. Normalize member paths and
+            # case-fold the .dist-info suffix so traversal segments
+            # (sub/../other.dist-info), case variants (other.DIST-INFO), and
+            # slashless directory entries cannot hide a second directory.
             directories = set()
             matches = []
-            for name in archive.namelist():
-                if ".dist-info/" not in name:
+            for info in archive.infolist():
+                parts = _normalized_member_parts(info.filename)
+                if not parts:
                     continue
-                parts = PurePosixPath(name).parts
-                if parts[0].endswith(".dist-info"):
-                    directories.add(parts[0])
-                if name.endswith(".dist-info/METADATA") and len(parts) == 2:
-                    matches.append(name)
+                top = parts[0]
+                if not _folded_component(top).endswith(".dist-info"):
+                    continue
+                if len(parts) == 1 and not _zip_is_dir(info):
+                    continue
+                directories.add(top)
+                if (
+                    len(parts) == 2
+                    and top.endswith(".dist-info")
+                    and parts[1] == "METADATA"
+                ):
+                    matches.append((top, info.filename))
             if not matches:
                 raise DistributionError(
                     f"{path.name}: no '<dist-info>/METADATA' entry found in wheel"
@@ -121,10 +131,17 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
             if len(matches) > 1:
                 raise DistributionError(
                     f"{path.name}: multiple dist-info METADATA entries found: "
-                    + ", ".join(sorted(matches))
+                    + ", ".join(sorted(name for _, name in matches))
+                )
+            match_dir, match_name = matches[0]
+            canonical_name = f"{match_dir}/METADATA"
+            if match_name != canonical_name:
+                raise DistributionError(
+                    f"{path.name}: no literal '{canonical_name}' entry found in wheel"
+                    f" (found {match_name!r})"
                 )
             _check_wheel_members(path, archive)
-            return archive.read(matches[0]), PurePosixPath(matches[0]).parts[0]
+            return archive.read(canonical_name), match_dir
     except (
         zipfile.BadZipFile,
         RuntimeError,  # encrypted members
