@@ -189,12 +189,12 @@ def check_pep508_requirements(project, results, quiet):
         console.print("[green]Passed![/green]")
 
 
-def get_requirements(project, use_installed, categories):
+def get_requirements(project, use_installed, categories, system=False):
     """Get package requirements from either installed packages or Pipfile.lock."""
-    _cmd = [project_python(project, system=False)]
     if use_installed:
+        python = project_python(project, system=system)
         return run_command(
-            _cmd + ["-m", "pip", "list", "--format=freeze"],
+            [python, "-m", "pip", "list", "--format=freeze"],
             is_verbose=project.s.is_verbose(),
         )
     # Use sys.executable -m pipenv to ensure pipenv is found even if not on PATH
@@ -430,7 +430,7 @@ def do_scan(  # noqa: PLR0913, PLR0917
             )
 
     # Get requirements and create a temporary file
-    requirements = get_requirements(project, use_installed, categories)
+    requirements = get_requirements(project, use_installed, categories, system=system)
     temp_requirements_path = create_temp_requirements_file(requirements.stdout.strip())
 
     try:

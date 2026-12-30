@@ -103,11 +103,11 @@ def check_pep508_requirements(project, results, quiet):
         console.print("[green]Passed![/green]")
 
 
-def get_requirements(project, use_installed, categories):
-    _cmd = [project_python(project, system=False)]
+def get_requirements(project, use_installed, categories, system=False):
     if use_installed:
+        python = project_python(project, system=system)
         return run_command(
-            _cmd + ["-m", "pip", "list", "--format=freeze"],
+            [python, "-m", "pip", "list", "--format=freeze"],
             is_verbose=project.s.is_verbose(),
         )
     # Use sys.executable -m pipenv to ensure pipenv is found even if not on PATH
@@ -378,7 +378,7 @@ def do_check(  # noqa: PLR0913, PLR0917
                 )
             )
 
-    requirements = get_requirements(project, use_installed, categories)
+    requirements = get_requirements(project, use_installed, categories, system=system)
     temp_requirements = create_temp_requirements(project, requirements, quiet=quiet)
 
     try:
