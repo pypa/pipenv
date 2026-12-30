@@ -284,3 +284,91 @@ def test_update_extras_locks_and_installs(pipenv_instance_pypi, tmp_path):
         assert result.returncode == 0, result.stderr
         assert "app==1.0" in result.stdout.splitlines()
         assert "optional==2.0" in result.stdout.splitlines()
+
+
+@pytest.mark.update
+@pytest.mark.sync
+@pytest.mark.parametrize("command", ["update", "sync"])
+def test_extras_include_default_categories(
+    pipenv_instance_file_pypi, monkeypatch, command
+):
+    with pipenv_instance_file_pypi() as p:
+        p._pipfile.install("six", "*")
+        with p.pipfile_path.open("a") as f:
+            f.write('\n[docs]\ncolorama = "*"\n[web]\npytz = "*"\n')
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+
+        monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "docs")
+        result = p.pipenv(f"{command} --extras web")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv('run python -c "import six, colorama, pytz"')
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.fixture
+def conflict_index(tmp_path):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "1.0")
+    add_to_index(tmp_path, "shared", "2.0")
+    add_to_index(tmp_path, "sphinxlike", "1.0", requires=["shared==1.0"])
+    add_to_index(tmp_path, "weblike", "1.0", requires=["shared==2.0"])
+    return tmp_path
+
+
+@pytest.mark.update
+@pytest.mark.sync
+@pytest.mark.parametrize("command", ["update", "sync"])
+def test_conflicting_pins_leave_environment_intact(
+    pipenv_instance_pypi, conflict_index, monkeypatch, command
+):
+    with pipenv_instance_pypi(index_url=conflict_index.as_uri()) as p:
+        with p.pipfile_path.open("a") as f:
+            f.write('\n[docs]\nsphinxlike = "*"\n[web]\nweblike = "*"\n')
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+        monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "docs")
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stderr
+        before = p.pipenv("run pip freeze").stdout.splitlines()
+        assert "shared==1.0" in before
+
+        result = p.pipenv(f"{command} --extras web")
+        assert result.returncode != 0
+        assert "Conflicting pins for shared" in result.stderr
+        assert "[docs] requires ==1.0" in result.stderr
+        assert "[web] requires ==2.0" in " ".join(result.stderr.split())
+        assert p.pipenv("run pip freeze").stdout.splitlines() == before
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.update
+def test_named_update_can_repair_conflicting_groups(
+    pipenv_instance_pypi, conflict_index, monkeypatch
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(conflict_index, "sphinxlike", "2.0", requires=["shared==2.0"])
+    add_to_index(conflict_index, "oldreader", "1.0", requires=["legacydep"])
+    add_to_index(conflict_index, "legacydep", "1.0")
+    with pipenv_instance_pypi(index_url=conflict_index.as_uri()) as p:
+        with p.pipfile_path.open("a") as f:
+            f.write(
+                '\n[web]\nweblike = "*"\n[docs]\nsphinxlike = "==1.0"\noldreader = "*"\n'
+            )
+        result = p.pipenv("lock")
+        assert result.returncode == 0, result.stderr
+
+        # Only the installed graph tells upgrade that oldreader 1.0 still
+        # needs legacydep after its latest release drops the dependency.
+        add_to_index(conflict_index, "oldreader", "2.0")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(conflict_index / "fresh-cache"))
+        result = p.pipenv("update --categories web,docs sphinxlike==2.0")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["docs"]["shared"]["version"] == "==2.0"
+        assert p.lockfile["docs"]["oldreader"]["version"] == "==1.0"
+        assert "legacydep" in p.lockfile["docs"]
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stderr

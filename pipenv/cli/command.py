@@ -558,8 +558,8 @@ def cmd_sync(args, state):
     if state.installstate.all_categories:
         state.installstate.categories = state.project.pipfile.get_package_categories()
     else:
-        apply_extra_categories(args, state)
         apply_default_categories(args, state)
+        apply_extra_categories(args, state)
 
     ctx = RoutineContext.from_cli(
         # target_env

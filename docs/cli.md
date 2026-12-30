@@ -230,9 +230,14 @@ pipenv sync [OPTIONS]
 | `--dev` | Install both development and default packages |
 | `--all` | Install packages from all categories defined in the Pipfile |
 | `--categories TEXT` | Install packages from specified category groups |
+| `--extras EXTRAS` | In a Pipfile project, add these categories to the default selection, including any set by `PIPENV_DEFAULT_CATEGORIES`. |
 | `--python TEXT` | Specify which Python version to use |
 | `--extra-pip-args TEXT` | Pass additional arguments to pip |
 | `--clean` | After installing, uninstall packages not in Pipfile.lock (same as running `pipenv clean`) |
+
+If two selected categories in `Pipfile.lock` pin incompatible versions of a
+package, `sync` reports both categories before installing anything.
+Only pins whose markers match the target environment count.
 
 #### Examples
 
@@ -260,6 +265,10 @@ $ pipenv sync --categories="docs,tests"
 
 Runs lock when no packages are specified, or upgrade for specific packages, and then sync.
 
+Without package arguments, the final sync checks the new lock for conflicting
+pins before installing. Updates with package names or editable requirements
+do not check for conflicting pins across categories.
+
 ```bash
 pipenv update [OPTIONS] [PACKAGES]...
 ```
@@ -271,6 +280,7 @@ pipenv update [OPTIONS] [PACKAGES]...
 | `--dev` | Update development packages |
 | `--all` | Update packages from all categories defined in the Pipfile |
 | `--categories TEXT` | Update packages in specified categories |
+| `--extras EXTRAS` | In a Pipfile project, add these categories to the default selection. Updates with package names or editable requirements (`-e`) ignore `--extras`. |
 | `--outdated` | List out-of-date dependencies |
 | `--dry-run` | Show what would happen without making changes |
 | `--lock-only` | Update the lock file without installing the updated packages |

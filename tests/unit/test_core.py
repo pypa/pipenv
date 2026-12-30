@@ -1017,26 +1017,31 @@ def test_extras_are_not_categories_without_pipfile(
 
 @pytest.mark.core
 @pytest.mark.parametrize(
-    "options, expected",
+    "command, options, expected",
     [
-        ([], ["packages", "docs", "web"]),
-        (["--dev"], ["packages", "dev-packages", "web"]),
-        (["--categories", "ci"], ["packages", "ci", "web"]),
-        (["six"], ["docs"]),
-        (["-e", "./demo"], ["docs"]),
+        ("sync", [], ["packages", "docs", "web"]),
+        ("update", [], ["packages", "docs", "web"]),
+        ("sync", ["--dev"], ["packages", "dev-packages", "web"]),
+        ("update", ["--dev"], ["packages", "dev-packages", "web"]),
+        ("sync", ["--categories", "ci"], ["packages", "ci", "web"]),
+        ("update", ["--categories", "ci"], ["packages", "ci", "web"]),
+        ("update", ["six"], ["docs"]),
+        ("update", ["-e", "./demo"], ["docs"]),
     ],
 )
-def test_update_extras(tmp_path, monkeypatch, options, expected):
-    from pipenv.cli.command import cmd_update
+def test_extras_with_default_categories(
+    tmp_path, monkeypatch, command, options, expected
+):
+    from pipenv.cli.command import _DISPATCH
     from pipenv.cli.options import build_parser, build_state
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "docs")
-    (tmp_path / "Pipfile").write_text("[packages]\n")
-    args = build_parser().parse_args(["update", "--extras", "web", *options])
-    with patch("pipenv.routines.update.do_update") as update:
-        cmd_update(args, build_state(args))
-    assert list(update.call_args.args[1].package_selection.categories) == expected
+    (tmp_path / "Pipfile").write_text("[packages]\n[docs]\n[web]\n")
+    args = build_parser().parse_args([command, "--extras", "web", *options])
+    with patch(f"pipenv.routines.{command}.do_{command}") as routine:
+        _DISPATCH[command](args, build_state(args))
+    assert list(routine.call_args.args[1].package_selection.categories) == expected
 
 
 # --- Tests for shell detection (GH-5478) ---

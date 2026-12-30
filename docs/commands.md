@@ -277,6 +277,7 @@ $ pipenv sync --categories="tests,docs"
 | `--dev` | Install both development and default packages |
 | `--all` | Install packages from all categories defined in the Pipfile |
 | `--categories` | Install packages from specified category groups |
+| `--extras EXTRAS` | In a Pipfile project, add these categories to the default selection, including any set by `PIPENV_DEFAULT_CATEGORIES`. |
 | `--clean` | After installing, uninstall packages not in `Pipfile.lock` (same as running `pipenv clean`) |
 
 ## uninstall
@@ -406,6 +407,7 @@ $ pipenv update --outdated
 | `--lock-only` | Update the lock file without installing the updated packages |
 | `--dev` | Update development packages |
 | `--categories` | Update packages in specified categories |
+| `--extras EXTRAS` | In a Pipfile project, add these categories to the default selection. Updates with package names or editable requirements (`-e`) ignore `--extras`. |
 
 ## upgrade
 
