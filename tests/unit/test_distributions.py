@@ -57,7 +57,13 @@ def _make_wheel(
 
 
 def _make_sdist_tarball(
-    directory: Path, version="1.0.0", *, metadata=None, filename=None, top_dir=None
+    directory: Path,
+    version="1.0.0",
+    *,
+    metadata=None,
+    filename=None,
+    top_dir=None,
+    directories=(),
 ):
     filename = filename or f"demo_pkg-{version}.tar.gz"
     top = top_dir or f"demo_pkg-{version}"
@@ -71,6 +77,10 @@ def _make_sdist_tarball(
         import io
 
         archive.addfile(info, io.BytesIO(meta))
+        for name in directories:
+            entry = tarfile.TarInfo(name)
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
     return path
 
 
@@ -613,6 +623,18 @@ def test_sdist_tarball_duplicate_member_rejected(tmp_path, member):
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
     with pytest.raises(DistributionError, match="duplicate sdist member"):
+        inspect_distribution(sdist)
+
+
+def test_sdist_tarball_repeated_directory_accepted(tmp_path):
+    directory = "demo_pkg-1.0.0/sub"
+    sdist = _make_sdist_tarball(tmp_path, directories=(directory, directory))
+    assert inspect_distribution(sdist).normalized_name == "demo-pkg"
+
+
+def test_sdist_tarball_directory_outside_root_rejected(tmp_path):
+    sdist = _make_sdist_tarball(tmp_path, directories=("other/sub",))
+    with pytest.raises(DistributionError, match="outside the sdist top-level directory"):
         inspect_distribution(sdist)
 
 
