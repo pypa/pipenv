@@ -280,9 +280,16 @@ def _has_new_source(project, package_name, pipfile_entry, locked_entry, pipfile_
             # With an index, the lock already had a plain version from the Pipfile,
             # and another package asked for the repository or file.
             return "index" not in locked_entry
-        # Not every lock entry has an index.
         index = locked_entry.get("index")
-        return bool(index) and not _names_index(
+        if not index:
+            # Transitive pins can lack an index. A new direct requirement
+            # may explicitly select a different source.
+            requested = entry.get("index")
+            return (
+                bool(requested)
+                and requested != project.sources.get_default_index()["name"]
+            )
+        return not _names_index(
             project, package_name, pipfile_entry, pipfile_category, index
         )
     return any(

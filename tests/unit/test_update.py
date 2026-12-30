@@ -819,6 +819,7 @@ _GIT = {"git": "https://example.org/pkg.git", "ref": "abc"}
         ),
         ("*", {"version": "==1.0", "index": "pypi"}, False),
         ({"version": "*", "index": "pypi"}, {"version": "==1.0"}, False),
+        ({"version": "*", "index": "private"}, {"version": "==1.0"}, True),
         # Without an index in the Pipfile, the first source is used.
         ("*", {"version": "==1.0", "index": "private"}, True),
         ({"version": "*"}, {"version": "==1.0", "index": "private"}, True),

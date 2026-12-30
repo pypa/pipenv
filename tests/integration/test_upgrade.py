@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from pipenv.cli.command import cli
+from tests.integration.package_fixtures import add_to_index
 
 
 @pytest.mark.upgrade
@@ -450,6 +451,50 @@ six = {entry}
         assert c.returncode == 0, c.stderr
         upgraded = p.lockfile
         assert upgraded["default"]["six"]["index"] == "pypi"
+
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile == upgraded
+
+
+@pytest.mark.upgrade
+def test_upgrade_uses_explicit_index_for_transitive_dependency(
+    pipenv_instance_file_pypi, tmp_path
+):
+    default = tmp_path / "default"
+    alt = tmp_path / "alt"
+    add_to_index(default, "app", "1.0", requires=["shared"])
+    add_to_index(default, "shared", "1.0")
+    add_to_index(alt, "shared", "2.0")
+
+    with pipenv_instance_file_pypi() as p:
+        pipfile = f"""
+[[source]]
+url = "{default.as_uri()}"
+verify_ssl = true
+name = "pypi"
+
+[[source]]
+url = "{alt.as_uri()}"
+verify_ssl = true
+name = "alt"
+
+[packages]
+app = "*"
+"""
+        p.pipfile_path.write_text(pipfile)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        shared = p.lockfile["default"]["shared"]
+        assert shared["version"] == "==1.0"
+        assert "index" not in shared
+
+        p.pipfile_path.write_text(pipfile + 'shared = {version = "*", index = "alt"}\n')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        upgraded = p.lockfile
+        assert upgraded["default"]["shared"]["version"] == "==2.0"
+        assert upgraded["default"]["shared"]["index"] == "alt"
 
         c = p.pipenv("lock")
         assert c.returncode == 0, c.stderr
