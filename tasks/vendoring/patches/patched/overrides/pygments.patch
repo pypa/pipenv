@@ -1,0 +1,56 @@
+--- a/__main__.py
++++ b/__main__.py
+@@ -9,9 +9,9 @@
+ """
+
+ import sys
+-import pygments.cmdline
++from pipenv.patched.pip._vendor.pygments.cmdline import main
+
+ try:
+-    sys.exit(pygments.cmdline.main(sys.argv))
++    sys.exit(main(sys.argv))
+ except KeyboardInterrupt:
+     sys.exit(1)
+--- a/sphinxext.py
++++ b/sphinxext.py
+@@ -93,7 +93,7 @@
+         The columns are the lexer name, the extensions handled by this lexer
+         (or "None"), the aliases and a link to the lexer class."""
+         from pipenv.patched.pip._vendor.pygments.lexers._mapping import LEXERS
+-        import pygments.lexers
++        from pipenv.patched.pip._vendor.pygments.lexers import find_lexer_class
+         out = []
+
+         table = []
+@@ -104,7 +104,7 @@
+             return name
+
+         for classname, data in sorted(LEXERS.items(), key=lambda x: x[1][1].lower()):
+-            lexer_cls = pygments.lexers.find_lexer_class(data[1])
++            lexer_cls = find_lexer_class(data[1])
+             extensions = lexer_cls.filenames + lexer_cls.alias_filenames
+
+             table.append({
+@@ -149,7 +149,7 @@
+
+     def document_lexers(self):
+         from pipenv.patched.pip._vendor.pygments.lexers._mapping import LEXERS
+-        import pipenv.patched.pip._vendor.pygments as pygments
++        from pipenv.patched.pip._vendor import pygments
+         import inspect
+         import pathlib
+
+--- a/lexer.py
++++ b/lexer.py
+@@ -211,7 +211,9 @@
+                 text, _ = guess_decode(text)
+             elif self.encoding == 'chardet':
+                 try:
+-                    import chardet
++                    # pip vendoring note: this code is not reachable by pip,
++                    # removed import of chardet to make it clear.
++                    raise ImportError('chardet is not vendored by pip')
+                 except ImportError as e:
+                     raise ImportError('To enable chardet encoding guessing, '
+                                       'please install the chardet library '

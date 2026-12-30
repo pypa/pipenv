@@ -84,8 +84,14 @@ def test_pip_urllib3_uses_bundled_idna(monkeypatch):
 
 def test_wheel_licenses_skip_source_download(tmp_path, monkeypatch):
     ctx = invoke.Context()
-    (tmp_path / "vendor.txt").write_text("platformdirs==4.16.0\nidna==3.22\n")
-    for package, filename in (("platformdirs", "LICENSE"), ("idna", "LICENSE.md")):
+    (tmp_path / "vendor.txt").write_text(
+        "platformdirs==4.16.0\nidna==3.22\nCacheControl==0.15.0\n"
+    )
+    for package, filename in (
+        ("platformdirs", "LICENSE"),
+        ("idna", "LICENSE.md"),
+        ("cachecontrol", "LICENSE.txt"),
+    ):
         (tmp_path / package).mkdir()
         (tmp_path / package / filename).write_text("license")
     monkeypatch.setattr(ctx, "run", pytest.fail)
@@ -93,3 +99,25 @@ def test_wheel_licenses_skip_source_download(tmp_path, monkeypatch):
 
     (tmp_path / "platformdirs" / "LICENSE").unlink()
     assert vendoring.packages_missing_licenses(ctx, tmp_path) == ["platformdirs==4.16.0"]
+
+
+def test_pip_cachecontrol_uses_bundled_dependencies():
+    from pipenv.patched.pip._vendor import cachecontrol, msgpack, requests, urllib3
+    from pipenv.patched.pip._vendor.cachecontrol import serialize
+
+    assert issubclass(cachecontrol.CacheControlAdapter, requests.adapters.HTTPAdapter)
+    assert serialize.msgpack is msgpack
+    assert serialize.HTTPResponse is urllib3.HTTPResponse
+
+
+def test_pip_certifi_uses_bundled_ca_file():
+    from pipenv.patched.pip._vendor import certifi
+
+    assert Path(certifi.where()) == Path(certifi.__file__).with_name("cacert.pem")
+
+
+def test_pip_pygments_loads_bundled_python_lexer():
+    from pipenv.patched.pip._vendor.pygments.lexers import get_lexer_by_name
+    from pipenv.patched.pip._vendor.pygments.lexers.python import PythonLexer
+
+    assert isinstance(get_lexer_by_name("python"), PythonLexer)

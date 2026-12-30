@@ -1,7 +1,10 @@
+CacheControl==0.15.0
+certifi==2026.11.20
 distlib==0.4.5
 idna==3.22
 packaging==26.4
 platformdirs==4.16.0
+pygments==2.21.1
 pyproject-hooks==1.3.3
 tomli==2.5.0
 urllib3==2.8.1

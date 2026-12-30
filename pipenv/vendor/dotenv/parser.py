@@ -15,7 +15,6 @@ def make_regex(string: str, extra_flags: int = 0) -> Pattern[str]:
     return re.compile(string, re.UNICODE | extra_flags)
 
 
-_newline = make_regex(r"(\r\n|\n|\r)")
 _multiline_whitespace = make_regex(r"\s*", extra_flags=re.MULTILINE)
 _whitespace = make_regex(r"[^\S\r\n]*")
 _export = make_regex(r"(?:export[^\S\r\n]+)?")
@@ -27,9 +26,11 @@ _equal_sign = make_regex(r"(=[^\S\r\n]*)")
 _single_quoted_value = make_regex(r"'((?:\\.|[^'\\])*)'", extra_flags=re.DOTALL)
 _double_quoted_value = make_regex(r'"((?:\\.|[^"\\])*)"', extra_flags=re.DOTALL)
 _unquoted_value = make_regex(r"([^\r\n]*)")
+# The lookbehind only tries each run of whitespace once, from its first character.
+_inline_comment = make_regex(r"(?<!\s)\s+#.*")
 _comment = make_regex(r"(?:[^\S\r\n]*#[^\r\n]*)?")
 _end_of_line = make_regex(r"[^\S\r\n]*(?:\r\n|\n|\r|$)")
-_rest_of_line = make_regex(r"[^\r\n]*(?:\r|\n|\r\n)?")
+_rest_of_line = make_regex(r"[^\r\n]*(?:\r\n|\n|\r)?")
 _double_quote_escapes = make_regex(r"\\[\\'\"abfnrtv]")
 _single_quote_escapes = make_regex(r"\\[\\']")
 
@@ -61,7 +62,10 @@ class Position:
 
     def advance(self, string: str) -> None:
         self.chars += len(string)
-        self.line += len(re.findall(_newline, string))
+        # `\r\n` is a single newline, so it must not be counted twice.
+        self.line += string.count("\n")
+        if "\r" in string:
+            self.line += string.count("\r") - string.count("\r\n")
 
 
 class Error(Exception):
@@ -100,7 +104,7 @@ class Reader:
         match = regex.match(self.string, self.position.chars)
         if match is None:
             raise Error("read_regex: Pattern not found")
-        self.position.advance(self.string[match.start() : match.end()])
+        self.position.advance(match.group())
         return match.groups()
 
 
@@ -108,6 +112,8 @@ def decode_escapes(regex: Pattern[str], string: str) -> str:
     def decode_match(match: Match[str]) -> str:
         return codecs.decode(match.group(0), "unicode-escape")  # type: ignore
 
+    if "\\" not in string:
+        return string
     return regex.sub(decode_match, string)
 
 
@@ -124,7 +130,9 @@ def parse_key(reader: Reader) -> Optional[str]:
 
 def parse_unquoted_value(reader: Reader) -> str:
     (part,) = reader.read_regex(_unquoted_value)
-    return re.sub(r"\s+#.*", "", part).rstrip()
+    if "#" in part:
+        part = _inline_comment.sub("", part)
+    return part.rstrip()
 
 
 def parse_value(reader: Reader) -> str:

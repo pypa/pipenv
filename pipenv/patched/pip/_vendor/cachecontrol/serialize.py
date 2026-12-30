@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 from typing import IO, TYPE_CHECKING, Any, Mapping, cast
 
-from pipenv.patched.pip._vendor import msgpack
+import pipenv.patched.pip._vendor.msgpack as msgpack
 from pipenv.patched.pip._vendor.requests.structures import CaseInsensitiveDict
 from pipenv.patched.pip._vendor.urllib3 import HTTPResponse
 
@@ -68,6 +68,11 @@ class Serializer:
         data: bytes,
         body_file: IO[bytes] | None = None,
     ) -> HTTPResponse | None:
+        """Return a fresh response owned by the caller, or None for a cache miss.
+
+        A returned response owns the supplied body file. On a miss or an
+        exception, the caller retains ownership of the file.
+        """
         # Short circuit if we've been given an empty set of data
         if not data:
             return None
