@@ -60,12 +60,10 @@ def is_trusted_host(url, trusted_hosts):
     host, port = _extract_host_port(url)
     if host is None:
         return False
-    if host.endswith(".") and not host.endswith("]."):
+    if "$" not in host and host.endswith(".") and not host.endswith("]."):
         host = host[:-1]
     normalized = {
-        _normalize_trusted_host(th)
-        for th in trusted_hosts
-        if isinstance(th, str) and th
+        _normalize_trusted_host(th) for th in trusted_hosts if isinstance(th, str) and th
     }
     return host in normalized or (port is not None and f"{host}:{port}" in normalized)
 

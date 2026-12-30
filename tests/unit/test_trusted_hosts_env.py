@@ -150,7 +150,14 @@ def test_is_trusted_host_case_insensitive_for_hostnames():
     assert is_trusted_host("https://private.repo.:8443/simple", ["private.repo:8443"])
     assert is_trusted_host("https://private.repo:8443/simple", ["private.repo.:8443"])
     assert not is_trusted_host("https://private.repo.:9999/simple", ["private.repo:8443"])
-    assert not is_trusted_host("https://private.repo.evil.example/simple", ["private.repo"])
+    assert not is_trusted_host(
+        "https://private.repo.evil.example/simple", ["private.repo"]
+    )
+    # Placeholder spelling is literal: a trailing dot is preserved on both
+    # sides, so exact matches pass and dotted/undotted placeholders differ.
+    assert is_trusted_host("https://${REPO}./simple", ["${REPO}."])
+    assert is_trusted_host("https://${REPO}.:8443/simple", ["${REPO}.:8443"])
+    assert not is_trusted_host("https://${REPO}./simple", ["${REPO}"])
     src = {"url": "https://private.repo/simple", "verify_ssl": True}
     assert apply_trusted_hosts(src, ["PRIVATE.Repo"])["verify_ssl"] is False
 
