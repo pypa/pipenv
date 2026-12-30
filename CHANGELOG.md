@@ -1,3 +1,42 @@
+2026.20.1 (2026-12-29)
+======================
+pipenv 2026.20.1 (2026-12-29)
+=============================
+
+
+Bug Fixes
+---------
+
+- Match ``--trusted-host`` entries against trailing-dot FQDN index hosts
+  (and vice versa), so ``private.repo.`` and ``private.repo`` are treated
+  as the same host when deciding whether to disable SSL verification.
+- Reject distribution artifacts whose archive members are fifos, devices, sockets, or other special files instead of regular files, directories, or links during ``inspect_distribution`` validation.
+- Reject distribution artifacts whose archive members conflict on disk -- a file and a directory landing on the same path, or a member landing under a file member -- during ``inspect_distribution`` validation.
+  Repeated wheel directory entries are accepted even when only the Unix mode identifies them as directories (#7118).
+- Reject distribution artifacts whose members collide under case-insensitive path comparison (case-variant duplicates and file/directory conflicts) or carry setuid/setgid permission bits, during ``inspect_distribution`` validation.
+  Collision errors show both original archive member names (#7119).
+- ``pipenv build``/``publish`` artifact inspection now also rejects
+  members whose path components contain characters Windows forbids in
+  file names (``<>:"|?*`` and control characters), including colon
+  spellings that name an alternate data stream instead of the file.
+- ``pipenv build``/``publish`` artifact inspection now rejects members
+  whose NFC/NFD spellings collide on normalization-insensitive
+  filesystems, members Windows cannot create as spelled (reserved
+  device names such as ``CON``/``con.py``, and components ending in a
+  dot or space), and link members with an empty target.
+- ``pipenv install -r`` now reads ``-i``, ``--extra-index-url`` and ``--trusted-host`` from the files a requirements file includes with ``-r`` or ``-c``.
+  Those options used to be ignored, so packages from a private index declared in an included file were not found.
+  Index options must still appear on their own lines, separate from include directives (#7115).
+- ``pipenv uninstall`` no longer removes a package from the lock file while the installed release of another locked package still needs it.
+  This happened when a newer release of that other package had dropped the dependency.
+- ``pipenv upgrade --dev -e <path>`` and ``pipenv update --dev -e <path>`` now add the package to ``[dev-packages]`` instead of ``[packages]``.
+- ``pipenv upgrade`` and ``pipenv update <package>`` now lock the whole Pipfile if there is no lock file yet.
+  They used to copy the other Pipfile entries into the new lock file unresolved, and ``pipenv sync`` could not install it.
+- ``pipenv upgrade``, ``pipenv update <package>`` and ``pipenv install <package>`` no longer mark the lock file as up to date while the Pipfile has other packages or version specifiers that are not locked yet.
+  ``pipenv verify`` and ``pipenv install --deploy`` accepted such a lock file and left packages out.
+- ``pipenv init`` no longer fails if it finds no ``python`` command and there is no virtualenv.  `#7124 <https://github.com/pypa/pipenv/issues/7124>`_
+- ``pipenv requirements`` without a lock file now fails instead of writing an empty one.  `#7127 <https://github.com/pypa/pipenv/issues/7127>`_
+
 2026.20.0 (2026-12-29)
 ======================
 pipenv 2026.20.0 (2026-12-29)

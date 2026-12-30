@@ -1,1 +1,0 @@
-``pipenv requirements`` without a lock file now fails instead of writing an empty one.
