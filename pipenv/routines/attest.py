@@ -19,13 +19,18 @@ For each file the command:
    ``sha256`` digest must match the bytes on disk, and the DSSE signature
    must verify against the expected signing identity.
 
-Publisher identity: ``--publisher`` is the expected signing identity URI
-(e.g. a GitHub Actions workflow URI such as
-``https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main``).
-The OIDC issuer is fixed to the GitHub Actions token issuer
-(``https://token.actions.githubusercontent.com``), which is what PyPI's
-Trusted Publishing uses for GitHub-backed publishers. Sigstore's
-keyless verification needs no credentials; no tokens are read or stored.
+Publisher identity: pass ``--publisher`` for an exact-match override of
+the expected signing identity URI (a GitHub Actions workflow URI such as
+``https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main``
+or a GitLab.com CI workflow URI such as
+``https://gitlab.com/GROUP/PROJECT//.gitlab-ci.yml@refs/tags/v1.0``).
+When ``--publisher`` is omitted, Pipenv reads the expected
+``[[packages.attestation-identities]]`` from ``pylock.toml`` (selected via
+``--lockfile`` or discovered from the project) and verifies GitHub and
+GitLab.com certificates by OIDC issuer, repository and workflow. Other
+publisher kinds are reported as unverified (unsupported) without claiming
+verification. Sigstore's keyless verification needs no credentials; no
+tokens are read or stored.
 
 Exit codes (see the supply-chain exit-code table):
 
@@ -52,9 +57,13 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from importlib.util import find_spec
-from urllib.parse import urlparse
+from pathlib import Path
+from urllib.parse import unquote, urlparse
 
+from pipenv.exceptions import PipenvUsageError
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.utils import err
+from pipenv.utils.pylock import PylockError, PylockFile
 from pipenv.utils.wheel_filename import (
     canonical_dist_name,
     parse_sdist_filename,
@@ -62,6 +71,8 @@ from pipenv.utils.wheel_filename import (
 )
 
 GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+GITLAB_OIDC_ISSUER = "https://gitlab.com"
+_FORBIDDEN_GITHUB_TRIGGERS = frozenset({"pull_request_target", "issue_comment"})
 DEFAULT_REPOSITORY = "https://pypi.org/simple"
 INDEX_ACCEPT = "application/vnd.pypi.simple.v1+json"
 PROVENANCE_ACCEPT = "application/json"
@@ -253,6 +264,453 @@ def _predicate_label(predicate):
     return predicate or "unknown"
 
 
+def _issuer_for_publisher_uri(publisher):
+    """Select the OIDC issuer for an explicit ``--publisher`` URI."""
+    parsed = urlparse(publisher)
+    if parsed.scheme == "https" and (parsed.hostname or "").lower() == "gitlab.com":
+        return GITLAB_OIDC_ISSUER
+    return GITHUB_OIDC_ISSUER
+
+
+def _decode_der_utf8_string(raw):
+    """Decode a DER-encoded ASN.1 UTF8String extension payload."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) < 2 or raw[0] != 0x0C:
+        raise ValueError("certificate extension is not a DER UTF8String")
+    first_len = raw[1]
+    if first_len < 0x80:
+        length = first_len
+        offset = 2
+    else:
+        num_octets = first_len & 0x7F
+        if num_octets == 0 or len(raw) < 2 + num_octets:
+            raise ValueError("invalid DER length in certificate extension")
+        length = int.from_bytes(raw[2 : 2 + num_octets], "big")
+        offset = 2 + num_octets
+    if offset + length != len(raw):
+        raise ValueError("truncated or trailing data in DER UTF8String")
+    return bytes(raw[offset : offset + length]).decode("utf-8")
+
+
+def _read_cert_ext_utf8(cert, oid):
+    """Read and DER-decode a Fulcio v2 UTF8String extension, or return None."""
+    from cryptography.x509 import ExtensionNotFound
+    from sigstore.errors import VerificationError
+
+    try:
+        ext = cert.extensions.get_extension_for_oid(oid).value
+    except ExtensionNotFound:
+        return None
+    try:
+        return _decode_der_utf8_string(ext.value)
+    except ValueError as error:
+        raise VerificationError(
+            f"Certificate extension {oid.dotted_string} is malformed: {error}"
+        ) from error
+
+
+class _GitHubLockedPolicy:
+    """Verify a Fulcio certificate against a locked PEP 740 GitHub identity."""
+
+    def __init__(self, repository, workflow):
+        from sigstore.verify import policy
+
+        self._repository = repository
+        self._workflow = workflow
+        self._subpolicy = policy.AllOf(
+            [
+                policy.OIDCIssuerV2(GITHUB_OIDC_ISSUER),
+                policy.OIDCSourceRepositoryURI(f"https://github.com/{repository}"),
+            ]
+        )
+
+    def verify(self, cert):
+        from sigstore.errors import VerificationError
+        from sigstore.verify import policy
+
+        self._subpolicy.verify(cert)
+
+        trigger = _read_cert_ext_utf8(cert, policy.OIDCBuildTrigger.oid)
+        if trigger in _FORBIDDEN_GITHUB_TRIGGERS:
+            raise VerificationError(f"Forbidden GitHub workflow trigger: {trigger}")
+
+        build_config_uri = _read_cert_ext_utf8(cert, policy.OIDCBuildConfigURI.oid)
+        if build_config_uri is None:
+            raise VerificationError(
+                "Certificate does not contain OIDCBuildConfigURI extension"
+            )
+
+        suffixes = [
+            val
+            for val in (
+                _read_cert_ext_utf8(cert, policy.OIDCSourceRepositoryDigest.oid),
+                _read_cert_ext_utf8(cert, policy.OIDCSourceRepositoryRef.oid),
+            )
+            if val
+        ]
+        if not suffixes:
+            raise VerificationError(
+                "Certificate must contain either Source Repository Digest or "
+                "Source Repository Ref"
+            )
+
+        prefix = (
+            f"https://github.com/{self._repository}/.github/workflows/{self._workflow}@"
+        )
+        if any(build_config_uri == f"{prefix}{suffix}" for suffix in suffixes):
+            return
+
+        raise VerificationError(
+            f"Certificate's Build Config URI ({build_config_uri}) does not match "
+            f"expected GitHub publisher ({self._workflow} @ {self._repository})"
+        )
+
+
+class _GitLabLockedPolicy:
+    """Verify a Fulcio certificate against a locked PEP 740 GitLab.com identity."""
+
+    def __init__(self, repository, workflow_filepath):
+        from sigstore.verify import policy
+
+        self._repository = repository
+        self._workflow_filepath = workflow_filepath
+        self._subpolicy = policy.AllOf(
+            [
+                policy.OIDCIssuerV2(GITLAB_OIDC_ISSUER),
+                policy.OIDCSourceRepositoryURI(f"https://gitlab.com/{repository}"),
+            ]
+        )
+
+    def verify(self, cert):
+        from sigstore.errors import VerificationError
+        from sigstore.verify import policy
+
+        self._subpolicy.verify(cert)
+
+        build_config_uri = _read_cert_ext_utf8(cert, policy.OIDCBuildConfigURI.oid)
+        if build_config_uri is None:
+            raise VerificationError(
+                "Certificate does not contain OIDCBuildConfigURI extension"
+            )
+
+        suffixes = [
+            val
+            for val in (
+                _read_cert_ext_utf8(cert, policy.OIDCSourceRepositoryDigest.oid),
+                _read_cert_ext_utf8(cert, policy.OIDCSourceRepositoryRef.oid),
+            )
+            if val
+        ]
+        if not suffixes:
+            raise VerificationError(
+                "Certificate must contain either Source Repository Digest or "
+                "Source Repository Ref"
+            )
+
+        prefix = f"https://gitlab.com/{self._repository}//{self._workflow_filepath}@"
+        if any(build_config_uri == f"{prefix}{suffix}" for suffix in suffixes):
+            return
+
+        raise VerificationError(
+            f"Certificate's Build Config URI ({build_config_uri}) does not match "
+            f"expected GitLab publisher ({self._workflow_filepath} @ {self._repository})"
+        )
+
+
+def _valid_identity_segment(value, *, min_parts=1, max_parts=None):
+    if not isinstance(value, str) or not value:
+        return False
+    if any(ch in value for ch in "@?# \t\r\n\\"):
+        return False
+    if value.startswith("/") or value.endswith("/"):
+        return False
+    parts = value.split("/")
+    if any(not part or part in (".", "..") for part in parts):
+        return False
+    if len(parts) < min_parts:
+        return False
+    return max_parts is None or len(parts) <= max_parts
+
+
+def _versions_equal(left, right):
+    if left == right:
+        return True
+    try:
+        return Version(left) == Version(right)
+    except InvalidVersion:
+        return False
+
+
+def _artifact_entry_filename(entry):
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get("name")
+    if isinstance(name, str) and name:
+        return name
+    path = entry.get("path")
+    if isinstance(path, str) and path:
+        return os.path.basename(path.replace("\\", "/")) or None
+    url = entry.get("url")
+    if isinstance(url, str) and url:
+        try:
+            url_path = urlparse(url).path
+        except ValueError as error:
+            raise AttestError("invalid artifact URL in pylock.toml") from error
+        return unquote(os.path.basename(url_path)) or None
+    return None
+
+
+def _package_artifact_match_score(pkg, *, filename, kind, sha256):
+    """Score how closely *pkg*'s recorded artifacts match a local file.
+
+    Returns:
+        3: matching filename and matching SHA-256 digest
+        2: matching SHA-256 digest (filename absent or different)
+        1: matching filename with no recorded SHA-256 digest
+        0: no artifact of *kind* matched or conflicted
+       -1: recorded SHA-256 conflicts with *sha256* (excluded)
+        None: only other wheels are recorded (excluded)
+    """
+    entries = []
+    if kind == "wheel":
+        wheels = pkg.get("wheels")
+        if isinstance(wheels, list):
+            entries = [w for w in wheels if isinstance(w, dict)]
+    elif kind == "sdist":
+        sdist = pkg.get("sdist")
+        if isinstance(sdist, dict):
+            entries = [sdist]
+
+    best = 0
+    has_conflict = False
+    all_have_sha = bool(entries)
+    for entry in entries:
+        entry_name = _artifact_entry_filename(entry)
+        name_match = entry_name == filename
+        hashes = entry.get("hashes")
+        raw_sha = hashes.get("sha256") if isinstance(hashes, dict) else None
+        recorded_sha = raw_sha.lower() if isinstance(raw_sha, str) and raw_sha else None
+        if recorded_sha is None:
+            all_have_sha = False
+            if name_match:
+                best = max(best, 1)
+            continue
+        if recorded_sha != sha256:
+            if name_match or kind == "sdist" or entry_name is None:
+                has_conflict = True
+            continue
+        if name_match:
+            best = max(best, 3)
+        else:
+            best = max(best, 2)
+
+    if has_conflict:
+        return -1
+    if all_have_sha and best == 0:
+        # Different wheel tags can legitimately have different digests.
+        return None
+    return best
+
+
+def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
+    """Find the locked package entry for a local artifact in *pylock*."""
+    packages = pylock.data.get("packages") if isinstance(pylock.data, dict) else None
+    if not isinstance(packages, list):
+        return None, f"package {name}=={version} not found in pylock.toml"
+
+    scored = []
+    had_conflict = False
+    unmatched_wheel = False
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        pkg_name = pkg.get("name")
+        if not isinstance(pkg_name, str) or canonical_dist_name(pkg_name) != name:
+            continue
+        pkg_version = pkg.get("version")
+        score = _package_artifact_match_score(
+            pkg, filename=filename, kind=kind, sha256=sha256
+        )
+        if isinstance(pkg_version, str):
+            if not _versions_equal(pkg_version, version):
+                continue
+        if score is None:
+            unmatched_wheel = True
+            continue
+        if score < 0:
+            had_conflict = True
+            continue
+        if score == 0 and not isinstance(pkg_version, str):
+            continue
+        scored.append((score, pkg))
+
+    if not scored:
+        if had_conflict:
+            return (
+                None,
+                (
+                    f"recorded SHA-256 in pylock.toml conflicts with local file "
+                    f"for {name}=={version}"
+                ),
+            )
+        if unmatched_wheel:
+            return None, f"wheel {filename} not found in pylock.toml"
+        return None, f"package {name}=={version} not found in pylock.toml"
+
+    top_score = max(score for score, _ in scored)
+    best = [pkg for score, pkg in scored if score == top_score]
+    if len(best) == 1:
+        return best[0], None
+
+    first_ids = best[0].get("attestation-identities")
+    if all(pkg.get("attestation-identities") == first_ids for pkg in best[1:]):
+        return best[0], None
+    return (
+        None,
+        (
+            f"multiple locked entries for {name}=={version} have different "
+            "attestation-identities; pass --publisher explicitly"
+        ),
+    )
+
+
+def _resolve_locked_policy(pylock, *, name, version, filename, kind, sha256):
+    """Build a sigstore verification policy from ``pylock.toml`` for one file."""
+    from sigstore.verify import policy
+
+    pkg, error = _match_locked_package(
+        pylock, name=name, version=version, filename=filename, kind=kind, sha256=sha256
+    )
+    if error is not None:
+        return None, error
+
+    raw_identities = pkg.get("attestation-identities")
+    if raw_identities is None or raw_identities == []:
+        return (
+            None,
+            f"no attestation-identities recorded in pylock.toml for {name}=={version}",
+        )
+    if not isinstance(raw_identities, list):
+        return (
+            None,
+            f"invalid attestation-identities in pylock.toml for {name}=={version}",
+        )
+
+    policies = []
+    unsupported_kinds = []
+    invalid_reasons = []
+
+    for entry in raw_identities:
+        if not isinstance(entry, dict):
+            invalid_reasons.append("malformed attestation-identity entry")
+            continue
+        pub_kind = entry.get("kind")
+        if not isinstance(pub_kind, str) or not pub_kind:
+            invalid_reasons.append("attestation-identity missing 'kind'")
+            continue
+        if pub_kind == "GitHub":
+            repo = entry.get("repository")
+            workflow = entry.get("workflow")
+            if not _valid_identity_segment(
+                repo, min_parts=2, max_parts=2
+            ) or not _valid_identity_segment(workflow, min_parts=1, max_parts=1):
+                invalid_reasons.append(
+                    "invalid GitHub attestation-identity (requires 'repository' and 'workflow')"
+                )
+                continue
+            policies.append(_GitHubLockedPolicy(repo, workflow))
+        elif pub_kind == "GitLab":
+            repo = entry.get("repository")
+            workflow_filepath = entry.get("workflow_filepath")
+            if not _valid_identity_segment(
+                repo, min_parts=2
+            ) or not _valid_identity_segment(workflow_filepath, min_parts=1):
+                invalid_reasons.append(
+                    "invalid GitLab attestation-identity (requires 'repository' and 'workflow_filepath')"
+                )
+                continue
+            policies.append(_GitLabLockedPolicy(repo, workflow_filepath))
+        elif pub_kind not in unsupported_kinds:
+            unsupported_kinds.append(pub_kind)
+
+    if policies:
+        if len(policies) == 1:
+            return policies[0], None
+        return policy.AnyOf(policies), None
+
+    if unsupported_kinds:
+        return None, f"unsupported publisher kind: {', '.join(unsupported_kinds)}"
+    return None, "; ".join(invalid_reasons) or "no usable attestation-identities"
+
+
+def _discover_unambiguous_pylock(directory):
+    """Return an unambiguous pylock file in *directory*, or ``None``.
+
+    Raises ``AttestError`` when multiple ``pylock.*.toml`` files exist and no
+    default ``pylock.toml`` disambiguates them.
+    """
+    base = Path(directory)
+    default = base / "pylock.toml"
+    if default.is_file():
+        return default
+    named = sorted(p for p in base.glob("pylock.*.toml") if p.is_file())
+    if len(named) > 1:
+        names = ", ".join(p.name for p in named)
+        raise AttestError(
+            f"multiple named pylock files found ({names}); "
+            "pass --lockfile PATH or set pylock_name"
+        )
+    if len(named) == 1:
+        return named[0]
+    return None
+
+
+def _load_pylock_for_attest(*, lockfile, project):
+    """Load ``pylock.toml`` from ``--lockfile`` or the active project."""
+    target = lockfile
+    if target is None and project is not None:
+        try:
+            configured = Path(project.lockfile.pylock_output_path)
+        except PipenvUsageError as error:
+            raise AttestError(
+                f"{error} Pass --lockfile PATH or set pylock_name."
+            ) from error
+        except Exception:
+            configured = None
+        else:
+            pylock_name = None
+            try:
+                pylock_name = project.settings.get("pylock_name")
+            except Exception:
+                pylock_name = None
+            if pylock_name:
+                if not configured.is_file():
+                    raise AttestError(
+                        f"configured pylock file not found: {configured}; "
+                        "pass --lockfile PATH or check pylock_name"
+                    )
+                target = str(configured)
+            elif configured.is_file():
+                target = str(configured)
+            else:
+                found = _discover_unambiguous_pylock(configured.parent)
+                if found is None and configured.parent.resolve() != Path.cwd().resolve():
+                    found = _discover_unambiguous_pylock(Path.cwd())
+                if found is not None:
+                    target = str(found)
+        if target is None and configured is None:
+            found = _discover_unambiguous_pylock(os.getcwd())
+            if found is not None:
+                target = str(found)
+    if target is None:
+        return None
+    try:
+        pylock = PylockFile.from_path(target)
+        pylock.raise_for_malformed_fields()
+        return pylock
+    except (FileNotFoundError, PylockError, OSError) as error:
+        raise AttestError(f"could not load pylock.toml ({target}): {error}") from error
+
+
 @dataclass
 class _AttestationResult:
     predicate: str | None
@@ -260,7 +718,9 @@ class _AttestationResult:
     reason: str | None = None
 
 
-def _verify_attestation(attestation, *, filename, sha256, verifier, publisher):
+def _verify_attestation(
+    attestation, *, filename, sha256, verifier, publisher=None, verification_policy=None
+):
     from sigstore.verify.policy import Identity
 
     try:
@@ -270,9 +730,12 @@ def _verify_attestation(attestation, *, filename, sha256, verifier, publisher):
             predicate=None, ok=False, reason=f"invalid bundle: {error}"
         )
 
-    policy = Identity(identity=publisher, issuer=GITHUB_OIDC_ISSUER)
+    if verification_policy is None:
+        verification_policy = Identity(
+            identity=publisher, issuer=_issuer_for_publisher_uri(publisher)
+        )
     try:
-        _payload_type, payload = verifier.verify_dsse(bundle, policy)
+        _payload_type, payload = verifier.verify_dsse(bundle, verification_policy)
     except Exception as error:
         return _AttestationResult(predicate=None, ok=False, reason=str(error))
 
@@ -320,13 +783,36 @@ class _FileResult:
 
 
 def _check_file(
-    path, *, repository, publisher, strict, index_cache, provenance_cache, verifier_box
+    path,
+    *,
+    repository,
+    publisher,
+    pylock,
+    strict,
+    index_cache,
+    provenance_cache,
+    verifier_box,
 ):
     filename = os.path.basename(path)
     parsed = _parse_artifact(filename)
     if parsed is None:
         return _FileResult(path, "unverified", "unparseable filename")
-    name, _version, _kind = parsed
+    name, version, kind = parsed
+
+    file_sha256 = None
+    verification_policy = None
+    if not publisher:
+        file_sha256 = _file_sha256(path)
+        verification_policy, lock_error = _resolve_locked_policy(
+            pylock,
+            name=name,
+            version=version,
+            filename=filename,
+            kind=kind,
+            sha256=file_sha256,
+        )
+        if lock_error is not None:
+            return _FileResult(path, "unverified", lock_error)
 
     document = _index_for(repository, index_cache, name)
     if document is None:
@@ -344,7 +830,8 @@ def _check_file(
     if not attestations:
         return _FileResult(path, "absent", "no attestations published")
 
-    file_sha256 = _file_sha256(path)
+    if file_sha256 is None:
+        file_sha256 = _file_sha256(path)
     if verifier_box["verifier"] is None:
         verifier_box["verifier"] = _get_verifier()
     verifier = verifier_box["verifier"]
@@ -356,6 +843,7 @@ def _check_file(
             sha256=file_sha256,
             verifier=verifier,
             publisher=publisher,
+            verification_policy=verification_policy,
         )
         for attestation in attestations
     ]
@@ -381,23 +869,32 @@ def _check_file(
 def do_attest(
     paths,
     *,
-    publisher,
+    publisher=None,
     repository=DEFAULT_REPOSITORY,
     strict=False,
     require_attestation=False,
     json_output=False,
+    lockfile=None,
+    project=None,
 ):
     if not paths:
         err.print("pipenv attest: at least one PATH is required.", markup=False)
         sys.exit(2)
+    pylock = None
     if not publisher:
-        err.print(
-            "pipenv attest: --publisher URI is required (no default). "
-            "Pass the expected signing identity, e.g. the GitHub Actions "
-            "workflow URI that published the package.",
-            markup=False,
-        )
-        sys.exit(2)
+        try:
+            pylock = _load_pylock_for_attest(lockfile=lockfile, project=project)
+        except AttestError as error:
+            err.print(f"pipenv attest: {error}", markup=False, soft_wrap=True)
+            sys.exit(2)
+        if pylock is None:
+            err.print(
+                "pipenv attest: --publisher URI is required when no pylock.toml "
+                "is available. Pass --publisher (a GitHub Actions or GitLab.com "
+                "workflow URI) or run with a pylock.toml (--lockfile PATH).",
+                markup=False,
+            )
+            sys.exit(2)
     parsed = urlparse(repository)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         err.print(
@@ -432,6 +929,7 @@ def do_attest(
                 path,
                 repository=repository,
                 publisher=publisher,
+                pylock=pylock,
                 strict=strict,
                 index_cache=index_cache,
                 provenance_cache=provenance_cache,

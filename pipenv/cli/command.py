@@ -647,6 +647,8 @@ def cmd_attest(args, state):
     do_attest(
         args.paths,
         publisher=args.publisher,
+        lockfile=args.lockfile,
+        project=state.project,
         require_attestation=args.require_attestation,
         json_output=args.json_output,
         repository=args.repository,
