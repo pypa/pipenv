@@ -33,6 +33,7 @@ from pipenv.routines.sync import do_sync
 from pipenv.utils import err
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
+    COMPARE_OP,
     add_index_to_pipfile_with_trust_check,
     expansive_install_req_from_line,
     filter_disjoint_platform_constraints,
@@ -420,14 +421,71 @@ def get_modified_pipfile_entries(project, pipfile_categories):
 def _contradicts_specifier(specifier, locked_version):
     """Whether a pin is certainly not allowed by a specifier.
 
-    False for anything that is not a specifier and a pin: ``*``, a bare ``1.0``, or
-    an entry skipped on this platform, which is locked with its own specifier.
+    False for anything that is not a specifier and a pin: ``*``, or an entry skipped
+    on this platform, which is locked with its own specifier.
     """
+    if COMPARE_OP.match(specifier) is None:
+        specifier = f"=={specifier}"  # A bare version is a pin.
     try:
         version = Version(locked_version.removeprefix("=="))
         return not SpecifierSet(specifier).contains(version, prereleases=True)
     except ValueError:
         return False
+
+
+def _is_excluded_by_marker(project, entry):
+    """Whether the marker of a Pipfile or lock entry excludes the target environment."""
+    marker = isinstance(entry, Mapping) and translate_markers(entry).get("markers")
+    if not marker:
+        return False
+    environment = project.lockfile._pylock_marker_environment()
+    return not Marker(marker).evaluate(environment=environment)
+
+
+def get_outdated_default_pins(project, lockfile):
+    """Names of ``[packages]`` entries that do not allow their locked version.
+
+    Like _get_unlocked_names, this must not report anything right after
+    ``pipenv lock``. So it ignores entries that a marker excludes: their pin can
+    be there because another package requires it.
+    """
+    pins = {
+        canonicalize_name(name): pin
+        for name, pin in lockfile.get("default", {}).items()
+        if isinstance(pin, Mapping)
+    }
+    names = []
+    for name, entry in project.pipfile.packages.items():
+        pin = pins.get(canonicalize_name(name), {})
+        specifier = entry.get("version") if isinstance(entry, Mapping) else entry
+        locked_version = pin.get("version")
+        if (
+            isinstance(specifier, str)
+            and isinstance(locked_version, str)
+            and _contradicts_specifier(specifier, locked_version)
+            and not _is_excluded_by_marker(project, entry)
+            and not _is_excluded_by_marker(project, pin)
+        ):
+            names.append(name)
+    return sorted(names)
+
+
+def get_retained_default_pins(project, lockfile):
+    """The constraints for other categories while "default" stays as it is locked.
+
+    If a marker excludes a ``[packages]`` entry, in the Pipfile or in the lock, the
+    specifier in the Pipfile counts and not the pin. See get_outdated_default_pins.
+    """
+    packages = project.pipfile.packages
+    entries = {canonicalize_name(name): entry for name, entry in packages.items()}
+    pins = {}
+    for name, pin in lockfile.get("default", {}).items():
+        entry = entries.get(canonicalize_name(name))
+        if entry is None or not (
+            _is_excluded_by_marker(project, entry) or _is_excluded_by_marker(project, pin)
+        ):
+            pins[name] = pin
+    return get_default_pins({"default": pins}, packages)
 
 
 def _is_left_out_of_pylock(project, entry):
@@ -438,11 +496,7 @@ def _is_left_out_of_pylock(project, entry):
     """
     if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
         return False
-    marker = translate_markers(entry).get("markers")
-    if not marker:
-        return False
-    environment = project.lockfile._pylock_marker_environment()
-    return not Marker(marker).evaluate(environment=environment)
+    return _is_excluded_by_marker(project, entry)
 
 
 def _get_unlocked_names(project, lockfile, resolutions):
@@ -1109,7 +1163,7 @@ def upgrade(
     # When "default" is not upgraded, its locked pins still constrain the others.
     # Without a lock, as_dict() has raw Pipfile entries here instead of pins.
     resolved_default_deps = (
-        get_default_pins(lockfile, project.pipfile.packages)
+        get_retained_default_pins(project, lockfile)
         if project.lockfile.any_exists
         else None
     )

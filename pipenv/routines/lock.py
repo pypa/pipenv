@@ -4,6 +4,7 @@ import traceback
 from pathlib import Path
 
 from pipenv.exceptions import ResolutionFailure
+from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.manifest_routing import is_pyproject_backed
 from pipenv.utils import err
@@ -11,7 +12,6 @@ from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
     disjoint_platforms,
     filter_disjoint_platform_constraints,
-    get_default_pins,
     get_pipfile_category_using_lockfile_section,
 )
 from pipenv.utils.project_formats import combine_default_and_extras
@@ -493,6 +493,28 @@ def _lock_optional_dependencies(
     return locked, (lockfile.get("default", {}) if locked else None)
 
 
+def _retained_default_pins(project, lockfile):
+    """Get the "default" pins that stay in the lock while other categories are locked.
+
+    The new lock gets the hash of the whole Pipfile, so it must not keep a pin that
+    ``[packages]`` does not allow anymore.
+    """
+    from pipenv.routines.update import (
+        get_outdated_default_pins,
+        get_retained_default_pins,
+    )
+
+    outdated = get_outdated_default_pins(project, lockfile)
+    if outdated:
+        err.print(
+            f"\\[packages] does not allow the locked {rich_escape(', '.join(outdated))} "
+            "anymore. Lock \\[packages] as well, for example with pipenv lock.",
+            style="bold red",
+        )
+        sys.exit(1)
+    return get_retained_default_pins(project, lockfile)
+
+
 @traced("lock")
 def do_lock(project, ctx: RoutineContext):
     """Executes the freeze functionality.
@@ -589,11 +611,12 @@ def do_lock(project, ctx: RoutineContext):
         quiet=quiet,
     )
     # When "default" is not locked again, the pins it already has are used.
-    resolved_default_deps = (
-        get_default_pins(lockfile, project.pipfile.packages)
-        if "default" not in lockfile_categories and project.lockfile.any_exists
-        else resolved_default_deps
-    )
+    if (
+        use_default_constraints
+        and "default" not in lockfile_categories
+        and project.lockfile.any_exists
+    ):
+        resolved_default_deps = _retained_default_pins(project, lockfile)
 
     from pipenv.utils.resolver import (
         LockContext,

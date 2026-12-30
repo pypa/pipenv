@@ -1176,6 +1176,26 @@ def test_default_pins_include_unlocked_pipfile_entries():
     assert lockfile == {"default": {"locked-pkg": {"version": "==1.0"}}}
 
 
+@pytest.mark.parametrize(
+    "pin",
+    [
+        {"file": "https://example.org/pkg-1.0-py3-none-any.whl", "index": "pypi"},
+        {"git": "https://example.org/pkg.git", "ref": "0123abc"},
+        {"version": "*", "markers": "sys_platform == 'other'"},
+        {"version": ">=1", "markers": "sys_platform == 'other'"},
+        # How a range is read back from pylock.toml.
+        {"version": "==>=1", "markers": "sys_platform == 'other'"},
+    ],
+)
+def test_default_pins_use_the_pipfile_without_an_exact_version(pin):
+    lockfile = {"default": {"pkg": pin}}
+
+    assert get_default_pins(lockfile, {"pkg": "==2.0"}) == {"pkg": {"version": "==2.0"}}
+    # Without a specifier only a URL is worth keeping: uv can use it.
+    kept = {} if "version" in pin else {"pkg": pin}
+    assert get_default_pins(lockfile, {"pkg": "*"}) == kept
+
+
 class TestGetConstraintsFromResolvedDeps:
     """Tests for get_constraints_from_resolved_deps (gh-4665, gh-4473)."""
 
