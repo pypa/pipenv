@@ -313,28 +313,37 @@ def _check_link_cycles(
     but ``a -> b`` with ``b -> a`` (or ``a -> a``) still passes those
     checks one link at a time. Extracted, the cycle resolves to nothing:
     opening either name fails with ELOOP, and a later member written
-    through it cannot land. Follow the chain of link members -- keyed
-    folded, the way the member tracker compares paths -- and reject a
-    chain that revisits a link.
+    through it cannot land. The cycle can also run through a subpath --
+    ``a -> b/c`` with ``b -> a`` expands to ``a/c``, then ``a/c/c`` --
+    so resolution substitutes the longest prefix of the current path
+    that is itself a link member, the way the filesystem would, keyed
+    folded the way the member tracker compares paths. Expanding the
+    same link twice in one resolution is the cycle; a chain that ends
+    at a plain member (possibly through a directory link) is fine.
     """
     by_own = {
-        tuple(_folded_component(part) for part in own): (name, resolved)
-        for name, own, resolved in links
+        tuple(_folded_component(part) for part in own): resolved
+        for _name, own, resolved in links
     }
     for name, own, resolved in links:
-        seen = {tuple(_folded_component(part) for part in own)}
+        expanded = {tuple(_folded_component(part) for part in own)}
         current = resolved
         while True:
-            key = tuple(_folded_component(part) for part in current)
-            if key in seen:
+            hit = None
+            for depth in range(len(current), 0, -1):
+                key = tuple(_folded_component(part) for part in current[:depth])
+                if key in by_own:
+                    hit = (key, depth)
+                    break
+            if hit is None:
+                break
+            key, depth = hit
+            if key in expanded:
                 raise DistributionError(
                     f"{path.name}: {kind} link {name!r} resolves in a cycle"
                 )
-            nxt = by_own.get(key)
-            if nxt is None:
-                break
-            seen.add(key)
-            current = nxt[1]
+            expanded.add(key)
+            current = by_own[key] + current[depth:]
 
 
 class _MemberPathTracker:
