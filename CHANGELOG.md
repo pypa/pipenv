@@ -1,3 +1,19 @@
+2026.20.3 (2026-12-30)
+======================
+pipenv 2026.20.3 (2026-12-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Distribution inspection now rejects sdist hard links that do not resolve
+  to an earlier regular file using exact path spelling, including intermediate
+  links (PR #7141).
+- ``pipenv install -r`` no longer fails on a named editable VCS requirement, as in ``-e "name @ git+https://..."``.  `#7142 <https://github.com/pypa/pipenv/issues/7142>`_
+- Pipenv can write a Pipfile that sets several fields of a package with dotted keys, as in ``requests.version = "==2.31.0"`` and ``requests.extras = ["socks"]``.
+  The fields are written as one inline table instead of failing with ``KeyAlreadyPresent``.  `#7144 <https://github.com/pypa/pipenv/issues/7144>`_
+
 2026.20.2 (2026-12-30)
 ======================
 pipenv 2026.20.2 (2026-12-30)

@@ -1,2 +1,0 @@
-Pipenv can write a Pipfile that sets several fields of a package with dotted keys, as in ``requests.version = "==2.31.0"`` and ``requests.extras = ["socks"]``.
-The fields are written as one inline table instead of failing with ``KeyAlreadyPresent``.
