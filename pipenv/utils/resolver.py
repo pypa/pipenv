@@ -38,6 +38,7 @@ from pipenv.patched.pip._internal.req.req_file import parse_requirements
 from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._internal.utils.temp_dir import global_tempdir_manager
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.version import Version
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
@@ -577,8 +578,8 @@ class Resolver:
         """Extract the target Python version tuple from the Pipfile override."""
         override = _get_pipfile_python_override(self.project)
         if override:
-            parts = override["python_full_version"].split(".")
-            return tuple(int(part) for part in parts)
+            # pip expects integers, but markers need the full prerelease string.
+            return Version(override["python_full_version"]).release
         return None
 
     @property  # cached_property breaks authenticated private indexes

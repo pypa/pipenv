@@ -425,11 +425,9 @@ class TestUtils:
     )
     def test_python_version_output_variants(self, monkeypatch, version_output, version):
         def mock_version(path):
-            return version_output.split()[1]
+            return {"python_full_version": version_output.split()[1]}
 
-        monkeypatch.setattr(
-            "pipenv.vendor.pythonfinder.utils.get_python_version", mock_version
-        )
+        monkeypatch.setattr("pipenv.utils.supply_chain.probe_environment", mock_version)
         assert dependencies.python_version("some/path") == version
 
     @pytest.mark.utils
@@ -1484,6 +1482,17 @@ class TestPipfilePythonOverride:
         assert _get_pipfile_python_override(proj) is None
 
     @pytest.mark.utils
+    @pytest.mark.parametrize("full", ["3.16.0a3", "3.16.0b1", "3.16.0rc2"])
+    def test_prerelease_target_preserves_marker_version(self, monkeypatch, full):
+        from pipenv.utils.resolver import Resolver, _get_pipfile_python_override
+
+        monkeypatch.setattr("platform.python_version", lambda: full)
+        project = self._make_project(monkeypatch, {"python_version": "3.16"})
+        resolver = Resolver(set(), ".", project, sources=[])
+        assert resolver.target_py_version_info == (3, 16, 0)
+        assert _get_pipfile_python_override(project)["python_full_version"] == full
+
+    @pytest.mark.utils
     def test_resolver_target_py_version_info_none_for_specifier(self, monkeypatch):
         """target_py_version_info must return None (not attempt int parse) when
         the Pipfile python_version is a range.  See #6645."""
@@ -2191,6 +2200,21 @@ class TestCreatePipfileVersionConsistency:
             Project.create_pipfile(project, python=python)
 
         return written_data
+
+    @pytest.mark.parametrize(
+        "full, expected",
+        [
+            ("3.16.0a3", ">=3.16.0a3"),
+            ("3.16.0b1", ">=3.16.0b1"),
+            ("3.16.0rc2", ">=3.16.0rc2"),
+            ("3.16.0", "3.16"),
+        ],
+    )
+    def test_new_pyproject_accepts_its_interpreter(self, tmp_path, full, expected):
+        project, fake_pv = self._make_project(tmp_path, full, "3.13.12")
+        project.pipfile.location = str(tmp_path / "pyproject.toml")
+        data = self._call_create_pipfile(project, python=None, fake_pv=fake_pv)
+        assert data["requires"] == {"python_version": expected}
 
     def test_uses_venv_python_when_venv_exists(self, tmp_path):
         """create_pipfile must record the venv's Python, not the PATH one."""
