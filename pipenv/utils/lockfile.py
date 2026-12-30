@@ -426,6 +426,41 @@ class Lockfile:
             for source in sources.pipfile_sources(expand_vars=False, apply_mirror=False)
         ]
 
+    def extras_for_export(self, lockfile_data, declared_extras):
+        """Read extras and artifacts from the project lock, never a previous export."""
+        path = Path(self.pylock_output_path)
+        if not path.is_file():
+            raise PylockGenerationError(
+                f"Cannot export optional dependencies without {path}. "
+                "Run 'pipenv lock' instead."
+            )
+        source = PylockFile.from_path(path)
+        recorded = lockfile_data.get("_meta", {}).get("hash", {}).get("sha256")
+        if (
+            not recorded
+            or recorded != source.pipfile_hash
+            or recorded != self._project.pipfile.calculate_hash()
+        ):
+            raise PylockGenerationError(
+                f"Pipfile.lock and {path} must both match pyproject.toml to export "
+                "optional dependencies. Run 'pipenv lock' instead."
+            )
+
+        sources = self._pylock_fallback_sources()
+        sections = source.extras_lock_sections(
+            environment=self._pylock_marker_environment(), fallback_sources=sources
+        )
+        missing = [name for name in declared_extras if name not in sections]
+        if missing:
+            raise PylockGenerationError(
+                f"{path} is missing locked optional dependencies "
+                f"({', '.join(missing)}). Run 'pipenv lock' instead."
+            )
+        return (
+            {name: sections[name] for name in declared_extras},
+            source.resolver_files_map(fallback_sources=sources),
+        )
+
     def load_pylock_extras(self, *, environment=None, path=None) -> dict:
         """Read locked optional-dependency sections from ``pylock.toml``."""
         raw_path = self.pylock_location if path is None else path

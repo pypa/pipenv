@@ -1082,13 +1082,9 @@ def test_cli_sync_same_named_extra_and_dependency_group_stay_separate(
     assert "iniconfig" not in installed
 
 
-def test_pylock_generate_preserves_extras_and_rejects_missing(tmp_path, monkeypatch):
-    """``pipenv pylock --generate`` on a ``pyproject.toml`` project with
-    ``lock_format = "both"`` preserves locked extras from the existing
-    ``pylock.toml``, and refuses to generate a lock missing declared extras
-    when no existing ``pylock.toml`` can supply them."""
-    from pipenv.cli import cli
-
+@pytest.fixture
+def locked_extras_project(tmp_path, monkeypatch):
+    """A dual-lock project with offline artifact metadata for each pin."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
     (tmp_path / "pyproject.toml").write_text(
@@ -1120,11 +1116,21 @@ def test_pylock_generate_preserves_extras_and_rejects_missing(tmp_path, monkeypa
         "pipenv.routines.install.install_build_system_packages", lambda *a, **k: None
     )
 
-    project = Project(chdir=False)
-    do_lock(
-        project,
-        RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True)),
-    )
+    def lock():
+        do_lock(
+            Project(chdir=False),
+            RoutineContext(execution_options=ExecutionOptions(write=True, quiet=True)),
+        )
+
+    lock()
+    return lock, pkgs
+
+
+def test_pylock_generate_preserves_extras_and_rejects_missing(
+    tmp_path, monkeypatch, locked_extras_project
+):
+    from pipenv.cli import cli
+
     assert (tmp_path / "Pipfile.lock").exists()
     pylock_path = tmp_path / "pylock.toml"
     assert PylockFile.from_path(pylock_path).extras == ["cli"]
@@ -1145,3 +1151,61 @@ def test_pylock_generate_preserves_extras_and_rejects_missing(tmp_path, monkeypa
         cli()
     assert exc.value.code == 1
     assert not pylock_path.exists()
+
+
+def test_pylock_export_refreshes_extra_version_and_artifacts(
+    tmp_path, monkeypatch, locked_extras_project
+):
+    from pipenv.cli import cli
+
+    lock, pkgs = locked_extras_project
+    output = tmp_path / "pylock.export.toml"
+    monkeypatch.setattr(
+        sys, "argv", ["pipenv", "pylock", "--generate", "-o", str(output)]
+    )
+    assert cli() == 0
+
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(manifest.read_text().replace("2.1.0", "2.2.0"))
+    pkgs["iniconfig"] = _locked_dist("iniconfig", "2.2.0", "3" * 64)
+    lock()
+    assert cli() == 0
+
+    source = PylockFile.from_path(tmp_path / "pylock.toml")
+    exported = PylockFile.from_path(output)
+    assert exported.pipfile_hash == source.pipfile_hash
+    pin = next(p for p in exported.packages if p["name"] == "iniconfig")
+    assert pin["version"] == "2.2.0"
+    assert pin["wheels"] == next(
+        p["wheels"] for p in source.packages if p["name"] == "iniconfig"
+    )
+
+
+@pytest.mark.parametrize(
+    "changed", ["pyproject.toml", "Pipfile.lock", "pylock.toml", "missing"]
+)
+def test_pylock_export_refuses_stale_or_missing_inputs(
+    tmp_path, monkeypatch, locked_extras_project, changed, capsys
+):
+    from pipenv.cli import cli
+
+    output = tmp_path / "pylock.export.toml"
+    source = tmp_path / "pylock.toml"
+    original = source.read_bytes()
+    output.write_bytes(original)
+    path = tmp_path / changed
+    if changed == "missing":
+        source.unlink()
+    elif changed == "pyproject.toml":
+        path.write_text(path.read_text().replace("2.1.0", "2.2.0"))
+    else:
+        recorded = PylockFile.from_path(source).pipfile_hash
+        path.write_text(path.read_text().replace(recorded, "stale"))
+    monkeypatch.setattr(
+        sys, "argv", ["pipenv", "pylock", "--generate", "-o", str(output)]
+    )
+    with pytest.raises(SystemExit) as exc:
+        cli()
+    assert exc.value.code == 1
+    assert "pipenv lock" in " ".join(capsys.readouterr().err.split())
+    assert output.read_bytes() == original
