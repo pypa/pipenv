@@ -172,7 +172,30 @@ def _zip_file_type(info: zipfile.ZipInfo) -> int:
 
 
 def _zip_is_dir(info: zipfile.ZipInfo) -> bool:
+    # Metadata discovery keeps the permissive spelling rule: a
+    # slash-spelled .dist-info entry counts as a directory there even
+    # when its recorded unix type is a regular file, so a second
+    # .dist-info cannot hide behind a mismatched type.
     return info.is_dir() or _zip_file_type(info) == stat.S_IFDIR
+
+
+def _zip_tracked_as_dir(info: zipfile.ZipInfo) -> bool:
+    """Stricter directory rule for member conflict tracking only.
+
+    A trailing slash spells a directory only when no unix type is
+    recorded (the DOS-created convention). Whether a slash-spelled
+    member whose recorded type is a regular file or symlink extracts
+    as that file/link or as a directory depends on the extractor
+    (zipfile.extractall() treats the slash as a directory; extractors
+    honouring the unix type bits create the file/link, leaving a
+    child member nowhere to land). Conflict tracking follows the
+    recorded type, matching the tar path's rule for slash-spelled
+    file members.
+    """
+    file_type = _zip_file_type(info)
+    if file_type == stat.S_IFDIR:
+        return True
+    return file_type == _ZIP_UNSET_TYPE and info.is_dir()
 
 
 def _zip_special_member(info: zipfile.ZipInfo) -> str | None:
@@ -491,7 +514,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
             raise DistributionError(
                 f"{path.name}: wheel member {info.filename!r} is outside the archive root"
             )
-        tracker.register(info.filename, parts, _zip_is_dir(info))
+        tracker.register(info.filename, parts, _zip_tracked_as_dir(info))
         # Unix symlink members carry the target as content.
         if _zip_file_type(info) == stat.S_IFLNK:
             target = archive.read(info).decode("utf-8", "surrogateescape")
@@ -738,7 +761,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         (
                             (
                                 i.filename,
-                                _zip_is_dir(i),
+                                _zip_tracked_as_dir(i),
                                 _zip_special_member(i),
                                 _zip_privileged_member(i),
                             )
