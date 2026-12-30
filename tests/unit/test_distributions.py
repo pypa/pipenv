@@ -421,7 +421,9 @@ def test_sdist_tarball_dot_slash_and_directory_entry_accepted(tmp_path):
 
     sdist = tmp_path / "demo-1.0.tar.gz"
     with tarfile.open(sdist, "w:gz") as archive:
-        archive.addfile(tarfile.TarInfo("./demo-1.0/"))
+        dir_info = tarfile.TarInfo("./demo-1.0/")
+        dir_info.type = tarfile.DIRTYPE
+        archive.addfile(dir_info)
         for name, data in [
             ("./demo-1.0/PKG-INFO", b"Name: demo\nVersion: 1.0\n"),
             ("demo-1.0/pyproject.toml", b"[project]\n"),
@@ -1503,3 +1505,70 @@ def test_sdist_hardlink_without_file_member_rejected(tmp_path, members):
 def test_sdist_hardlink_to_file_member_accepted(tmp_path, members):
     path = _make_sdist_with_members(tmp_path, members)
     assert inspect_distribution(path).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # A trailing slash does not turn a regular file into a directory:
+        # extraction creates the file, then the child cannot land under it.
+        [
+            ("demo_pkg-1.0.0/sub/", tarfile.REGTYPE, "", b"data"),
+            ("demo_pkg-1.0.0/sub/child.py", tarfile.REGTYPE, "", b"x"),
+        ],
+        # Zero-byte regular files are still files, not directory entries.
+        [
+            ("demo_pkg-1.0.0/sub/", tarfile.REGTYPE, "", b""),
+            ("demo_pkg-1.0.0/sub/child.py", tarfile.REGTYPE, "", b"x"),
+        ],
+        # The same holds for link members spelled with a trailing slash.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/alias/", tarfile.SYMTYPE, "real.py", None),
+            ("demo_pkg-1.0.0/alias/child.py", tarfile.REGTYPE, "", b"x"),
+        ],
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            (
+                "demo_pkg-1.0.0/link/",
+                tarfile.LNKTYPE,
+                "demo_pkg-1.0.0/real.py",
+                None,
+            ),
+            ("demo_pkg-1.0.0/link/child.py", tarfile.REGTYPE, "", b"x"),
+        ],
+    ],
+)
+def test_sdist_member_under_slash_spelled_file_rejected(tmp_path, members):
+    path = _make_sdist_with_members(tmp_path, members)
+    with pytest.raises(DistributionError, match="lands under file member"):
+        inspect_distribution(path)
+
+
+def test_sdist_slash_spelled_file_without_child_accepted(tmp_path):
+    path = _make_sdist_with_members(
+        tmp_path, [("demo_pkg-1.0.0/sub/", tarfile.REGTYPE, "", b"data")]
+    )
+    assert inspect_distribution(path).normalized_name == "demo-pkg"
+
+
+def test_wheel_empty_member_name_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(zipfile.ZipInfo(""), "x")
+    with pytest.raises(DistributionError, match="empty name"):
+        inspect_distribution(wheel)
+
+
+def test_sdist_tar_empty_member_name_rejected(tmp_path):
+    path = _make_sdist_with_members(tmp_path, [("", tarfile.REGTYPE, "", b"x")])
+    with pytest.raises(DistributionError, match="empty name"):
+        inspect_distribution(path)
+
+
+def test_sdist_zip_empty_member_name_rejected(tmp_path):
+    path = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr(zipfile.ZipInfo(""), "x")
+    with pytest.raises(DistributionError, match="empty name"):
+        inspect_distribution(path)
