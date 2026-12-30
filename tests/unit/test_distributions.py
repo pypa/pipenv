@@ -1235,3 +1235,52 @@ def test_sdist_windows_uncreatable_link_target_rejected(tmp_path, link_type, tar
         archive.addfile(link)
     with pytest.raises(DistributionError, match="path component"):
         inspect_distribution(path)
+
+
+def _wheel_symlink(archive, name, target):
+    entry = zipfile.ZipInfo(name)
+    entry.create_system = 3
+    entry.external_attr = 0o120777 << 16
+    archive.writestr(entry, target)
+
+
+def test_wheel_link_cycle_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        _wheel_symlink(archive, "demo_pkg/a", "b")
+        _wheel_symlink(archive, "demo_pkg/b", "a")
+    with pytest.raises(DistributionError, match="resolves in a cycle"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_link_chain_to_file_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/real.py", "x")
+        _wheel_symlink(archive, "demo_pkg/b", "real.py")
+        _wheel_symlink(archive, "demo_pkg/a", "b")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    ("link_type", "target"),
+    [
+        (tarfile.SYMTYPE, "link"),
+        (tarfile.LNKTYPE, "demo_pkg-1.0.0/link"),
+    ],
+)
+def test_sdist_self_link_rejected(tmp_path, link_type, target):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        link = tarfile.TarInfo("demo_pkg-1.0.0/link")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="resolves in a cycle"):
+        inspect_distribution(path)
