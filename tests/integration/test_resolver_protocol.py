@@ -189,7 +189,7 @@ def test_resolver_protocol_lock_smoke(pipenv_instance_file_pypi, tmp_path, monke
 
     with pipenv_instance_file_pypi() as p:
         p.pipfile_path.write_text(_PIPFILE_TEMPLATE.format(index_url=p.index_url))
-        c = p.pipenv("lock")
+        c = p.pipenv("lock --backend pip")
         assert c.returncode == 0, (
             f"pipenv lock failed: stdout={c.stdout!r} stderr={c.stderr!r}"
         )

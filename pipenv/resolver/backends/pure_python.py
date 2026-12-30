@@ -496,6 +496,7 @@ class PurePythonBackend:
                 index_provenance=provider._provenance,
                 project_statuses=project_statuses,
                 cool_down_cutoff=cool_down_cutoff,
+                manifests=provider._manifests,
             )
         except ResolutionFailure as exc:
             return ResolverResponse(
@@ -828,6 +829,7 @@ class PurePythonBackend:
         index_provenance: dict[Any, str] | None = None,
         project_statuses: dict[str, str] | None = None,
         cool_down_cutoff: datetime | None = None,
+        manifests: dict[tuple[str, str], Any] | None = None,
     ) -> tuple[LockedRequirement, ...]:
         """Translate the resolvelib ``Result`` into typed
         :class:`LockedRequirement` entries.
@@ -974,7 +976,11 @@ class PurePythonBackend:
             source_url = (index_provenance or {}).get(candidate, default_index)
             hashes_iter: set[str] = set()
             files: list[DistributionFile] = []
-            manifest = self._cache.get(source_url, cand_name) if source_url else None
+            manifest = None
+            if source_url:
+                manifest = (manifests or {}).get((source_url, cand_name))
+                if manifest is None:
+                    manifest = self._cache.get(source_url, cand_name)
             if source_url and manifest is not None:
                 status = getattr(manifest, "project_status", None)
                 if (

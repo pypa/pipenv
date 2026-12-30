@@ -1503,6 +1503,42 @@ class TestTranslateMappingAllDistfileHashes:
         assert locked.hashes == ("sha256:" + "a" * 64,)
         assert [file.name for file in locked.files] == [wheel.filename]
 
+    def test_preserves_platform_hashes_when_manifest_is_evicted(self):
+        from dataclasses import replace
+
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        wheel = self._wheel_with_hash("foo", "1.0", "a" * 64)
+        filename = "foo-1.0-py3-none-manylinux_2_17_x86_64.whl"
+        linux = replace(
+            wheel,
+            filename=filename,
+            url=f"{_INDEX}/foo/{filename}",
+            hashes=frozenset({Hash("sha256", "b" * 64)}),
+        )
+        cache = _FakeCache({(_INDEX, "foo"): (wheel, linux)})
+        backend = PurePythonBackend(
+            cache=cache,
+            fetcher=_FakeFetcher(),
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+        )
+
+        def resolve_then_evict(requirements, provider):
+            chosen = provider._collect_cached_candidates("foo")[0]
+            cache._mapping.clear()
+            return _FakeResult(mapping={("foo", frozenset()): chosen})
+
+        with mock.patch(
+            "pipenv.resolver.backends.pure_python._drive_resolver", resolve_then_evict
+        ):
+            response = backend.resolve(_build_request({"foo": "*"}))
+
+        assert isinstance(response.result, ResolverSuccess)
+        (entry,) = response.result.locked
+        assert entry.hashes == ("sha256:" + "a" * 64, "sha256:" + "b" * 64)
+        assert {file.name for file in entry.files} == {wheel.filename, linux.filename}
+
     def test_only_matching_version_siblings_contribute(self):
         """Cache holds candidates at v1.0 AND v2.0; resolved is v1.0.
         Only v1.0 distfile hashes contribute.

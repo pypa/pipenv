@@ -318,6 +318,9 @@ class PurePythonProvider(AbstractProvider):
         # ``_collect_cached_candidates``; first index wins when the same
         # artefact is served by several indexes).
         self._provenance: dict[Any, str] = {}
+        # Keep the exact index listings used by this resolve. Another process
+        # can clear or replace the disk cache before the lock is written.
+        self._manifests: dict[tuple[str, str], Any] = {}
         # Per-resolve snapshot of parsed manifest candidates, keyed by
         # project name.  ``find_matches`` runs for the same identifier on
         # every backtracking round; re-reading and re-parsing the on-disk
@@ -650,6 +653,7 @@ class PurePythonProvider(AbstractProvider):
             manifest = self._cache.get(index_url, name)
             if manifest is None:
                 continue
+            self._manifests[index_url, name] = manifest
             # With one source the lock translator already defaults to
             # that index. Avoid hashing every artifact just to repeat it.
             if len(self._index_urls) > 1:
