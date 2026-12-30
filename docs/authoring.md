@@ -230,9 +230,12 @@ $ pipenv install httpx --group test --group ci # repeatable; both get httpx
 - `--group` and `--optional` together → refused.
 - `--group`/`--optional` with `--dev` → refused ("`--dev` is a Pipfile-era
   flag; use `--group dev`").
-- `--group`/`--optional` with `--extras` → refused on `uninstall` and
-  `upgrade` ("`--optional` cannot be combined with `--extras`"). `--extras`
-  remains the legacy category selector.
+- `--group`/`--optional` with `--extras` → refused on `install`, `uninstall`,
+  and `upgrade` ("`--optional` cannot be combined with `--extras`"). On
+  `pyproject.toml` projects, `--extras` selects `[project.optional-dependencies]`
+  extras to install alongside the default dependencies on `sync` and `install`
+  (including `install --deploy`); on `Pipfile` projects it keeps its legacy
+  category behaviour.
 - `--group`/`--optional` on a Pipfile-backed project → refused
   ("require a pyproject.toml-backed project").
 - Group names must match `[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?`.
@@ -294,16 +297,51 @@ index override that would extend beyond its platform marker.
 
 An edit of a group also updates the lock for the groups that include it.
 
+### Optional dependencies (extras)
+
+`[project.optional-dependencies]` entries are locked alongside
+`[project.dependencies]` into `pylock.toml` using PEP 751 `extras` and
+`'NAME' in extras` markers:
+
+```toml
+[project]
+name = "mypkg"
+version = "0.1.0"
+dependencies = ["six"]
+
+[project.optional-dependencies]
+cli = ["iniconfig"]
+all = ["mypkg[cli]"]
+```
+
+Self-references such as `all = ["mypkg[cli]"]` are expanded to the contents of
+the referenced extras; cycles and unknown extras fail with an error. All extras
+are resolved together with the default dependencies so shared packages receive
+one compatible version. If two extras conflict, `pipenv lock` fails, names the
+extras involved, and leaves any existing lock file unchanged.
+
+Extras are never installed unless requested. Select them with `--extras` on
+`pipenv sync` or `pipenv install` (including `pipenv install --deploy`):
+
+```console
+$ pipenv sync                  # installs only six
+$ pipenv sync --extras cli     # installs six and iniconfig
+$ pipenv sync --extras all     # installs six and iniconfig
+$ pipenv install --deploy --extras cli
+```
+
+Passing an unknown extra name fails with an error.
+
 ### Lock freshness
 
-When `pipenv uninstall` removes a direct project or group dependency, it
-refreshes an existing lock before uninstalling from the environment.
+When `pipenv uninstall` removes a direct project, group, or optional dependency,
+it refreshes an existing lock before uninstalling from the environment.
 Use `--skip-lock` to leave the lock unchanged. If resolution fails,
 Pipenv restores the original manifest and lock.
 
 Edits made with `--skip-lock` can leave the lock out of date. Run
 `pipenv lock` before `pipenv install --deploy`. The content hash covers PEP 735
-include lines, but currently excludes `[project.optional-dependencies]`.
+include lines and `[project.optional-dependencies]` (including self-references).
 
 ### Per-command behaviour
 

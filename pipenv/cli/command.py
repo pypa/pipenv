@@ -562,6 +562,7 @@ def cmd_sync(args, state):
         # package_selection
         categories=state.installstate.categories,
         dev=state.installstate.dev,
+        extras=state.installstate.extras,
         # execution_options
         extra_pip_args=state.installstate.extra_pip_args,
         bare=args.bare,
@@ -651,7 +652,11 @@ def cmd_requirements(args, state):
 
 
 def cmd_pylock(args, state):
-    from pipenv.utils.pylock import PylockFile, PylockFormatError, PylockVersionError
+    from pipenv.utils.pylock import (
+        PylockFile,
+        PylockFormatError,
+        PylockVersionError,
+    )
 
     project = state.project
     groups = [g.strip() for g in args.dev_groups.split(",") if g.strip()]
@@ -662,11 +667,25 @@ def cmd_pylock(args, state):
             sys.exit(1)
         try:
             output_path = args.output or project.lockfile.pylock_output_path
+            raw_extras = project.pipfile.get_optional_dependency_names()
+            declared_extras = (
+                list(raw_extras) if isinstance(raw_extras, (list, tuple, set)) else []
+            )
+            lockfile_data = extras_data = resolver_files = None
+            if declared_extras:
+                lockfile_data = project.lockfile.load(expand_env_vars=False, repair=False)
+                extras_data, resolver_files = project.lockfile.extras_for_export(
+                    lockfile_data, declared_extras
+                )
             pylock_file = PylockFile.from_lockfile(
                 lockfile_path=project.lockfile.location,
                 pylock_path=output_path,
                 dev_groups=groups,
+                lockfile_data=lockfile_data,
+                resolver_files=resolver_files,
+                extras_data=extras_data,
             )
+            project.lockfile.apply_pyproject_pylock_metadata(pylock_file)
             pylock_file.write()
             console.print(
                 f"Generated pylock.toml at {output_path}",

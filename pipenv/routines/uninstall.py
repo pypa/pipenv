@@ -376,14 +376,8 @@ def do_uninstall(project: Project, ctx: RoutineContext):
                 manifest_path, pyproject_targets, package_args
             )
             # Refresh an existing lock before touching the environment so
-            # a resolution failure rolls back both files. Optional extras
-            # are distribution metadata outside the lock's categories.
-            if (
-                package_names
-                and not sel.optionals
-                and not policy.skip_lock
-                and project.lockfile.any_exists
-            ):
+            # a resolution failure rolls back both files.
+            if package_names and not policy.skip_lock and project.lockfile.any_exists:
                 do_lock(
                     project, replace(ctx, package_selection=replace(sel, categories=()))
                 )

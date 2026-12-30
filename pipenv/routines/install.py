@@ -13,6 +13,7 @@ from typing import Any
 
 from pipenv import environments, exceptions
 from pipenv.patched.pip._internal.exceptions import PipError
+from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
 from pipenv.routines.manifest_routing import (
@@ -34,6 +35,7 @@ from pipenv.utils.dependencies import (
     import_requirements,
     install_req_from_pipfile,
     normalize_editable_path_for_pip,
+    parse_categories,
     requirement_from_lockfile,
 )
 from pipenv.utils.dependencies import (
@@ -102,7 +104,64 @@ def _target_marker_environment(project, allow_global=False):
     }
 
 
-def _check_pylock_environment(project, categories, allow_global=False):
+def _uses_project_extras(project) -> bool:
+    """Whether ``--extras`` selects PEP 751 optional-dependency extras."""
+    if is_pyproject_backed(project):
+        return True
+    return not project.pipfile.exists and project.lockfile.uses_pylock
+
+
+def _parse_requested_extras(raw_extras) -> tuple[str, ...]:
+    if not raw_extras:
+        return ()
+    if isinstance(raw_extras, str):
+        parsed = parse_categories(raw_extras)
+    else:
+        parsed = list(raw_extras)
+    return tuple(dict.fromkeys(extra for extra in parsed if extra))
+
+
+def _validate_requested_extras(requested, available, *, source_name):
+    known = {canonicalize_name(extra) for extra in available}
+    unknown = [extra for extra in requested if canonicalize_name(extra) not in known]
+    if not unknown:
+        return tuple(dict.fromkeys(canonicalize_name(extra) for extra in requested))
+    missing = ", ".join(repr(extra) for extra in unknown)
+    if available:
+        avail = ", ".join(available)
+        raise exceptions.PipenvUsageError(
+            f"Unknown extra(s): {missing}. Available extras in {source_name}: {avail}."
+        )
+    raise exceptions.PipenvUsageError(
+        f"Unknown extra(s): {missing}. No optional dependencies are defined in "
+        f"{source_name}."
+    )
+
+
+def _resolve_selected_extras(project, raw_extras, *, use_pylock, skip_lock):
+    """Parse and validate ``--extras`` for pyproject.toml / pylock.toml projects."""
+    requested = _parse_requested_extras(raw_extras)
+    if not requested or not _uses_project_extras(project):
+        return ()
+    if use_pylock and not skip_lock:
+        path = project.lockfile.pylock_location
+        try:
+            pylock = PylockFile.from_path(path)
+            pylock.raise_for_malformed_fields()
+        except (OSError, PylockError) as e:
+            raise exceptions.PipenvException(f"{path} can't be installed: {e}") from e
+        return _validate_requested_extras(
+            requested, pylock.extras, source_name=os.path.basename(path)
+        )
+    if is_pyproject_backed(project) and project.pipfile.exists:
+        available = list(project.pipfile.get_optional_dependencies())
+        return _validate_requested_extras(
+            requested, available, source_name="pyproject.toml"
+        )
+    return ()
+
+
+def _check_pylock_environment(project, categories, allow_global=False, extras=None):
     """Raise if ``pylock.toml`` doesn't apply to the target Python environment.
 
     PEP 751 requires installers to error when the lock's ``requires-python``,
@@ -111,13 +170,14 @@ def _check_pylock_environment(project, categories, allow_global=False):
     """
     path = project.lockfile.pylock_location
     environment = _target_marker_environment(project, allow_global=allow_global)
+    selected_extras = {canonicalize_name(extra) for extra in (extras or ())}
     try:
         pylock = PylockFile.from_path(path)
         # Structural check first: reading extras or selecting groups
         # from a malformed lock crashes before conversion can reject it.
         pylock.raise_for_malformed_fields()
         pylock.check_environment(
-            extras=set(pylock.extras),
+            extras=selected_extras,
             dependency_groups=pylock.groups_for_categories(categories),
             environment=environment,
         )
@@ -748,6 +808,18 @@ def do_install(project, ctx: RoutineContext) -> None:
         )
 
         do_install_validations(project, ctx, requirements_directory)
+        if (
+            pyproject_backed
+            and sel.extras
+            and project.pipfile.exists
+            and not policy.deploy
+            and not policy.ignore_pipfile
+        ):
+            _validate_requested_extras(
+                _parse_requested_extras(sel.extras),
+                project.pipfile.get_optional_dependency_names(),
+                source_name="pyproject.toml",
+            )
         do_init(project, ctx)
 
         if not adding_packages:
@@ -1011,8 +1083,18 @@ def do_install_dependencies(
 
     has_pylock = project.lockfile.pylock_exists
     use_pylock = not policy.skip_lock and project.lockfile.uses_pylock
+    selected_extras = _resolve_selected_extras(
+        project, sel.extras, use_pylock=use_pylock, skip_lock=policy.skip_lock
+    )
+    if selected_extras and "packages" not in categories:
+        categories.insert(0, "packages")
     if use_pylock:
-        _check_pylock_environment(project, categories, allow_global=target.allow_global)
+        _check_pylock_environment(
+            project,
+            categories,
+            allow_global=target.allow_global,
+            extras=selected_extras,
+        )
 
     # ``skip_lock`` implicitly forces ``ignore_hashes`` ON (you cannot hash
     # packages you never resolved). Compute the effective flag locally so
@@ -1027,11 +1109,28 @@ def do_install_dependencies(
             if not exec_opts.bare and not project.s.is_quiet():
                 console.print("Installing dependencies from Pipfile...", style="bold")
             pipfile = project.pipfile.get_section(pipfile_category)
+            if (
+                pipfile_category == "packages"
+                and selected_extras
+                and is_pyproject_backed(project)
+            ):
+                from pipenv.utils.project_formats import combine_default_and_extras
+
+                all_extras = project.pipfile.get_optional_dependencies()
+                chosen_extras = {
+                    extra: all_extras[extra]
+                    for extra in selected_extras
+                    if extra in all_extras
+                }
+                pipfile = combine_default_and_extras(pipfile, chosen_extras)
             if has_pylock:
                 lockfile_sources = _pipfile_install_sources(project)
         else:
             try:
-                lockfile = project.get_or_create_lockfile(categories=categories)
+                lockfile = project.get_or_create_lockfile(
+                    categories=categories,
+                    extras=selected_extras or None,
+                )
             except PylockError as e:
                 # Conversion of a malformed pylock.toml must surface as
                 # a CLI error naming the field, not a traceback.

@@ -593,6 +593,7 @@ class Pipfile:
         self._parsed_cache = None
         self._parsed_mtime_ns = None
         self._expanded_cache = None
+        self._optional_deps_cache = None
         # What the snapshot or a later write of pipenv left in the file.
         self._known_content = None
         self.guard_writes = False
@@ -710,6 +711,7 @@ class Pipfile:
         self._parsed_cache = parsed
         self._parsed_mtime_ns = mtime_ns
         self._expanded_cache = None
+        self._optional_deps_cache = None
         return parsed
 
     @property
@@ -770,6 +772,28 @@ class Pipfile:
         A dependency group has the packages of the groups it includes, too.
         """
         return self.expanded.get(section, {})
+
+    def get_optional_dependencies(self):
+        """Return ``[project.optional-dependencies]`` with self-references expanded.
+
+        Returns an empty dict for Pipfile projects or manifests without extras.
+        """
+        _ = self.parsed
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return {}
+        if self._optional_deps_cache is None:
+            from pipenv.utils.project_formats import expand_optional_dependencies
+
+            self._optional_deps_cache = expand_optional_dependencies(
+                self._parse(self.read())
+            )
+        return self._optional_deps_cache
+
+    def get_optional_dependency_names(self) -> list[str]:
+        """Return declared optional-dependency extra names (canonicalized)."""
+        if not self.exists or Path(self.location).name != "pyproject.toml":
+            return []
+        return list(self.get_optional_dependencies())
 
     def _get_included_categories(self):
         """Map each category to the categories it includes (PEP 735)."""
@@ -1514,21 +1538,31 @@ class Pipfile:
             return ""
 
         if Path(self.location).name == "pyproject.toml":
+            from pipenv.utils.project_formats import (
+                optional_dependency_refs,
+                read_optional_dependencies,
+            )
+
             raw = self.parsed
+            doc = self._parse(self.read())
             includes = self._get_included_categories()
+            optional_deps = read_optional_dependencies(doc)
+            extra_refs = optional_dependency_refs(doc)
             if includes:
+                raw = dict(raw)
                 # An include counts even if it doesn't add a package.
-                raw = {
-                    **raw,
-                    "_includes": {name: sorted(includes[name]) for name in includes},
-                }
-        else:
-            with open(self.location, encoding="utf-8-sig") as pf:
-                raw = pipfile_models.Pipfile.load(pf)._data
+                raw["_includes"] = {name: sorted(includes[name]) for name in includes}
+            return self.hash_data(
+                raw,
+                optional_dependencies=optional_deps,
+                optional_refs=extra_refs,
+            )
+        with open(self.location, encoding="utf-8-sig") as pf:
+            raw = pipfile_models.Pipfile.load(pf)._data
         return self.hash_data(raw)
 
     @staticmethod
-    def hash_data(raw):
+    def hash_data(raw, *, optional_dependencies=None, optional_refs=None):
         """Hash normalized dependency data, including a staged migration."""
         import hashlib
         import json
@@ -1551,6 +1585,14 @@ class Pipfile:
             if category in pipfile_models.HASH_EXCLUDED_SECTIONS:
                 continue
             data[category] = _normalize_section(values)
+        if optional_dependencies:
+            data["_meta"]["optional_dependencies"] = {
+                canonicalize_name(extra): _normalize_section(deps)
+                for extra, deps in optional_dependencies.items()
+            }
+        if optional_refs:
+            # Self-references count even when the referenced extra is empty.
+            data["_meta"]["optional_refs"] = optional_refs
 
         content = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(content.encode("utf-8")).hexdigest()

@@ -6,12 +6,14 @@ from pathlib import Path
 
 from pipenv.exceptions import ResolutionFailure
 from pipenv.routines.context import RoutineContext
+from pipenv.routines.manifest_routing import is_pyproject_backed
 from pipenv.utils import err
 from pipenv.utils.dependencies import (
     disjoint_platforms,
     filter_disjoint_platform_constraints,
     get_pipfile_category_using_lockfile_section,
 )
+from pipenv.utils.project_formats import combine_default_and_extras
 
 
 def _clear_parsed_manifest_cache(project) -> None:
@@ -276,6 +278,220 @@ def _prefetch_index_manifests_if_enabled(
             pass
 
 
+def _diagnose_extra_conflict(default_packages, non_empty_extras, resolve_once):
+    """Identify which extras conflict when joint resolution fails."""
+    if default_packages:
+        try:
+            resolve_once(default_packages)
+        except ResolutionFailure:
+            return None
+
+    for extra_name, extra_pkgs in non_empty_extras.items():
+        combined = combine_default_and_extras(default_packages, {extra_name: extra_pkgs})
+        try:
+            resolve_once(combined)
+        except ResolutionFailure:
+            if default_packages:
+                try:
+                    resolve_once(extra_pkgs)
+                except ResolutionFailure:
+                    return (
+                        f"Optional dependency extra {extra_name!r} could not be resolved."
+                    )
+                return (
+                    f"Conflicting optional dependencies: extra {extra_name!r} "
+                    "conflicts with default project dependencies."
+                )
+            return f"Optional dependency extra {extra_name!r} could not be resolved."
+
+    accepted: list[str] = []
+    for extra_name in non_empty_extras:
+        subset = {name: non_empty_extras[name] for name in [*accepted, extra_name]}
+        try:
+            resolve_once(combine_default_and_extras(default_packages, subset))
+        except ResolutionFailure:
+            for other in accepted:
+                pair = {
+                    other: non_empty_extras[other],
+                    extra_name: non_empty_extras[extra_name],
+                }
+                try:
+                    resolve_once(combine_default_and_extras(default_packages, pair))
+                except ResolutionFailure:
+                    return (
+                        f"Conflicting optional dependencies: extras {other!r} and "
+                        f"{extra_name!r} cannot be locked together."
+                    )
+            names = ", ".join(repr(name) for name in [*accepted, extra_name])
+            return (
+                f"Conflicting optional dependencies: extras {names} cannot be "
+                "locked together."
+            )
+        accepted.append(extra_name)
+
+    names = ", ".join(repr(name) for name in non_empty_extras)
+    return f"Conflicting optional dependencies: extras {names} cannot be locked together."
+
+
+def _lock_default_and_extras(
+    project,
+    lockfile,
+    extras_packages,
+    *,
+    clear,
+    pre,
+    system,
+    pypi_mirror,
+    extra_pip_args,
+    resolver_backend,
+    write,
+    quiet,
+):
+    """Resolve ``[project.dependencies]`` and all extras together."""
+    from pipenv.utils.resolver import venv_resolve_deps
+
+    default_packages = project.pipfile.get_section("packages")
+    non_empty_extras = {name: pkgs for name, pkgs in extras_packages.items() if pkgs}
+    extras_lock = {name: {} for name in extras_packages}
+    old_default_lock = lockfile.pop("default", None)
+    try:
+        old_extras_lock = project.lockfile.load_pylock_extras()
+    except Exception:
+        old_extras_lock = {}
+
+    if not non_empty_extras:
+        project.lockfile.remember_extras_data(extras_lock)
+        if old_default_lock is not None:
+            lockfile["default"] = old_default_lock
+        return False
+
+    combined_packages = combine_default_and_extras(default_packages, non_empty_extras)
+
+    def _resolve_once(packages, *, constraints=None, old_data=None):
+        target_lock = {"default": {}}
+        resolved = venv_resolve_deps(
+            packages,
+            which=project.venv_locator._which,
+            project=project,
+            pipfile_category="packages",
+            clear=clear,
+            pre=pre,
+            allow_global=system,
+            pypi_mirror=pypi_mirror,
+            pipfile=packages,
+            lockfile=target_lock,
+            old_lock_data=old_data,
+            extra_pip_args=extra_pip_args,
+            resolved_default_deps=constraints,
+            resolver_backend=resolver_backend,
+        )
+        return resolved if resolved is not None else target_lock.get("default", {})
+
+    if write and not quiet:
+        err.print("Locking [yellow]\\[packages][/yellow] and optional dependencies...")
+
+    try:
+        joint_resolved = _resolve_once(combined_packages, old_data=old_default_lock)
+    except RuntimeError:
+        sys.exit(1)
+    except ResolutionFailure:
+        conflict_msg = _diagnose_extra_conflict(
+            default_packages, non_empty_extras, _resolve_once
+        )
+        if conflict_msg:
+            err.print(conflict_msg, style="bold red", markup=False, emoji=False)
+        if project.s.is_verbose():
+            err.print(traceback.format_exc(), markup=False, emoji=False)
+        sys.exit(1)
+    except Exception:
+        err.print(traceback.format_exc(), markup=False, emoji=False)
+        sys.exit(1)
+
+    if not default_packages and len(non_empty_extras) == 1:
+        only_extra = next(iter(non_empty_extras))
+        lockfile["default"] = {}
+        extras_lock[only_extra] = joint_resolved
+    else:
+        try:
+            if default_packages:
+                default_constraints = filter_disjoint_platform_constraints(
+                    joint_resolved, default_packages
+                )
+                lockfile["default"] = _resolve_once(
+                    default_packages,
+                    constraints=default_constraints,
+                    old_data=old_default_lock,
+                )
+            else:
+                lockfile["default"] = {}
+
+            for extra_name, extra_pkgs in non_empty_extras.items():
+                if write and not quiet:
+                    err.print(
+                        f"Locking [yellow]\\[optional-dependencies.{extra_name}][/yellow] "
+                        "dependencies..."
+                    )
+                extra_constraints = filter_disjoint_platform_constraints(
+                    joint_resolved, extra_pkgs
+                )
+                extras_lock[extra_name] = _resolve_once(
+                    extra_pkgs,
+                    constraints=extra_constraints,
+                    old_data=old_extras_lock.get(extra_name),
+                )
+        except RuntimeError:
+            sys.exit(1)
+        except ResolutionFailure:
+            if project.s.is_verbose():
+                err.print(traceback.format_exc(), markup=False, emoji=False)
+            sys.exit(1)
+        except Exception:
+            err.print(traceback.format_exc(), markup=False, emoji=False)
+            sys.exit(1)
+
+    project.lockfile.remember_extras_data(extras_lock)
+    return True
+
+
+def _lock_optional_dependencies(
+    project,
+    lockfile,
+    lockfile_categories,
+    *,
+    clear,
+    pre,
+    system,
+    pypi_mirror,
+    extra_pip_args,
+    resolver_backend,
+    write,
+    quiet,
+):
+    """Lock ``[project.optional-dependencies]`` alongside default deps, or clear stale extras."""
+    if not (is_pyproject_backed(project) and "default" in lockfile_categories):
+        return False, None
+    extras_packages = project.pipfile.get_optional_dependencies()
+    if not extras_packages:
+        # Relocking default dependencies after removing the last optional
+        # dependency must clear stale extras from the previous lock.
+        project.lockfile.remember_extras_data({})
+        return False, None
+    locked = _lock_default_and_extras(
+        project,
+        lockfile,
+        extras_packages,
+        clear=clear,
+        pre=pre,
+        system=system,
+        pypi_mirror=pypi_mirror,
+        extra_pip_args=extra_pip_args,
+        resolver_backend=resolver_backend,
+        write=write,
+        quiet=quiet,
+    )
+    return locked, (lockfile.get("default", {}) if locked else None)
+
+
 def do_lock(project, ctx: RoutineContext):
     """Executes the freeze functionality.
 
@@ -387,12 +603,24 @@ def do_lock(project, ctx: RoutineContext):
     # Users can opt out via [pipenv] use_default_constraints = false in Pipfile.
     use_default_constraints = project.settings.get("use_default_constraints", True)
 
-    # After resolving "default", we collect the resolved pins (including
-    # transitive deps) to pass as constraints to subsequent categories.
-    resolved_default_deps = None
+    default_locked_with_extras, resolved_default_deps = _lock_optional_dependencies(
+        project,
+        lockfile,
+        lockfile_categories,
+        clear=clear,
+        pre=pre,
+        system=system,
+        pypi_mirror=pypi_mirror,
+        extra_pip_args=extra_pip_args,
+        resolver_backend=resolver_backend,
+        write=write,
+        quiet=quiet,
+    )
 
     # Resolve package to generate constraints before resolving other categories
     for category in lockfile_categories:
+        if category == "default" and default_locked_with_extras:
+            continue
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
         packages = project.pipfile.get_section(pipfile_category)
 

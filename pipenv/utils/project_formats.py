@@ -117,16 +117,7 @@ def default_lock_format(project):
     return "pipfile"
 
 
-def _entry(line):
-    if not isinstance(line, str):
-        raise PipenvUsageError(
-            "Dependency group entries must be requirement strings or "
-            '{include-group = "name"} tables.'
-        )
-    try:
-        req = Requirement(line)
-    except InvalidRequirement as exc:
-        raise PipenvUsageError(f"Invalid pyproject.toml requirement: {exc}") from exc
+def _entry_from_requirement(req):
     version = str(req.specifier) or "*"
     entry = {}
     if req.url:
@@ -153,6 +144,88 @@ def _entry(line):
     return req.name, version if set(entry) == {"version"} else entry
 
 
+def _entry(line):
+    if not isinstance(line, str):
+        raise PipenvUsageError(
+            "Dependency group entries must be requirement strings or "
+            '{include-group = "name"} tables.'
+        )
+    try:
+        req = Requirement(line)
+    except InvalidRequirement as exc:
+        raise PipenvUsageError(f"Invalid pyproject.toml requirement: {exc}") from exc
+    return _entry_from_requirement(req)
+
+
+def _project_canonical_name(doc):
+    project = doc.get("project", {})
+    if not isinstance(project, dict):
+        return None
+    name = project.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return canonicalize_name(name)
+
+
+def _parse_optional_extra(extra_name, lines, project_name):
+    if not isinstance(lines, list):
+        raise PipenvUsageError("Expected a list of pyproject.toml dependencies.")
+    result = {}
+    self_refs = []
+    seen = set()
+    for line in lines:
+        if not isinstance(line, str):
+            raise PipenvUsageError(
+                "project.optional-dependencies must contain requirement strings."
+            )
+        try:
+            req = Requirement(line)
+        except InvalidRequirement as exc:
+            raise PipenvUsageError(f"Invalid pyproject.toml requirement: {exc}") from exc
+        if project_name and canonicalize_name(req.name) == project_name:
+            targets = sorted(canonicalize_name(extra) for extra in req.extras)
+            marker = str(req.marker) if req.marker else None
+            self_refs.append((targets, marker))
+            continue
+        name, spec = _entry_from_requirement(req)
+        key = canonicalize_name(name)
+        if key in seen:
+            raise PipenvUsageError(
+                f"Multiple requirements for {name} in optional dependency extra "
+                f"{extra_name}."
+            )
+        seen.add(key)
+        result[name] = spec
+    return result, self_refs
+
+
+def _iter_optional_dependencies(doc):
+    """Validate and yield ``(normalized_name, deps, self_refs)`` for each extra."""
+    project = doc.get("project", {})
+    if not isinstance(project, dict):
+        return
+    if "optional-dependencies" in project.get("dynamic", []):
+        raise PipenvUsageError("Cannot lock dynamic project optional-dependencies.")
+    optional_deps = project.get("optional-dependencies", {})
+    if not isinstance(optional_deps, dict):
+        raise PipenvUsageError("Expected a project.optional-dependencies table.")
+    project_name = _project_canonical_name(doc)
+    seen_extras = set()
+    for name, lines in optional_deps.items():
+        if not isinstance(name, str) or not _INCLUDE_NAME_RE.fullmatch(name):
+            raise PipenvUsageError(
+                f"Invalid optional dependency extra name {name!r}: only ASCII "
+                "letters, digits, '-', '.', '_' are allowed, with no leading or "
+                "trailing separator."
+            )
+        normalized = canonicalize_name(name)
+        if normalized in seen_extras:
+            raise PipenvUsageError(f"Duplicate optional dependency extra {name}.")
+        seen_extras.add(normalized)
+        deps, self_refs = _parse_optional_extra(name, lines, project_name)
+        yield normalized, deps, self_refs
+
+
 def _dependencies(lines, *, group=False):
     if not isinstance(lines, list):
         raise PipenvUsageError("Expected a list of pyproject.toml dependencies.")
@@ -176,6 +249,11 @@ def _dependencies(lines, *, group=False):
         seen.add(key)
         result[name] = spec
     return result
+
+
+def read_optional_dependencies(doc):
+    """Return raw ``[project.optional-dependencies]`` entries keyed by canonical extra."""
+    return {extra: deps for extra, deps, _ in _iter_optional_dependencies(doc)}
 
 
 def read_manifest(doc):
@@ -210,6 +288,9 @@ def read_manifest(doc):
         "packages": _dependencies(project.get("dependencies", [])),
         "dev-packages": {},
     }
+    # Validate [project.optional-dependencies] without inserting it into the
+    # category mapping so it cannot collide with user-defined Pipfile categories.
+    read_optional_dependencies(doc)
     seen_groups = set()
     for name, lines in doc.get("dependency-groups", {}).items():
         normalized = canonicalize_name(name)
@@ -333,13 +414,104 @@ def expand_includes(doc):
     return data
 
 
-def _combine_entries(found):
-    """Combine the entries that several groups have for the same package.
+def optional_dependency_refs(doc):
+    """Return canonical self-references per extra for manifest content hashing."""
+    refs = {}
+    for extra, _deps, self_refs in _iter_optional_dependencies(doc):
+        if not self_refs:
+            continue
+        encoded = [
+            f"{target};{marker}" if marker else target
+            for targets, marker in self_refs
+            for target in targets or [""]
+        ]
+        refs[extra] = sorted(set(encoded))
+    return refs
+
+
+def _apply_extra_marker(entry, extra_marker):
+    if not extra_marker:
+        return entry
+    spec = {"version": entry} if isinstance(entry, str) else dict(entry)
+    existing = spec.get("markers")
+    spec["markers"] = f"({extra_marker}) and ({existing})" if existing else extra_marker
+    return spec
+
+
+def expand_optional_dependencies(doc):
+    """Return ``[project.optional-dependencies]`` with self-references expanded.
+
+    Entries such as ``all = ["mypkg[cli,web]"]`` in project ``mypkg`` are
+    expanded to the contents of those extras. Cycles and unknown extras raise
+    :class:`PipenvUsageError`.
+    """
+    read_manifest(doc)
+    direct = {}
+    self_refs = {}
+    for extra, deps, refs in _iter_optional_dependencies(doc):
+        direct[extra] = deps
+        self_refs[extra] = refs
+    if not direct:
+        return {}
+
+    def collect(extra, stack):
+        items = [(extra, name, entry) for name, entry in direct[extra].items()]
+        for targets, ref_marker in self_refs[extra]:
+            for target in targets:
+                if target not in direct:
+                    raise PipenvUsageError(
+                        f"Cannot resolve optional dependency extra {extra!r}: "
+                        f"unknown extra {target!r}."
+                    )
+                if target in stack:
+                    cycle = [*stack[stack.index(target) :], target]
+                    raise PipenvUsageError(
+                        f"Cannot resolve optional dependency extra {extra!r}: "
+                        f"cyclic self-reference ({' -> '.join(cycle)})."
+                    )
+                for source, name, entry in collect(target, [*stack, target]):
+                    items.append((source, name, _apply_extra_marker(entry, ref_marker)))
+        return items
+
+    expanded = {}
+    for extra in direct:
+        packages = {}
+        for source, name, entry in collect(extra, [extra]):
+            packages.setdefault(canonicalize_name(name), []).append((source, name, entry))
+        expanded[extra] = {
+            found[0][1]: _combine_entries(found, label_kind="extra")
+            for found in packages.values()
+        }
+    return expanded
+
+
+def combine_default_and_extras(default_packages, extras_packages):
+    """Combine default dependencies and all optional extras for joint resolution.
+
+    Direct conflicts between extras (or between an extra and default) raise
+    :class:`PipenvUsageError` naming the conflicting extras.
+    """
+    packages = {}
+    for name, entry in (default_packages or {}).items():
+        packages.setdefault(canonicalize_name(name), []).append(("default", name, entry))
+    for extra, deps in (extras_packages or {}).items():
+        for name, entry in deps.items():
+            packages.setdefault(canonicalize_name(name), []).append((extra, name, entry))
+    return {
+        found[0][1]: _combine_entries(
+            found, label_kind="extra", allow_narrower_markers=True
+        )
+        for found in packages.values()
+    }
+
+
+def _combine_entries(found, *, label_kind="group", allow_narrower_markers=False):
+    """Combine the entries that several groups or extras have for the same package.
 
     A category locks one version of a package. So this version has to satisfy
-    every group, with the extras of all of them, wherever one of them needs it.
-    The lock has one marker for all of that. Extras, URLs and index overrides
-    must apply wherever the package is required.
+    every group or extra, with the extras of all of them, wherever one of them
+    needs it. The lock has one marker for all of that. Extras, URLs and index
+    overrides must apply wherever the package is required.
     ``found`` is a list of ``(category, name, entry)``.
     """
     from pipenv.patched.pip._vendor.packaging.markers import Marker
@@ -382,11 +554,17 @@ def _combine_entries(found):
         or (sources and len(versions))
         or versions.is_unsatisfiable()
     ):
-        reason = (
-            "Pipenv locks one version of a package for a group and the groups it "
-            "includes."
-        )
-    elif any(
+        if label_kind == "extra":
+            reason = (
+                "Pipenv locks one version of a package for the project and its "
+                "optional dependencies."
+            )
+        else:
+            reason = (
+                "Pipenv locks one version of a package for a group and the groups it "
+                "includes."
+            )
+    elif not allow_narrower_markers and any(
         wanted and None not in wanted and wanted != set(markers)
         for wanted in (source_markers, index_markers, *extras.values())
     ):
@@ -395,7 +573,7 @@ def _combine_entries(found):
             "cannot have a narrower one."
         )
     if reason:
-        raise PipenvUsageError(_conflict_message(found, reason))
+        raise PipenvUsageError(_conflict_message(found, reason, label_kind=label_kind))
     if sources:
         combined.update(sources[0])
     else:
@@ -408,13 +586,17 @@ def _combine_entries(found):
     return combined["version"] if set(combined) == {"version"} else combined
 
 
-def _conflict_message(found, reason):
+def _conflict_message(found, reason, *, label_kind="group"):
     requirements = []
     for category, name, entry in found:
         line, extra = _render(name, entry)
         options = "".join(f", {key}={value!r}" for key, value in extra.items())
-        group = "dev" if category == "dev-packages" else category
-        requirements.append(f"{line}{options} (group {group})")
+        if label_kind == "extra":
+            origin = "default" if category == "default" else f"extra {category}"
+        else:
+            group = "dev" if category == "dev-packages" else category
+            origin = f"group {group}"
+        requirements.append(f"{line}{options} ({origin})")
     return (
         f"Cannot combine the requirements for {found[0][1]}: "
         f"{'; '.join(requirements)}. {reason}"
@@ -516,7 +698,13 @@ def write_manifest(doc, data, directory):
     for category, deps in data.items():
         if category == "dev":
             raise PipenvUsageError("Use dev-packages for the dev dependency group.")
-        if category in {"source", "scripts", "requires", "pipenv", "build-system"}:
+        if category in {
+            "source",
+            "scripts",
+            "requires",
+            "pipenv",
+            "build-system",
+        }:
             continue
         if category == "packages":
             if project is not None:
