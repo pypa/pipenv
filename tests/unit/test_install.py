@@ -1,11 +1,75 @@
 import queue
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from pipenv.environment import Environment
+from pipenv.patched.pip._internal.req.constructors import install_req_from_line
 from pipenv.routines import install
 from pipenv.routines.context import RoutineContext
+
+
+def _pending_install_lines(monkeypatch, environment, lines):
+    project = SimpleNamespace(
+        environment=environment,
+        settings={"install_search_all_sources": True},
+        sources=SimpleNamespace(all=[]),
+    )
+    pending = []
+    monkeypatch.setattr(
+        install,
+        "batch_install_iteration",
+        lambda project, ctx, dependencies, *args: pending.extend(dependencies),
+    )
+    install.batch_install(
+        project,
+        RoutineContext.from_cli(system=True),
+        [(install_req_from_line(line), line) for line in lines],
+        {},
+        queue.Queue(),
+        None,
+    )
+    return pending
+
+
+def test_batch_install_reuses_first_distribution_but_rechecks_each_requirement(
+    monkeypatch,
+):
+    environment = Environment()
+    visits = []
+
+    def distributions():
+        for name, version in [("demo_pkg", "1"), ("demo.pkg", "2"), ("other", "1")]:
+            visits.append(name)
+            yield SimpleNamespace(_normalized_name=name, version=version)
+
+    monkeypatch.setattr(environment, "get_distributions", distributions)
+    vcs = "demo-pkg @ git+https://example.com/demo.git@main"
+    lines = ["other==1", "Demo.Pkg==1", "demo-pkg==2", "missing", vcs, "missing"]
+    assert _pending_install_lines(monkeypatch, environment, lines) == [
+        "demo-pkg==2",
+        "missing",
+        vcs,
+        "missing",
+    ]
+    assert visits == ["demo_pkg", "demo.pkg", "other"]
+
+
+def test_batch_install_scans_lazily_and_starts_fresh_each_time(monkeypatch):
+    environment = Environment()
+    versions = iter(["1", "2"])
+
+    def distributions():
+        yield SimpleNamespace(_normalized_name="demo", version=next(versions))
+        pytest.fail("No requirement needs a later distribution")
+
+    monkeypatch.setattr(environment, "get_distributions", distributions)
+    unnamed = "https://example.com/archive.zip"
+    lines = ['ignored; python_version < "1"', unnamed, "demo==1", "demo==1"]
+    assert _pending_install_lines(monkeypatch, environment, lines) == [unnamed]
+    assert _pending_install_lines(monkeypatch, environment, lines) == lines[1:]
 
 
 def test_batch_install_reports_missing_index_without_masking_error(monkeypatch):

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import typing
 from collections.abc import Iterable
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from sysconfig import get_paths, get_python_version, get_scheme_names
 from urllib.parse import urlparse
@@ -683,16 +683,33 @@ class Environment:
         )
 
     def is_satisfied(self, req: InstallRequirement):
-        match = next(
-            iter(
-                d
-                for d in self.get_distributions()
-                if req.name
-                and canonicalize_name(d._normalized_name)  # type: ignore[attr-defined]
-                == canonicalize_name(req.name)
-            ),
-            None,
+        return self._is_satisfied(req, self.get_distributions())
+
+    def satisfaction_checker(self):
+        """Check requirements against one lazy scan of the installed distributions."""
+        return partial(
+            self._is_satisfied, distributions=iter(self.get_distributions()), seen={}
         )
+
+    @staticmethod
+    def _is_satisfied(
+        req: InstallRequirement,
+        distributions: Iterable[importlib_metadata.Distribution],
+        seen: dict[str, importlib_metadata.Distribution] | None = None,
+    ):
+        if not req.name:
+            return False
+        name = canonicalize_name(req.name)
+        match = seen.get(name) if seen is not None else None
+        if match is None:
+            for dist in distributions:
+                key = canonicalize_name(dist._normalized_name)  # type: ignore[attr-defined]
+                if seen is not None:
+                    # Preserve the first match across library paths and name aliases.
+                    seen.setdefault(key, dist)
+                if key == name:
+                    match = dist
+                    break
         if match is not None:
             # For VCS dependencies (editable or not), we cannot reliably determine
             # if the installed version matches the requested ref/commit. Always return
