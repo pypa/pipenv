@@ -18,6 +18,7 @@ the heavy mutation paths exercise them indirectly.
 from __future__ import annotations
 
 import os
+import re
 from unittest import mock
 
 import pytest
@@ -1009,3 +1010,107 @@ def test_set_entry_renames_key_in_all_tomlkit_views():
         assert view["my-tool"] == "==1"
         assert "My_Tool" not in view
     assert section.as_string() == 'my-tool = "==1"  # build\nzipp = "*"\n'
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        (
+            """\
+# first pin
+My_Tool = "*"  # hold
+# about black
+black = "*"
+# second pin
+# see the wiki
+"my.tool" = "*"  # dropped with its line
+zipp = "*"
+""",
+            """\
+# first pin
+# second pin
+# see the wiki
+my-tool = "==1"  # hold
+# about black
+black = "*"
+zipp = "*"
+""",
+        ),
+        (
+            """\
+black = "*"
+My_Tool = "*"
+# second pin
+"my.tool" = "*"
+# third pin
+my-tool = "*"
+# footer
+""",
+            """\
+black = "*"
+# second pin
+# third pin
+my-tool = "==1"
+# footer
+""",
+        ),
+        (
+            """\
+My_Tool = "*"
+
+# group
+
+# second pin
+"my.tool" = "*"
+zipp = "*"
+""",
+            """\
+# second pin
+my-tool = "==1"
+
+# group
+
+zipp = "*"
+""",
+        ),
+        (
+            """\
+My_Tool = "*"
+zipp.version = "*"
+zipp.extras = ["a"]
+
+# second pin
+[packages."my.tool"]
+version = "*"
+""",
+            """\
+# second pin
+my-tool = "==1"
+zipp = {version = "*", extras = ["a"]}
+""",
+        ),
+    ],
+    ids=["neighbours", "last", "blank-lines", "tables"],
+)
+def test_replaced_package_keeps_comments_of_other_spellings(
+    tmp_path, monkeypatch, batch, before, after
+):
+    path = tmp_path / "Pipfile"
+    path.write_text(f"[packages]\n{before}\n[dev-packages]\n")
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    pipfile = Project(chdir=False).pipfile
+
+    if batch:
+        # Another package afterwards: the keys must still be found.
+        pipfile.add_packages_batch([("my-tool==1", "my-tool==1"), ("zipp", "zipp")])
+        after = re.sub(r"^zipp = .*", 'zipp = "*"', after, flags=re.M)
+        if "zipp" not in after:
+            after += 'zipp = "*"\n'
+    else:
+        pipfile.add_package("my-tool==1", "my-tool==1")
+
+    # Blank lines are left to the writer.
+    lines = [line for line in path.read_text().splitlines() if line]
+    expected = f"[packages]\n{after}\n[dev-packages]"
+    assert lines == [line for line in expected.splitlines() if line]

@@ -1265,6 +1265,29 @@ class Pipfile:
         return self.add_entry(name, normalized_name, entry, category=category)
 
     @staticmethod
+    def _move_comments(container, name, target):
+        """Move the comments directly above ``name`` to directly above ``target``.
+
+        Comments followed by a blank line stay: they may head a group of packages.
+        """
+        indices = container._map[SingleKey(name)]
+        for end in indices if isinstance(indices, tuple) else (indices,):
+            start = end
+            while start and isinstance(container.body[start - 1][1], Comment):
+                start -= 1
+            first = container._map[SingleKey(target)]
+            if not first < start < end:
+                continue
+            comments = container.body[start:end]
+            container.body[first:end] = comments + container.body[first:start]
+            for key, old in container._map.items():
+                new = tuple(
+                    index + len(comments) if first <= index < start else index
+                    for index in (old if isinstance(old, tuple) else (old,))
+                )
+                container._map[key] = new if isinstance(old, tuple) else new[0]
+
+    @staticmethod
     def _set_entry(section, normalized_name, entry):
         """Set a package, in place of its old entry under any spelling of the name.
 
@@ -1281,6 +1304,8 @@ class Pipfile:
             and not isinstance(section[old_names[0]], Table)
         )
         for name in old_names[1:] if in_place else old_names:
+            if in_place:
+                Pipfile._move_comments(section.value, name, old_names[0])
             del section[name]
         if not in_place:
             section[normalized_name] = entry
