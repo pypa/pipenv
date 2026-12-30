@@ -313,28 +313,46 @@ def _check_link_cycles(
     but ``a -> b`` with ``b -> a`` (or ``a -> a``) still passes those
     checks one link at a time. Extracted, the cycle resolves to nothing:
     opening either name fails with ELOOP, and a later member written
-    through it cannot land. Follow the chain of link members -- keyed
-    folded, the way the member tracker compares paths -- and reject a
-    chain that revisits a link.
+    through it cannot land. The cycle can also run through a subpath --
+    ``a -> b/c`` with ``b -> a`` expands to ``a/c``, then ``a/c/c`` --
+    so resolve each link prefix before continuing with the remaining
+    components. Only a link whose target is still being resolved forms
+    a cycle. For example, with ``alias -> .``, ``alias/alias/file`` is valid.
     """
-    by_own = {
-        tuple(_folded_component(part) for part in own): (name, resolved)
-        for name, own, resolved in links
+    targets = {
+        tuple(map(_folded_component, own)): tuple(map(_folded_component, target))
+        for _, own, target in links
     }
-    for name, own, resolved in links:
-        seen = {tuple(_folded_component(part) for part in own)}
-        current = resolved
-        while True:
-            key = tuple(_folded_component(part) for part in current)
-            if key in seen:
+    resolved: dict[tuple[str, ...], tuple[str, ...]] = {}
+    for name, own, _ in links:
+        key = tuple(map(_folded_component, own))
+        if key in resolved:
+            continue
+        # Each iterator saves the unconsumed suffix while a link target
+        # is resolved from the archive root. Avoid recursion for long chains.
+        stack = [(key, iter(targets[key]))]
+        active = {key}
+        current: tuple[str, ...] = ()
+        while stack:
+            link, parts = stack[-1]
+            part = next(parts, None)
+            if part is None:
+                resolved[link] = current
+                active.remove(link)
+                stack.pop()
+                continue
+
+            current += (part,)
+            if current in active:
                 raise DistributionError(
                     f"{path.name}: {kind} link {name!r} resolves in a cycle"
                 )
-            nxt = by_own.get(key)
-            if nxt is None:
-                break
-            seen.add(key)
-            current = nxt[1]
+            if current in resolved:
+                current = resolved[current]
+            elif current in targets:
+                active.add(current)
+                stack.append((current, iter(targets[current])))
+                current = ()
 
 
 class _MemberPathTracker:
