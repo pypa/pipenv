@@ -1111,6 +1111,15 @@ def test_sdist_unicode_normalization_collision_rejected(tmp_path):
         "demo_pkg/foo ",
         "demo_pkg/dir./module.py",
         "demo_pkg/dir /module.py",
+        "demo_pkg/what?.py",
+        "demo_pkg/a|b.py",
+        "demo_pkg/a<b.py",
+        "demo_pkg/a>b.py",
+        'demo_pkg/a"b.py',
+        "demo_pkg/a:b.py",
+        "demo_pkg/file.txt:stream",
+        "demo_pkg/\x01bad.py",
+        "demo_pkg/\x1fbad.py",
     ],
 )
 def test_wheel_windows_uncreatable_member_rejected(tmp_path, member):
@@ -1121,11 +1130,19 @@ def test_wheel_windows_uncreatable_member_rejected(tmp_path, member):
         inspect_distribution(wheel)
 
 
-def test_sdist_windows_uncreatable_member_rejected(tmp_path):
+@pytest.mark.parametrize(
+    ("member", "match"),
+    [
+        ("demo_pkg-1.0.0/CON.py", "reserved Windows device name"),
+        ("demo_pkg-1.0.0/what?.py", "forbids in file names"),
+        ("demo_pkg-1.0.0/file.txt:stream", "forbids in file names"),
+    ],
+)
+def test_sdist_windows_uncreatable_member_rejected(tmp_path, member, match):
     sdist = _make_sdist_zip(tmp_path)
     with zipfile.ZipFile(sdist, "a") as archive:
-        archive.writestr("demo_pkg-1.0.0/CON.py", "x")
-    with pytest.raises(DistributionError, match="reserved Windows device name"):
+        archive.writestr(member, "x")
+    with pytest.raises(DistributionError, match=match):
         inspect_distribution(sdist)
 
 
@@ -1136,6 +1153,7 @@ def test_windows_lookalike_members_accepted(tmp_path):
         archive.writestr("demo_pkg/com10.py", "x")
         archive.writestr("demo_pkg/.hidden", "x")
         archive.writestr("demo_pkg/caf\u00e9.py", "x")
+        archive.writestr("demo_pkg/it's [ok] (v2)+=;,@#$%^&{}~`!.py", "x")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
 
 

@@ -216,7 +216,12 @@ def _tar_privileged_member(member: tarfile.TarInfo) -> str | None:
 # without an extension (``con.py`` is as uncreatable as ``CON``), and
 # Win32 strips trailing dots and spaces from path components, so a
 # member spelled either way cannot land on disk as named -- and a
-# trailing-dot spelling collides with the stripped name.
+# trailing-dot spelling collides with the stripped name. Win32 also
+# forbids ``<>:"|?*`` and control characters in file names outright;
+# a colon in a later component additionally spells an alternate data
+# stream (``file.txt:stream``) rather than the named file. (The
+# separators ``/`` and ``\\`` never reach this check: ``/`` splits
+# components and backslash members are rejected during normalization.)
 _WINDOWS_RESERVED_NAMES = {
     "con",
     "prn",
@@ -233,8 +238,14 @@ _WINDOWS_RESERVED_NAMES = {
 }
 
 
+_WINDOWS_FORBIDDEN_CHARS = frozenset('<>:"|?*')
+
+
 def _windows_uncreatable_component(part: str) -> str | None:
     """Label a path component Windows cannot create as spelled."""
+    for char in part:
+        if char in _WINDOWS_FORBIDDEN_CHARS or ord(char) < 32:
+            return f"contains {char!r}, which Windows forbids in file names"
     if part != part.rstrip(". "):
         return "ends in a dot or space Windows strips"
     stem = part.split(".", 1)[0].rstrip(". ").casefold()
