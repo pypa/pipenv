@@ -3,7 +3,10 @@
 import pytest
 
 from pipenv.exceptions import RequirementsIndexError
-from pipenv.patched.pip._internal.exceptions import RequirementsFileParseError
+from pipenv.patched.pip._internal.exceptions import (
+    InstallationError,
+    RequirementsFileParseError,
+)
 from pipenv.project import Project
 from pipenv.utils.dependencies import import_requirements
 
@@ -109,3 +112,19 @@ def test_continued_index_is_imported_unexpanded(project, tmp_path, monkeypatch):
 def test_invalid_include_is_reported_by_pip(project, tmp_path, base):
     with pytest.raises(RequirementsFileParseError):
         import_files(project, tmp_path, root="-r base.txt\n", base=base)
+
+
+@pytest.mark.parametrize("include", ["-r base.txt", "-c base.txt"])
+def test_index_on_include_line_is_rejected(project, tmp_path, include):
+    with pytest.raises(
+        RequirementsIndexError,
+        match=r"root\.txt:1: Index arguments must be on their own lines",
+    ):
+        import_files(
+            project, tmp_path, root=f"{include} -i {INDEX}\n", base="delta==1.0\n"
+        )
+
+
+def test_missing_nested_constraint_is_reported_as_constraint(project, tmp_path):
+    with pytest.raises(InstallationError, match="Could not open constraint file"):
+        import_files(project, tmp_path, root="-r base.txt\n", base="-c missing.txt\n")

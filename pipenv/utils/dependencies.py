@@ -2279,7 +2279,7 @@ def merge_items(target_list, sourced=False):
 _NESTED_REQUIREMENTS_RE = re.compile(r"^(-[rc]|--(requirement|constraint)(?=[\s=]))")
 
 
-def _iter_requirements_lines(path, session, including=()):
+def _iter_requirements_lines(path, session, including=(), *, constraint=False):
     """Yield ``(path, line number, line)`` for a requirements file, following the
     files it includes with ``-r`` and ``-c`` in the order pip reads them.
 
@@ -2295,11 +2295,12 @@ def _iter_requirements_lines(path, session, including=()):
         preprocess,
     )
 
-    _, contents = get_file_content(path, session)
+    _, contents = get_file_content(path, session, constraint=constraint)
     for lineno, line in join_lines(enumerate(contents.splitlines(), start=1)):
         line = line.strip()
+        # Validate index options on the include line before opening the next file.
+        yield path, lineno, line
         if not _NESTED_REQUIREMENTS_RE.match(line):
-            yield path, lineno, line
             continue
         for _, expanded in preprocess(line):
             try:
@@ -2313,7 +2314,12 @@ def _iter_requirements_lines(path, session, including=()):
                 nested = os.path.abspath(os.path.join(os.path.dirname(path), nested))
             # pip reports the recursion too.
             if nested not in including:
-                yield from _iter_requirements_lines(nested, session, (*including, nested))
+                yield from _iter_requirements_lines(
+                    nested,
+                    session,
+                    (*including, nested),
+                    constraint=not options.requirements,
+                )
 
 
 def import_requirements(
