@@ -1,0 +1,2 @@
+``pipenv check --system`` and ``pipenv check --scan --system`` no longer fail when the project has no virtualenv.
+With ``--use-installed``, they now list the packages of the system Python instead of those of the project's virtualenv.
