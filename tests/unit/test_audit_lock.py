@@ -1,6 +1,7 @@
 """Audit input selection, advisory policies and failure behavior."""
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -172,3 +173,59 @@ wheels = [{{name = "six-1.11.0-py3-none-any.whl", hashes = {{sha256 = "abc"}}}}]
         audit.do_audit(project, system=True, use_lockfile=True, quiet=True)
     assert exc.value.code == 1
     assert [line.split()[0] for line in scanned] == ["six==1.11.0"]
+
+
+@pytest.mark.parametrize(
+    ("categories", "expected"),
+    [
+        ("lint", [[]]),
+        ("docs", [[]]),
+        ("lint,docs", [[f"demo==1.0 --hash=sha256:{'0' * 64}"]]),
+        ("lint,unknown", []),
+    ],
+)
+def test_audit_primary_pylock_combined_groups(
+    tmp_path, monkeypatch, capsys, categories, expected
+):
+    from pipenv.cli import cli
+    from pipenv.pep508checker import lookup
+
+    monkeypatch.chdir(tmp_path)
+    pipfile = tmp_path / "Pipfile"
+    pipfile.write_text("[packages]\n[lint]\n[docs]\n[unknown]\n")
+    monkeypatch.setenv("PIPENV_PIPFILE", str(pipfile))
+    monkeypatch.setenv("PIPENV_DONT_LOAD_ENV", "1")
+    (tmp_path / "pylock.toml").write_text(f"""lock-version = "1.0"
+created-by = "test"
+dependency-groups = ["lint", "docs"]
+
+[[packages]]
+name = "demo"
+version = "1.0"
+marker = "'lint' in dependency_groups and 'docs' in dependency_groups"
+
+[[packages.wheels]]
+url = "https://example.invalid/demo-1.0-py3-none-any.whl"
+hashes = {{sha256 = "{"0" * 64}"}}
+""")
+    monkeypatch.setattr(audit, "project_python", lambda *a, **kw: sys.executable)
+    monkeypatch.setattr(audit, "is_pip_audit_installed", lambda *a, **kw: True)
+    scanned = []
+
+    def run(cmd, **kwargs):
+        if "-I" in cmd:
+            return SimpleNamespace(stdout=json.dumps(lookup))
+        assert cmd[1:3] == ["-m", "pip_audit"]
+        scanned.append(Path(cmd[cmd.index("-r") + 1]).read_text().splitlines())
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(audit.subprocess, "run", run)
+    args = ["audit", "--system", "--locked", "--categories", categories]
+    monkeypatch.setattr(sys, "argv", ["pipenv", *args])
+    with pytest.raises(SystemExit) as exc:
+        cli()
+
+    assert exc.value.code == (0 if expected else 2)
+    assert scanned == expected
+    if not expected:
+        assert "Unknown or invalid lock category: unknown" in capsys.readouterr().err

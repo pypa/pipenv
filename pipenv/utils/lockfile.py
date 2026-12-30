@@ -400,17 +400,24 @@ class Lockfile:
 
         return j
 
-    def load_primary(self, *, repair=True, environment=None, categories=None) -> dict:
+    def load_primary(
+        self, *, repair=True, environment=None, categories=None, pylock_file=None
+    ) -> dict:
         """Read the primary lock file in Pipfile.lock shape, env vars unexpanded.
 
-        Pass categories to evaluate pylock markers for a specific selection.
+        Pass categories to evaluate pylock markers for a specific selection, and
+        ``pylock_file`` to convert an already parsed pylock.
         From ``pylock.toml`` the index URLs are the Pipfile's, unexpanded, as
         ``Pipfile.lock`` keeps them; the pylock reader expands credentials
         (GH-6910). Pass repair=False to avoid writing missing metadata to disk.
         """
         if self.pylock_is_primary:
             return {
-                **self.load_pylock(categories=categories, environment=environment),
+                **self.load_pylock(
+                    categories=categories,
+                    environment=environment,
+                    pylock_file=pylock_file,
+                ),
                 "_meta": self.meta(),
             }
         return self.load(expand_env_vars=False, repair=repair)
