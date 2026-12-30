@@ -195,25 +195,33 @@ def _findings(cmd, ignore):
 
 
 def _load_selected_lock(project, categories, read_options):
-    """Read the primary lock, with selected pylock groups evaluated together."""
+    """Read primary lock categories and, for a full pylock audit, extras."""
     lockfile = project.lockfile
-    if not (categories and lockfile.pylock_is_primary):
-        return lockfile.load_primary(**read_options)
+    if not lockfile.pylock_is_primary:
+        return lockfile.load_primary(**read_options), {}
 
     from pipenv.utils.pylock import PylockFile
 
     # Check the names first, then convert only the requested categories:
     # conversion would create an empty section for an unknown name.
     pylock = PylockFile.from_path(lockfile.pylock_location)
-    known = pylock.categories()
-    selected = [
-        get_lockfile_section_using_pipfile_category(category)
-        for category in parse_categories(categories)
-    ]
-    for category in selected:
-        if category not in known:
-            raise ValueError(f"Unknown or invalid lock category: {category}")
-    return lockfile.load_primary(categories=selected, pylock_file=pylock, **read_options)
+    selected = None
+    if categories:
+        known = pylock.categories()
+        selected = [
+            get_lockfile_section_using_pipfile_category(category)
+            for category in parse_categories(categories)
+        ]
+        for category in selected:
+            if category not in known:
+                raise ValueError(f"Unknown or invalid lock category: {category}")
+    lock = lockfile.load_primary(categories=selected, pylock_file=pylock, **read_options)
+    extras = {}
+    if not categories and pylock.extras:
+        extras = lockfile.load_pylock_extras(
+            environment=read_options["environment"], pylock_file=pylock
+        )
+    return lock, extras
 
 
 def do_audit(  # noqa: PLR0913
@@ -409,8 +417,12 @@ def do_audit(  # noqa: PLR0913
                             no_deps=no_deps,
                         )
                     else:
-                        lock = _load_selected_lock(project, categories, read_options)
-                        scan = locked_command(cmd, path, lock, **lock_options)
+                        lock, extras = _load_selected_lock(
+                            project, categories, read_options
+                        )
+                        scan = locked_command(
+                            cmd, path, lock, extra_sections=extras, **lock_options
+                        )
                 except (SupplyChainError, PylockError, ValueError) as error:
                     err.print(
                         f"Error selecting locked requirements: {error}",
@@ -427,10 +439,19 @@ def do_audit(  # noqa: PLR0913
                         "Re-locking to address: " + ", ".join(sorted(affected)),
                         markup=False,
                     )
-                    candidate = resolve_candidate(project, system, pypi_mirror, lock)
-                    scan = locked_command(cmd, path, candidate, **lock_options)
+                    candidate, candidate_extras = resolve_candidate(
+                        project, system, pypi_mirror, lock, extras
+                    )
+                    scan = locked_command(
+                        cmd,
+                        path,
+                        candidate,
+                        extra_sections=candidate_extras,
+                        **lock_options,
+                    )
                     if dry_run or verbose:
                         show_pin_changes(lock, candidate)
+                        show_pin_changes(extras, candidate_extras, prefix="extra ")
 
             command = scan + report
             if not quiet and not project.s.is_quiet() and verbose:
@@ -452,18 +473,22 @@ def do_audit(  # noqa: PLR0913
                     )
                     sys.exit(1)
                 else:
-                    if (
-                        project.pipfile.calculate_hash()
-                        != candidate["_meta"]["hash"]["sha256"]
-                        or project.lockfile.load_primary(**read_options) != lock
+                    if project.pipfile.calculate_hash() != candidate["_meta"]["hash"][
+                        "sha256"
+                    ] or _load_selected_lock(project, categories, read_options) != (
+                        lock,
+                        extras,
                     ):
                         raise ValueError(
                             "Project changed during the audit. Retry the fix."
                         )
                     project.lockfile.write(candidate)
-                    err.print(
+                    message = (
                         "Updated lock. Run pipenv sync to install the audited versions."
                     )
+                    if any(candidate_extras.values()):
+                        message += " Add --extras NAME for an extra."
+                    err.print(message)
             sys.exit(result.returncode)
     except Exception as e:
         err.print(f"Error running pip-audit: {e}", style="red", markup=False, emoji=False)

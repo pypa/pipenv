@@ -445,6 +445,11 @@ class Lockfile:
         """
         self._extras_data = extras_data
 
+    @property
+    def pending_extras_data(self) -> dict | None:
+        """Read the extra sections staged for the next lock write."""
+        return self._extras_data
+
     def _pylock_fallback_sources(self) -> list[dict]:
         sources = self._project.sources
         return [
@@ -487,16 +492,19 @@ class Lockfile:
             source.resolver_files_map(fallback_sources=sources),
         )
 
-    def load_pylock_extras(self, *, environment=None, path=None) -> dict:
+    def load_pylock_extras(
+        self, *, environment=None, path=None, pylock_file=None
+    ) -> dict:
         """Read locked optional-dependency sections from ``pylock.toml``."""
-        raw_path = self.pylock_location if path is None else path
-        if raw_path is None:
-            return {}
-        target = Path(raw_path)
-        if not target.exists():
-            return {}
-        pylock = PylockFile.from_path(target)
-        return pylock.extras_lock_sections(
+        if pylock_file is None:
+            raw_path = self.pylock_location if path is None else path
+            if raw_path is None:
+                return {}
+            target = Path(raw_path)
+            if not target.exists():
+                return {}
+            pylock_file = PylockFile.from_path(target)
+        return pylock_file.extras_lock_sections(
             environment=(
                 self._pylock_marker_environment() if environment is None else environment
             ),

@@ -701,7 +701,14 @@ def _sections(lock, categories):
 
 
 def _merged_pipfile_pins(
-    lock, categories, environment, skip_editable, require_hashes, strict_versions=True
+    lock,
+    categories,
+    environment,
+    skip_editable,
+    require_hashes,
+    strict_versions=True,
+    *,
+    extra_sections=None,
 ):
     """Merge matching pins across sections, preserving inventory source identity.
 
@@ -711,6 +718,8 @@ def _merged_pipfile_pins(
     exact ``==`` pin are kept instead of rejected.
     """
     sections = list(_sections(lock, categories))
+    if extra_sections:
+        sections.extend(extra_sections.items())
     pins = {}
     for section_name, section in sections:
         for name, entry in section.items():
@@ -759,10 +768,13 @@ def _merged_pipfile_pins(
             existing = pins.get(key)
             if existing is not None and pin is not None:
                 if existing["version"] is not None and existing["version"] != pin:
-                    raise ValueError(
+                    message = (
                         f"Conflicting locked versions of {name}. "
                         "Audit each category separately with --categories."
                     )
+                    if extra_sections:
+                        message += " That option leaves out extras."
+                    raise ValueError(message)
             merged = pins.setdefault(
                 key,
                 {
@@ -795,12 +807,24 @@ def _merged_pipfile_pins(
 
 
 def requirement_lines(
-    lock, categories, environment, skip_editable, require_hashes, no_deps=False
+    lock,
+    categories,
+    environment,
+    skip_editable,
+    require_hashes,
+    no_deps=False,
+    *,
+    extra_sections=None,
 ):
     """The audit requirement lines plus the hashed flag."""
     include_hashes = require_hashes or not no_deps
     pins = _merged_pipfile_pins(
-        lock, categories, environment, skip_editable, require_hashes
+        lock,
+        categories,
+        environment,
+        skip_editable,
+        require_hashes,
+        extra_sections=extra_sections,
     )
     hashed = include_hashes and all(pin["hashes"] for pin in pins.values())
     if include_hashes and not hashed and any(pin["hashes"] for pin in pins.values()):
