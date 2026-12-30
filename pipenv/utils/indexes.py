@@ -42,6 +42,17 @@ def get_insecure_source_host(url, verify_ssl):
     return f"{host}:{port}" if port is not None else host
 
 
+def _normalize_trusted_host(trusted_host):
+    if "$" in trusted_host:
+        return trusted_host
+    # A trailing-dot FQDN names the same host as the bare form, as in
+    # is_url_equal and is_pypi_url, with or without an explicit port.
+    normalized = trusted_host.lower()
+    if normalized.endswith("."):
+        normalized = normalized[:-1]
+    return normalized.replace(".:", ":", 1)
+
+
 def is_trusted_host(url, trusted_hosts):
     """Match a complete hostname and, if specified, the exact port."""
     if not trusted_hosts:
@@ -49,10 +60,10 @@ def is_trusted_host(url, trusted_hosts):
     host, port = _extract_host_port(url)
     if host is None:
         return False
+    if "$" not in host and host.endswith(".") and not host.endswith("]."):
+        host = host[:-1]
     normalized = {
-        th if "$" in th else th.lower()
-        for th in trusted_hosts
-        if isinstance(th, str) and th
+        _normalize_trusted_host(th) for th in trusted_hosts if isinstance(th, str) and th
     }
     return host in normalized or (port is not None and f"{host}:{port}" in normalized)
 
