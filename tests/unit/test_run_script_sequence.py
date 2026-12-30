@@ -1,4 +1,6 @@
 import os
+import shlex
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -73,3 +75,33 @@ def test_sequence_expands_path_in_child_environment(monkeypatch):
         os.pathsep.join(["tools", "inherited"]),
         "inherited",
     ]
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal exit statuses")
+@pytest.mark.parametrize(("signal_name", "status"), [("SIGTERM", 143), ("SIGKILL", 137)])
+def test_script_sequence_stops_on_signal(signal_name, status, capfd):
+    terminate = f"import os, signal; os.kill(os.getpid(), signal.{signal_name})"
+    first = shlex.join([sys.executable, "-c", terminate])
+    second = shlex.join([sys.executable, "-c", "print('second step ran')"])
+    script = Script.parse([first, second])
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_script_sequence(script, os.environ.copy())
+
+    assert capfd.readouterr().out == ""
+    assert excinfo.value.code == status
+
+
+@pytest.mark.run
+@pytest.mark.script
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signal exit statuses")
+def test_run_posix_shell_fallback_reports_signal(tmp_path):
+    terminate = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+    script = Script.parse(shlex.join(["exec", sys.executable, "-c", terminate]))
+
+    with pytest.raises(SystemExit) as excinfo:
+        shell.do_run_posix(None, script, "exec", {**os.environ, "PATH": str(tmp_path)})
+
+    assert excinfo.value.code == 143
