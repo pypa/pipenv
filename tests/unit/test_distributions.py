@@ -274,6 +274,24 @@ def test_wheel_with_duplicate_normalized_metadata_rejected(tmp_path):
         inspect_distribution(wheel)
 
 
+@pytest.mark.parametrize(
+    "member",
+    [
+        "demo_pkg-1.0.0.dist-info/sub/../METADATA",
+        "sub/../demo_pkg-1.0.0.dist-info/METADATA",
+    ],
+)
+def test_wheel_with_only_aliased_metadata_rejected(tmp_path, member):
+    wheel = tmp_path / "demo_pkg-1.0.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(member, WHEEL_METADATA.format(version="1.0.0"))
+        archive.writestr("demo_pkg-1.0.0.dist-info/RECORD", "")
+    with pytest.raises(
+        DistributionError, match=r"no literal 'demo_pkg-1\.0\.0\.dist-info/METADATA'"
+    ):
+        inspect_distribution(wheel)
+
+
 def test_wheel_with_only_uppercase_dist_info_rejected(tmp_path):
     wheel = _make_wheel(tmp_path, dist_info_name="demo_pkg-1.0.0.DIST-INFO")
     with pytest.raises(DistributionError, match="METADATA"):

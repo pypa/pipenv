@@ -133,9 +133,15 @@ def _read_wheel_metadata(path: Path) -> tuple[bytes, str]:
                     f"{path.name}: multiple dist-info METADATA entries found: "
                     + ", ".join(sorted(name for _, name in matches))
                 )
-            _check_wheel_members(path, archive)
             match_dir, match_name = matches[0]
-            return archive.read(match_name), match_dir
+            canonical_name = f"{match_dir}/METADATA"
+            if match_name != canonical_name:
+                raise DistributionError(
+                    f"{path.name}: no literal '{canonical_name}' entry found in wheel"
+                    f" (found {match_name!r})"
+                )
+            _check_wheel_members(path, archive)
+            return archive.read(canonical_name), match_dir
     except (
         zipfile.BadZipFile,
         RuntimeError,  # encrypted members
