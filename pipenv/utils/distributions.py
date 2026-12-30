@@ -472,6 +472,8 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     tracker = _MemberPathTracker(path, "wheel")
     links = []
     for info in archive.infolist():
+        if not info.filename:
+            raise DistributionError(f"{path.name}: wheel member has an empty name")
         special = _zip_special_member(info)
         if special is not None:
             raise DistributionError(
@@ -592,6 +594,8 @@ def _check_sdist_members(
     """
     tracker = _MemberPathTracker(path, "sdist")
     for name, is_dir, special, privileged in members:
+        if not name:
+            raise DistributionError(f"{path.name}: sdist member has an empty name")
         if special is not None:
             raise DistributionError(
                 f"{path.name}: sdist member {name!r} is a {special}, not a regular file"
@@ -673,13 +677,16 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                         part for part in PurePosixPath(member.name).parts if part != "."
                     )
                     root = parts[0] if len(parts) == 2 else None
-                    # Tar directory names need not end in a slash.
+                    # Only a real directory entry counts as a directory:
+                    # a file or link member spelled with a trailing slash
+                    # (even zero-size) still extracts as that file or
+                    # link, so a child member under it cannot land.
                     _check_sdist_members(
                         path,
                         (
                             (
                                 m.name,
-                                m.isdir() or m.name.endswith("/"),
+                                m.isdir(),
                                 _tar_special_member(m),
                                 _tar_privileged_member(m),
                             )
