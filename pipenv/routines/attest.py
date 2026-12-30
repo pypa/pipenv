@@ -451,7 +451,11 @@ def _artifact_entry_filename(entry):
         return os.path.basename(path.replace("\\", "/")) or None
     url = entry.get("url")
     if isinstance(url, str) and url:
-        return unquote(os.path.basename(urlparse(url).path)) or None
+        try:
+            url_path = urlparse(url).path
+        except ValueError as error:
+            raise AttestError("invalid artifact URL in pylock.toml") from error
+        return unquote(os.path.basename(url_path)) or None
     return None
 
 
@@ -464,6 +468,7 @@ def _package_artifact_match_score(pkg, *, filename, kind, sha256):
         1: matching filename with no recorded SHA-256 digest
         0: no artifact of *kind* matched or conflicted
        -1: recorded SHA-256 conflicts with *sha256* (excluded)
+        None: only other wheels are recorded (excluded)
     """
     entries = []
     if kind == "wheel":
@@ -498,10 +503,11 @@ def _package_artifact_match_score(pkg, *, filename, kind, sha256):
         else:
             best = max(best, 2)
 
-    if best >= 2:
-        return -1 if has_conflict else best
-    if has_conflict or (all_have_sha and best == 0):
+    if has_conflict:
         return -1
+    if all_have_sha and best == 0:
+        # Different wheel tags can legitimately have different digests.
+        return None
     return best
 
 
@@ -513,6 +519,7 @@ def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
 
     scored = []
     had_conflict = False
+    unmatched_wheel = False
     for pkg in packages:
         if not isinstance(pkg, dict):
             continue
@@ -526,12 +533,13 @@ def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
         if isinstance(pkg_version, str):
             if not _versions_equal(pkg_version, version):
                 continue
-        elif score <= 0:
-            if score < 0:
-                had_conflict = True
+        if score is None:
+            unmatched_wheel = True
             continue
         if score < 0:
             had_conflict = True
+            continue
+        if score == 0 and not isinstance(pkg_version, str):
             continue
         scored.append((score, pkg))
 
@@ -544,6 +552,8 @@ def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
                     f"for {name}=={version}"
                 ),
             )
+        if unmatched_wheel:
+            return None, f"wheel {filename} not found in pylock.toml"
         return None, f"package {name}=={version} not found in pylock.toml"
 
     top_score = max(score for score, _ in scored)
@@ -694,7 +704,9 @@ def _load_pylock_for_attest(*, lockfile, project):
     if target is None:
         return None
     try:
-        return PylockFile.from_path(target)
+        pylock = PylockFile.from_path(target)
+        pylock.raise_for_malformed_fields()
+        return pylock
     except (FileNotFoundError, PylockError, OSError) as error:
         raise AttestError(f"could not load pylock.toml ({target}): {error}") from error
 

@@ -1988,6 +1988,7 @@ workflow = "release.yml"
     out, _ = capsys.readouterr()
     assert code == 1
     assert f"unverified {artifact}" in out
+    assert "recorded SHA-256 in pylock.toml conflicts" in out
 
 
 def test_ambiguous_named_pylocks_exits_2_and_explicit_selection_works(
@@ -2221,3 +2222,58 @@ workflow = "release.yml"
     out_bad, _ = capsys.readouterr()
     assert code_bad == 1
     assert f"unverified {wheel}" in out_bad
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        ('packages = "wrong"', "packages must be an array of tables"),
+        (
+            (
+                '[[packages]]\nname = "foo"\nversion = "1.0"\n'
+                '[[packages.wheels]]\nurl = "https://[bad/foo.whl"'
+            ),
+            "invalid artifact URL",
+        ),
+    ],
+)
+def test_attest_malformed_lock_data_exits_2(tmp_path, capsys, content, message):
+    wheel = write_wheel(tmp_path)
+    lock = _write_pylock(tmp_path, f'lock-version = "1.0"\n{content}\n')
+    code = run_attest([str(wheel)], publisher=None, lockfile=str(lock), json_output=True)
+    out, err = capsys.readouterr()
+    assert code == 2
+    assert not out
+    assert message in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_attest_other_platform_wheel_is_not_a_digest_conflict(tmp_path, capsys, enforce):
+    wheel = write_wheel(tmp_path)
+    lock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+[[packages]]
+name = "foo"
+version = "1.0"
+[[packages.wheels]]
+url = "https://example.org/foo-1.0-cp312-cp312-win_amd64.whl"
+hashes = { sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+""",
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(lock),
+        json_output=True,
+        require_attestation=enforce,
+    )
+    out, _ = capsys.readouterr()
+    assert code == (1 if enforce else 0)
+    result = json.loads(out)["files"][0]
+    assert result["status"] == "unverified"
+    assert f"{wheel.name} not found in pylock.toml" in result["detail"]
+    assert "conflict" not in result["detail"]
