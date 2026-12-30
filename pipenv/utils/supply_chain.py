@@ -990,8 +990,10 @@ def select_inventory(
 
     ``lock_path`` bypasses project discovery entirely and works outside a
     project.  Without it, ``project`` (a pipenv Project) is required and its
-    primary lock file is used.  ``environment`` defaults to the running
-    interpreter probed via the pep508checker subprocess probe.
+    primary lock file is used, or with ``extras`` the pylock if the project
+    installs from one.  A ``Pipfile.lock`` has no extras, so asking for them is
+    an error.  ``environment`` defaults to the running interpreter probed via
+    the pep508checker subprocess probe.
 
     Raises :class:`SupplyChainError` (exit-2 family) on any failure.
     """
@@ -1013,11 +1015,16 @@ def select_inventory(
             raise SupplyChainError(
                 "select_inventory() needs either lock_path or a project"
             )
-        path, fmt = _project_lock_path(project)
+        path, fmt = _project_lock_path(project, extras)
 
     if fmt == "pylock":
         return _select_pylock_inventory(
             path, categories, extras, environment, skip_editable
+        )
+    if extras:
+        raise SupplyChainError(
+            f"Cannot select extras ({', '.join(extras)}) from {path}: "
+            "extras require a pylock.toml."
         )
     lock = _load_pipfile_lock(path)
     try:
@@ -1041,15 +1048,15 @@ def _detect_format(path) -> str:
     return "pipfile" if stripped[:1] == _JSON_OPEN_BRACE else "pylock"
 
 
-def _project_lock_path(project):
+def _project_lock_path(project, extras=None):
     lockfile = getattr(project, "lockfile", None)
     if lockfile is None:
         raise SupplyChainError("The project does not expose a lock file")
     try:
-        pylock_is_primary = getattr(lockfile, "pylock_is_primary", False)
-        pylock_path = (
-            getattr(lockfile, "pylock_location", None) if pylock_is_primary else None
+        use_pylock = getattr(lockfile, "pylock_is_primary", False) or (
+            bool(extras) and getattr(lockfile, "uses_pylock", False)
         )
+        pylock_path = getattr(lockfile, "pylock_location", None) if use_pylock else None
     except Exception as error:
         raise SupplyChainError(
             f"Could not locate the project's lock file: {error}"

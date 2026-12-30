@@ -404,3 +404,99 @@ def test_same_version_from_distinct_sources_has_unique_refs(tmp_path):
         for p in c["properties"]
         if p["name"] == "pipenv:source"
     } == {"index pypi.org", "url files.example.org"}
+
+
+def _setup_project_with_both_locks(tmp_path, monkeypatch):
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "demo"\n'
+        'version = "0.1.0"\n'
+        'dependencies = ["six"]\n'
+        "\n"
+        "[project.optional-dependencies]\n"
+        'cli = ["click"]\n'
+        "\n"
+        "[tool.pipenv]\n"
+        'lock_format = "both"\n',
+        encoding="utf-8",
+    )
+    write_pipfile_lock(
+        tmp_path,
+        {
+            "_meta": {"sources": [{"name": "pypi", "url": "https://pypi.org/simple"}]},
+            "default": {
+                "six": {
+                    "version": "==1.11.0",
+                    "hashes": ["sha256:" + "a" * 64],
+                }
+            },
+            "develop": {},
+        },
+    )
+    extra_pkg = {
+        "name": "click",
+        "version": "8.1.7",
+        "index": "https://pypi.org/simple",
+        "marker": "'cli' in extras",
+        "wheels": [
+            {
+                "name": "click-8.1.7-py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/click-8.1.7-py3-none-any.whl",
+                "hashes": {"sha256": "e" * 64},
+            }
+        ],
+    }
+    doc = tomlkit.document()
+    doc["lock-version"] = "1.0"
+    doc["created-by"] = "test"
+    doc["default-groups"] = ["default"]
+    doc["dependency-groups"] = []
+    doc["extras"] = ["cli"]
+    doc["packages"] = [
+        dict(CLEAN_INDEX_PKG, marker="'default' in dependency_groups"),
+        extra_pkg,
+    ]
+    (tmp_path / "pylock.toml").write_text(tomlkit.dumps(doc), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    monkeypatch.delenv("PIPENV_LOCKFILE", raising=False)
+    monkeypatch.setenv("PIPENV_IGNORE_VIRTUALENVS", "1")
+    monkeypatch.setenv("PIPENV_DONT_LOAD_ENV", "1")
+
+
+def test_sbom_command_extras_reads_pylock_when_lock_format_both(
+    tmp_path, monkeypatch, capsys
+):
+    from pipenv.cli import cli
+
+    _setup_project_with_both_locks(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "sbom", "--extras", "cli"])
+
+    assert cli() == 0
+    payload = capsys.readouterr().out
+    validate_1_6(payload)
+    bom = json.loads(payload)
+    assert {c["name"] for c in bom["components"]} == {"click", "six"}
+
+
+def test_verify_command_extras_reads_pylock_when_lock_format_both(
+    tmp_path, monkeypatch, capsys
+):
+    from pipenv.cli import cli
+
+    _setup_project_with_both_locks(tmp_path, monkeypatch)
+    wheelhouse = tmp_path / "wheels"
+    wheelhouse.mkdir()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["pipenv", "verify", "--artifacts", str(wheelhouse), "--extras", "cli"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli()
+    assert exc.value.code == 1
+    statuses = {line.split(" (", 1)[0] for line in capsys.readouterr().err.splitlines()}
+    assert "six==1.11.0: missing" in statuses
+    assert "click==8.1.7: missing" in statuses
