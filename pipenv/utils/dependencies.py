@@ -2283,18 +2283,20 @@ def _iter_requirements_lines(path, session, including=()):
     """Yield ``(path, line number, line)`` for a requirements file, following the
     files it includes with ``-r`` and ``-c`` in the order pip reads them.
 
-    The lines are raw: an index URL keeps its ``${VAR}`` references for the Pipfile.
+    Continued lines are joined and keep the number of their first line. Variables are
+    not expanded: an index URL keeps its ``${VAR}`` references for the Pipfile.
     """
     from pipenv.patched.pip._internal.req.req_file import (
         SCHEME_RE,
         OptionParsingError,
         get_file_content,
         get_line_parser,
+        join_lines,
         preprocess,
     )
 
     _, contents = get_file_content(path, session)
-    for lineno, line in enumerate(contents.split("\n"), start=1):
+    for lineno, line in join_lines(enumerate(contents.splitlines(), start=1)):
         line = line.strip()
         if not _NESTED_REQUIREMENTS_RE.match(line):
             yield path, lineno, line

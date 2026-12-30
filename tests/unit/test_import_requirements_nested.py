@@ -39,6 +39,8 @@ def import_files(project, tmp_path, **files):
         "--requirement=base.txt  # shared",
         "-r ${REQUIREMENTS_NAME}.txt",
         "-c base.txt",
+        "-r base\\\n.txt",
+        "-r \\\n  base.txt",
     ],
 )
 def test_index_of_included_file_is_imported(project, tmp_path, monkeypatch, include):
@@ -82,9 +84,25 @@ def test_credentials_of_included_index_stay_unexpanded(project, tmp_path, monkey
     assert "s3cret" not in pipfile
 
 
-def test_malformed_index_names_the_included_file(project, tmp_path):
+@pytest.mark.parametrize("base", ["delta\n-i\n", "delta\n--index-url \\\n\n"])
+def test_malformed_index_names_the_included_file(project, tmp_path, base):
     with pytest.raises(RequirementsIndexError, match=r"base\.txt:2: "):
-        import_files(project, tmp_path, root="-r base.txt\n", base="delta\n-i\n")
+        import_files(project, tmp_path, root="-r base.txt\n", base=base)
+
+
+def test_continued_index_is_imported_unexpanded(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("INDEX_TOKEN", "s3cret")
+
+    data = import_files(
+        project,
+        tmp_path,
+        root="-r base.txt\n",
+        base="-i \\\n  https://user:${INDEX_TOKEN}@private.example/simple\ndelta==1.0\n",
+    )
+
+    assert data["source"][1]["url"] == (
+        "https://user:${INDEX_TOKEN}@private.example/simple"
+    )
 
 
 @pytest.mark.parametrize("base", ["-r root.txt\n", "-r\n"])
