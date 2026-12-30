@@ -254,6 +254,27 @@ def _windows_uncreatable_component(part: str) -> str | None:
     return None
 
 
+def _check_link_target_components(
+    path: Path, kind: str, name: str, target: str, resolved: tuple[str, ...]
+) -> None:
+    """Reject a link whose target names a Windows-uncreatable component.
+
+    Member names are held to that rule in ``_MemberPathTracker``; a link
+    target is not a member name, so without this check a symlink to
+    ``CON`` or ``file.txt:stream`` (an alternate data stream) passes
+    inspection even though the member it spells could never land on a
+    Windows disk as named -- the device or stream is what resolves.
+    Judged on the resolved path, so ``sub/../CON`` is caught too.
+    """
+    for part in resolved:
+        uncreatable = _windows_uncreatable_component(part)
+        if uncreatable is not None:
+            raise DistributionError(
+                f"{path.name}: {kind} link {name!r} points at {target!r}, "
+                f"which has a path component {part!r} that {uncreatable}"
+            )
+
+
 def _folded_component(part: str) -> str:
     """Key a path component the way common filesystems compare it.
 
@@ -375,6 +396,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
                     f"{path.name}: wheel link {info.filename!r} points "
                     f"outside the archive root: {target!r}"
                 )
+            _check_link_target_components(path, "wheel", info.filename, target, resolved)
 
 
 def _sdist_member_candidates(names: Iterable[str]):
@@ -508,6 +530,7 @@ def _check_sdist_link_target(
         raise DistributionError(
             f"{path.name}: sdist link {name!r} points outside {expected}: {target!r}"
         )
+    _check_link_target_components(path, "sdist", name, target, resolved or ())
 
 
 def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
