@@ -281,8 +281,18 @@ _WINDOWS_RESERVED_NAMES = {
 _WINDOWS_FORBIDDEN_CHARS = frozenset('<>:"|?*')
 
 
-def _windows_uncreatable_component(part: str) -> str | None:
-    """Label a path component Windows cannot create as spelled."""
+def _uncreatable_component(part: str) -> str | None:
+    """Label a path component no common filesystem can create as spelled.
+
+    Besides the Windows rules above, every common filesystem caps one
+    component at 255 bytes (ext4, APFS) or 255 UTF-16 code units
+    (NTFS), so a component over 255 UTF-8 bytes cannot land as named
+    on the byte-counting filesystems however it is spelled -- a
+    200-character name of two-byte characters is already over.
+    """
+    size = len(part.encode("utf-8", "surrogateescape"))
+    if size > 255:
+        return f"is {size} bytes, over the 255-byte path component limit"
     for char in part:
         if char in _WINDOWS_FORBIDDEN_CHARS or ord(char) < 32:
             return f"contains {char!r}, which Windows forbids in file names"
@@ -294,24 +304,30 @@ def _windows_uncreatable_component(part: str) -> str | None:
     return None
 
 
+def _display_component(part: str) -> str:
+    """Truncate a component for an error message (it may be huge)."""
+    return part if len(part) <= 64 else part[:61] + "..."
+
+
 def _check_link_target_components(
     path: Path, kind: str, name: str, target: str, resolved: tuple[str, ...]
 ) -> None:
-    """Reject a link whose target names a Windows-uncreatable component.
+    """Reject a link whose target names an uncreatable component.
 
     Member names are held to that rule in ``_MemberPathTracker``; a link
     target is not a member name, so without this check a symlink to
-    ``CON`` or ``file.txt:stream`` (an alternate data stream) passes
-    inspection even though the member it spells could never land on a
-    Windows disk as named -- the device or stream is what resolves.
+    ``CON``, ``file.txt:stream`` (an alternate data stream), or an
+    over-255-byte component passes inspection even though the member
+    it spells could never land on disk as named.
     Judged on the resolved path, so ``sub/../CON`` is caught too.
     """
     for part in resolved:
-        uncreatable = _windows_uncreatable_component(part)
+        uncreatable = _uncreatable_component(part)
         if uncreatable is not None:
             raise DistributionError(
                 f"{path.name}: {kind} link {name!r} points at {target!r}, "
-                f"which has a path component {part!r} that {uncreatable}"
+                f"which has a path component {_display_component(part)!r} "
+                f"that {uncreatable}"
             )
 
 
@@ -445,11 +461,12 @@ class _MemberPathTracker:
         if not parts:
             return
         for part in parts:
-            uncreatable = _windows_uncreatable_component(part)
+            uncreatable = _uncreatable_component(part)
             if uncreatable is not None:
                 raise DistributionError(
                     f"{self._archive}: {self._kind} member {name!r} "
-                    f"has a path component {part!r} that {uncreatable}"
+                    f"has a path component {_display_component(part)!r} "
+                    f"that {uncreatable}"
                 )
         folded = tuple(_folded_component(part) for part in parts)
         for depth in range(1, len(folded)):
