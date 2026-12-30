@@ -140,6 +140,45 @@ jobs:
           path: test-reports/junit.xml
           retention-days: 7
 
+  tests-python-316:
+    name: Prerelease / ${{ matrix.os }} / 3.16
+    needs: [lint]
+    runs-on: ${{ matrix.os }}-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [MacOS, Ubuntu, Windows]
+    env:
+      PIPENV_DEFAULT_PYTHON_VERSION: "3.16"
+      PIPENV_NOSPIN: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.16"
+          allow-prereleases: true
+          check-latest: true
+      # The full dev environment requires cffi 2.1.1, which fails to build on 3.16.
+      - name: Install Pipenv and exercise the locked default environment
+        run: |
+          python -m pip install -e . pytest pytest-cov
+          python -m pipenv --version
+          python -m pipenv install --deploy --python=3.16
+          python -m pipenv run python -c "import sys; assert sys.version_info[:2] == (3, 16)"
+      - name: Run Python 3.16 smoke tests
+        run: >-
+          python -m pytest -q
+          tests/unit/test_cli_help.py
+          tests/unit/test_environments.py
+          tests/unit/test_distributions.py
+          tests/unit/test_lockfile.py
+          tests/unit/test_pipfile_subsystem.py
+          tests/unit/test_pure_python_backend.py
+          tests/unit/test_pure_python_provider.py
+
   tests:
     name: ${{matrix.os}} / ${{ matrix.python-version }}
     needs: [tests-smoke]
