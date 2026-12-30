@@ -361,7 +361,4 @@ marker = "'dev' in dependency_groups"
 - ✅ Local directory support (`packages.directory`)
 - ✅ Direct archive support (`packages.archive`)
 - ✅ Opt-in PEP 740 attestation identity recording (`packages.attestation-identities`)
-
-### Future Enhancements
-
-- Using locked `packages.attestation-identities` directly in `pipenv attest`
+- ✅ Verifying artifacts against locked `packages.attestation-identities` in `pipenv attest` (GitHub and GitLab.com)

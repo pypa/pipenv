@@ -912,3 +912,850 @@ def test_attest_json_enforces_publisher(tmp_path, capsys, transport):
     assert report["schema_version"] == 1
     assert report["files"][0]["path"] == str(wheel)
     assert report["counts"]["absent"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Locked attestation-identities & GitHub / GitLab verification (GH-7069)
+# ---------------------------------------------------------------------------
+
+
+def _der_utf8(text: str) -> bytes:
+    encoded = text.encode("utf-8")
+    length = len(encoded)
+    if length < 0x80:
+        header = bytes([0x0C, length])
+    else:
+        len_bytes = length.to_bytes((length.bit_length() + 7) // 8, "big")
+        header = bytes([0x0C, 0x80 | len(len_bytes)]) + len_bytes
+    return header + encoded
+
+
+def _make_fulcio_cert(
+    *,
+    san_uri: str,
+    issuer: str,
+    source_repo_uri: str | None = None,
+    build_config_uri: str | None = None,
+    source_repo_ref: str | None = None,
+    source_repo_digest: str | None = None,
+    build_trigger: str | None = None,
+):
+    """Build a real X.509 certificate carrying Fulcio OIDC extensions."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    from sigstore.verify import policy
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sigstore-test")])
+    now = datetime.datetime.now(datetime.UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(minutes=5))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.UniformResourceIdentifier(san_uri)]),
+            critical=False,
+        )
+        .add_extension(
+            x509.UnrecognizedExtension(policy.OIDCIssuer.oid, issuer.encode("utf-8")),
+            critical=False,
+        )
+        .add_extension(
+            x509.UnrecognizedExtension(policy.OIDCIssuerV2.oid, _der_utf8(issuer)),
+            critical=False,
+        )
+    )
+    if source_repo_uri is not None:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                policy.OIDCSourceRepositoryURI.oid, _der_utf8(source_repo_uri)
+            ),
+            critical=False,
+        )
+    if build_config_uri is not None:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                policy.OIDCBuildConfigURI.oid, _der_utf8(build_config_uri)
+            ),
+            critical=False,
+        )
+    if source_repo_ref is not None:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                policy.OIDCSourceRepositoryRef.oid, _der_utf8(source_repo_ref)
+            ),
+            critical=False,
+        )
+    if source_repo_digest is not None:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                policy.OIDCSourceRepositoryDigest.oid, _der_utf8(source_repo_digest)
+            ),
+            critical=False,
+        )
+    if build_trigger is not None:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                policy.OIDCBuildTrigger.oid, _der_utf8(build_trigger)
+            ),
+            critical=False,
+        )
+    return builder.sign(key, hashes.SHA256())
+
+
+class CertVerifier:
+    """Verifier that runs the real sigstore ``policy.verify(cert)`` check."""
+
+    def __init__(self, *, cert, filename, sha256, predicate=SLSA_PREDICATE):
+        self.cert = cert
+        self.filename = filename
+        self.sha256 = sha256
+        self.predicate = predicate
+        self.policies = []
+
+    def verify_dsse(self, bundle, policy):
+        self.policies.append(policy)
+        policy.verify(self.cert)
+        payload = json.dumps(
+            {
+                "predicateType": self.predicate,
+                "subject": [
+                    {
+                        "name": self.filename,
+                        "digest": {"sha256": self.sha256},
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        return "application/vnd.in-toto+json", payload
+
+
+def _write_pylock(tmp_path, content: str, filename: str = "pylock.toml") -> Path:
+    path = tmp_path / filename
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _setup_single_wheel_index(transport, wheel_name="foo-1.0-py3-none-any.whl"):
+    transport.add(
+        index_url("foo"),
+        index_document([file_entry(wheel_name, attestations=[inline_attestation()])]),
+    )
+
+
+def test_locked_github_identity_verified_by_ref_and_digest(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    # Matching via Source Repository Ref
+    ref_uri = (
+        "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    )
+    cert_ref = _make_fulcio_cert(
+        san_uri=ref_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=ref_uri,
+        source_repo_ref="refs/tags/v1.0",
+        build_trigger="release",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_ref, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+    # Matching via Source Repository Digest (commit SHA)
+    sha = "a" * 40
+    sha_uri = f"https://github.com/example/repo/.github/workflows/release.yml@{sha}"
+    cert_sha = _make_fulcio_cert(
+        san_uri=sha_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=sha_uri,
+        source_repo_digest=sha,
+        build_trigger="workflow_dispatch",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_sha, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "cert_kwargs",
+    [
+        # Wrong issuer
+        {
+            "issuer": "https://gitlab.com",
+            "source_repo_uri": "https://github.com/example/repo",
+            "build_config_uri": "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+        # Wrong repository
+        {
+            "issuer": "https://token.actions.githubusercontent.com",
+            "source_repo_uri": "https://github.com/evil/repo",
+            "build_config_uri": "https://github.com/evil/repo/.github/workflows/release.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+        # Wrong workflow
+        {
+            "issuer": "https://token.actions.githubusercontent.com",
+            "source_repo_uri": "https://github.com/example/repo",
+            "build_config_uri": "https://github.com/example/repo/.github/workflows/other.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+        # Forbidden GitHub trigger
+        {
+            "issuer": "https://token.actions.githubusercontent.com",
+            "source_repo_uri": "https://github.com/example/repo",
+            "build_config_uri": "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+            "build_trigger": "pull_request_target",
+        },
+    ],
+    ids=["wrong-issuer", "wrong-repo", "wrong-workflow", "forbidden-trigger"],
+)
+def test_locked_github_identity_mismatches_unverified(
+    tmp_path, capsys, monkeypatch, transport, cert_kwargs
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+    cert = _make_fulcio_cert(
+        san_uri=cert_kwargs["build_config_uri"],
+        **cert_kwargs,
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+
+
+def test_locked_gitlab_identity_verified_by_ref_and_digest(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitLab"
+repository = "group/sub/demo"
+workflow_filepath = "ci/release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    ref_uri = "https://gitlab.com/group/sub/demo//ci/release.yml@refs/tags/v1.0"
+    cert_ref = _make_fulcio_cert(
+        san_uri=ref_uri,
+        issuer="https://gitlab.com",
+        source_repo_uri="https://gitlab.com/group/sub/demo",
+        build_config_uri=ref_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_ref, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+    sha = "b" * 40
+    sha_uri = f"https://gitlab.com/group/sub/demo//ci/release.yml@{sha}"
+    cert_sha = _make_fulcio_cert(
+        san_uri=sha_uri,
+        issuer="https://gitlab.com",
+        source_repo_uri="https://gitlab.com/group/sub/demo",
+        build_config_uri=sha_uri,
+        source_repo_digest=sha,
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_sha, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    assert (
+        run_attest(
+            [str(wheel)],
+            publisher=None,
+            lockfile=str(pylock),
+            require_attestation=True,
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    "cert_kwargs",
+    [
+        # Wrong issuer
+        {
+            "issuer": "https://token.actions.githubusercontent.com",
+            "source_repo_uri": "https://gitlab.com/group/demo",
+            "build_config_uri": "https://gitlab.com/group/demo//.gitlab-ci.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+        # Wrong repository
+        {
+            "issuer": "https://gitlab.com",
+            "source_repo_uri": "https://gitlab.com/other/demo",
+            "build_config_uri": "https://gitlab.com/other/demo//.gitlab-ci.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+        # Wrong workflow_filepath
+        {
+            "issuer": "https://gitlab.com",
+            "source_repo_uri": "https://gitlab.com/group/demo",
+            "build_config_uri": "https://gitlab.com/group/demo//ci/other.yml@refs/tags/v1.0",
+            "source_repo_ref": "refs/tags/v1.0",
+        },
+    ],
+    ids=["wrong-issuer", "wrong-repo", "wrong-workflow"],
+)
+def test_locked_gitlab_identity_mismatches_unverified(
+    tmp_path, capsys, monkeypatch, transport, cert_kwargs
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitLab"
+repository = "group/demo"
+workflow_filepath = ".gitlab-ci.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+    cert = _make_fulcio_cert(
+        san_uri=cert_kwargs["build_config_uri"],
+        **cert_kwargs,
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+
+
+def test_explicit_gitlab_publisher_uri_exact_match_and_issuer(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    _setup_single_wheel_index(transport)
+    gitlab_uri = "https://gitlab.com/group/demo//.gitlab-ci.yml@refs/tags/v1.0"
+
+    # Matching GitLab URI + GitLab issuer succeeds
+    cert_ok = _make_fulcio_cert(san_uri=gitlab_uri, issuer="https://gitlab.com")
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_ok, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    code = run_attest([str(wheel)], publisher=gitlab_uri, require_attestation=True)
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+    # Wrong issuer (GitHub) fails even if SAN matches
+    cert_wrong_issuer = _make_fulcio_cert(
+        san_uri=gitlab_uri, issuer="https://token.actions.githubusercontent.com"
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(
+            cert=cert_wrong_issuer,
+            filename=wheel.name,
+            sha256=sha256_hex(wheel),
+        ),
+    )
+    assert run_attest([str(wheel)], publisher=gitlab_uri, require_attestation=True) == 1
+
+    # Different ref fails exact match
+    cert_wrong_ref = _make_fulcio_cert(
+        san_uri="https://gitlab.com/group/demo//.gitlab-ci.yml@refs/heads/main",
+        issuer="https://gitlab.com",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_wrong_ref, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    assert run_attest([str(wheel)], publisher=gitlab_uri, require_attestation=True) == 1
+
+
+def test_explicit_publisher_overrides_locked_identity(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "locked-org/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    # Case 1: cert matches explicit --publisher, NOT the locked identity -> verified
+    explicit_uri = (
+        "https://github.com/override-org/repo/.github/workflows/deploy.yml@refs/tags/v1.0"
+    )
+    cert_override = _make_fulcio_cert(
+        san_uri=explicit_uri,
+        issuer="https://token.actions.githubusercontent.com",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_override, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    assert (
+        run_attest(
+            [str(wheel)],
+            publisher=explicit_uri,
+            lockfile=str(pylock),
+            require_attestation=True,
+        )
+        == 0
+    )
+
+    # Case 2: cert matches locked identity, NOT explicit --publisher -> unverified
+    locked_uri = (
+        "https://github.com/locked-org/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    )
+    cert_locked = _make_fulcio_cert(
+        san_uri=locked_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/locked-org/repo",
+        build_config_uri=locked_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_locked, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=explicit_uri,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+
+
+def test_unsupported_locked_publisher_kind_reported_not_verified(
+    tmp_path, capsys, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "Google"
+email = "release-bot@example.com"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+    assert "Google" in out
+    assert "unsupported" in out.lower()
+
+
+def test_locked_package_without_identities_or_missing_is_unverified(
+    tmp_path, capsys, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+    assert "attestation-identities" in out
+
+    # Package missing from lockfile
+    other = tmp_path / "bar-2.0-py3-none-any.whl"
+    other.write_bytes(b"bar bytes")
+    code2 = run_attest(
+        [str(other)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out2, _ = capsys.readouterr()
+    assert code2 == 1
+    assert f"unverified {other}" in out2
+    assert "not found" in out2
+
+
+def test_locked_identity_discovers_project_pylock_and_selects_matching_entry(
+    tmp_path, capsys, monkeypatch, transport
+):
+    from pipenv.project import Project
+
+    wheel = write_wheel(tmp_path)
+    (tmp_path / "Pipfile").write_text('[packages]\nfoo = "*"\n', encoding="utf-8")
+    _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "2.0"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "other/repo"
+workflow = "wrong.yml"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{sha256_hex(wheel)}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    ref_uri = (
+        "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    )
+    cert = _make_fulcio_cert(
+        san_uri=ref_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=ref_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    monkeypatch.chdir(tmp_path)
+    project = Project()
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        project=project,
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+
+def test_invalid_lockfile_exits_2(tmp_path, capsys):
+    wheel = write_wheel(tmp_path)
+    missing_lock = tmp_path / "missing-pylock.toml"
+
+    code = run_attest([str(wheel)], publisher=None, lockfile=str(missing_lock))
+    _, err = capsys.readouterr()
+    assert code == 2
+    assert "pylock" in err.lower() or "lock" in err.lower()
+
+
+def test_multiple_locked_identities_any_supported_match_verifies(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "Google"
+email = "release-bot@example.com"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+
+[[packages.attestation-identities]]
+kind = "GitLab"
+repository = "group/demo"
+workflow_filepath = ".gitlab-ci.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    gitlab_uri = "https://gitlab.com/group/demo//.gitlab-ci.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=gitlab_uri,
+        issuer="https://gitlab.com",
+        source_repo_uri="https://gitlab.com/group/demo",
+        build_config_uri=gitlab_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+
+def test_locked_identity_rejects_cert_missing_ref_and_digest(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+    uri = "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=uri,
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {wheel}" in out
+
+
+def test_cli_attest_lockfile_option_wires_through_cmd_attest(
+    tmp_path, capsys, monkeypatch, transport
+):
+    from pipenv.cli.command import cmd_attest
+    from pipenv.cli.options import State, build_parser
+
+    wheel = write_wheel(tmp_path)
+    pylock = _write_pylock(
+        tmp_path,
+        """
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.attestation-identities]]
+kind = "GitLab"
+repository = "group/demo"
+workflow_filepath = ".gitlab-ci.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    gitlab_uri = "https://gitlab.com/group/demo//.gitlab-ci.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=gitlab_uri,
+        issuer="https://gitlab.com",
+        source_repo_uri="https://gitlab.com/group/demo",
+        build_config_uri=gitlab_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=sha256_hex(wheel)),
+    )
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "attest",
+            str(wheel),
+            "--lockfile",
+            str(pylock),
+            "--repository",
+            REPOSITORY,
+            "--require-attestation",
+        ]
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        cmd_attest(args, State())
+    assert excinfo.value.code == 0
+    out, _ = capsys.readouterr()
+    assert f"verified {wheel} (slsa-provenance)" in out

@@ -11,12 +11,24 @@ against lock digests. Use `pipenv attest` to check the publisher separately.
 ## Verify a publisher
 
 Install `pipenv[attest]` in the environment running Pipenv. This optional
-extra provides Sigstore. Pass the expected GitHub Actions workflow identity
-explicitly. The command queries PyPI by default and does not modify the lock.
+extra provides Sigstore. The command queries PyPI by default and does not
+modify the lock.
+
+Pass `--publisher` for an exact-match signing identity URI (a GitHub Actions
+or GitLab.com workflow URI), or omit `--publisher` to read expected
+`[[packages.attestation-identities]]` from the project's `pylock.toml` (or
+`--lockfile PATH`):
 
 ```bash
 pipenv attest dist/* --publisher "$WORKFLOW_URI" --require-attestation --json
+pipenv attest dist/* --lockfile pylock.toml --require-attestation --json
 ```
+
+When reading locked identities from `pylock.toml`, Pipenv verifies GitHub and
+GitLab.com certificates by OIDC issuer, repository and workflow (taking the
+ref or commit digest from the certificate). Unsupported publisher kinds are
+reported as `unverified`, never as `verified`. An explicit `--publisher`
+always takes precedence as an exact-match override.
 
 Reporting mode exits 0 after a completed check, even for absent or unverified
 evidence. `--require-attestation` exits 1 if any file lacks a verified signing

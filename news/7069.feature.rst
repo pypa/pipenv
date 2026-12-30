@@ -1,0 +1,1 @@
+``pipenv attest`` now reads expected ``[[packages.attestation-identities]]`` from ``pylock.toml`` (or ``--lockfile``) when ``--publisher`` is omitted, supporting GitHub and GitLab.com locked identities as well as explicit GitLab.com ``--publisher`` URIs, while reporting unsupported publisher kinds as unverified. (#7069)

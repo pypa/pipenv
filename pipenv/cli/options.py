@@ -334,8 +334,22 @@ def _add_attest_subparser(subs):
         metavar="URI",
         help=(
             "Expected signing identity URI, e.g. a GitHub Actions workflow URI "
-            "such as https://github.com/OWNER/REPO/.github/workflows/release.yml"
-            "@refs/heads/main. No default; required. " + _EXIT_CODES_HELP
+            "(https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/heads/main) "
+            "or a GitLab.com CI URI "
+            "(https://gitlab.com/GROUP/PROJECT//.gitlab-ci.yml@refs/tags/v1.0). "
+            "Overrides any identity recorded in pylock.toml; if omitted, Pipenv "
+            "reads [[packages.attestation-identities]] from pylock.toml. "
+            + _EXIT_CODES_HELP
+        ),
+    )
+    p.add_argument(
+        "--lockfile",
+        dest="lockfile",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to pylock.toml containing recorded attestation-identities "
+            "(used when --publisher is omitted)."
         ),
     )
     p.add_argument(
