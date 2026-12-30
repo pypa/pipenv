@@ -282,17 +282,14 @@ _WINDOWS_FORBIDDEN_CHARS = frozenset('<>:"|?*')
 
 
 def _uncreatable_component(part: str) -> str | None:
-    """Label a path component no common filesystem can create as spelled.
+    """Report components that violate the archive portability rules.
 
-    Besides the Windows rules above, every common filesystem caps one
-    component at 255 bytes (ext4, APFS) or 255 UTF-16 code units
-    (NTFS), so a component over 255 UTF-8 bytes cannot land as named
-    on the byte-counting filesystems however it is spelled -- a
-    200-character name of two-byte characters is already over.
+    Use a 255-byte UTF-8 limit for compatibility with filesystems such as
+    ext4. Filesystems that count UTF-16 code units may accept longer names.
     """
     size = len(part.encode("utf-8", "surrogateescape"))
     if size > 255:
-        return f"is {size} bytes, over the 255-byte path component limit"
+        return f"is {size} bytes, over the 255-byte portability limit"
     for char in part:
         if char in _WINDOWS_FORBIDDEN_CHARS or ord(char) < 32:
             return f"contains {char!r}, which Windows forbids in file names"
@@ -304,8 +301,8 @@ def _uncreatable_component(part: str) -> str | None:
     return None
 
 
-def _display_component(part: str) -> str:
-    """Truncate a component for an error message (it may be huge)."""
+def _display_path(part: str) -> str:
+    """Truncate a path or component for an error message (it may be huge)."""
     return part if len(part) <= 64 else part[:61] + "..."
 
 
@@ -325,8 +322,9 @@ def _check_link_target_components(
         uncreatable = _uncreatable_component(part)
         if uncreatable is not None:
             raise DistributionError(
-                f"{path.name}: {kind} link {name!r} points at {target!r}, "
-                f"which has a path component {_display_component(part)!r} "
+                f"{path.name}: {kind} link {_display_path(name)!r} "
+                f"points at {_display_path(target)!r}, "
+                f"which has a path component {_display_path(part)!r} "
                 f"that {uncreatable}"
             )
 
@@ -464,8 +462,8 @@ class _MemberPathTracker:
             uncreatable = _uncreatable_component(part)
             if uncreatable is not None:
                 raise DistributionError(
-                    f"{self._archive}: {self._kind} member {name!r} "
-                    f"has a path component {_display_component(part)!r} "
+                    f"{self._archive}: {self._kind} member {_display_path(name)!r} "
+                    f"has a path component {_display_path(part)!r} "
                     f"that {uncreatable}"
                 )
         folded = tuple(_folded_component(part) for part in parts)
