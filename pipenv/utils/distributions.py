@@ -326,33 +326,75 @@ def _check_link_cycles(
     resolved: dict[tuple[str, ...], tuple[str, ...]] = {}
     for name, own, _ in links:
         key = tuple(map(_folded_component, own))
-        if key in resolved:
-            continue
-        # Each iterator saves the unconsumed suffix while a link target
-        # is resolved from the archive root. Avoid recursion for long chains.
-        stack = [(key, iter(targets[key]))]
-        active = {key}
-        current: tuple[str, ...] = ()
-        while stack:
-            link, parts = stack[-1]
-            part = next(parts, None)
-            if part is None:
-                resolved[link] = current
-                active.remove(link)
-                stack.pop()
-                continue
+        _resolve_link(path, kind, name, key, targets, resolved)
 
-            current += (part,)
-            if current in active:
+
+def _resolve_link(
+    path: Path,
+    kind: str,
+    name: str,
+    key: tuple[str, ...],
+    targets: dict[tuple[str, ...], tuple[str, ...]],
+    resolved: dict[tuple[str, ...], tuple[str, ...]],
+) -> tuple[str, ...]:
+    if key in resolved:
+        return resolved[key]
+    # Each iterator saves the unconsumed suffix while a link target
+    # is resolved from the archive root. Avoid recursion for long chains.
+    stack = [(key, iter(targets[key]))]
+    active = {key}
+    current: tuple[str, ...] = ()
+    while stack:
+        link, parts = stack[-1]
+        part = next(parts, None)
+        if part is None:
+            resolved[link] = current
+            active.remove(link)
+            stack.pop()
+            continue
+
+        current += (part,)
+        if current in active:
+            raise DistributionError(
+                f"{path.name}: {kind} link {name!r} resolves in a cycle"
+            )
+        if current in resolved:
+            current = resolved[current]
+        elif current in targets:
+            active.add(current)
+            stack.append((current, iter(targets[current])))
+            current = ()
+    return resolved[key]
+
+
+def _check_hardlink_targets(
+    path: Path,
+    members: list[tarfile.TarInfo],
+    links: list[tuple[str, tuple[str, ...], tuple[str, ...]]],
+) -> None:
+    """Resolve hard links using exact names available at extraction time."""
+    if not any(member.islnk() for member in members):
+        return
+    link_targets = {name: target for name, _, target in links}
+    targets = {}
+    resolved: dict[tuple[str, ...], tuple[str, ...]] = {}
+    files = set()
+    for member in members:
+        own = _normalized_member_parts(member.name) or ()
+        if member.isreg():
+            files.add(own)
+        elif member.issym():
+            # A symlink may dangle until a hard link needs to follow it.
+            targets[own] = link_targets[member.name]
+        elif member.islnk():
+            targets[own] = link_targets[member.name]
+            target = _resolve_link(path, "sdist", member.name, own, targets, resolved)
+            if target not in files:
                 raise DistributionError(
-                    f"{path.name}: {kind} link {name!r} resolves in a cycle"
+                    f"{path.name}: sdist hard link {member.name!r} points at "
+                    f"{member.linkname!r}, which is not a regular file member "
+                    "available earlier in the archive"
                 )
-            if current in resolved:
-                current = resolved[current]
-            elif current in targets:
-                active.add(current)
-                stack.append((current, iter(targets[current])))
-                current = ()
 
 
 class _MemberPathTracker:
@@ -663,6 +705,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                                 )
                             )
                     _check_link_cycles(path, "sdist", links)
+                    _check_hardlink_targets(path, members, links)
                     return handle.read(), root
                 raise DistributionError(
                     f"{path.name}: no 'PKG-INFO' found in a top-level directory of the sdist"

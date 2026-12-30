@@ -1391,3 +1391,115 @@ def test_wheel_repeated_directory_link_accepted(tmp_path):
         _wheel_symlink(archive, "demo_pkg/a", "alias/alias/real.py")
         _wheel_symlink(archive, "demo_pkg/alias", ".")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def _make_sdist_with_members(tmp_path, members):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        for name, link_type, linkname, data in members:
+            info = tarfile.TarInfo(name)
+            info.type = link_type
+            info.linkname = linkname
+            if data is not None:
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            else:
+                archive.addfile(info)
+    return path
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # The target must already exist when the hard link is created.
+        [
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/real.py", None),
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+        ],
+        # Exact spelling is required at every step of the lookup.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/REAL.py", None),
+        ],
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "real.py", None),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/SYM", None),
+        ],
+        # An intermediate link cannot appear later either.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/sym", None),
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "real.py", None),
+        ],
+        # No member has the target name.
+        [("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/nope.py", None)],
+        # The target is a directory member.
+        [
+            ("demo_pkg-1.0.0/sub", tarfile.DIRTYPE, "", None),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/sub", None),
+        ],
+        # The target runs through a regular file member.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            (
+                "demo_pkg-1.0.0/link",
+                tarfile.LNKTYPE,
+                "demo_pkg-1.0.0/real.py/sub",
+                None,
+            ),
+        ],
+        # The target is a symlink to no member.
+        [
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "nope.py", None),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/sym", None),
+        ],
+    ],
+)
+def test_sdist_hardlink_without_file_member_rejected(tmp_path, members):
+    path = _make_sdist_with_members(tmp_path, members)
+    with pytest.raises(DistributionError, match="not a regular file member"):
+        inspect_distribution(path)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # A regular file followed by its hard link.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/real.py", None),
+        ],
+        # Through a symlink to a regular file member.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "real.py", None),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/sym", None),
+        ],
+        # Through another hard link to a regular file member.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            (
+                "demo_pkg-1.0.0/first",
+                tarfile.LNKTYPE,
+                "demo_pkg-1.0.0/real.py",
+                None,
+            ),
+            (
+                "demo_pkg-1.0.0/link",
+                tarfile.LNKTYPE,
+                "demo_pkg-1.0.0/first",
+                None,
+            ),
+        ],
+    ],
+)
+def test_sdist_hardlink_to_file_member_accepted(tmp_path, members):
+    path = _make_sdist_with_members(tmp_path, members)
+    assert inspect_distribution(path).normalized_name == "demo-pkg"
