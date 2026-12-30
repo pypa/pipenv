@@ -418,6 +418,12 @@ class Project:
             data["requires"] = {"python_version": ".".join(version.split(".")[:2])}
         if python and version and len(version.split(".")) > 2:
             data["requires"].update({"python_full_version": version})
+        elif version and Path(self.pipfile.location).name == "pyproject.toml":
+            from pipenv.patched.pip._vendor.packaging.version import Version
+
+            # A generated floor of >=3.16 excludes 3.16.0a3 itself (#7157).
+            if Version(version).is_prerelease:
+                data["requires"]["python_version"] = f">={version}"
         self.pipfile.write_toml(data)
 
     def get_or_create_lockfile(self, categories, from_pipfile=False, extras=None):

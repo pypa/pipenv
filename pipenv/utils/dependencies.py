@@ -93,15 +93,16 @@ def get_version(pipfile_entry):
 
 
 def python_version(path_to_python):
-    from pipenv.vendor.pythonfinder.utils import get_python_version
+    """Return the interpreter's full marker version, including prerelease tags."""
+    from pipenv.utils.supply_chain import SupplyChainError, probe_environment
+    from pipenv.vendor.pythonfinder.utils.path_utils import is_store_placeholder
 
-    if not path_to_python:
+    if not path_to_python or is_store_placeholder(path_to_python):
         return None
     try:
-        version = get_python_version(path_to_python)
-    except Exception:
+        return probe_environment(path_to_python)["python_full_version"]
+    except SupplyChainError:
         return None
-    return version
 
 
 def clean_pkg_version(version):

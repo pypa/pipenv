@@ -1,0 +1,1 @@
+Allow new pyproject.toml projects created on prerelease Python to install their own lock files (#7157).
