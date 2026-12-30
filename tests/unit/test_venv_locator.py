@@ -339,7 +339,7 @@ def test_which_falls_back_to_underscored_which_when_finders_empty(project_bare):
         with mock.patch.object(vl, "_which", return_value=Path("/fake/python")) as m:
             result = vl.which("python")
             assert result == Path("/fake/python")
-            m.assert_called_once_with("python")
+            m.assert_called_once_with("python", allow_global=False)
 
 
 @pytest.mark.utils
