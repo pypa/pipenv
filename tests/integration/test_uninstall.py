@@ -169,6 +169,39 @@ def test_uninstall_all_local_files(pipenv_instance_file_pypi, testsroot):
 
 @pytest.mark.install
 @pytest.mark.uninstall
+def test_uninstall_keeps_the_dependencies_of_pinned_packages(
+    pipenv_instance_pypi, tmp_path
+):
+    add_to_index(
+        tmp_path,
+        "pinnedroot",
+        "1.0",
+        requires=["pinnedleaf", "extraleaf; extra == 'fast'"],
+        extras=["fast"],
+    )
+    add_to_index(tmp_path, "pinnedleaf", "1.0")
+    add_to_index(tmp_path, "goneroot", "1.0", requires=["goneleaf", "pinnedroot[fast]"])
+    add_to_index(tmp_path, "extraleaf", "1.0")
+    add_to_index(tmp_path, "goneleaf", "1.0")
+
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        p._pipfile.install("pinnedroot", "*")
+        p._pipfile.install("goneroot", "*")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+
+        assert "extraleaf" in p.lockfile["default"]
+
+        # The new release does not need pinnedleaf, but the lock stays at 1.0.
+        # Only goneroot asked for the extra, so extraleaf goes away with it.
+        add_to_index(tmp_path, "pinnedroot", "2.0", extras=["fast"])
+        result = p.pipenv("uninstall goneroot")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["default"]["pinnedroot"]["version"] == "==1.0"
+        assert set(p.lockfile["default"]) == {"pinnedroot", "pinnedleaf"}
+
+
+@pytest.mark.uninstall
 def test_uninstall_all_dev(pipenv_instance_pypi, tmp_path):
     add_to_index(tmp_path, "app", "1.0")
     add_to_index(tmp_path, "devtool", "1.0")

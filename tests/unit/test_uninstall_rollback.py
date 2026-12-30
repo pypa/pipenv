@@ -1,5 +1,6 @@
 """``pipenv uninstall`` leaves the project files in step when it fails."""
 
+import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -8,7 +9,7 @@ from unittest import mock
 import pytest
 
 from pipenv.cli import cli
-from pipenv.exceptions import PipenvException, PipfileNotFound
+from pipenv.exceptions import PipenvCmdError, PipenvException, PipfileNotFound
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.uninstall import do_uninstall
@@ -45,6 +46,17 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "Pipfile.lock").write_bytes(LOCK)
     monkeypatch.setattr("pipenv.routines.uninstall.ensure_project", mock.Mock())
     return Project(chdir=False)
+
+
+@pytest.fixture(autouse=True)
+def graph(monkeypatch):
+    """The installed packages, as ``pipenv graph --json`` reads them."""
+    graph = mock.Mock(return_value=mock.Mock(stdout="[]"))
+    monkeypatch.setattr("pipenv.routines.uninstall.run_command", graph)
+    monkeypatch.setattr(
+        "pipenv.routines.uninstall.project_python", lambda *_, **__: sys.executable
+    )
+    return graph
 
 
 @pytest.fixture
@@ -869,3 +881,80 @@ def test_uninstall_keeps_the_pins_of_pipfile_lock_with_both_formats(
     assert project.lockfile.hash() == project.pipfile.calculate_hash()
     # A file that cannot be read is written again, so the user must hear of it.
     assert ("will be written again" in capsys.readouterr().err) == warned
+
+
+def installed(name, *requires, version="1.0", extras=()):
+    return {
+        "package": {"key": name, "package_name": name, "installed_version": version},
+        "dependencies": [{"key": dep} for dep in requires]
+        + [{"key": dep, "extra": "extra"} for dep in extras],
+    }
+
+
+def lock_packages(project, *names):
+    lock = project.lockfile.load()
+    lock["default"] = {name: {"version": "==1.0"} for name in names}
+    project.lockfile.write(lock)
+
+
+def test_uninstall_keeps_the_dependencies_of_pinned_packages(
+    project, resolve, pip_uninstall, graph
+):
+    """A newer release can drop a dependency that the locked release still needs."""
+    lock_packages(project, "six", "idna", "direct", "nested", "only-six", "nested-six")
+    graph.return_value.stdout = json.dumps(
+        [
+            installed("idna", "direct"),
+            installed("direct", "nested"),
+            installed("nested", "direct"),
+            installed("six", "only-six"),
+            installed("only-six", "nested-six"),
+        ]
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value.code == 0
+    assert set(project.lockfile.load()["default"]) == {"idna", "direct", "nested"}
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        # six may have been the only package that asked for the extra.
+        installed("idna", extras=("leftover",)),
+        installed("idna", "leftover", version="2.0"),
+        installed("unlocked", "leftover"),
+    ],
+    ids=["extra", "other-version", "not-locked"],
+)
+def test_uninstall_removes_what_the_pinned_packages_do_not_need(
+    project, resolve, pip_uninstall, graph, parent
+):
+    lock_packages(project, "six", "idna", "leftover")
+    graph.return_value.stdout = json.dumps([parent])
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value.code == 0
+    assert set(project.lockfile.load()["default"]) == {"idna"}
+
+
+@pytest.mark.parametrize(
+    "result",
+    [PipenvCmdError("graph"), RuntimeError("no location"), [mock.Mock(stdout="oops")]],
+    ids=["failed", "no-virtualenv", "not-json"],
+)
+def test_uninstall_works_when_the_installed_packages_cannot_be_read(
+    project, resolve, pip_uninstall, graph, capsys, result
+):
+    graph.side_effect = result
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(packages=("six",)))
+
+    assert caught.value.code == 0
+    assert set(project.lockfile.load()["default"]) == {"idna"}
+    assert "Cannot read the installed packages" in capsys.readouterr().err
