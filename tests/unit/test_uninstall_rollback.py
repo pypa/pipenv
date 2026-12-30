@@ -218,6 +218,56 @@ def test_failed_package_keeps_finished_all_dev(project, resolve, pip_uninstall):
     assert lock["_meta"]["hash"]["sha256"] == project.pipfile.calculate_hash()
 
 
+@pytest.mark.parametrize(
+    "section, pipfile_name, lock_name",
+    [
+        ("default", "click", "click"),
+        ("docs", "sphinx", "sphinx"),
+        ("default", "Foo.Bar", "foo-bar"),
+    ],
+    ids=["default-dependency", "custom-category", "canonical-name"],
+)
+def test_all_dev_keeps_packages_locked_in_other_sections(
+    project, pip_uninstall, capsys, section, pipfile_name, lock_name
+):
+    Path("Pipfile").write_bytes(
+        PIPFILE.replace(b'pytest = "*"', f'pytest = "*"\n"{pipfile_name}" = "*"'.encode())
+    )
+    lock = project.lockfile.load()
+    lock[section][lock_name] = {"version": "==1.0"}
+    lock["develop"][lock_name] = {"version": "==1.0"}
+    lock["_meta"] = project.lockfile.meta()
+    project.lockfile.write(lock)
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(all_dev=True))
+
+    assert caught.value.code == 0
+    pip_uninstall.assert_called_once_with(project, "pytest", system=False)
+    assert (
+        f"Keeping {pipfile_name}: another section of the lock needs it."
+        in capsys.readouterr().out.splitlines()
+    )
+    assert project.pipfile.get_section("dev-packages") == {}
+    updated_lock = project.lockfile.load()
+    assert updated_lock["develop"] == {}
+    assert updated_lock["default"] == lock["default"]
+    assert updated_lock[section] == lock[section]
+
+
+@pytest.mark.parametrize("entries", [None, 1], ids=["null", "number"])
+def test_all_dev_ignores_an_invalid_lock_section(project, pip_uninstall, entries):
+    lock = project.lockfile.load()
+    lock["docs"] = entries
+    Path("Pipfile.lock").write_text(json.dumps(lock), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as caught:
+        do_uninstall(project, RoutineContext.from_cli(all_dev=True))
+
+    assert caught.value.code == 0
+    pip_uninstall.assert_called_once_with(project, "pytest", system=False)
+
+
 def test_failed_read_after_all_dev_keeps_it(project, pip_uninstall, monkeypatch):
     lock = project.lockfile.load()
     lock["_meta"] = project.lockfile.meta()
