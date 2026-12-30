@@ -1759,3 +1759,224 @@ workflow_filepath = ".gitlab-ci.yml"
     assert excinfo.value.code == 0
     out, _ = capsys.readouterr()
     assert f"verified {wheel} (slsa-provenance)" in out
+
+
+def test_competing_locked_publishers_excludes_conflicting_sha_and_decodes_url(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    real_sha = sha256_hex(wheel)
+    wrong_sha = "0" * 64
+    pylock = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{wrong_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "wrong-org/repo"
+workflow = "wrong.yml"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+url = "https://files.example.test/packages/%66oo-1.0-py3-none-any.whl"
+hashes = {{ sha256 = "{real_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "right-org/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    right_uri = (
+        "https://github.com/right-org/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    )
+    cert_right = _make_fulcio_cert(
+        san_uri=right_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/right-org/repo",
+        build_config_uri=right_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_right, filename=wheel.name, sha256=real_sha),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+    # A certificate for the conflicting first publisher must NOT verify.
+    wrong_uri = (
+        "https://github.com/wrong-org/repo/.github/workflows/wrong.yml@refs/tags/v1.0"
+    )
+    cert_wrong = _make_fulcio_cert(
+        san_uri=wrong_uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/wrong-org/repo",
+        build_config_uri=wrong_uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert_wrong, filename=wheel.name, sha256=real_sha),
+    )
+    code2 = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out2, _ = capsys.readouterr()
+    assert code2 == 1
+    assert f"unverified {wheel}" in out2
+
+
+def test_competing_locked_publishers_digest_match_beats_filename_without_digest(
+    tmp_path, capsys, monkeypatch, transport
+):
+    wheel = write_wheel(tmp_path)
+    real_sha = sha256_hex(wheel)
+    pylock = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "filename-only/repo"
+workflow = "release.yml"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+
+[[packages.wheels]]
+hashes = {{ sha256 = "{real_sha}" }}
+
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "digest-match/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport)
+
+    uri = "https://github.com/digest-match/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/digest-match/repo",
+        build_config_uri=uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=wheel.name, sha256=real_sha),
+    )
+    code = run_attest(
+        [str(wheel)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 0
+    assert f"verified {wheel} (slsa-provenance)" in out
+
+
+@pytest.mark.parametrize(
+    "artifact_kind,lock_section",
+    [
+        (
+            "wheel",
+            """
+[[packages.wheels]]
+name = "foo-1.0-py3-none-any.whl"
+hashes = { sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }
+""",
+        ),
+        (
+            "sdist",
+            """
+[packages.sdist]
+hashes = { sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }
+""",
+        ),
+    ],
+    ids=["wheel-conflicting-sha", "sdist-conflicting-sha"],
+)
+def test_lone_conflicting_locked_entry_is_unverified(
+    tmp_path, capsys, monkeypatch, transport, artifact_kind, lock_section
+):
+    artifact = (
+        write_wheel(tmp_path) if artifact_kind == "wheel" else write_sdist(tmp_path)
+    )
+    pylock = _write_pylock(
+        tmp_path,
+        f"""
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "foo"
+version = "1.0"
+{lock_section}
+[[packages.attestation-identities]]
+kind = "GitHub"
+repository = "example/repo"
+workflow = "release.yml"
+""",
+    )
+    _setup_single_wheel_index(transport, wheel_name=artifact.name)
+
+    uri = "https://github.com/example/repo/.github/workflows/release.yml@refs/tags/v1.0"
+    cert = _make_fulcio_cert(
+        san_uri=uri,
+        issuer="https://token.actions.githubusercontent.com",
+        source_repo_uri="https://github.com/example/repo",
+        build_config_uri=uri,
+        source_repo_ref="refs/tags/v1.0",
+    )
+    install_verifier(
+        monkeypatch,
+        CertVerifier(cert=cert, filename=artifact.name, sha256=sha256_hex(artifact)),
+    )
+
+    code = run_attest(
+        [str(artifact)],
+        publisher=None,
+        lockfile=str(pylock),
+        require_attestation=True,
+    )
+    out, _ = capsys.readouterr()
+    assert code == 1
+    assert f"unverified {artifact}" in out

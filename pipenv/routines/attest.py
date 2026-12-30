@@ -57,7 +57,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from importlib.util import find_spec
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.utils import err
@@ -446,12 +446,20 @@ def _artifact_entry_filename(entry):
         return name
     url = entry.get("url")
     if isinstance(url, str) and url:
-        return os.path.basename(urlparse(url).path) or None
+        return unquote(os.path.basename(urlparse(url).path)) or None
     return None
 
 
 def _package_artifact_match_score(pkg, *, filename, kind, sha256):
-    """Score how closely *pkg*'s recorded artifacts match a local file."""
+    """Score how closely *pkg*'s recorded artifacts match a local file.
+
+    Returns:
+        3: matching filename and matching SHA-256 digest
+        2: matching SHA-256 digest (filename absent or different)
+        1: matching filename with no recorded SHA-256 digest
+        0: no artifact of *kind* matched or conflicted
+       -1: recorded SHA-256 conflicts with *sha256* (excluded)
+    """
     entries = []
     if kind == "wheel":
         wheels = pkg.get("wheels")
@@ -463,17 +471,32 @@ def _package_artifact_match_score(pkg, *, filename, kind, sha256):
             entries = [sdist]
 
     best = 0
+    has_conflict = False
+    all_have_sha = bool(entries)
     for entry in entries:
-        name_match = _artifact_entry_filename(entry) == filename
+        entry_name = _artifact_entry_filename(entry)
+        name_match = entry_name == filename
         hashes = entry.get("hashes")
-        recorded_sha = hashes.get("sha256") if isinstance(hashes, dict) else None
-        sha_match = isinstance(recorded_sha, str) and recorded_sha.lower() == sha256
-        if name_match and sha_match:
-            return 3
+        raw_sha = hashes.get("sha256") if isinstance(hashes, dict) else None
+        recorded_sha = raw_sha.lower() if isinstance(raw_sha, str) and raw_sha else None
+        if recorded_sha is None:
+            all_have_sha = False
+            if name_match:
+                best = max(best, 1)
+            continue
+        if recorded_sha != sha256:
+            if name_match or kind == "sdist" or entry_name is None:
+                has_conflict = True
+            continue
         if name_match:
+            best = max(best, 3)
+        else:
             best = max(best, 2)
-        elif sha_match:
-            best = max(best, 1)
+
+    if best >= 2:
+        return -1 if has_conflict else best
+    if has_conflict or (all_have_sha and best == 0):
+        return -1
     return best
 
 
@@ -483,7 +506,8 @@ def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
     if not isinstance(packages, list):
         return None, f"package {name}=={version} not found in pylock.toml"
 
-    candidates = []
+    scored = []
+    had_conflict = False
     for pkg in packages:
         if not isinstance(pkg, dict):
             continue
@@ -491,32 +515,32 @@ def _match_locked_package(pylock, *, name, version, filename, kind, sha256):
         if not isinstance(pkg_name, str) or canonical_dist_name(pkg_name) != name:
             continue
         pkg_version = pkg.get("version")
+        score = _package_artifact_match_score(
+            pkg, filename=filename, kind=kind, sha256=sha256
+        )
         if isinstance(pkg_version, str):
             if not _versions_equal(pkg_version, version):
                 continue
-        elif (
-            _package_artifact_match_score(
-                pkg, filename=filename, kind=kind, sha256=sha256
-            )
-            == 0
-        ):
+        elif score <= 0:
+            if score < 0:
+                had_conflict = True
             continue
-        candidates.append(pkg)
+        if score < 0:
+            had_conflict = True
+            continue
+        scored.append((score, pkg))
 
-    if not candidates:
+    if not scored:
+        if had_conflict:
+            return (
+                None,
+                (
+                    f"recorded SHA-256 in pylock.toml conflicts with local file "
+                    f"for {name}=={version}"
+                ),
+            )
         return None, f"package {name}=={version} not found in pylock.toml"
-    if len(candidates) == 1:
-        return candidates[0], None
 
-    scored = [
-        (
-            _package_artifact_match_score(
-                pkg, filename=filename, kind=kind, sha256=sha256
-            ),
-            pkg,
-        )
-        for pkg in candidates
-    ]
     top_score = max(score for score, _ in scored)
     best = [pkg for score, pkg in scored if score == top_score]
     if len(best) == 1:
