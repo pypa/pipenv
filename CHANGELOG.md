@@ -1,3 +1,81 @@
+2026.20.0 (2026-12-29)
+======================
+pipenv 2026.20.0 (2026-12-29)
+=============================
+
+
+Features & Improvements
+-----------------------
+
+- Add opt-in PEP 740 attestation identity recording for ``pylock.toml`` via ``[pipenv] record_attestation_identities = true`` (or ``[tool.pipenv]`` in ``pyproject.toml``), preserving existing identities from other tools, validating ``[[packages.attestation-identities]]``, and warning when relocking adds, removes, or changes a package's claimed publisher identities.  `#7069 <https://github.com/pypa/pipenv/issues/7069>`_
+- Set ``PIPENV_VENV_IN_RAM=1`` to use a disposable virtual environment on Linux tmpfs.
+  An explicit RAM selection takes precedence over the project's ``.env`` file.
+  Pipenv warns when a RAM environment starts with less than 256 MiB available.
+  Set ``PIPENV_COMPILE_BYTECODE=deferred`` on any platform to skip pip's
+  install-time bytecode compilation, following the installer work in #7102.  `#7109 <https://github.com/pypa/pipenv/issues/7109>`_
+
+Bug Fixes
+---------
+
+- Pipenv commands no longer fail with an ``OSError`` traceback when the current directory or one of its parents contains an entry that cannot be accessed, such as a stale mount or a socket on Windows.
+- Reject wheels whose members or symlink targets escape the archive
+  root during ``inspect_distribution``, matching the sdist member
+  checks: ``..`` segments, absolute or drive-letter paths, and
+  backslash spellings no longer pass publish/build inspection.
+- When a Pipfile script extends its ``PATH`` with ``$PATH`` or ``${PATH}``,
+  child processes can now find executables on the inherited path.
+  This also applies to individual steps in a list of commands.
+- When a command in a Pipfile script list sets its own ``PATH``, ``pipenv run`` now
+  looks for the executable of that step there first, and then on the original path.
+  Following commands still use the original path unless they override it.
+- ``inspect_distribution`` now rejects sdist members and link targets
+  that escape the top-level directory through ``..`` segments,
+  including a second root beside a legacy root-level ``PKG-INFO``
+  in zip sdists.
+- ``inspect_distribution`` now rejects sdists whose top-level directory
+  names a different project or version than their ``PKG-INFO`` metadata,
+  mirroring the wheel ``.dist-info`` identity check.
+- ``inspect_distribution`` now rejects wheels and sdists carrying two
+  content members that land on the same normalized path, where extraction
+  would keep whichever copy is written last.
+  Repeated directory entries remain valid (#7108).
+- ``pipenv graph`` no longer lists the dependencies of ``wheel`` and the other packages it leaves out under the package printed before them.
+  It also no longer breaks long lines when the output is piped to a file or another command.
+- ``pipenv upgrade --all`` and ``pipenv upgrade --categories "packages dev-packages"`` update the ``default`` section of the lock file.
+  Before, the old pins stayed there under the hash of the new Pipfile, so ``pipenv verify`` reported the lock as up to date.
+- Reuse hash-verified prefetched wheels during locked installs by advertising
+  them through a local package index. Keep the configured index available
+  for source distributions and wheels that prefetch could not supply.
+  When a lock entry has one compatible wheel, install it directly from the
+  prefetch directory and fall back to the configured index on failure.
+  Installs with custom ``--extra-pip-args`` keep the original pip invocation
+  so options such as ``--target`` and ``--report`` apply to the entire batch (#7102).  `#2027-prefetch <https://github.com/pypa/pipenv/issues/2027-prefetch>`_
+- ``pipenv install``, ``pipenv sync`` and ``pipenv uninstall`` use the ``--extras`` option again.
+  It was accepted but ignored since 2026.5.0, so the extra categories were not installed.
+  ``pipenv install --dev`` also installs the categories named with ``--extras`` or ``--categories``.  `#6034 <https://github.com/pypa/pipenv/issues/6034>`_
+- Honor ``--resolver`` when updating the lock after adding a package with ``pipenv install``.  `#7099 <https://github.com/pypa/pipenv/issues/7099>`_
+- ``pipenv uninstall --skip-lock`` no longer resolves dependencies
+  or removes packages from ``Pipfile.lock`` and ``pylock.toml``.  `#7113 <https://github.com/pypa/pipenv/issues/7113>`_
+- Serialize writes to the per-process benchmark journal so simultaneous downloads
+  can record their timing events without racing each other (#7102).  `#benchmark-journal <https://github.com/pypa/pipenv/issues/benchmark-journal>`_
+
+Improved Documentation
+----------------------
+
+- Correct the Pipfile examples for command sequences, Python calls and
+  environment variables in the scripts and advanced usage guides.
+- Fix the multiline examples and second parameter name in the ``is_url_equal`` docstring.  `#7104 <https://github.com/pypa/pipenv/issues/7104>`_
+
+Relates to dev process changes
+------------------------------
+
+- Add opt-in, sanitized phase diagnostics to the package-manager benchmark
+  while preserving its existing timing artifacts and CI job policy.
+- Defer bytecode compilation for disposable test installs in CI
+  and use tmpfs for Linux test virtual environments when available (#7109).
+- Use RAM-backed pip and Pipenv package caches when available on hosted
+  Windows CI runners (#7110).
+
 2026.19.0 (2026-12-28)
 ======================
 pipenv 2026.19.0 (2026-12-28)

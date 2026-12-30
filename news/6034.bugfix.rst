@@ -1,3 +1,0 @@
-``pipenv install``, ``pipenv sync`` and ``pipenv uninstall`` use the ``--extras`` option again.
-It was accepted but ignored since 2026.5.0, so the extra categories were not installed.
-``pipenv install --dev`` also installs the categories named with ``--extras`` or ``--categories``.

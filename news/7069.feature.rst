@@ -1,1 +1,0 @@
-Add opt-in PEP 740 attestation identity recording for ``pylock.toml`` via ``[pipenv] record_attestation_identities = true`` (or ``[tool.pipenv]`` in ``pyproject.toml``), preserving existing identities from other tools, validating ``[[packages.attestation-identities]]``, and warning when relocking adds, removes, or changes a package's claimed publisher identities.
