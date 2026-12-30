@@ -1184,3 +1184,54 @@ def test_sdist_empty_link_target_rejected(tmp_path, link_type):
         archive.addfile(link)
     with pytest.raises(DistributionError, match="empty target"):
         inspect_distribution(path)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "../CON",
+        "../con.py",
+        "../file.txt:stream",
+        "../trailing.",
+        "../trailing ",
+        "../a<b.py",
+        # Judged on the resolved path, not the spelling.
+        "sub/../../CON",
+    ],
+)
+def test_wheel_windows_uncreatable_link_target_rejected(tmp_path, target):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg/link")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        archive.writestr(entry, target)
+    with pytest.raises(DistributionError, match="path component"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize(
+    ("link_type", "target"),
+    [
+        (tarfile.SYMTYPE, "CON"),
+        (tarfile.SYMTYPE, "file.txt:stream"),
+        (tarfile.SYMTYPE, "trailing."),
+        (tarfile.LNKTYPE, "demo_pkg-1.0.0/CON"),
+        (tarfile.LNKTYPE, "demo_pkg-1.0.0/a|b.py"),
+    ],
+)
+def test_sdist_windows_uncreatable_link_target_rejected(tmp_path, link_type, target):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        link = tarfile.TarInfo("demo_pkg-1.0.0/link")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="path component"):
+        inspect_distribution(path)
