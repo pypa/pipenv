@@ -748,3 +748,74 @@ def test_same_pin_different_sources_keep_separate_evidence(tmp_path):
     assert check_policy(
         [entries["url"]], Policy(allow_sources=["https://pypi.org/simple"])
     )
+
+
+def test_project_extras_uses_pylock_when_both_locks_exist(tmp_path):
+    from types import SimpleNamespace
+
+    pipfile_lock = _pipfile_lock(
+        tmp_path,
+        {"requests": {"version": "==2.31.0", "hashes": ["sha256:" + "1" * 64]}},
+    )
+    extra_pkg = dict(INDEX_PKG, name="click", version="8.1.7", marker="'cli' in extras")
+    pylock = write_pylock(
+        tmp_path,
+        [dict(INDEX_PKG, marker="'default' in dependency_groups"), extra_pkg],
+        extras=["cli"],
+    )
+    project = SimpleNamespace(
+        lockfile=SimpleNamespace(
+            location=str(pipfile_lock),
+            pylock_location=str(pylock),
+            pylock_is_primary=False,
+            uses_pylock=True,
+        )
+    )
+    with_extras = select_inventory(project=project, extras=["cli"], environment=PY312)
+    assert [e.name for e in with_extras.entries] == ["click", "six"]
+    without_extras = select_inventory(project=project, environment=PY312)
+    assert [e.name for e in without_extras.entries] == ["requests"]
+
+
+def test_project_extras_rejects_pipfile_lock_when_pylock_unused(tmp_path):
+    from types import SimpleNamespace
+
+    pipfile_lock = _pipfile_lock(
+        tmp_path,
+        {"six": {"version": "==1.11.0", "hashes": ["sha256:" + "a" * 64]}},
+    )
+    pylock = write_pylock(
+        tmp_path,
+        [dict(INDEX_PKG, name="click", version="8.1.7", marker="'cli' in extras")],
+        extras=["cli"],
+    )
+    project = SimpleNamespace(
+        lockfile=SimpleNamespace(
+            location=str(pipfile_lock),
+            pylock_location=str(pylock),
+            pylock_is_primary=False,
+            uses_pylock=False,
+        )
+    )
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(project=project, extras=["cli"], environment=PY312)
+    message = str(exc.value)
+    assert "Pipfile.lock" in message
+    assert "cli" in message
+    assert "pylock.toml" in message
+
+
+def test_pipfile_lock_path_rejects_extras_but_allows_empty(tmp_path):
+    path = _pipfile_lock(
+        tmp_path,
+        {"six": {"version": "==1.11.0", "hashes": ["sha256:" + "a" * 64]}},
+    )
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(lock_path=path, extras=["cli"], environment=PY312)
+    message = str(exc.value)
+    assert "Pipfile.lock" in message
+    assert "cli" in message
+    assert "pylock.toml" in message
+
+    inventory = select_inventory(lock_path=path, extras=[], environment=PY312)
+    assert [e.name for e in inventory.entries] == ["six"]

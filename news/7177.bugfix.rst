@@ -1,0 +1,3 @@
+Read extras from ``pylock.toml`` for ``pipenv sbom --extras`` and
+``pipenv verify --artifacts --extras`` with ``lock_format = "both"``, and
+fail instead of leaving them out when the lock read is a ``Pipfile.lock``.
