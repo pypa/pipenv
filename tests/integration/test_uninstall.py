@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.utils.pylock import PylockFile
 from pipenv.utils.shell import temp_environ
 from tests.integration.package_fixtures import add_to_index
 
@@ -490,3 +491,83 @@ atomicwrites = "*"
         assert c.returncode == 0
         # uninstall --all should not remove packages from Pipfile
         assert list(p.pipfile["packages"].keys()) == ["colorama", "atomicwrites"]
+
+
+@pytest.mark.install
+@pytest.mark.uninstall
+@pytest.mark.parametrize(
+    "app_dev, pin_dev", [(False, False), (False, True), (True, False)]
+)
+def test_uninstall_keeps_a_required_package(
+    pipenv_instance_pypi, tmp_path, app_dev, pin_dev
+):
+    add_to_index(tmp_path, "app", "1.0", requires=["shared"])
+    add_to_index(tmp_path, "shared", "1.0")
+    add_to_index(tmp_path, "unused", "1.0")
+
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        p._pipfile.install("app", "==1.0", dev=app_dev)
+        p._pipfile.install("shared", "==1.0", dev=pin_dev)
+        p._pipfile.install("unused", "==1.0", dev=pin_dev)
+        result = p.pipenv("install --dev")
+        assert result.returncode == 0, result.stderr
+
+        command = "uninstall shared unused"
+        result = p.pipenv(command + " --dev" if pin_dev else command)
+        assert result.returncode == 0, result.stderr
+        assert set(p.pipfile["packages"]) | set(p.pipfile["dev-packages"]) == {"app"}
+        assert set(p.lockfile["develop" if app_dev else "default"]) == {"app", "shared"}
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stdout
+        assert p.pipenv("run python -m pip show unused").returncode != 0
+
+
+@pytest.mark.install
+@pytest.mark.uninstall
+def test_uninstall_keeps_a_dependency_when_pyproject_relocks(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        manifest = Path(p.path) / "pyproject.toml"
+        contents = (
+            '[project]\nname = "demo"\nversion = "1.0"\n'
+            'dependencies = ["requests==2.19.1", "idna"]\n'
+            f'[[tool.pipenv.source]]\nname="local"\nurl="{p.index_url}"\nverify_ssl=true\n'
+        )
+        manifest.write_text(contents, encoding="utf-8")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+
+        # Uninstall refreshes the lock without upgrading Requests.
+        manifest.write_text(
+            contents.replace("requests==2.19.1", "requests"), encoding="utf-8"
+        )
+        result = p.pipenv("uninstall idna")
+        assert result.returncode == 0, result.stderr
+        assert "idna" not in manifest.read_text(encoding="utf-8")
+        lock = PylockFile.from_path(Path(p.path) / "pylock.toml")
+        versions = {pkg["name"]: pkg["version"] for pkg in lock.packages}
+        assert versions["requests"] != "2.19.1"
+        assert "idna" in versions
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.install
+@pytest.mark.uninstall
+@pytest.mark.parametrize("names", ["app shared", "shared app"])
+def test_uninstall_removes_both_despite_uninstalled_group(
+    pipenv_instance_pypi, tmp_path, names
+):
+    add_to_index(tmp_path, "app", "1.0", requires=["shared"])
+    add_to_index(tmp_path, "shared", "1.0")
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        p._pipfile.install("app", "==1.0")
+        p._pipfile.install("shared", "==1.0")
+        with p.pipfile_path.open("a") as f:
+            f.write('\n[docs]\napp = "==1.0"\n')
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv(f"uninstall {names}")
+        assert result.returncode == 0, result.stderr
+        assert set(p.lockfile["docs"]) == {"app", "shared"}
+        for name in ("app", "shared"):
+            assert p.pipenv(f"run python -m pip show {name}").returncode == 1

@@ -85,9 +85,10 @@ def _remove_from_pipfile_sections(
 ):
     """Remove named packages from the Pipfile and their stale lock entries.
 
-    Return normalized package names and whether the lock lost any entries.
+    Return requested names, removed direct pins and whether the lock shrank.
     """
     shortened = False
+    removed = set()
     package_names = {}
     for category in categories:
         category = get_lockfile_section_using_pipfile_category(
@@ -105,6 +106,7 @@ def _remove_from_pipfile_sections(
 
             # Remove the package from the Pipfile
             if project.pipfile.remove_package(normalized_name, category=pipfile_category):
+                removed.add(canonicalize_name(normalized_name))
                 console.print(f"Removed {normalized_name} from Pipfile.")
 
         if skip_lock or not package_args:
@@ -140,7 +142,7 @@ def _remove_from_pipfile_sections(
         except KeyError:
             pass  # No lockfile data for this category
 
-    return package_names, shortened
+    return package_names, removed, shortened
 
 
 def _remove_from_pyproject(manifest_path, pyproject_targets, package_args):
@@ -282,6 +284,26 @@ def _unused_dependencies(project: Project, locked, resolved, system=False):
             del unused[key]
         pending.extend(needed)
     return list(unused.values())
+
+
+def _still_required(project: Project, lock, removed, requested, system):
+    """Only packages staying installed can keep a dependency installed."""
+    keep: set[str] = set()
+    # Explicit requests without a direct pin still go straight to pip.
+    unconditional = {canonicalize_name(name) for name in requested} - removed
+    for section, locked in lock.items():
+        if section == "_meta" or not isinstance(locked, dict):
+            continue
+        names = {canonicalize_name(name) for name in locked} - unconditional
+        if not names & removed or any(not isinstance(v, dict) for v in locked.values()):
+            continue
+        # Walk from the other packages, using installed versions even if the
+        # lock selected newer releases. A kept dependency can itself need another.
+        unused = _unused_dependencies(
+            project, dict.fromkeys(names, {}), names - removed, system=system
+        )
+        keep.update((names & removed).difference(unused))
+    return keep
 
 
 def do_uninstall(project: Project, ctx: RoutineContext):
@@ -470,15 +492,17 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
             package_names = _remove_from_pyproject(
                 manifest_path, pyproject_targets, package_args
             )
+            removed = {canonicalize_name(name) for name in package_names.values()}
             # Refresh an existing lock before touching the environment so
             # a resolution failure rolls back both files.
             if package_names and not policy.skip_lock and project.lockfile.any_exists:
                 do_lock(
                     project, replace(ctx, package_selection=replace(sel, categories=()))
                 )
+                lockfile_content = project.lockfile.load_primary(repair=False)
                 lock = False
         else:
-            package_names, removed_from_lock = _remove_from_pipfile_sections(
+            package_names, removed, removed_from_lock = _remove_from_pipfile_sections(
                 project,
                 lockfile_content,
                 package_args,
@@ -493,6 +517,12 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
             shortened |= removed_from_lock
             if package_args and lockfile_content:
                 write_lock(lockfile_content)
+
+        keep_installed = set()
+        if removed and not stale:
+            keep_installed = _still_required(
+                project, lockfile_content, removed, package_names.values(), system
+            )
     except BaseException:
         if can_restore:
             # A failed diagnostic read or write must not prevent rollback. Rich raises
@@ -510,6 +540,11 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
 
     # Perform uninstallation of packages and dependencies
     for package in package_names.values():
+        if canonicalize_name(package) in keep_installed:
+            console.print(
+                f"Keeping {rich_escape(str(package))}: an installed package still needs it."
+            )
+            continue
         if not _uninstall_from_environment(project, package, system=system):
             failure = True
 
