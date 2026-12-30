@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from pipenv import environments, exceptions
+from pipenv.environment import Environment
 from pipenv.patched.pip._internal.exceptions import PipError
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.routines.context import RoutineContext
@@ -1328,6 +1329,7 @@ def batch_install(
     # the interpreter pipenv itself runs under.  See #6647.
     marker_env = _target_marker_environment(project, allow_global=target.allow_global)
     filtered_deps = []
+    is_satisfied = None
     for dep, pip_line in deps_to_install:
         # Skip packages whose environment markers don't match the target
         # venv's Python environment (e.g. python_version < '3.11' when
@@ -1350,7 +1352,16 @@ def batch_install(
                 style="dim",
             )
             continue
-        if not project.environment.is_satisfied(dep):
+        if is_satisfied is None:
+            environment = project.environment
+            is_satisfied = environment.is_satisfied
+            # Custom environments may provide their own satisfaction policy.
+            if (
+                len(deps_to_install) > 1
+                and getattr(is_satisfied, "__func__", None) is Environment.is_satisfied
+            ):
+                is_satisfied = environment.satisfaction_checker()
+        if not is_satisfied(dep):
             filtered_deps.append((dep, pip_line))
     deps_to_install = filtered_deps
     search_all_sources = project.settings.get("install_search_all_sources", False)
