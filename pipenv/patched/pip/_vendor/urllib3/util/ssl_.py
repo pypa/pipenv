@@ -255,8 +255,10 @@ def create_urllib3_context(
 
     context = SSLContext(PROTOCOL_TLS_CLIENT)
     # Pipenv requires TLS 1.2 and preserves stricter system or caller policy.
-    if context.minimum_version < TLSVersion.TLSv1_2:
-        context.minimum_version = TLSVersion.TLSv1_2
+    system_minimum = context.minimum_version
+    context.minimum_version = TLSVersion.TLSv1_2
+    if system_minimum > TLSVersion.TLSv1_2:
+        context.minimum_version = system_minimum
     if ssl_minimum_version is not None and (
         ssl_minimum_version == TLSVersion.MAXIMUM_SUPPORTED
         or ssl_minimum_version > context.minimum_version
