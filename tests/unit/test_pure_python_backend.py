@@ -677,6 +677,35 @@ class TestQFPreCheckEdges:
         assert "configured index." in msg or "configured index " in msg
         assert "configured indexes" not in msg
 
+    def test_unpinned_package_does_not_fall_back_to_secondary_index(self):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        alt = "https://alt.example/simple"
+        fetcher = _FakeFetcher()
+        backend = PurePythonBackend(
+            cache=_FakeCache({(alt, "demo"): (_wheel_candidate("demo", "2.0"),)}),
+            fetcher=fetcher,
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+        )
+        request = ResolverRequest(
+            schema_version=SCHEMA_VERSION,
+            category="default",
+            packages=PackageSpecs(specs={"demo": "*"}),
+            options=ResolverOptions(),
+            sources=(
+                Source(name="pypi", url=_INDEX, verify_ssl=True),
+                Source(name="alt", url=alt, verify_ssl=True),
+            ),
+        )
+
+        with mock.patch("pipenv.resolver.backends.pure_python._drive_resolver") as drive:
+            response = backend.resolve(request)
+
+        assert fetcher.populate_calls == [[(_INDEX, "demo")]]
+        assert isinstance(response.result, ResolutionError)
+        drive.assert_not_called()
+
     def test_multi_index_uses_plural_spelling(self):
         """When more than one index is configured the error message
         uses the plural "indexes" form.  Pin this small grammatical

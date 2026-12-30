@@ -43,6 +43,18 @@ def test_index_problem_details(pipenv_instance_file_pypi, tmp_path):
                     blocked + local.source + '[packages]\nshared = "*"\n',
                     encoding="utf-8",
                 )
+                # A second source must not hide the default index's error.
+                result = project.pipenv("lock --backend pure-python")
+                assert result.returncode != 0
+                assert "Blocked by policy" in result.stderr
+                assert "Contact IT" in result.stderr
+
+                project.pipfile_path.write_text(
+                    blocked
+                    + local.source
+                    + '[packages]\nshared = {version="*", index="local"}\n',
+                    encoding="utf-8",
+                )
                 result = project.pipenv("lock --backend pure-python")
                 assert result.returncode == 0, result.stderr
                 assert "Blocked by policy" not in result.stderr

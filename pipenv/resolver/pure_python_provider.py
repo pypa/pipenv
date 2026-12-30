@@ -654,9 +654,9 @@ class PurePythonProvider(AbstractProvider):
             if manifest is None:
                 continue
             self._manifests[index_url, name] = manifest
-            # With one source the lock translator already defaults to
-            # that index. Avoid hashing every artifact just to repeat it.
-            if len(self._index_urls) > 1:
+            # The translator defaults to the first index. A package pin
+            # can select a different source even with one default URL.
+            if self._index_urls != (index_url,):
                 for cand in manifest.candidates:
                     self._provenance.setdefault(cand, index_url)
             # ``manifest.candidates`` is a tuple per
