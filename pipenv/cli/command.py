@@ -738,7 +738,7 @@ def cmd_verify(args, state):
 
 def cmd_requirements(args, state):
     from pipenv.routines.requirements import generate_requirements
-    from pipenv.utils.pylock import PylockFormatError
+    from pipenv.utils.pylock import PylockFormatError, PylockVersionError
 
     no_lock = args.no_lock
     from_pipfile = args.from_pipfile
@@ -758,7 +758,7 @@ def cmd_requirements(args, state):
             include_index=not args.exclude_index,
             pypi_mirror=state.pypi_mirror,
         )
-    except PylockFormatError as exc:
+    except (PylockFormatError, PylockVersionError) as exc:
         err.print(
             f"Error loading pylock.toml: {exc}",
             style="bold red",
