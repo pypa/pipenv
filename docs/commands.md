@@ -536,7 +536,7 @@ $ pipenv graph --reverse
 
 ## requirements
 
-The `requirements` command generates a requirements.txt file from your Pipfile.lock.
+The `requirements` command prints your locked packages in requirements.txt format. It needs a lock file (Pipfile.lock or a pylock file), unless you use `--no-lock` to read the Pipfile instead.
 
 ### Basic Usage
 
