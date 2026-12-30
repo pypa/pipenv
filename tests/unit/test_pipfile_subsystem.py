@@ -25,6 +25,7 @@ import pytest
 from pipenv.project import Project
 from pipenv.utils.pipfile import NON_CATEGORY_SECTIONS, LegacyPipfile, Pipfile
 from pipenv.utils.pipfile_models import DataValidationError
+from pipenv.vendor import tomlkit
 
 PIPFILE_BARE = """\
 [[source]]
@@ -913,3 +914,98 @@ def test_sort_pipfile_keeps_comment_when_key_is_normalized(project_sorted):
 
     lines = _package_lines(project_sorted)
     assert lines[lines.index("# build tool") + 1] == 'my-tool = "==1"'
+
+
+ANNOTATED_PIPFILE = """\
+[packages]
+# held back for the old API
+requests = "==2.0"  # see the wiki
+flask = {version = "*", extras = ["async"]}  # web
+My_Tool = "*"  # build
+zipp = "*"
+
+[dev-packages]
+"""
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize(
+    "line, before, after",
+    [
+        ("requests==2.1", 'requests = "==2.0"', 'requests = "==2.1"'),
+        (
+            "requests[socks]==2.1",
+            'requests = "==2.0"',
+            'requests = {extras = ["socks"], version = "==2.1"}',
+        ),
+        ("my-tool==1", 'My_Tool = "*"', 'my-tool = "==1"'),
+    ],
+    ids=["version", "extras", "spelling"],
+)
+def test_replaced_package_keeps_its_place_and_comments(
+    tmp_path, monkeypatch, batch, line, before, after
+):
+    path = tmp_path / "Pipfile"
+    path.write_text(ANNOTATED_PIPFILE)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    pipfile = Project(chdir=False).pipfile
+
+    if batch:
+        pipfile.add_packages_batch([(line, line)])
+    else:
+        pipfile.add_package(line, line)
+
+    assert path.read_text() == ANNOTATED_PIPFILE.replace(before, after)
+
+
+def test_replaced_package_drops_other_spellings(tmp_path, monkeypatch):
+    path = tmp_path / "Pipfile"
+    path.write_text(
+        '[packages]\nMy_Tool = "*"\nzipp = "*"\n"my.tool" = "*"\n\n[dev-packages]\n'
+    )
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+
+    Project(chdir=False).pipfile.add_package("my-tool==1", "my-tool==1")
+
+    assert path.read_text() == (
+        '[packages]\nmy-tool = "==1"\nzipp = "*"\n\n[dev-packages]\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        '[packages.requests]\nversion = "==2.0"\n\n[packages.zipp]\nversion = "*"\n',
+        '[packages]\nrequests.version = "==2.0"\nzipp = "*"\nrequests.extras = ["a"]\n',
+        '[packages]\nzipp = "*"\n\n[dev-packages]\n\n[packages.requests]\nversion = "*"\n',
+    ],
+    ids=["table", "dotted", "split-section"],
+)
+def test_replaced_package_table_becomes_one_entry(tmp_path, monkeypatch, old):
+    path = tmp_path / "Pipfile"
+    path.write_text(old)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    pipfile = Project(chdir=False).pipfile
+
+    pipfile.add_package("requests==2.1", "requests==2.1")
+
+    packages = pipfile.parsed["packages"]
+    assert set(packages) == {"requests", "zipp"}
+    assert packages["requests"] == "==2.1"
+
+
+def test_set_entry_renames_key_in_all_tomlkit_views():
+    """Guard the use of tomlkit internals: check before anything is serialized."""
+    section = tomlkit.parse('[packages]\nMy_Tool = "*"  # build\nzipp = "*"\n')[
+        "packages"
+    ]
+
+    Pipfile._set_entry(section, "my-tool", "==1")
+
+    # dict.keys() reads the stored dict, which tomlkit's own methods can bypass.
+    for view in (section, section.value):
+        assert set(dict.keys(view)) == {"my-tool", "zipp"}
+        assert dict.__getitem__(view, "my-tool") == "==1"
+        assert view["my-tool"] == "==1"
+        assert "My_Tool" not in view
+    assert section.as_string() == 'my-tool = "==1"  # build\nzipp = "*"\n'
