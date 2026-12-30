@@ -56,7 +56,8 @@ def test_generate_requirements_no_lock_without_lock(unlocked_project, capsys):
 def _requirements(tmp_path, pipfile, lock, *options):
     source = Path(__file__).resolve().parents[2]
     (tmp_path / "Pipfile").write_text(pipfile)
-    (tmp_path / "Pipfile.lock").write_text(json.dumps(lock))
+    if lock is not None:
+        (tmp_path / "Pipfile.lock").write_text(json.dumps(lock))
     env = os.environ.copy()
     env.update(
         PYTHONPATH=str(source),
@@ -70,6 +71,44 @@ def _requirements(tmp_path, pipfile, lock, *options):
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("groups", "separate_options", "combined_options"),
+    [
+        (
+            ("lint", "docs"),
+            ["--categories=lint", "--categories=docs"],
+            "--categories=lint,docs",
+        ),
+        (("default", "dev"), ["--categories=packages", "--dev-only"], "--dev"),
+    ],
+    ids=["custom", "dev"],
+)
+def test_requirements_pylock_combined_groups(
+    tmp_path, groups, separate_options, combined_options
+):
+    pipfile = "[pipenv]\nuse_pylock = true\n[packages]\n[dev-packages]\n[lint]\n[docs]\n"
+    (tmp_path / "pylock.toml").write_text(f"""
+lock-version = "1.0"
+created-by = "pipenv"
+default-groups = ["default"]
+dependency-groups = ["dev", "lint", "docs"]
+
+[[packages]]
+name = "demo"
+version = "1.0"
+marker = "'{groups[0]}' in dependency_groups and '{groups[1]}' in dependency_groups"
+
+[[packages.wheels]]
+url = "https://example.invalid/demo-1.0-py3-none-any.whl"
+hashes = {{sha256 = "{"0" * 64}"}}
+""")
+    for option in separate_options:
+        assert _requirements(tmp_path, pipfile, None, "--exclude-index", option) == []
+    assert _requirements(
+        tmp_path, pipfile, None, "--exclude-index", combined_options
+    ) == ["demo==1.0"]
 
 
 @pytest.mark.parametrize("mode", ["--from-pipfile", "--no-lock"])

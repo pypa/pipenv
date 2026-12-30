@@ -214,7 +214,16 @@ def generate_requirements(
     if not project.lockfile.any_exists:
         raise exceptions.LockfileNotFound("Pipfile.lock")
 
-    lockfile = project.lockfile.load_primary()
+    if categories:
+        selected_categories = parse_categories(categories)
+    elif dev_only:
+        selected_categories = ["develop"]
+    elif dev:
+        selected_categories = ["develop", "default"]
+    else:
+        selected_categories = ["default"]
+
+    lockfile = project.lockfile.load_primary(categories=selected_categories)
     pipfile_package_names = project.pipfile.package_names
 
     # Print index URLs first (unless excluded).
@@ -236,7 +245,7 @@ def generate_requirements(
 
     sections = []
     if categories:
-        for category in parse_categories(categories):
+        for category in selected_categories:
             lockfile_category = get_lockfile_section_using_pipfile_category(category)
             category_deps = lockfile.get(lockfile_category, {})
             if from_pipfile:
