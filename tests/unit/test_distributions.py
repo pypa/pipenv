@@ -235,6 +235,58 @@ def test_wheel_with_nested_dist_info_allowed(tmp_path):
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
 
 
+@pytest.mark.parametrize(
+    "member",
+    [
+        "sub/../other-2.0.dist-info/METADATA",
+        "sub/../other-2.0.dist-info/WHEEL",
+        "sub/../other-2.0.dist-info/",
+        "other-2.0.DIST-INFO/METADATA",
+        "other-2.0.DIST-INFO/WHEEL",
+        "other-2.0.DIST-INFO/",
+        "DEMO_PKG-1.0.0.DIST-INFO/WHEEL",
+    ],
+)
+def test_wheel_with_obfuscated_extra_dist_info_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(member, "")
+    with pytest.raises(DistributionError, match=r"multiple \.dist-info directories"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_with_slashless_unix_dir_extra_dist_info_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("other-2.0.dist-info")
+        entry.create_system = 3
+        entry.external_attr = 0o040755 << 16
+        archive.writestr(entry, "")
+    with pytest.raises(DistributionError, match=r"multiple \.dist-info directories"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_with_duplicate_normalized_metadata_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg-1.0.0.dist-info/sub/../METADATA", "")
+    with pytest.raises(DistributionError, match="multiple dist-info METADATA entries"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_with_only_uppercase_dist_info_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path, dist_info_name="demo_pkg-1.0.0.DIST-INFO")
+    with pytest.raises(DistributionError, match="METADATA"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_with_normalized_same_dist_info_allowed(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("sub/../demo_pkg-1.0.0.dist-info/entry_points.txt", "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
 def test_sdist_without_pkg_info_rejected(tmp_path):
     sdist = tmp_path / "demo_pkg-1.0.0.tar.gz"
     import io
