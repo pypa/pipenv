@@ -11,6 +11,7 @@ import pytest
 from pipenv.cli import command
 from pipenv.exceptions import PipenvException
 from pipenv.project import Project
+from pipenv.routines import update
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import do_install
 from pipenv.routines.update import _get_unlocked_names, do_update, upgrade
@@ -112,6 +113,21 @@ def resolve(monkeypatch):
     )
     monkeypatch.setattr("pipenv.routines.update.venv_resolve_deps", resolve)
     return resolve
+
+
+def lock_every_package(deps, *, pipfile_category, lockfile, **kwargs):
+    section = {"packages": "default", "dev-packages": "develop"}.get(
+        pipfile_category, pipfile_category
+    )
+    locked = {name: {"version": "==2.0"} for name in deps}
+    lockfile[section] = locked
+    return locked
+
+
+@pytest.fixture(autouse=True)
+def lock_all(monkeypatch):
+    """Resolve the full lock that a project without one gets first."""
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", lock_every_package)
 
 
 def fail_in(category, failure):
@@ -588,6 +604,67 @@ def test_dev_editable_is_added_to_dev_packages(project, resolve, tmp_path):
     assert pipfile["dev-packages"]["mylib"] == {"path": "./lib", "editable": True}
     sections = {call.kwargs["pipfile_category"] for call in resolve.call_args_list}
     assert sections == {"dev-packages"}
+
+
+@pytest.mark.parametrize(
+    "run, packages",
+    [(run_upgrade, ["six==2.0"]), (run_upgrade, []), (run_update, ["six==2.0"])],
+    ids=["upgrade-named", "upgrade-all", "update-named"],
+)
+def test_missing_lock_is_created_with_every_package(project, resolve, run, packages):
+    Path("Pipfile.lock").unlink()
+
+    run(project, packages=packages)
+
+    lock = Project(chdir=False).lockfile.load()
+    assert set(lock["default"]) == {"six", "idna"}
+    assert set(lock["docs"]) == {"sphinx"}
+    # The Pipfile's own "*" is not a locked entry.
+    entries = [*lock["default"].values(), *lock["docs"].values()]
+    assert entries == [{"version": "==2.0"}] * 3
+
+
+@both_commands
+def test_missing_lock_ignores_the_entry_being_replaced(
+    project, resolve, monkeypatch, run
+):
+    lock_all = mock.Mock(side_effect=lock_every_package)
+    monkeypatch.setattr("pipenv.utils.resolver.venv_resolve_deps", lock_all)
+    Path("Pipfile").write_bytes(PIPFILE.replace(b'six = "*"', b"six = 1.11"))
+    Path("Pipfile.lock").unlink()
+
+    run(project, packages=["six==2.0"])
+
+    default = [
+        call.args[0]
+        for call in lock_all.call_args_list
+        if call.kwargs["pipfile_category"] == "packages"
+    ]
+    assert default == [{"six": "==2.0", "idna": "*"}]
+
+
+def test_missing_lock_constrains_dev_packages_by_default(project, monkeypatch):
+    """The upgrade resolves dev-packages alone; the lock must not reuse that result."""
+    Path("Pipfile").write_text('[packages]\nidna = "==1.0"\n[dev-packages]\nsix = "*"\n')
+    Path("Pipfile.lock").unlink()
+    requests = []
+
+    def run_resolver(*, request, **kwargs):
+        requests.append(request)
+        name = "idna" if request.category == "packages" else "six"
+        return [{"name": name, "version": "==1.0"}]
+
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.venv_resolve_deps", update.venv_resolve_deps
+    )
+    monkeypatch.setattr("pipenv.utils.resolver._run_resolver_subprocess", run_resolver)
+    monkeypatch.setattr(project.venv_locator, "_which", mock.Mock(return_value="python"))
+
+    upgrade(project, packages=["six"], dev=True)
+
+    assert requests[-1].category == "dev-packages"
+    constraints = requests[-1].resolved_default_deps.entries
+    assert [entry.name for entry in constraints] == ["idna"]
 
 
 def lock_current_pipfile(project):
