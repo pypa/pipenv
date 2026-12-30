@@ -119,7 +119,8 @@ from pipenv.utils.toml import (
     tomlkit_value_to_python,
 )
 from pipenv.vendor import tomlkit
-from pipenv.vendor.tomlkit.items import Comment, SingleKey, Table, Whitespace
+from pipenv.vendor.tomlkit.container import OutOfOrderTableProxy
+from pipenv.vendor.tomlkit.items import AoT, Comment, SingleKey, Table, Whitespace
 
 DEFAULT_NEWLINES = "\n"
 
@@ -1288,12 +1289,13 @@ class Pipfile:
                 container._map[key] = new if isinstance(old, tuple) else new[0]
 
     @staticmethod
-    def _set_entry(section, normalized_name, entry):
+    def _set_entry(document, category, normalized_name, entry):
         """Set a package, in place of its old entry under any spelling of the name.
 
         A new key goes to the end of the section, away from the comments above the
         old one and without the comment on its line.
         """
+        section = document[category]
         canonical_name = canonicalize_name(normalized_name)
         old_names = [
             name for name in section.keys() if canonicalize_name(name) == canonical_name
@@ -1301,14 +1303,15 @@ class Pipfile:
         in_place = (
             old_names
             and isinstance(section, Table)
-            and not isinstance(section[old_names[0]], Table)
+            and not isinstance(section[old_names[0]], (Table, AoT, OutOfOrderTableProxy))
         )
         for name in old_names[1:] if in_place else old_names:
             if in_place:
                 Pipfile._move_comments(section.value, name, old_names[0])
-            del section[name]
+            # A split section is a proxy, which is stale after a change.
+            del document[category][name]
         if not in_place:
-            section[normalized_name] = entry
+            document[category][normalized_name] = entry
             return
         if isinstance(entry, Mapping):
             value = tomlkit.inline_table()
@@ -1333,7 +1336,7 @@ class Pipfile:
         section = parsed_pipfile.get(category, {})
         sort = self._project.settings.get("sort_pipfile")
         comments = self._category_comments(section) if sort else None
-        self._set_entry(parsed_pipfile[category], normalized_name, entry)
+        self._set_entry(parsed_pipfile, category, normalized_name, entry)
 
         if sort:
             parsed_pipfile[category] = self._sort_category(section, comments)
@@ -1394,7 +1397,7 @@ class Pipfile:
 
                 # Add to each specified category
                 for category in categories:
-                    self._set_entry(parsed_pipfile[category], normalized_name, entry)
+                    self._set_entry(parsed_pipfile, category, normalized_name, entry)
                     results.append((True, category, normalized_name))
 
             elif isinstance(package_data, dict):
@@ -1405,7 +1408,7 @@ class Pipfile:
 
                 if name and normalized_name and entry:
                     for category in categories:
-                        self._set_entry(parsed_pipfile[category], normalized_name, entry)
+                        self._set_entry(parsed_pipfile, category, normalized_name, entry)
                         results.append((True, category, normalized_name))
 
         for category, package_comments in comments.items():

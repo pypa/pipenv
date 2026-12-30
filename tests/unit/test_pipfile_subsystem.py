@@ -997,11 +997,10 @@ def test_replaced_package_table_becomes_one_entry(tmp_path, monkeypatch, old):
 
 def test_set_entry_renames_key_in_all_tomlkit_views():
     """Guard the use of tomlkit internals: check before anything is serialized."""
-    section = tomlkit.parse('[packages]\nMy_Tool = "*"  # build\nzipp = "*"\n')[
-        "packages"
-    ]
+    document = tomlkit.parse('[packages]\nMy_Tool = "*"  # build\nzipp = "*"\n')
+    section = document["packages"]
 
-    Pipfile._set_entry(section, "my-tool", "==1")
+    Pipfile._set_entry(document, "packages", "my-tool", "==1")
 
     # dict.keys() reads the stored dict, which tomlkit's own methods can bypass.
     for view in (section, section.value):
@@ -1114,3 +1113,58 @@ def test_replaced_package_keeps_comments_of_other_spellings(
     lines = [line for line in path.read_text().splitlines() if line]
     expected = f"[packages]\n{after}\n[dev-packages]"
     assert lines == [line for line in expected.splitlines() if line]
+
+
+@pytest.mark.parametrize("sort", [False, True])
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("comment", ["", "# second pin\n"])
+@pytest.mark.parametrize(
+    "other", ['"my.tool" = "*"\n', '"my.tool".version = "*"\n"my.tool".extras = ["b"]\n']
+)
+def test_replaced_package_with_several_dotted_keys_and_another_spelling(
+    tmp_path, monkeypatch, sort, batch, comment, other
+):
+    path = tmp_path / "Pipfile"
+    path.write_text(
+        '[packages]\nmy-tool.version = "*"\nmy-tool.extras = ["a"]\n'
+        f'{comment}{other}zipp = "*"\n'
+        f"\n[pipenv]\nsort_pipfile = {str(sort).lower()}\n"
+    )
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    pipfile = Project(chdir=False).pipfile
+
+    if batch:
+        pipfile.add_packages_batch([("my-tool==2.0", "my-tool==2.0")])
+    else:
+        pipfile.add_package("my-tool==2.0", "my-tool==2.0")
+
+    assert pipfile.parsed["packages"] == {"my-tool": "==2.0", "zipp": "*"}
+    assert path.read_text().count(comment) >= 1
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize(
+    "packages",
+    [
+        '[packages]\nMy_Tool.version = "*"\nMy_Tool.extras = ["a"]\nzipp = "*"\n',
+        'packages.My_Tool = "*"\npackages."my.tool" = "*"\npackages.zipp = "*"\n',
+        '[[packages.My_Tool]]\nversion = "*"\n\n[packages.zipp]\nversion = "*"\n',
+    ],
+    ids=["dotted", "split-section", "array-of-tables"],
+)
+def test_replaced_package_with_another_spelling_and_layout(
+    tmp_path, monkeypatch, batch, packages
+):
+    path = tmp_path / "Pipfile"
+    path.write_text(packages)
+    monkeypatch.setenv("PIPENV_PIPFILE", str(path))
+    pipfile = Project(chdir=False).pipfile
+
+    if batch:
+        pipfile.add_packages_batch([("my-tool==2.0", "my-tool==2.0")])
+    else:
+        pipfile.add_package("my-tool==2.0", "my-tool==2.0")
+
+    result = pipfile.parsed["packages"]
+    assert set(result) == {"my-tool", "zipp"}
+    assert result["my-tool"] == "==2.0"
