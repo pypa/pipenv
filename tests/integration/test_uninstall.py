@@ -203,7 +203,8 @@ def test_uninstall_keeps_the_dependencies_of_pinned_packages(
 
 @pytest.mark.uninstall
 def test_uninstall_all_dev(pipenv_instance_pypi, tmp_path):
-    add_to_index(tmp_path, "app", "1.0")
+    add_to_index(tmp_path, "app", "1.0", requires=["shared"])
+    add_to_index(tmp_path, "shared", "1.0")
     add_to_index(tmp_path, "devtool", "1.0")
     add_to_index(tmp_path, "devhelper", "1.0")
 
@@ -211,21 +212,24 @@ def test_uninstall_all_dev(pipenv_instance_pypi, tmp_path):
         p._pipfile.install("app", "==1.0")
         p._pipfile.install("devtool", "==1.0", dev=True)
         p._pipfile.install("devhelper", "==1.0", dev=True)
+        p._pipfile.install("shared", "==1.0", dev=True)
         result = p.pipenv("install --dev")
         assert result.returncode == 0, result.stderr
-        assert set(p.lockfile["default"]) == {"app"}
-        assert set(p.lockfile["develop"]) == {"devtool", "devhelper"}
+        default_lock = p.lockfile["default"]
+        assert set(default_lock) == {"app", "shared"}
+        assert set(p.lockfile["develop"]) == {"devtool", "devhelper", "shared"}
 
         result = p.pipenv("uninstall --all-dev")
         assert result.returncode == 0, result.stderr
         assert p.pipfile["dev-packages"] == {}
         assert p.lockfile["develop"] == {}
         assert "app" in p.pipfile["packages"]
-        assert "app" in p.lockfile["default"]
+        assert p.lockfile["default"] == default_lock
 
         check_modules = (
             "from importlib.util import find_spec; "
             "assert find_spec('app'); "
+            "assert find_spec('shared'); "
             "assert find_spec('devtool') is None; "
             "assert find_spec('devhelper') is None"
         )

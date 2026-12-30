@@ -283,8 +283,18 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
                 "Un-installing all [yellow]\\[dev-packages][/yellow]...",
                 style="bold",
             )
-            # Uninstall all dev-packages from environment
+            other_locked_packages = {
+                canonicalize_name(name)
+                for section, entries in lockfile_content.items()
+                if section not in {"_meta", "develop"} and isinstance(entries, dict)
+                for name in entries
+            }
             for package in dev_packages:
+                if canonicalize_name(package) in other_locked_packages:
+                    console.print(
+                        f"Keeping {rich_escape(str(package))}: another section of the lock needs it."
+                    )
+                    continue
                 if not _uninstall_from_environment(project, package, system=system):
                     failure = True
             # Remove the package from the Pipfile
