@@ -385,7 +385,7 @@ class VenvLocator:
 
     # ---- executable lookup -----------------------------------------------
 
-    def which(self, search):
+    def which(self, search, allow_global=False):
         """Locate ``search`` via :attr:`finders`, falling back to :meth:`_which`.
 
         Was ``Project.which`` prior to T_D.4.
@@ -393,7 +393,7 @@ class VenvLocator:
         find = operator.methodcaller("which", search)
         result = next(iter(filter(None, (find(finder) for finder in self.finders))), None)
         if not result:
-            result = self._which(search)
+            result = self._which(search, allow_global=allow_global)
         return result
 
     def python(self, system=False) -> str:

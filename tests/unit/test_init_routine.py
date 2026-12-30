@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.init import do_project_init, parse_package_list
+from pipenv.utils.virtualenv import virtualenv_scripts_dir
+from pipenv.vendor.pythonfinder import Finder
 
 
 @pytest.mark.parametrize(
@@ -74,6 +78,32 @@ def test_yes_writes_defaults_and_imports_requirements(project, tmp_path):
     assert parsed["source"][0]["url"] == proj.default_source["url"]
     assert "python_version" in parsed["requires"]
     do_install.assert_not_called()
+
+
+def test_uses_own_interpreter_without_python_on_path(project, tmp_path, monkeypatch):
+    monkeypatch.delenv("PIPENV_DEFAULT_PYTHON_VERSION")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.setattr(Finder, "which", lambda self, command: None)
+
+    do_project_init(project(), _ctx(), yes=True)
+
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert f'python_version = "{version}"' in (tmp_path / "Pipfile").read_text()
+
+
+def test_uses_active_environment_without_python_on_path(project, tmp_path, monkeypatch):
+    scripts = virtualenv_scripts_dir(tmp_path / "env")
+    scripts.mkdir(parents=True)
+    for name in ("python", "python.exe"):
+        (scripts / name).touch()
+    monkeypatch.setenv("PIPENV_ACTIVE", "1")
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "env"))
+    monkeypatch.setattr(Finder, "which", lambda self, command: None)
+
+    with mock.patch("pipenv.project.python_version", return_value="3.42.0") as version:
+        do_project_init(project(), _ctx(), yes=True)
+
+    assert Path(version.call_args.args[0]).parent == scripts
 
 
 def test_bare_python_version_is_recorded(project, tmp_path):

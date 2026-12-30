@@ -1,0 +1,1 @@
+``pipenv init`` no longer fails if it finds no ``python`` command and there is no virtualenv.
