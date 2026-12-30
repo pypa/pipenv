@@ -247,7 +247,9 @@ def test_allowlist_violation_carries_entry_name_and_detail():
     (violation,) = check_policy(entries, policy)
     assert violation.name == "six"
     assert violation.kind == "source-not-allowed"
-    assert "evil.example.com" in violation.detail
+    assert violation.detail == (
+        "source 'https://evil.example.com/simple' is not in the configured allow-source list"
+    )
 
 
 # ---------------------------------------------------------------------------

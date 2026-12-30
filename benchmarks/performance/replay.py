@@ -21,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 _PYPI = "https://pypi.org"
 _FILES = "https://files.pythonhosted.org"
 _KEEP = ("Content-Type", "Cache-Control", "ETag", "Last-Modified", "Vary")
+_RESPONSE_HEADERS = (*_KEEP, "Location", "Accept-Ranges", "Content-Range")
 _REDIRECTS = {301, 302, 303, 307, 308}
 
 
@@ -176,7 +177,17 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError("invalid path")
             entry, data, cached = index.get(key, path, accept)
             digest = entry["digest"]
-            status, headers, data = _select(entry, data, self.headers)
+            status, selected, data = _select(entry, data, self.headers)
+            # Validate the whole response before committing the status line.
+            headers = {}
+            for field in _RESPONSE_HEADERS:
+                if field in selected:
+                    value = selected[field]
+                    if not isinstance(value, str) or not re.fullmatch(
+                        r"[\t\x20-\x7e\x80-\xff]*", value
+                    ):
+                        raise ValueError("invalid response header")
+                    headers[field] = value
         except (KeyError, OSError, ValueError):
             status, headers, data = 502, {}, b""
         index.record(

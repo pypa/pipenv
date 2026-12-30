@@ -136,6 +136,36 @@ def test_capture_does_not_follow_redirect_to_other_origin(tmp_path):
     assert not (root / "index.json").exists()
 
 
+@pytest.mark.parametrize("separator", ["\r", "\n", "\r\n"])
+def test_reject_multiline_header_before_sending_response(tmp_path, separator):
+    root = tmp_path / "snapshot"
+    with _source() as origin, replay.capture(root, origin=origin) as live:
+        assert _read(live.url + "demo/")[0] == 200
+        entry = next(iter(live.entries.values()))
+        entry["headers"]["ETag"] = f'"abc"{separator}X-Extra: value'
+    with replay.replay(root, replay.snapshot_digest(root)) as frozen:
+        status, headers, body = _read(frozen.url + "demo/")
+        assert status == 502
+        assert "X-Extra" not in headers
+        assert "ETag" not in headers
+        assert not body
+        assert frozen.misses == 1
+
+
+def test_only_fixture_headers_are_replayed(tmp_path):
+    root = tmp_path / "snapshot"
+    with _source() as origin, replay.capture(root, origin=origin) as live:
+        assert _read(live.url + "demo/")[0] == 200
+        entry = next(iter(live.entries.values()))
+        entry["headers"].update({"X-Extra": "value", "Content-Length": "0"})
+    with replay.replay(root, replay.snapshot_digest(root)) as frozen:
+        status, headers, body = _read(frozen.url + "demo/")
+        assert status == 200
+        assert "X-Extra" not in headers
+        assert headers.get_all("Content-Length") == [str(len(body))]
+        assert body
+
+
 def test_verify_every_blob_before_serving(tmp_path):
     root = tmp_path / "snapshot"
     with _source() as origin, replay.capture(root, origin=origin) as index:
