@@ -174,6 +174,13 @@ def do_run(project, command, args, python=False, pypi_mirror=None, system=False)
     run_fn(*run_args, **run_kwargs)
 
 
+def _shell_exit_status(returncode):
+    """Translate a POSIX subprocess signal return code to a shell exit status."""
+    if os.name == "posix" and returncode < 0:
+        return 128 - returncode
+    return returncode
+
+
 def _run_script_sequence(script, env, verbose=False):
     """Run each sub-script in a sequence, stopping on the first failure.
 
@@ -181,8 +188,8 @@ def _run_script_sequence(script, env, verbose=False):
     replace the process), sequential commands are run via ``subprocess.run``
     so that control can return here between steps.
 
-    The process exits with the return code of the first failed command, or 0
-    if all commands succeeded.
+    The process exits with the shell status of the first failed command,
+    or 0 if all commands succeeded.
     """
     string_env = {k: str(v) for k, v in env.items() if v is not None}
     path = env.get("PATH", "")
@@ -242,7 +249,7 @@ def _run_script_sequence(script, env, verbose=False):
                 )
 
         if result.returncode != 0:
-            sys.exit(result.returncode)
+            sys.exit(_shell_exit_status(result.returncode))
 
     sys.exit(0)
 
@@ -269,7 +276,7 @@ def do_run_posix(project, script, command, env):
         cmd_args = [script.command] + expanded_args
         cmd_string = cmd_list_to_shell(cmd_args)
         result = subprocess.run(cmd_string, shell=True, env=string_env, check=False)
-        sys.exit(result.returncode)
+        sys.exit(_shell_exit_status(result.returncode))
 
 
 def do_run_nt(project, script, env):
