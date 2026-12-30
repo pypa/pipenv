@@ -1708,11 +1708,15 @@ def test_cli_attest_lockfile_option_wires_through_cmd_attest(
     tmp_path, capsys, monkeypatch, transport
 ):
     from pipenv.cli.command import cmd_attest
-    from pipenv.cli.options import State, build_parser
+    from pipenv.cli.options import build_parser, build_state
 
-    wheel = write_wheel(tmp_path)
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    monkeypatch.chdir(sub)
+    wheel = write_wheel(sub)
     pylock = _write_pylock(
-        tmp_path,
+        sub,
         """
 lock-version = "1.0"
 created-by = "pipenv"
@@ -1726,6 +1730,10 @@ kind = "GitLab"
 repository = "group/demo"
 workflow_filepath = ".gitlab-ci.yml"
 """,
+        filename="selected.toml",
+    )
+    (tmp_path / pylock.name).write_text(
+        pylock.read_text().replace("group/demo", "group/other")
     )
     _setup_single_wheel_index(transport)
 
@@ -1746,19 +1754,19 @@ workflow_filepath = ".gitlab-ci.yml"
     args = parser.parse_args(
         [
             "attest",
-            str(wheel),
+            wheel.name,
             "--lockfile",
-            str(pylock),
+            pylock.name,
             "--repository",
             REPOSITORY,
             "--require-attestation",
         ]
     )
     with pytest.raises(SystemExit) as excinfo:
-        cmd_attest(args, State())
+        cmd_attest(args, build_state(args))
     assert excinfo.value.code == 0
     out, _ = capsys.readouterr()
-    assert f"verified {wheel} (slsa-provenance)" in out
+    assert f"verified {wheel.name} (slsa-provenance)" in out
 
 
 def test_competing_locked_publishers_excludes_conflicting_sha_and_decodes_url(

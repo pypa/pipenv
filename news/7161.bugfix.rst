@@ -1,2 +1,3 @@
 Keep lockfile paths on one line in ``pipenv attest`` error messages
 so users can copy them from narrow terminals. (#7161)
+Resolve relative artifact and explicit lockfile paths from the invocation directory. (#7161)

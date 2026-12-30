@@ -1542,7 +1542,7 @@ def build_state(args):
     Performs the same validation and verbosity setup that the click callbacks
     formerly handled inline.
     """
-    state = State(chdir=getattr(args, "command", None) != "run")
+    state = State(chdir=getattr(args, "command", None) not in ("run", "attest"))
 
     # Existing API callers can still explicitly create a Pipfile. Select the
     # new CLI default before choosing a virtualenv, whose name uses this path.
