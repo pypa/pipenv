@@ -138,16 +138,15 @@ def do_update(project, ctx: RoutineContext):
                     resolver=exec_opts.resolver,
                 )
 
-    if not outdated:
-        # Finally sync packages after lock/upgrade
-        do_sync(project, sync_ctx)
-    else:
+    if outdated:
         do_outdated(
             project,
             clear=policy.clear,
             pre=policy.pre,
             pypi_mirror=target.pypi_mirror,
         )
+    elif not policy.lock_only:
+        do_sync(project, sync_ctx)
 
 
 def get_reverse_dependencies(project) -> dict[str, set[tuple[str, str]]]:

@@ -327,6 +327,7 @@ $ pipenv update --outdated
 | Option | Description |
 |--------|-------------|
 | `--outdated` | List out-of-date dependencies |
+| `--lock-only` | Update the lock file without installing the updated packages |
 | `--dev` | Update development packages |
 | `--categories` | Update packages in specified categories |
 
