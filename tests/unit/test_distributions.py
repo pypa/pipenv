@@ -641,10 +641,12 @@ def test_sdist_tarball_directory_outside_root_rejected(tmp_path):
 def test_sdist_zip_duplicate_member_rejected(tmp_path):
     sdist = _make_sdist_zip(tmp_path)
     with zipfile.ZipFile(sdist, "a") as archive:
-        archive.writestr("demo_pkg-1.0.0/demo.py", "A = 1\n")
+        archive.writestr("demo_pkg-1.0.0/Demo.py", "A = 1\n")
         archive.writestr("demo_pkg-1.0.0/./demo.py", "A = 2\n")
-    with pytest.raises(DistributionError, match="duplicate sdist member"):
+    with pytest.raises(DistributionError, match="duplicate sdist member") as exc:
         inspect_distribution(sdist)
+    for name in ("demo_pkg-1.0.0/Demo.py", "demo_pkg-1.0.0/./demo.py"):
+        assert repr(name) in str(exc.value)
 
 
 def test_sdist_top_level_escaped_name_accepted(tmp_path):
@@ -959,8 +961,10 @@ def test_wheel_case_variant_member_collision_rejected(tmp_path, members):
     with zipfile.ZipFile(wheel, "a") as archive:
         for name, data in members:
             archive.writestr(name, data)
-    with pytest.raises(DistributionError, match="duplicate|conflicting"):
+    with pytest.raises(DistributionError, match="duplicate|conflicting") as exc:
         inspect_distribution(wheel)
+    for name, _ in members:
+        assert repr(name) in str(exc.value)
 
 
 def test_wheel_case_variant_directory_entries_accepted(tmp_path):
@@ -986,8 +990,10 @@ def test_sdist_case_variant_member_collision_rejected(tmp_path):
             entry = tarfile.TarInfo(name)
             entry.size = 1
             archive.addfile(entry, io.BytesIO(b"x"))
-    with pytest.raises(DistributionError, match="duplicate sdist member"):
+    with pytest.raises(DistributionError, match="duplicate sdist member") as exc:
         inspect_distribution(path)
+    for name in ("demo_pkg-1.0.0/Foo.py", "demo_pkg-1.0.0/foo.py"):
+        assert repr(name) in str(exc.value)
 
 
 @pytest.mark.parametrize("mode", [0o104755, 0o102755, 0o106755, 0o042755])

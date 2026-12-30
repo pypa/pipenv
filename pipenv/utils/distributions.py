@@ -225,38 +225,42 @@ class _MemberPathTracker:
     file, a directory, or a parent.
     """
 
-    def __init__(self) -> None:
-        self._files: set[tuple[str, ...]] = set()
-        self._dirs: set[tuple[str, ...]] = set()
-        self._parents: set[tuple[str, ...]] = set()
+    def __init__(self, path: Path, kind: str) -> None:
+        self._archive = path.name
+        self._kind = kind
+        self._files: dict[tuple[str, ...], str] = {}
+        self._dirs: dict[tuple[str, ...], str] = {}
 
-    def conflict(self, parts: tuple[str, ...], is_dir: bool) -> str | None:
-        """Register one member; return why it conflicts, or ``None``.
-
-        Paths are keyed case-folded: on a case-insensitive filesystem
-        ``Foo`` and ``foo`` are the same path, so a file/directory pair
-        spelled with different case conflicts there exactly as an
-        identically spelled pair does everywhere.
-        """
+    def register(self, name: str, parts: tuple[str, ...], is_dir: bool) -> None:
+        """Compare normalized paths but report both original archive names."""
         if not parts:
-            return None
+            return
         folded = tuple(part.casefold() for part in parts)
         for depth in range(1, len(folded)):
-            if folded[:depth] in self._files:
-                return f"lands under file member {'/'.join(parts[:depth])!r}"
+            parent = folded[:depth]
+            if parent in self._files:
+                raise DistributionError(
+                    f"{self._archive}: conflicting {self._kind} member {name!r} "
+                    f"lands under file member {self._files[parent]!r}"
+                )
+            # Remember the first member that implied this directory.
+            self._dirs.setdefault(parent, name)
+
+        if not is_dir and folded in self._files:
+            raise DistributionError(
+                f"{self._archive}: duplicate {self._kind} member {name!r} "
+                f"lands on the same path as {self._files[folded]!r}"
+            )
+        previous = self._files.get(folded) if is_dir else self._dirs.get(folded)
+        if previous is not None:
+            raise DistributionError(
+                f"{self._archive}: conflicting {self._kind} member {name!r} "
+                f"has a file/directory conflict with {previous!r}"
+            )
         if is_dir:
-            if folded in self._files:
-                return "is a directory where a file member already lands"
-            self._dirs.add(folded)
+            self._dirs.setdefault(folded, name)
         else:
-            if folded in self._dirs:
-                return "is a file where a directory member already lands"
-            if folded in self._parents:
-                return "is a file where other members already live under it"
-            self._files.add(folded)
-        for depth in range(1, len(folded)):
-            self._parents.add(folded[:depth])
-        return None
+            self._files[folded] = name
 
 
 def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
@@ -272,8 +276,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
     inside after normalization (``demo/sub/../__init__.py``) and
     in-root symlinks are fine.
     """
-    seen: set[tuple[str, ...]] = set()
-    tracker = _MemberPathTracker()
+    tracker = _MemberPathTracker(path, "wheel")
     for info in archive.infolist():
         special = _zip_special_member(info)
         if special is not None:
@@ -292,27 +295,7 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
             raise DistributionError(
                 f"{path.name}: wheel member {info.filename!r} is outside the archive root"
             )
-        # Two members landing on the same normalized path are ambiguous:
-        # extractors keep whichever copy they write last, so the artifact
-        # that installs is not the one inspection read. Directory entries
-        # carry no content and may repeat the directory they name.
-        is_dir = _zip_is_dir(info)
-        if parts and not is_dir:
-            # Case-folded, as in _MemberPathTracker: case-variant
-            # spellings land on one path on case-insensitive
-            # filesystems, so they are duplicates there.
-            folded = tuple(part.casefold() for part in parts)
-            if folded in seen:
-                raise DistributionError(
-                    f"{path.name}: duplicate wheel member {info.filename!r} "
-                    f"lands on {'/'.join(parts)!r}, already present in the archive"
-                )
-            seen.add(folded)
-        conflict = tracker.conflict(parts, is_dir)
-        if conflict is not None:
-            raise DistributionError(
-                f"{path.name}: conflicting wheel member {info.filename!r} {conflict}"
-            )
+        tracker.register(info.filename, parts, _zip_is_dir(info))
         # Unix symlink members carry the target as content.
         if _zip_file_type(info) == stat.S_IFLNK:
             target = archive.read(info).decode("utf-8", "surrogateescape")
@@ -406,8 +389,7 @@ def _check_sdist_members(
     first, so ``root/../other/...`` cannot smuggle a second root past
     the first-segment check.
     """
-    seen: set[tuple[str, ...]] = set()
-    tracker = _MemberPathTracker()
+    tracker = _MemberPathTracker(path, "sdist")
     for name, is_dir, special, privileged in members:
         if special is not None:
             raise DistributionError(
@@ -420,16 +402,6 @@ def _check_sdist_members(
         parts = _normalized_member_parts(name)
         if parts is not None and not parts and ".." not in PurePosixPath(name).parts:
             continue
-        # As in wheels, two members landing on the same normalized path
-        # leave the extracted content to whichever copy is written last.
-        if parts and not is_dir:
-            folded = tuple(part.casefold() for part in parts)
-            if folded in seen:
-                raise DistributionError(
-                    f"{path.name}: duplicate sdist member {name!r} "
-                    f"lands on {'/'.join(parts)!r}, already present in the archive"
-                )
-            seen.add(folded)
         if root is None:
             outside = parts is None or len(parts) > 1
             expected = "the archive root"
@@ -440,11 +412,7 @@ def _check_sdist_members(
             raise DistributionError(
                 f"{path.name}: sdist member {name!r} is outside {expected}"
             )
-        conflict = tracker.conflict(parts or (), is_dir)
-        if conflict is not None:
-            raise DistributionError(
-                f"{path.name}: conflicting sdist member {name!r} {conflict}"
-            )
+        tracker.register(name, parts or (), is_dir)
 
 
 def _check_sdist_link_target(
