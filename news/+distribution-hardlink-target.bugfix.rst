@@ -1,3 +1,3 @@
-Distribution inspection now rejects an sdist hard link whose target
-does not resolve to a regular file member of the archive, since
-such a link cannot be created when the archive is extracted.
+Distribution inspection now rejects sdist hard links that do not resolve
+to an earlier regular file using exact path spelling, including intermediate
+links (PR #7141).

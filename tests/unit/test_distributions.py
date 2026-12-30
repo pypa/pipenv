@@ -1417,6 +1417,27 @@ def _make_sdist_with_members(tmp_path, members):
 @pytest.mark.parametrize(
     "members",
     [
+        # The target must already exist when the hard link is created.
+        [
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/real.py", None),
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+        ],
+        # Exact spelling is required at every step of the lookup.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/REAL.py", None),
+        ],
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "real.py", None),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/SYM", None),
+        ],
+        # An intermediate link cannot appear later either.
+        [
+            ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/sym", None),
+            ("demo_pkg-1.0.0/sym", tarfile.SYMTYPE, "real.py", None),
+        ],
         # No member has the target name.
         [("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/nope.py", None)],
         # The target is a directory member.
@@ -1450,10 +1471,10 @@ def test_sdist_hardlink_without_file_member_rejected(tmp_path, members):
 @pytest.mark.parametrize(
     "members",
     [
-        # Straight at a regular file member, named after the hard link.
+        # A regular file followed by its hard link.
         [
-            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/real.py", None),
             ("demo_pkg-1.0.0/real.py", tarfile.REGTYPE, "", b"x"),
+            ("demo_pkg-1.0.0/link", tarfile.LNKTYPE, "demo_pkg-1.0.0/real.py", None),
         ],
         # Through a symlink to a regular file member.
         [
