@@ -182,6 +182,35 @@ def _tar_special_member(member: tarfile.TarInfo) -> str | None:
     }.get(member.type, "special file")
 
 
+def _privileged_mode_label(mode: int) -> str | None:
+    """Label setuid/setgid permission bits in a unix mode, if present.
+
+    No distribution member legitimately needs to run with its owner's
+    or group's privileges, and an extractor that honours the mode bits
+    would create exactly that on disk, so inspection must not pass it.
+    """
+    labels = []
+    if mode & stat.S_ISUID:
+        labels.append("setuid")
+    if mode & stat.S_ISGID:
+        labels.append("setgid")
+    return " and ".join(labels) or None
+
+
+def _zip_privileged_member(info: zipfile.ZipInfo) -> str | None:
+    # Symlink permission bits are ignored on disk; everything else with
+    # a recorded unix mode is judged by it.
+    if _zip_file_type(info) == stat.S_IFLNK:
+        return None
+    return _privileged_mode_label(info.external_attr >> 16)
+
+
+def _tar_privileged_member(member: tarfile.TarInfo) -> str | None:
+    if not (member.isreg() or member.isdir() or member.islnk()):
+        return None
+    return _privileged_mode_label(member.mode)
+
+
 class _MemberPathTracker:
     """Track archive member paths for file/directory conflicts.
 
@@ -202,24 +231,31 @@ class _MemberPathTracker:
         self._parents: set[tuple[str, ...]] = set()
 
     def conflict(self, parts: tuple[str, ...], is_dir: bool) -> str | None:
-        """Register one member; return why it conflicts, or ``None``."""
+        """Register one member; return why it conflicts, or ``None``.
+
+        Paths are keyed case-folded: on a case-insensitive filesystem
+        ``Foo`` and ``foo`` are the same path, so a file/directory pair
+        spelled with different case conflicts there exactly as an
+        identically spelled pair does everywhere.
+        """
         if not parts:
             return None
-        for depth in range(1, len(parts)):
-            if parts[:depth] in self._files:
+        folded = tuple(part.casefold() for part in parts)
+        for depth in range(1, len(folded)):
+            if folded[:depth] in self._files:
                 return f"lands under file member {'/'.join(parts[:depth])!r}"
         if is_dir:
-            if parts in self._files:
+            if folded in self._files:
                 return "is a directory where a file member already lands"
-            self._dirs.add(parts)
+            self._dirs.add(folded)
         else:
-            if parts in self._dirs:
+            if folded in self._dirs:
                 return "is a file where a directory member already lands"
-            if parts in self._parents:
+            if folded in self._parents:
                 return "is a file where other members already live under it"
-            self._files.add(parts)
-        for depth in range(1, len(parts)):
-            self._parents.add(parts[:depth])
+            self._files.add(folded)
+        for depth in range(1, len(folded)):
+            self._parents.add(folded[:depth])
         return None
 
 
@@ -245,6 +281,12 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
                 f"{path.name}: wheel member {info.filename!r} is a {special}, "
                 "not a regular file"
             )
+        privileged = _zip_privileged_member(info)
+        if privileged is not None:
+            raise DistributionError(
+                f"{path.name}: wheel member {info.filename!r} has "
+                f"{privileged} permission bits"
+            )
         parts = _normalized_member_parts(info.filename)
         if parts is None or (not parts and ".." in PurePosixPath(info.filename).parts):
             raise DistributionError(
@@ -256,12 +298,16 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
         # carry no content and may repeat the directory they name.
         is_dir = _zip_is_dir(info)
         if parts and not is_dir:
-            if parts in seen:
+            # Case-folded, as in _MemberPathTracker: case-variant
+            # spellings land on one path on case-insensitive
+            # filesystems, so they are duplicates there.
+            folded = tuple(part.casefold() for part in parts)
+            if folded in seen:
                 raise DistributionError(
                     f"{path.name}: duplicate wheel member {info.filename!r} "
                     f"lands on {'/'.join(parts)!r}, already present in the archive"
                 )
-            seen.add(parts)
+            seen.add(folded)
         conflict = tracker.conflict(parts, is_dir)
         if conflict is not None:
             raise DistributionError(
@@ -346,7 +392,9 @@ def _normalized_member_parts(name: str) -> tuple[str, ...] | None:
 
 
 def _check_sdist_members(
-    path: Path, members: Iterable[tuple[str, bool, str | None]], root: str | None
+    path: Path,
+    members: Iterable[tuple[str, bool, str | None, str | None]],
+    root: str | None,
 ) -> None:
     """Reject sdist members outside PKG-INFO's top-level directory.
 
@@ -360,10 +408,14 @@ def _check_sdist_members(
     """
     seen: set[tuple[str, ...]] = set()
     tracker = _MemberPathTracker()
-    for name, is_dir, special in members:
+    for name, is_dir, special, privileged in members:
         if special is not None:
             raise DistributionError(
                 f"{path.name}: sdist member {name!r} is a {special}, not a regular file"
+            )
+        if privileged is not None:
+            raise DistributionError(
+                f"{path.name}: sdist member {name!r} has {privileged} permission bits"
             )
         parts = _normalized_member_parts(name)
         if parts is not None and not parts and ".." not in PurePosixPath(name).parts:
@@ -371,12 +423,13 @@ def _check_sdist_members(
         # As in wheels, two members landing on the same normalized path
         # leave the extracted content to whichever copy is written last.
         if parts and not is_dir:
-            if parts in seen:
+            folded = tuple(part.casefold() for part in parts)
+            if folded in seen:
                 raise DistributionError(
                     f"{path.name}: duplicate sdist member {name!r} "
                     f"lands on {'/'.join(parts)!r}, already present in the archive"
                 )
-            seen.add(parts)
+            seen.add(folded)
         if root is None:
             outside = parts is None or len(parts) > 1
             expected = "the archive root"
@@ -455,6 +508,7 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                                 m.name,
                                 m.isdir() or m.name.endswith("/"),
                                 _tar_special_member(m),
+                                _tar_privileged_member(m),
                             )
                             for m in members
                         ),
@@ -492,7 +546,12 @@ def _read_sdist_metadata(path: Path) -> tuple[bytes, str | None]:
                     _check_sdist_members(
                         path,
                         (
-                            (i.filename, _zip_is_dir(i), _zip_special_member(i))
+                            (
+                                i.filename,
+                                _zip_is_dir(i),
+                                _zip_special_member(i),
+                                _zip_privileged_member(i),
+                            )
                             for i in archive.infolist()
                         ),
                         root,

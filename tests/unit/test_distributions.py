@@ -939,3 +939,109 @@ def test_wheel_repeated_unix_directory_without_trailing_slash(tmp_path):
             archive.writestr(entry, "")
         archive.writestr("demo_pkg/module.py", "")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # Case-variant duplicates land on one path on a
+        # case-insensitive filesystem.
+        [("demo_pkg/Foo.py", "x"), ("demo_pkg/foo.py", "y")],
+        # Case-variant file/directory conflicts, both orders.
+        [("demo_pkg/Foo", "x"), ("demo_pkg/foo/", "")],
+        [("demo_pkg/foo/", ""), ("demo_pkg/Foo", "x")],
+        [("demo_pkg/Foo", "x"), ("demo_pkg/foo/module.py", "")],
+        [("demo_pkg/foo/module.py", ""), ("demo_pkg/Foo", "x")],
+    ],
+)
+def test_wheel_case_variant_member_collision_rejected(tmp_path, members):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="duplicate|conflicting"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_case_variant_directory_entries_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/module.py", "")
+        # A case-variant spelling of a directory other members imply
+        # names the same directory; it is not a conflict.
+        archive.writestr("DEMO_PKG/", "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_sdist_case_variant_member_collision_rejected(tmp_path):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        for name in ("demo_pkg-1.0.0/Foo.py", "demo_pkg-1.0.0/foo.py"):
+            entry = tarfile.TarInfo(name)
+            entry.size = 1
+            archive.addfile(entry, io.BytesIO(b"x"))
+    with pytest.raises(DistributionError, match="duplicate sdist member"):
+        inspect_distribution(path)
+
+
+@pytest.mark.parametrize("mode", [0o104755, 0o102755, 0o106755, 0o042755])
+def test_wheel_privileged_member_rejected(tmp_path, mode):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg/tool")
+        entry.create_system = 3
+        entry.external_attr = mode << 16
+        archive.writestr(entry, "x")
+    with pytest.raises(DistributionError, match="permission bits"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize("mode", [0o4755, 0o2755])
+def test_sdist_tarball_privileged_member_rejected(tmp_path, mode):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        entry = tarfile.TarInfo("demo_pkg-1.0.0/tool")
+        entry.size = 1
+        entry.mode = mode
+        archive.addfile(entry, io.BytesIO(b"x"))
+    with pytest.raises(DistributionError, match="permission bits"):
+        inspect_distribution(path)
+
+
+def test_sdist_zip_privileged_member_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg-1.0.0/tool")
+        entry.create_system = 3
+        entry.external_attr = 0o104755 << 16
+        archive.writestr(entry, "x")
+    with pytest.raises(DistributionError, match="permission bits"):
+        inspect_distribution(sdist)
+
+
+def test_executable_and_sticky_members_accepted(tmp_path):
+    # Plain executable bits are legitimate (console scripts), and the
+    # sticky bit on a directory is not a privilege escalation.
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        tool = zipfile.ZipInfo("demo_pkg/tool")
+        tool.create_system = 3
+        tool.external_attr = 0o100755 << 16
+        archive.writestr(tool, "x")
+        shared = zipfile.ZipInfo("demo_pkg/shared/")
+        shared.create_system = 3
+        shared.external_attr = 0o041777 << 16
+        archive.writestr(shared, "")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
