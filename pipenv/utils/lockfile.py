@@ -92,6 +92,7 @@ class Lockfile:
     def __init__(self, project):
         self._project = project
         self._resolver_files: dict = {}
+        self._extras_data: dict | None = None
         self._persist_repairs = True
         # Only retain output bytes while an upgrade can roll back.
         self.published: dict[Path, bytes] | None = None
@@ -225,7 +226,13 @@ class Lockfile:
         )
 
     def load_pylock(
-        self, categories=None, validate=False, pylock_file=None, *, environment=None
+        self,
+        categories=None,
+        validate=False,
+        pylock_file=None,
+        *,
+        environment=None,
+        extras=None,
     ):
         """Read pylock entries for the target interpreter and category selection.
 
@@ -252,6 +259,7 @@ class Lockfile:
                     expand_vars=False, apply_mirror=False
                 )
             ],
+            extras=extras,
         )
 
     @property
@@ -417,6 +425,102 @@ class Lockfile:
         key = resolver_files_key(locked.name, locked.version, locked.index)
         self._resolver_files[key] = tuple(locked.files)
 
+    def remember_extras_data(self, extras_data: dict | None) -> None:
+        """Keep resolved optional-dependency lock sections for ``pylock.toml``.
+
+        Passed out of band from ``Pipfile.lock`` content so user-defined
+        Pipfile categories (such as ``[_extras]``) never collide with internal
+        extras state. An empty dict explicitly clears previous extras; ``None``
+        lets :meth:`write` preserve existing locked extras on partial updates.
+        """
+        self._extras_data = extras_data
+
+    def _pylock_fallback_sources(self) -> list[dict]:
+        sources = self._project.sources
+        return [
+            sources.populate_source(source)
+            for source in sources.pipfile_sources(expand_vars=False, apply_mirror=False)
+        ]
+
+    def extras_for_export(self, lockfile_data, declared_extras):
+        """Read extras and artifacts from the project lock, never a previous export."""
+        path = Path(self.pylock_output_path)
+        if not path.is_file():
+            raise PylockGenerationError(
+                f"Cannot export optional dependencies without {path}. "
+                "Run 'pipenv lock' instead."
+            )
+        source = PylockFile.from_path(path)
+        recorded = lockfile_data.get("_meta", {}).get("hash", {}).get("sha256")
+        if (
+            not recorded
+            or recorded != source.pipfile_hash
+            or recorded != self._project.pipfile.calculate_hash()
+        ):
+            raise PylockGenerationError(
+                f"Pipfile.lock and {path} must both match pyproject.toml to export "
+                "optional dependencies. Run 'pipenv lock' instead."
+            )
+
+        sources = self._pylock_fallback_sources()
+        sections = source.extras_lock_sections(
+            environment=self._pylock_marker_environment(), fallback_sources=sources
+        )
+        missing = [name for name in declared_extras if name not in sections]
+        if missing:
+            raise PylockGenerationError(
+                f"{path} is missing locked optional dependencies "
+                f"({', '.join(missing)}). Run 'pipenv lock' instead."
+            )
+        return (
+            {name: sections[name] for name in declared_extras},
+            source.resolver_files_map(fallback_sources=sources),
+        )
+
+    def load_pylock_extras(self, *, environment=None, path=None) -> dict:
+        """Read locked optional-dependency sections from ``pylock.toml``."""
+        raw_path = self.pylock_location if path is None else path
+        if raw_path is None:
+            return {}
+        target = Path(raw_path)
+        if not target.exists():
+            return {}
+        pylock = PylockFile.from_path(target)
+        return pylock.extras_lock_sections(
+            environment=(
+                self._pylock_marker_environment() if environment is None else environment
+            ),
+            fallback_sources=self._pylock_fallback_sources(),
+        )
+
+    def load_pylock_resolver_files(self, *, path=None) -> dict:
+        """Read recorded artifact metadata from ``pylock.toml`` as resolver files."""
+        raw_path = self.pylock_location if path is None else path
+        if raw_path is None:
+            return {}
+        target = Path(raw_path)
+        if not target.exists():
+            return {}
+        pylock = PylockFile.from_path(target)
+        return pylock.resolver_files_map(fallback_sources=self._pylock_fallback_sources())
+
+    def apply_pyproject_pylock_metadata(self, pylock: PylockFile) -> None:
+        """Stamp ``pyproject.toml`` metadata and application-group placement on *pylock*."""
+        if Path(self._project.pipfile.location).name != "pyproject.toml":
+            return
+        from pipenv.utils.project_formats import (
+            APPLICATION_GROUP,
+            is_application_manifest,
+        )
+
+        pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
+        if APPLICATION_GROUP in pylock.dependency_groups and is_application_manifest(
+            self._project.pipfile.location
+        ):
+            # PEP 751 keeps default and optional groups disjoint.
+            pylock.dependency_groups.remove(APPLICATION_GROUP)
+            pylock.default_groups.append(APPLICATION_GROUP)
+
     def write(self, content) -> None:
         """Write out the lockfile (atomic).
 
@@ -426,9 +530,11 @@ class Lockfile:
         """
         project = self._project
         lock_format = project.settings.lock_format
-        # Resolver files belong to the lock being written now; take them so a
-        # later write() in the same process cannot reuse them (GH-6909).
+        # Resolver files and optional-dependency sections belong to the lock
+        # being written now; take them so a later write() in the same process
+        # cannot reuse them (GH-6909).
         resolver_files, self._resolver_files = self._resolver_files, {}
+        extras_data, self._extras_data = self._extras_data, None
         s = project._lockfile_encoder.encode(content)
         if lock_format == "pipfile":
             target = Path(self.location)
@@ -437,16 +543,32 @@ class Lockfile:
                 self.published[target] = written
             return
         try:
+            if (
+                extras_data is None
+                and Path(project.pipfile.location).name == "pyproject.toml"
+                and self.pylock_exists
+            ):
+                try:
+                    extras_data = self.load_pylock_extras()
+                    for key, dists in self.load_pylock_resolver_files().items():
+                        resolver_files.setdefault(key, dists)
+                except Exception:
+                    extras_data = None
+            encoded_extras = (
+                json.loads(project._lockfile_encoder.encode(extras_data))
+                if extras_data
+                else None
+            )
             pylock = PylockFile.from_lockfile(
                 lockfile_path=self.location,
                 pylock_path=self.pylock_output_path,
                 resolver_files=resolver_files,
                 # The JSON just encoded, so the data matches Pipfile.lock.
                 lockfile_data=json.loads(s),
+                extras_data=encoded_extras,
                 record_attestation_identities=project.settings.record_attestation_identities,
             )
-            if Path(project.pipfile.location).name == "pyproject.toml":
-                pylock.data["tool"]["pipenv"]["generated_from"] = "pyproject.toml"
+            self.apply_pyproject_pylock_metadata(pylock)
             # A partial upgrade can leave a stale transitive pin in develop.
             # Check the combined install before replacing either lock. Avoid
             # overwriting a dev requirement without resolving its dependents.

@@ -90,6 +90,7 @@ quick_start
 faq
 migrating
 pipfile
+authoring
 cli
 commands
 configuration

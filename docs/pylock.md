@@ -84,15 +84,23 @@ resolver_backend = "pip"
 test = "pytest -q"
 ```
 
-`pipenv install` manages `project.dependencies`. Use `--dev` for the dev group
-and `--categories docs` for the docs group. Optional distribution extras remain
-separate. Pipenv records source definitions, scripts, and interpreter settings
-under `tool.pipenv`. Its `overrides` table stores per-package index selection,
-editable flags and local paths. Other installers may ignore these extensions.
-Use `pipenv sync` to reproduce the complete environment.
+`pipenv install` manages `project.dependencies`. Use `--group` (or `--dev` /
+`--categories`) for dependency groups and `--optional` to edit
+`[project.optional-dependencies]`. `pipenv lock` resolves all declared optional
+dependencies together with `[project.dependencies]`, writing top-level `extras`
+and `'NAME' in extras` markers in `pylock.toml`. Extras are never installed
+unless requested with `--extras` on `pipenv sync` or `pipenv install`
+(including `pipenv install --deploy`). Pipenv records source definitions,
+scripts, and interpreter settings under `tool.pipenv`. Its `overrides` table
+stores per-package index selection, editable flags and local paths. Other
+installers may ignore these extensions. Use `pipenv sync` to reproduce the
+complete environment.
 
-This version requires static dependency lists. Dynamic dependencies, group
-includes and duplicate package requirements within a group require manual
+A dependency group is locked and installed with the packages of the groups it
+includes. See [authoring](authoring.md).
+
+This version requires static dependency lists. Dynamic dependencies and
+duplicate package requirements within a group's own list require manual
 conversion. Keep using the Pipfile workflow if the standard representation
 cannot express your project yet.
 
@@ -309,9 +317,9 @@ Pipenv-generated pylock.toml files follow PEP 751, but other installers differ i
 
 | Tool | Command | Notes |
 | --- | --- | --- |
-| Pipenv | `pipenv sync` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, and markers. |
-| pip | `pip install -r pylock.toml` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev`. Unpinned marker-excluded packages are omitted when Pipenv generates `pylock.toml`. |
-| uv | `uv pip install -r pylock.toml` | Use [uv 0.12.20](https://github.com/astral-sh/uv/releases/tag/0.12.20) or later. Earlier versions can silently skip default packages ([#6907](https://github.com/pypa/pipenv/issues/6907)). |
+| Pipenv | `pipenv sync` / `pipenv sync --extras cli` | Supports all pipenv-generated entries, including VCS (`packages.vcs`), local directory (`packages.directory`), and direct archive (`packages.archive`). Respects categories, dependency groups, default groups, extras, and markers. Extras are never installed unless passed via `--extras`. |
+| pip | `pip install -r pylock.toml` / `pip install -r "pylock.toml[cli]"` | Installs in hash-checking mode and cannot install VCS entries (`Can't verify hashes for these requirements because we don't have a way to hash version control repositories`). Select groups with `pip install --group pylock.toml:dev` and extras by appending `[extras]` to the lock filename (`pip install -r "pylock.toml[cli]"`). Unpinned marker-excluded packages are omitted when Pipenv generates `pylock.toml`. |
+| uv | `uv pip install -r pylock.toml` | Use [uv 0.12.20](https://github.com/astral-sh/uv/releases/tag/0.12.20) or later. Earlier versions can silently skip default packages ([#6907](https://github.com/pypa/pipenv/issues/6907)). Plain `uv pip install -r pylock.toml` installs default packages without extras; `uv pip install` does not support pip's `pylock.toml[extra]` extra-selector syntax. |
 
 To install `[packages]` with uv, omit `--group`. Pipenv lists `default` in
 [`default-groups`](https://peps.python.org/pep-0751/#default-groups) and marks

@@ -219,6 +219,9 @@ class TestCliResolverRouting:
             skip_lock=False,
             dev=False,
             extra_pip_args=(),
+            groups=[],
+            optionals=[],
+            extras=None,
         )
         return SimpleNamespace(
             resolver="custom",

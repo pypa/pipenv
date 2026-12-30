@@ -71,7 +71,7 @@ flag = true # unrelated
     [
         '[project]\ndynamic = ["dependencies"]',
         '[project]\ndependencies = ["foo", "Foo==2"]',
-        '[dependency-groups]\ndev = [{include-group="lint"}]',
+        '[dependency-groups]\ndev = [{include-group=""}]',
         "[dependency-groups]\nmy_docs=[]\nmy-docs=[]",
         '[project]\nrequires-python="invalid"',
     ],

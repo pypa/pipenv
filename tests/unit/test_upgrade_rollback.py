@@ -42,6 +42,9 @@ def run_upgrade(
 ):
     installstate = SimpleNamespace(
         all_categories=False,
+        groups=[],
+        optionals=[],
+        extras=[],
         categories=list(categories),
         pre=False,
         packages=list(packages),

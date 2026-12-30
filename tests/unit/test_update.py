@@ -724,6 +724,7 @@ def test_upgrade_of_all_categories_updates_each_lock_section():
         "packages": {"six": "==1.16.0"},
         "dev-packages": {"iniconfig": "==2.0.0"},
     }
+    project.pipfile.get_section.side_effect = project.pipfile.parsed.__getitem__
     project.lockfile.as_dict.side_effect = lambda: {
         "_meta": {},
         "default": {"six": {"version": "==1.15.0"}},
@@ -775,6 +776,7 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
             "requests": "==2.31.0",
         }
     }
+    project.pipfile.get_section.side_effect = lambda name: project.pipfile.parsed[name]
     project.lockfile.as_dict.return_value = {
         "default": {
             "django": {"version": "==4.2.1"},
@@ -835,6 +837,7 @@ def test_get_modified_pipfile_entries_compares_the_source(entry, locked, is_modi
     project = MagicMock()
     project.sources.get_default_index.return_value = {"name": "pypi"}
     project.pipfile.parsed = {"packages": {"pkg": entry}}
+    project.pipfile.get_section.side_effect = project.pipfile.parsed.__getitem__
     project.lockfile.as_dict.return_value = {"default": {"pkg": locked}}
 
     modified = get_modified_pipfile_entries(project, ["packages"])
@@ -872,6 +875,7 @@ def test_get_modified_pipfile_entries_compares_the_index_of_dev_packages(
         "packages": {"Pkg": default} if default else {},
         "dev-packages": {"pkg": dev},
     }
+    project.pipfile.get_section.side_effect = project.pipfile.parsed.__getitem__
     project.lockfile.as_dict.return_value = {
         "default": {"pkg": {"version": "==1.0", "index": locked_default}}
         if locked_default

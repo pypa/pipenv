@@ -99,6 +99,7 @@ def lock_project_stub():
     proj.pipfile.get_package_categories.return_value = ["default"]
     proj.pipfile.exists = True
     proj.pipfile.parsed = {"packages": {"requests": "*"}}
+    proj.pipfile.get_section.side_effect = lambda name: proj.pipfile.parsed.get(name, {})
     # T_D.5: Lockfile subsystem. ``project.lockfile`` is now the
     # subsystem instance; ``project.lockfile.as_dict(...)`` returns the
     # data dict (was ``project.lockfile(...)``); ``project.lockfile.meta``

@@ -1,6 +1,7 @@
 """Explicit, reversible migration of a Pipfile checkout."""
 
 import json
+import re
 import stat
 from contextlib import ExitStack
 from pathlib import Path
@@ -80,6 +81,12 @@ def _prepare_manifest(project, dest):
         raise PipenvUsageError(
             "Existing Pipenv settings or dependency groups need a manual merge."
         )
+    if "project" not in doc:
+        # Migration produces a package manifest, so synthesize [project] here
+        # (write_manifest classifies non-empty tool-only manifests as
+        # applications and will not synthesize it).
+        name = re.sub(r"[^a-zA-Z0-9]+", "-", dest.parent.name).strip("-")
+        doc["project"] = {"name": name or "application", "version": "0.1.0"}
     metadata = doc.get("project", {})
     if metadata.get("dependencies") or "dependencies" in metadata.get("dynamic", []):
         raise PipenvUsageError("Existing project dependencies need a manual merge.")
@@ -87,7 +94,8 @@ def _prepare_manifest(project, dest):
     text = write_manifest(doc, data, dest.parent)
     if before and before != doc["project"].get("requires-python"):
         raise PipenvUsageError("The projects specify different Python requirements.")
-    normalized = read_manifest(tomlkit.parse(text))
+    parsed_dest = tomlkit.parse(text)
+    normalized = read_manifest(parsed_dest)
     for key in ("scripts", "source", "pipenv", "requires"):
         if data.get(key) and data[key] != normalized.get(key):
             raise PipenvUsageError(f"Cannot preserve the Pipfile {key} section.")
@@ -96,7 +104,16 @@ def _prepare_manifest(project, dest):
         after_deps = {k: _comparable(v) for k, v in normalized.get(category, {}).items()}
         if before_deps != after_deps:
             raise PipenvUsageError(f"Cannot preserve {category} dependencies.")
-    return text, project.pipfile.hash_data(normalized)
+    from pipenv.utils.project_formats import (
+        optional_dependency_refs,
+        read_optional_dependencies,
+    )
+
+    return text, project.pipfile.hash_data(
+        normalized,
+        optional_dependencies=read_optional_dependencies(parsed_dest),
+        optional_refs=optional_dependency_refs(parsed_dest),
+    )
 
 
 def migrate(project, *, dry_run=False, keep_legacy=False):
