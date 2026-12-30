@@ -1,3 +1,33 @@
+2026.20.2 (2026-12-30)
+======================
+pipenv 2026.20.2 (2026-12-30)
+=============================
+
+
+Bug Fixes
+---------
+
+- Distribution inspection now rejects link cycles that run through a
+  subpath (``a -> b/c`` with ``b -> a``).
+  A path can still use the same directory link more than once if it resolves successfully.
+- Distribution inspection now rejects wheel and sdist links that resolve in a cycle (including a link to itself), which previously passed the per-link target checks and would extract to names that resolve to nothing.
+- Distribution inspection now rejects wheel and sdist links whose target names a Windows-uncreatable path component (a reserved device name, a forbidden character such as the alternate-data-stream colon, or a trailing dot or space), matching the existing check on member names.
+- ``pipenv build``/``publish`` wheel inspection now normalizes member
+  paths and case-folds the ``.dist-info`` suffix when checking for
+  top-level metadata directories, rejecting extra ``.dist-info``
+  directories hidden via ``..`` traversal segments, mixed/uppercase
+  ``.DIST-INFO`` spellings, or Unix directory entries without a trailing
+  slash.
+- ``pipenv upgrade`` without package names now locks a package again when its path, file or index in the Pipfile has changed, or when it no longer comes from a repository, path or file.
+  Before, the lock kept the old source under the hash of the new Pipfile, so ``pipenv verify`` reported it as up to date.
+  This includes a transitive dependency added to the Pipfile with an explicit non-default index.
+- Fixed ``pipenv update --lock-only`` to update the lock file
+  without installing the updated packages.  `#7131 <https://github.com/pypa/pipenv/issues/7131>`_
+- ``pipenv uninstall --all-dev`` no longer uninstalls a development package
+  that another section of the lock file also lists.  `#7136 <https://github.com/pypa/pipenv/issues/7136>`_
+- ``pipenv lock`` records the same entry for a source archive given by URL or path
+  when pip already has a cached wheel built from it.  `#7138 <https://github.com/pypa/pipenv/issues/7138>`_
+
 2026.20.1 (2026-12-29)
 ======================
 pipenv 2026.20.1 (2026-12-29)

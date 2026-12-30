@@ -1,2 +1,0 @@
-``pipenv uninstall --all-dev`` no longer uninstalls a development package
-that another section of the lock file also lists.

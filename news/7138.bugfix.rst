@@ -1,2 +1,0 @@
-``pipenv lock`` records the same entry for a source archive given by URL or path
-when pip already has a cached wheel built from it.

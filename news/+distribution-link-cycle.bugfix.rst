@@ -1,1 +1,0 @@
-Distribution inspection now rejects wheel and sdist links that resolve in a cycle (including a link to itself), which previously passed the per-link target checks and would extract to names that resolve to nothing.

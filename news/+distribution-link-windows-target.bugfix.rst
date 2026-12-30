@@ -1,1 +1,0 @@
-Distribution inspection now rejects wheel and sdist links whose target names a Windows-uncreatable path component (a reserved device name, a forbidden character such as the alternate-data-stream colon, or a trailing dot or space), matching the existing check on member names.
