@@ -789,6 +789,52 @@ def test_get_modified_pipfile_entries_matches_non_normalized_pipfile_names():
     assert modified["default"] == {}
 
 
+_GIT = {"git": "https://example.org/pkg.git", "ref": "abc"}
+
+
+@pytest.mark.parametrize(
+    "entry, locked, is_modified",
+    [
+        # Another source than the locked one.
+        ("*", _GIT, True),
+        ({"version": "*"}, {"path": "./pkg", "editable": True}, True),
+        ("*", {"file": "https://example.org/pkg-1.0.zip"}, True),
+        ({"path": "./new"}, {"path": "./old"}, True),
+        ({"path": "./pkg"}, _GIT, True),
+        ({"path": "./pkg"}, {"version": "==1.0", "index": "pypi"}, True),
+        ({"file": "./b.whl"}, {"file": "./a.whl"}, True),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "pypi"},
+            True,
+        ),
+        # The same source.
+        (_GIT, _GIT, False),
+        ({"path": "./pkg", "editable": True}, {"path": "./pkg", "editable": True}, False),
+        ({"file": "./a.whl"}, {"file": "./a.whl"}, False),
+        (
+            {"version": "*", "index": "private"},
+            {"version": "==1.0", "index": "private"},
+            False,
+        ),
+        ("*", {"version": "==1.0", "index": "pypi"}, False),
+        ({"version": "*", "index": "pypi"}, {"version": "==1.0"}, False),
+        # Another package requires this one from the repository.
+        ("*", {**_GIT, "index": "pypi"}, False),
+    ],
+)
+def test_get_modified_pipfile_entries_compares_the_source(entry, locked, is_modified):
+    from pipenv.routines.update import get_modified_pipfile_entries
+
+    project = MagicMock()
+    project.pipfile.parsed = {"packages": {"pkg": entry}}
+    project.lockfile.as_dict.return_value = {"default": {"pkg": locked}}
+
+    modified = get_modified_pipfile_entries(project, ["packages"])
+
+    assert ("pkg" in modified["default"]) is is_modified
+
+
 # ---------------------------------------------------------------------------
 # get_reverse_dependencies
 # ---------------------------------------------------------------------------

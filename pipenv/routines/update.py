@@ -249,6 +249,26 @@ def _locked_version_satisfies_pipfile_specifier(pipfile_specifier, locked_versio
         return pipfile_specifier == locked_version
 
 
+def _has_new_source(pipfile_entry, locked_entry):
+    """Whether a Pipfile entry names another path, file or index than the lock.
+
+    Changes from one VCS source to another are left to the caller.
+    """
+    sources = (*VCS_LIST, "path", "file")
+    entry = pipfile_entry if isinstance(pipfile_entry, Mapping) else {}
+    if not any(key in entry for key in sources):
+        if any(key in locked_entry for key in sources):
+            # With an index, the lock already had a plain version from the Pipfile,
+            # and another package asked for the repository or file.
+            return "index" not in locked_entry
+        # Without an index in the Pipfile the lock may still name the default one.
+        index = entry.get("index")
+        return bool(index and locked_entry.get("index", index) != index)
+    return any(
+        entry[key] != locked_entry.get(key) for key in ("path", "file") if key in entry
+    )
+
+
 def get_modified_pipfile_entries(project, pipfile_categories):
     """
     Detect Pipfile entries that have been modified since the last lock.
@@ -258,6 +278,8 @@ def get_modified_pipfile_entries(project, pipfile_categories):
     - It's new (not in lockfile)
     - Its version specifier has changed such that the locked version no longer satisfies it
     - Its VCS URL, ref, or extras have changed
+    - Its path, file or index has changed, or it is no longer installed from a
+      repository, path or file
     """
     modified = defaultdict(dict)
     lockfile = project.lockfile.as_dict()
@@ -277,7 +299,7 @@ def get_modified_pipfile_entries(project, pipfile_categories):
                 continue
 
             locked_entry = locked_packages[locked_name]
-            is_modified = False
+            is_modified = _has_new_source(pipfile_entry, locked_entry)
             locked_version = locked_entry.get("version", "")
 
             # For string entries (version specifier only)

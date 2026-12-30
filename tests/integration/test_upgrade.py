@@ -372,3 +372,42 @@ colorama = "*"
         assert set(lockfile) == {"_meta", "default", "develop"}
         assert lockfile["default"]["six"]["version"] == "==1.12.0"
         assert lockfile["develop"] == develop
+
+
+@pytest.mark.upgrade
+def test_upgrade_locks_a_package_from_its_new_source(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        for version in ("1.11.0", "1.12.0"):
+            project_dir = p.pipfile_path.parent / f"six-{version}"
+            project_dir.mkdir()
+            project_dir.joinpath("setup.py").write_text(
+                f"from setuptools import setup\nsetup(name='six', version='{version}')\n"
+            )
+
+        def edit_pipfile(entry):
+            p.pipfile_path.write_text(
+                f"""
+[[source]]
+url = "{p.index_url}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+six = {entry}
+                """.strip()
+            )
+
+        edit_pipfile('{path = "./six-1.11.0"}')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+
+        edit_pipfile('{path = "./six-1.12.0"}')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["six"]["path"] == "./six-1.12.0"
+
+        edit_pipfile('"*"')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        assert "path" not in p.lockfile["default"]["six"]
+        assert p.lockfile["default"]["six"]["version"].startswith("==")
