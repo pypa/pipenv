@@ -1051,3 +1051,110 @@ def test_executable_and_sticky_members_accepted(tmp_path):
         shared.external_attr = 0o041777 << 16
         archive.writestr(shared, "")
     assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        # NFC and NFD spellings of one name land on one path on a
+        # normalization-insensitive filesystem.
+        [("demo_pkg/caf\u00e9.py", "x"), ("demo_pkg/cafe\u0301.py", "y")],
+        [("demo_pkg/caf\u00e9/module.py", "x"), ("demo_pkg/cafe\u0301", "y")],
+    ],
+)
+def test_wheel_unicode_normalization_collision_rejected(tmp_path, members):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    with pytest.raises(DistributionError, match="duplicate|conflicting") as exc:
+        inspect_distribution(wheel)
+    for name, _ in members:
+        assert repr(name) in str(exc.value)
+
+
+def test_sdist_unicode_normalization_collision_rejected(tmp_path):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        for name in ("demo_pkg-1.0.0/caf\u00e9.py", "demo_pkg-1.0.0/cafe\u0301.py"):
+            entry = tarfile.TarInfo(name)
+            entry.size = 1
+            archive.addfile(entry, io.BytesIO(b"x"))
+    with pytest.raises(DistributionError, match="duplicate sdist member"):
+        inspect_distribution(path)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "demo_pkg/CON",
+        "demo_pkg/con.py",
+        "demo_pkg/AUX.txt",
+        "demo_pkg/nul",
+        "demo_pkg/COM1",
+        "demo_pkg/lpt9.py",
+        "demo_pkg/foo.",
+        "demo_pkg/foo ",
+        "demo_pkg/dir./module.py",
+        "demo_pkg/dir /module.py",
+    ],
+)
+def test_wheel_windows_uncreatable_member_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(member, "x")
+    with pytest.raises(DistributionError, match="path component"):
+        inspect_distribution(wheel)
+
+
+def test_sdist_windows_uncreatable_member_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        archive.writestr("demo_pkg-1.0.0/CON.py", "x")
+    with pytest.raises(DistributionError, match="reserved Windows device name"):
+        inspect_distribution(sdist)
+
+
+def test_windows_lookalike_members_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/console.py", "x")
+        archive.writestr("demo_pkg/com10.py", "x")
+        archive.writestr("demo_pkg/.hidden", "x")
+        archive.writestr("demo_pkg/caf\u00e9.py", "x")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_wheel_empty_symlink_target_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg/link")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        archive.writestr(entry, "")
+    with pytest.raises(DistributionError, match="empty target"):
+        inspect_distribution(wheel)
+
+
+@pytest.mark.parametrize("link_type", [tarfile.SYMTYPE, tarfile.LNKTYPE])
+def test_sdist_empty_link_target_rejected(tmp_path, link_type):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        link = tarfile.TarInfo("demo_pkg-1.0.0/link")
+        link.type = link_type
+        link.linkname = ""
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="empty target"):
+        inspect_distribution(path)

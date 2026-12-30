@@ -15,6 +15,7 @@ never write the archives' contents to disk.
 import hashlib
 import stat
 import tarfile
+import unicodedata
 import zipfile
 import zlib
 from collections.abc import Iterable
@@ -211,6 +212,41 @@ def _tar_privileged_member(member: tarfile.TarInfo) -> str | None:
     return _privileged_mode_label(member.mode)
 
 
+# Windows reserves these device names in every directory, with or
+# without an extension (``con.py`` is as uncreatable as ``CON``), and
+# Win32 strips trailing dots and spaces from path components, so a
+# member spelled either way cannot land on disk as named -- and a
+# trailing-dot spelling collides with the stripped name.
+_WINDOWS_RESERVED_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{digit}" for digit in range(1, 10)),
+    *(f"lpt{digit}" for digit in range(1, 10)),
+}
+
+
+def _windows_uncreatable_component(part: str) -> str | None:
+    """Label a path component Windows cannot create as spelled."""
+    if part != part.rstrip(". "):
+        return "ends in a dot or space Windows strips"
+    stem = part.split(".", 1)[0].rstrip(". ").casefold()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        return "is a reserved Windows device name"
+    return None
+
+
+def _folded_component(part: str) -> str:
+    """Key a path component the way common filesystems compare it.
+
+    Case-insensitive filesystems fold case, and normalization-
+    insensitive ones (APFS) also equate NFC and NFD spellings of the
+    same name, so both spellings land on one path.
+    """
+    return unicodedata.normalize("NFC", part.casefold())
+
+
 class _MemberPathTracker:
     """Track archive member paths for file/directory conflicts.
 
@@ -235,7 +271,14 @@ class _MemberPathTracker:
         """Compare normalized paths but report both original archive names."""
         if not parts:
             return
-        folded = tuple(part.casefold() for part in parts)
+        for part in parts:
+            uncreatable = _windows_uncreatable_component(part)
+            if uncreatable is not None:
+                raise DistributionError(
+                    f"{self._archive}: {self._kind} member {name!r} "
+                    f"has a path component {part!r} that {uncreatable}"
+                )
+        folded = tuple(_folded_component(part) for part in parts)
         for depth in range(1, len(folded)):
             parent = folded[:depth]
             if parent in self._files:
@@ -299,6 +342,10 @@ def _check_wheel_members(path: Path, archive: zipfile.ZipFile) -> None:
         # Unix symlink members carry the target as content.
         if _zip_file_type(info) == stat.S_IFLNK:
             target = archive.read(info).decode("utf-8", "surrogateescape")
+            if not target:
+                raise DistributionError(
+                    f"{path.name}: wheel link {info.filename!r} has an empty target"
+                )
             prefix = parts[:-1] if parts else ()
             joined = "/".join([*prefix, target]) if prefix else target
             resolved = (
@@ -425,6 +472,8 @@ def _check_sdist_link_target(
     target is normalized the same way: symlink targets resolve against
     the link's directory, hardlink targets against the archive root.
     """
+    if not target:
+        raise DistributionError(f"{path.name}: sdist link {name!r} has an empty target")
     if PurePosixPath(target).is_absolute() or _has_drive_prefix(target):
         resolved = None
     else:
@@ -720,7 +769,7 @@ def validate_selection(files: list | None) -> list[DistributionInfo]:
         seen_paths[resolved] = path
         # Upload targets and case-insensitive filesystems treat
         # case-variant basenames as the same file.
-        basename = path.name.casefold()
+        basename = _folded_component(path.name)
         if basename in seen_basenames:
             raise DistributionError(
                 f"duplicate filename selected: {path.name!r} "
