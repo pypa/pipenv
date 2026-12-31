@@ -3230,7 +3230,11 @@ def _pylock_source_from_lockfile_entry(package_data: dict[str, Any]) -> dict[str
             vcs["commit-id"] = package_data["ref"]
         if package_data.get("subdirectory"):
             vcs["subdirectory"] = package_data["subdirectory"]
-        return {"vcs": vcs}
+        source = {"vcs": vcs}
+        if package_data.get("editable"):
+            # PEP 751 has an editable field for directories only.
+            source["tool"] = {"pipenv": {"editable": True}}
+        return source
 
     if "path" not in package_data and "file" not in package_data:
         return {}
@@ -3306,6 +3310,10 @@ def _lockfile_source_from_pylock_package(
             entry["ref"] = ref
         if vcs.get("subdirectory"):
             entry["subdirectory"] = vcs["subdirectory"]
+        tool = package.get("tool")
+        pipenv_tool = tool.get("pipenv") if isinstance(tool, dict) else None
+        if isinstance(pipenv_tool, dict) and pipenv_tool.get("editable") is True:
+            entry = {"editable": True, **entry}
         return entry
 
     if package.get("directory") is not None:
