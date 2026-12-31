@@ -327,6 +327,11 @@ jobs:
       - name: Prepare unit tests
         run: |
           git submodule update --init tests/pypi
+          # Resolver tests need an active virtualenv for both checkouts.
+          python -m venv "$RUNNER_TEMP/coverage-env"
+          source "$RUNNER_TEMP/coverage-env/bin/activate"
+          echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install -e ".[tests,dev]" coverage pytest-cov pytz semver parse pyyaml
       - name: Measure unit coverage
