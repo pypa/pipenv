@@ -480,6 +480,22 @@ def test_sbom_command_extras_reads_pylock_when_lock_format_both(
     assert {c["name"] for c in bom["components"]} == {"click", "six"}
 
 
+def test_sbom_command_unknown_extra_exits_2(tmp_path, monkeypatch, capsys):
+    from pipenv.cli import cli
+
+    _setup_project_with_both_locks(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "sbom", "--extras", "clii"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli()
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err = " ".join(captured.err.split())
+    assert "Unknown extra(s): 'clii'" in err
+    assert "Available extras in pylock.toml: cli." in err
+
+
 def test_verify_command_extras_reads_pylock_when_lock_format_both(
     tmp_path, monkeypatch, capsys
 ):
@@ -500,3 +516,23 @@ def test_verify_command_extras_reads_pylock_when_lock_format_both(
     statuses = {line.split(" (", 1)[0] for line in capsys.readouterr().err.splitlines()}
     assert "six==1.11.0: missing" in statuses
     assert "click==8.1.7: missing" in statuses
+
+
+def test_verify_command_unknown_extra_exits_2(tmp_path, monkeypatch, capsys):
+    from pipenv.cli import cli
+
+    _setup_project_with_both_locks(tmp_path, monkeypatch)
+    wheelhouse = tmp_path / "wheels"
+    wheelhouse.mkdir()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["pipenv", "verify", "--artifacts", str(wheelhouse), "--extras", "clii"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli()
+    assert exc.value.code == 2
+    err = " ".join(capsys.readouterr().err.split())
+    assert "Unknown extra(s): 'clii'" in err
+    assert "Available extras in pylock.toml: cli." in err

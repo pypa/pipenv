@@ -510,7 +510,7 @@ $ pipenv sbom --strict
 | `--all-groups` | Include all groups instead of the lock defaults. |
 | `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
 | `--categories CATEGORIES` | Space/comma-separated list of dependency categories to include. |
-| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`). |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`; unknown names are an error). |
 | `--output-file PATH` | Write the SBOM to `PATH` atomically instead of stdout; on any failure no file is created or overwritten. |
 | `--strict` | Emit nothing and exit 2 when any locked entry has unverifiable evidence. |
 | `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
@@ -735,7 +735,7 @@ $ pipenv verify --artifacts dist/wheels --lockfile pylock.toml
 | `--all-groups` | Include all groups instead of the lock defaults. |
 | `--target-python PATH` | Evaluate markers and wheel tags with this interpreter. |
 | `--categories CATEGORIES` | Space/comma-separated list of dependency categories. |
-| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`). |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`; unknown names are an error). |
 | `--strict` | Exit 2 when any locked entry has unverifiable evidence; unrelated/invalid wheelhouse files also fail (exit 1). |
 | `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable); overrides the configured allow-source list. |
 | `--require-immutable-refs` | Require VCS references to be full commit SHAs; branch and tag refs are treated as mutable. |

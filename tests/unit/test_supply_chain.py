@@ -426,6 +426,67 @@ def test_pylock_extras_gate(tmp_path):
     assert [e.name for e in with_extras.entries] == ["six"]
 
 
+def test_pylock_unknown_extra_raises(tmp_path):
+    package = dict(INDEX_PKG, marker="'cli' in extras")
+    path = write_pylock(tmp_path, [package], extras=["cli"])
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(lock_path=path, extras=["clii"], environment=PY312)
+    message = str(exc.value)
+    assert "Unknown extra(s): 'clii'." in message
+    assert "Available extras in pylock.toml: cli." in message
+
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(
+            lock_path=path, extras=["Clii", "other", "Clii"], environment=PY312
+        )
+    assert str(exc.value).startswith("Unknown extra(s): 'Clii', 'other'.")
+
+
+def test_pylock_mixed_known_and_unknown_extras_raises_only_unknown(tmp_path):
+    package = dict(INDEX_PKG, marker="'cli' in extras")
+    path = write_pylock(tmp_path, [package], extras=["cli"])
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(lock_path=path, extras=["cli", "clii"], environment=PY312)
+    message = str(exc.value)
+    assert "Unknown extra(s): 'clii'." in message
+    assert "'cli'" not in message
+
+
+def test_pylock_unknown_extra_when_no_extras_defined(tmp_path):
+    path = write_pylock(tmp_path, [dict(INDEX_PKG)])
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(lock_path=path, extras=["clii"], environment=PY312)
+    assert str(exc.value) == (
+        "Unknown extra(s): 'clii'. No optional dependencies are defined in pylock.toml."
+    )
+
+
+def test_pylock_known_extra_normalizes_spelling(tmp_path):
+    package = dict(INDEX_PKG, marker="'cli-tools' in extras")
+    path = write_pylock(tmp_path, [package], extras=["cli-tools"])
+    inventory = select_inventory(lock_path=path, extras=["CLI_Tools"], environment=PY312)
+    assert [e.name for e in inventory.entries] == ["six"]
+
+
+def test_pylock_malformed_extras_raises_format_error(tmp_path):
+    path = tmp_path / "pylock.toml"
+    path.write_text(
+        'lock-version = "1.0"\n'
+        'created-by = "test"\n'
+        'extras = "cli"\n'
+        'default-groups = ["default"]\n'
+        "[[packages]]\n"
+        'name = "six"\n'
+        'version = "1.11.0"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(SupplyChainError) as exc:
+        select_inventory(lock_path=path, extras=["cli"], environment=PY312)
+    message = str(exc.value)
+    assert "extras" in message
+    assert "Unknown extra" not in message
+
+
 def test_pylock_unparseable_wheel_name_is_unverifiable(tmp_path):
     package = dict(INDEX_PKG)
     package["wheels"] = [{"name": "not-a-wheel-name", "hashes": {"sha256": "abc"}}]
