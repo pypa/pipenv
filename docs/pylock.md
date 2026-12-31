@@ -29,9 +29,10 @@ not convert your project.
 | pyproject.toml with project metadata or dependency groups | Read standard dependencies and write pylock.toml. |
 
 An explicit `PIPENV_PIPFILE` takes precedence. Automatic imports of an existing
-`requirements.txt` and directories with only unrelated tool configuration
-retain the Pipfile creation workflow. Set `pylock_name` when choosing between
-multiple named locks. A single named lock is reused when it is the only lock.
+`requirements.txt`, directories with a `setup.py` or `setup.cfg`, and
+directories with only unrelated tool configuration retain the Pipfile creation
+workflow. Set `pylock_name` when choosing between multiple named locks. A single
+named lock is reused when it is the only lock.
 
 ### Migrating a Pipfile project
 

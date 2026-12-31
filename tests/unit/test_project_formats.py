@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from pipenv.cli.options import build_parser, build_state
 from pipenv.exceptions import PipenvUsageError
 from pipenv.project import Project
 from pipenv.routines.migrate import migrate
@@ -269,3 +270,18 @@ def test_standard_lock_records_manifest_for_each_output_mode(root, lock_format):
     assert (root / "Pipfile.lock").exists() == (lock_format == "both")
     lock = PylockFile.from_path(root / "pylock.toml")
     assert lock.tool["pipenv"]["generated_from"] == "pyproject.toml"
+
+
+@pytest.mark.parametrize("name", ["setup.py", "setup.cfg"])
+@pytest.mark.parametrize("argv", [["install", "six"], ["install", "-e", "."], ["lock"]])
+def test_setuptools_package_keeps_its_metadata(tmp_path, monkeypatch, name, argv):
+    """setuptools would prefer a new [project] table to these files."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    (tmp_path / name).touch()
+
+    project = build_state(build_parser().parse_args(argv)).project
+    project.create_pipfile()
+
+    assert (tmp_path / "Pipfile").exists()
+    assert not (tmp_path / "pyproject.toml").exists()
