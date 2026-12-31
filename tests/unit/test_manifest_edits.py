@@ -14,6 +14,7 @@ from pipenv.utils.manifest_edits import (
     remove_requirement,
     upgrade_requirement,
 )
+from pipenv.vendor import tomlkit
 
 LIB = """\
 [project]
@@ -502,3 +503,89 @@ def test_group_entries_are_requirement_strings(tmp_path):
 
     for s in strings:
         Requirement(s)
+
+
+# --- direct URLs and markers --------------------------------------------------
+# PEP 508: a URL runs up to the next whitespace, so the ";" that starts a marker
+# must be preceded by whitespace and a ";" inside the URL belongs to the URL.
+
+
+def _dependencies(path):
+    return list(tomlkit.parse(path.read_text())["project"]["dependencies"])
+
+
+def test_same_url_requirement_with_marker_add_is_noop(tmp_path):
+    requirement = "pytest @ https://example.com/pytest.zip ; python_version < '3.12'"
+    path = _write(
+        tmp_path, MARKER_REQ.replace("pytest>=8; python_version < '3.12'", requirement)
+    )
+    before = path.read_bytes()
+    assert _dependencies(path) == [requirement]
+    result = add_requirement(path, requirement, _project())
+    assert not result.changed
+    assert result.action == "unchanged"
+    assert path.read_bytes() == before
+
+
+def test_add_url_with_marker_replaces_in_place(tmp_path):
+    path = _write(tmp_path, LIB)
+    requirement = "requests @ https://example.com/requests.zip ; python_version < '3.12'"
+    result = add_requirement(path, requirement, _project())
+    assert result.changed
+    assert _dependencies(path) == ["click>=8", requirement]
+
+
+def test_add_url_carries_over_marker(tmp_path):
+    path = _write(tmp_path, MARKER_REQ)
+    result = add_requirement(path, "pytest @ https://example.com/pytest.zip", _project())
+    assert result.changed
+    assert _dependencies(path) == [
+        "pytest @ https://example.com/pytest.zip ; python_version < '3.12'"
+    ]
+
+
+def test_upgrade_url_carries_over_marker(tmp_path):
+    path = _write(tmp_path, MARKER_REQ)
+    result = upgrade_requirement(
+        path, "pytest", "pytest @ https://example.com/pytest.zip", _project()
+    )
+    assert result.changed
+    assert _dependencies(path) == [
+        "pytest @ https://example.com/pytest.zip ; python_version < '3.12'"
+    ]
+
+
+@pytest.mark.parametrize("marker", ["", " ; python_version < '3.12'"])
+def test_semicolon_inside_url_is_not_a_marker(tmp_path, marker):
+    path = _write(tmp_path, LIB)
+    requirement = f"requests @ https://example.com/repo;v=1/requests.zip{marker}"
+    result = add_requirement(path, requirement, _project())
+    assert result.changed
+    assert _dependencies(path) == ["click>=8", requirement]
+
+
+@pytest.mark.parametrize("old", ["requests", "requests @ https://example.com/old.zip"])
+def test_add_changed_url_replaces_in_place(tmp_path, old):
+    path = _write(tmp_path, LIB.replace("requests>=2", old))
+    requirement = "requests @ https://example.com/new.zip"
+    result = add_requirement(path, requirement, _project())
+    assert result.changed
+    assert _dependencies(path) == ["click>=8", requirement]
+
+
+@pytest.mark.parametrize("old", ["requests", "requests @ https://example.com/old.zip"])
+def test_upgrade_changed_url_replaces_in_place(tmp_path, old):
+    path = _write(tmp_path, LIB.replace("requests>=2", old))
+    requirement = "requests @ https://example.com/new.zip"
+    result = upgrade_requirement(path, "requests", requirement, _project())
+    assert result.changed
+    assert _dependencies(path) == ["click>=8", requirement]
+
+
+def test_add_bare_name_replaces_url(tmp_path):
+    path = _write(
+        tmp_path, LIB.replace("requests>=2", "requests @ https://example.com/old.zip")
+    )
+    result = add_requirement(path, "requests", _project())
+    assert result.changed
+    assert _dependencies(path) == ["click>=8", "requests"]

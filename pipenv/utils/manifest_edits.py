@@ -146,7 +146,13 @@ def _validate_target(target):
 
 def _split_marker(line):
     """Split a requirement line into (head, marker) at the first ``;`` that
-    is not inside quotes. Marker text is stripped but otherwise verbatim."""
+    is not inside quotes. Marker text is stripped but otherwise verbatim.
+
+    A direct URL ends at the first whitespace (PEP 508), so a ``;`` without
+    whitespace before it is part of the URL."""
+    if Requirement(line).url:
+        head, *marker = re.split(r"\s+;", line.strip(), maxsplit=1)
+        return head, marker[0].strip() if marker else None
     in_quote = False
     quote = ""
     for i, ch in enumerate(line):
@@ -195,7 +201,8 @@ def _build_requirement(new_line, old_line=None):
         if new_marker is None and old_marker is not None:
             new_marker = old_marker
     if new_marker is not None:
-        return f"{new_head}; {new_marker}"
+        separator = " ; " if Requirement(new_head).url else "; "
+        return f"{new_head}{separator}{new_marker}"
     return new_head
 
 
@@ -210,6 +217,7 @@ def _canonical_key(req):
     return (
         canonicalize_name(req.name),
         str(req.specifier),
+        req.url,
         tuple(sorted(req.extras)),
         str(req.marker) if req.marker is not None else None,
     )
