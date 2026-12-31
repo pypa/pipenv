@@ -1309,6 +1309,91 @@ def test_sdist_windows_uncreatable_link_target_rejected(tmp_path, link_type, tar
         inspect_distribution(path)
 
 
+@pytest.mark.parametrize(
+    "member",
+    [
+        # 256 ASCII bytes in one component.
+        "demo_pkg/" + "a" * 253 + ".py",
+        # 129 characters but 257 UTF-8 bytes: the cap counts bytes.
+        "demo_pkg/" + "\u00e9" * 127 + ".py",
+        # An over-long directory component, not just the file name.
+        "demo_pkg/" + "a" * 256 + "/module.py",
+    ],
+)
+def test_wheel_overlong_component_member_rejected(tmp_path, member):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(member, "x")
+    with pytest.raises(DistributionError, match="255-byte"):
+        inspect_distribution(wheel)
+
+
+def test_wheel_component_at_255_byte_limit_accepted(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo_pkg/" + "a" * 252 + ".py", "x")
+        archive.writestr("demo_pkg/" + "\u00e9" * 126 + ".py", "x")
+    assert inspect_distribution(wheel).normalized_name == "demo-pkg"
+
+
+def test_sdist_overlong_component_member_rejected(tmp_path):
+    sdist = _make_sdist_zip(tmp_path)
+    with zipfile.ZipFile(sdist, "a") as archive:
+        archive.writestr("demo_pkg-1.0.0/" + "a" * 4096, "x")
+    with pytest.raises(DistributionError, match="4096 bytes, over the 255-byte") as exc:
+        inspect_distribution(sdist)
+    assert len(str(exc.value)) < 512
+
+
+def test_sdist_tarball_overlong_component_member_rejected(tmp_path):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        member = tarfile.TarInfo("demo_pkg-1.0.0/" + "a" * 256)
+        member.size = 1
+        archive.addfile(member, io.BytesIO(b"x"))
+    with pytest.raises(DistributionError, match="255-byte"):
+        inspect_distribution(path)
+
+
+def test_wheel_overlong_component_link_target_rejected(tmp_path):
+    wheel = _make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        entry = zipfile.ZipInfo("demo_pkg/link")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        archive.writestr(entry, "../" + "a" * 4096)
+    with pytest.raises(DistributionError, match="4096 bytes, over the 255-byte") as exc:
+        inspect_distribution(wheel)
+    assert len(str(exc.value)) < 512
+
+
+@pytest.mark.parametrize("link_type", [tarfile.SYMTYPE, tarfile.LNKTYPE])
+def test_sdist_overlong_component_link_target_rejected(tmp_path, link_type):
+    import io
+
+    path = tmp_path / "demo_pkg-1.0.0.tar.gz"
+    meta = SDIST_PKG_INFO.format(version="1.0.0").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("demo_pkg-1.0.0/PKG-INFO")
+        info.size = len(meta)
+        archive.addfile(info, io.BytesIO(meta))
+        link = tarfile.TarInfo("demo_pkg-1.0.0/link")
+        link.type = link_type
+        target = "a" * 256
+        if link_type == tarfile.LNKTYPE:
+            target = "demo_pkg-1.0.0/" + target
+        link.linkname = target
+        archive.addfile(link)
+    with pytest.raises(DistributionError, match="255-byte"):
+        inspect_distribution(path)
+
+
 def _wheel_symlink(archive, name, target):
     entry = zipfile.ZipInfo(name)
     entry.create_system = 3

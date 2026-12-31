@@ -281,8 +281,15 @@ _WINDOWS_RESERVED_NAMES = {
 _WINDOWS_FORBIDDEN_CHARS = frozenset('<>:"|?*')
 
 
-def _windows_uncreatable_component(part: str) -> str | None:
-    """Label a path component Windows cannot create as spelled."""
+def _uncreatable_component(part: str) -> str | None:
+    """Report components that violate the archive portability rules.
+
+    Use a 255-byte UTF-8 limit for compatibility with filesystems such as
+    ext4. Filesystems that count UTF-16 code units may accept longer names.
+    """
+    size = len(part.encode("utf-8", "surrogateescape"))
+    if size > 255:
+        return f"is {size} bytes, over the 255-byte portability limit"
     for char in part:
         if char in _WINDOWS_FORBIDDEN_CHARS or ord(char) < 32:
             return f"contains {char!r}, which Windows forbids in file names"
@@ -294,24 +301,29 @@ def _windows_uncreatable_component(part: str) -> str | None:
     return None
 
 
+def _display_path(part: str) -> str:
+    """Truncate a path or component for an error message (it may be huge)."""
+    return part if len(part) <= 64 else part[:61] + "..."
+
+
 def _check_link_target_components(
     path: Path, kind: str, name: str, target: str, resolved: tuple[str, ...]
 ) -> None:
-    """Reject a link whose target names a Windows-uncreatable component.
+    """Apply the same portability rules to resolved link targets as to members.
 
-    Member names are held to that rule in ``_MemberPathTracker``; a link
-    target is not a member name, so without this check a symlink to
-    ``CON`` or ``file.txt:stream`` (an alternate data stream) passes
-    inspection even though the member it spells could never land on a
-    Windows disk as named -- the device or stream is what resolves.
-    Judged on the resolved path, so ``sub/../CON`` is caught too.
+    ``_MemberPathTracker`` checks member names separately. Check the resolved
+    target here to catch Windows-specific names such as ``sub/../CON`` and
+    ``file.txt:stream``, as well as components longer than 255 UTF-8 bytes
+    that would prevent extraction on filesystems such as ext4.
     """
     for part in resolved:
-        uncreatable = _windows_uncreatable_component(part)
+        uncreatable = _uncreatable_component(part)
         if uncreatable is not None:
             raise DistributionError(
-                f"{path.name}: {kind} link {name!r} points at {target!r}, "
-                f"which has a path component {part!r} that {uncreatable}"
+                f"{path.name}: {kind} link {_display_path(name)!r} "
+                f"points at {_display_path(target)!r}, "
+                f"which has a path component {_display_path(part)!r} "
+                f"that {uncreatable}"
             )
 
 
@@ -445,11 +457,12 @@ class _MemberPathTracker:
         if not parts:
             return
         for part in parts:
-            uncreatable = _windows_uncreatable_component(part)
+            uncreatable = _uncreatable_component(part)
             if uncreatable is not None:
                 raise DistributionError(
-                    f"{self._archive}: {self._kind} member {name!r} "
-                    f"has a path component {part!r} that {uncreatable}"
+                    f"{self._archive}: {self._kind} member {_display_path(name)!r} "
+                    f"has a path component {_display_path(part)!r} "
+                    f"that {uncreatable}"
                 )
         folded = tuple(_folded_component(part) for part in parts)
         for depth in range(1, len(folded)):
