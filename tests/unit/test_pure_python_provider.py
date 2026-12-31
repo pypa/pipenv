@@ -26,7 +26,7 @@ T4 bullets (per ``initiative-g-phase3-plan.md`` T4 validation matrix):
 3. ``incompatibilities`` filter: pass one of the returned candidates as
    incompatible; it is excluded from the output.
 4. ``requires_python`` filter: a candidate whose ``requires_python`` is
-   incompatible with ``target_env["python_version"]`` is excluded.
+   incompatible with the target Python is excluded.
 
 All ``packaging`` imports come from :mod:`pipenv.patched.pip._vendor.packaging`.
 Zero ``pip._internal.*`` imports are
@@ -38,6 +38,8 @@ mirrors the discipline for consistency.
 from __future__ import annotations
 
 from typing import Any
+
+import pytest
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -595,6 +597,54 @@ class TestFindMatchesRequiresPythonFilter:
         # 5.0.0 is excluded (requires_python=">=4.0" rejects "3.12").
         # 4.2.0 (no requires_python) and 4.0.0 (>=3.10 accepts 3.12) remain.
         assert versions == ["4.2.0", "4.0.0"]
+
+    @pytest.mark.parametrize(
+        "requires_python, full_version, accepted",
+        [
+            (">=3.12.1", "3.12.10", True),
+            (">=3.12.1", "3.12.0", False),
+            (">=3.8,!=3.12.0", "3.12.10", True),
+            ("!=3.12.10", "3.12.10", False),
+            (">3.12", "3.12.10", True),
+            ("<=3.12", "3.12.10", False),
+            ("<=3.12", "3.12.0", True),
+            # pip ignores the prerelease suffix of the running Python.
+            (">=3.16", "3.16.0a3", True),
+            # ``platform.python_version()`` of a CPython source build.
+            (">=3.12.1", "3.12.10+", True),
+        ],
+    )
+    def test_requires_python_compared_with_full_version(
+        self, requires_python, full_version, accepted
+    ):
+        """``python_version`` is only ``X.Y``, which PEP 440 reads as
+        ``X.Y.0``: bounds must be checked against the full version, for
+        index candidates and for direct references alike."""
+        from types import SimpleNamespace
+
+        cand = _cand(name="django", version="4.2.0", requires_python=requires_python)
+        provider = _make_provider(
+            cache=_FakeCache({(_INDEX, "django"): (cand,)}),
+            index_urls=[_INDEX],
+            target_env={
+                "python_version": ".".join(full_version.split(".")[:2]),
+                "python_full_version": full_version,
+            },
+        )
+        identifier = ("django", frozenset())
+        expected = [cand] if accepted else []
+
+        found = provider.find_matches(
+            identifier,
+            requirements={identifier: iter([_make_requirement(name="django")])},
+            incompatibilities={},
+        )
+        direct = provider._filter_direct_matches(
+            SimpleNamespace(candidate=cand), identifier, [], {}
+        )
+
+        assert list(found) == expected
+        assert direct == expected
 
 
 class TestFindMatchesPrefersWheelOverSdistAtSameVersion:
