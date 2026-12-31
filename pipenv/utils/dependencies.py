@@ -21,7 +21,11 @@ from typing import (
 )
 from urllib.parse import unquote, urljoin, urlparse, urlsplit, urlunparse, urlunsplit
 
-from pipenv.exceptions import PipenvUsageError, RequirementsIndexError
+from pipenv.exceptions import (
+    PipenvUsageError,
+    RequirementsConflictError,
+    RequirementsIndexError,
+)
 
 # Lazy: ``pipenv.patched.pip._internal.commands.install.InstallCommand``
 # pulls in ~79 ms of pip-internal command/network/cli machinery on
@@ -69,6 +73,7 @@ from .constants import (
 from .indexes import is_trusted_host, parse_indexes, prepare_pip_source_args
 from .internet import get_host_and_port, is_pypi_url, is_valid_url
 from .markers import PipenvMarkers
+from .wheel_filename import parse_sdist_filename, parse_wheel_filename
 
 # Same pattern as ``COMPARE_OP`` in ``distlib.util``.  Importing it from
 # there would load ``ssl``, ``http.client`` and ``xmlrpc`` on every
@@ -2375,6 +2380,101 @@ def _iter_requirements_lines(path, session, including=(), *, constraint=False):
                 )
 
 
+def _display_url(link):
+    """Return a link's URL without credentials, query and fragment."""
+    return redact_auth_from_url(re.split(r"[?#]", link.url, maxsplit=1)[0])
+
+
+def _apply_constraints(package, constraints):
+    """Limit a requested package to its constraints, as pip does.
+
+    A Pipfile entry with a URL has no place for a version limit. Raise an error if the
+    URL's version breaks the limit, and print a warning if that version is unknown.
+    """
+    from pipenv.patched.pip._internal.models.link import links_equivalent
+
+    # pip caches parsed requirements, so don't change the shared object.
+    package.req = copy(package.req)
+    for constraint in constraints:
+        package.req.specifier &= constraint.specifier
+        if constraint.link is None:
+            continue
+        if package.link is None:
+            package.link = package.original_link = constraint.link
+        elif package.match_markers() and not links_equivalent(
+            package.link, constraint.link
+        ):
+            raise RequirementsConflictError(
+                f"{package.name} has two different URLs in the requirements and "
+                f"constraints: {_display_url(package.link)} and "
+                f"{_display_url(constraint.link)}"
+            )
+    limit = package.req.specifier
+    if package.link is None or not limit:
+        return
+    filename = package.link.filename
+    wheel = parse_wheel_filename(filename)
+    name, version = wheel[:2] if wheel else parse_sdist_filename(filename) or (None, None)
+    if name == canonicalize_name(package.name):
+        if limit.contains(version, prereleases=True):
+            return
+        if package.match_markers():
+            raise RequirementsConflictError(
+                f"{package.name}{limit} conflicts with version {version} from "
+                f"{_display_url(package.link)}"
+            )
+    err.print(
+        f"The limit {package.name}{limit} was not imported, because the Pipfile entry "
+        "uses a URL.",
+        style="yellow",
+        markup=False,
+    )
+
+
+def _parse_constrained_requirements(path):
+    """Return the packages that a requirements file requests, limited by its constraints.
+
+    A constraint limits a package wherever its ``-c`` line is, and requests nothing
+    itself. Like pip, skip a constraint if its marker doesn't match.
+    """
+    from pipenv.patched.pip._internal.network.session import PipSession
+    from pipenv.patched.pip._internal.req import parse_requirements
+    from pipenv.patched.pip._internal.req.constructors import (
+        install_req_from_parsed_requirement,
+    )
+
+    packages = []
+    constraints = {}
+    for parsed in parse_requirements(path, session=PipSession()):
+        package = install_req_from_parsed_requirement(parsed)
+        if not parsed.constraint:
+            packages.append(package)
+        elif package.name and package.match_markers():
+            constraints.setdefault(canonicalize_name(package.name), []).append(package)
+
+    for package in packages:
+        if package.name and package.name not in BAD_PACKAGES:
+            limits = constraints.get(canonicalize_name(package.name))
+            if limits:
+                _apply_constraints(package, limits)
+
+    unused = constraints.keys() - {canonicalize_name(p.name) for p in packages if p.name}
+    if unused:
+        err.print(
+            f"Constraints that match no named requirement were not imported: {len(unused)}",
+            style="yellow",
+        )
+        unnamed = [_display_url(p.link) for p in packages if not p.name and p.link]
+        if unnamed:
+            err.print(
+                "Constraints can't limit requirements without a package name: "
+                + ", ".join(unnamed),
+                style="yellow",
+                markup=False,
+            )
+    return packages
+
+
 def import_requirements(
     project, r=None, dev=False, categories=None, replace_default_source=False
 ):
@@ -2382,10 +2482,6 @@ def import_requirements(
     # Pip requires a `PipSession` which is a subclass of requests.Session.
     # Since we're not making any network calls, it's initialized to nothing.
     from pipenv.patched.pip._internal.network.session import PipSession
-    from pipenv.patched.pip._internal.req import parse_requirements
-    from pipenv.patched.pip._internal.req.constructors import (
-        install_req_from_parsed_requirement,
-    )
 
     if r and not Path(r).is_file():
         raise OSError(f"Requirements file not found: {r}")
@@ -2411,6 +2507,9 @@ def import_requirements(
             indexes.append(extra_index)
         if trusted_host:
             trusted_hosts.append(get_host_and_port(trusted_host))
+
+    # Report conflicts before the Pipfile changes.
+    packages = _parse_constrained_requirements(str(r))
 
     # Add indexes to the Pipfile before packages, so each imported
     # package can be tagged with the primary index's resulting source
@@ -2466,34 +2565,7 @@ def import_requirements(
 
     # Collect all packages for batch processing
     packages_to_add = []
-    req_path = str(r) if isinstance(r, Path) else r
-
-    # Read every constraint first: it limits a requested package wherever its -c line
-    # is, and requests nothing itself. Like pip, skip it if its marker doesn't match.
-    packages = []
-    constraints = {}
-    for f in parse_requirements(req_path, session=PipSession()):
-        package = install_req_from_parsed_requirement(f)
-        if not f.constraint:
-            packages.append(package)
-        elif package.name and package.match_markers():
-            constraints.setdefault(canonicalize_name(package.name), []).append(package)
-
-    unused = constraints.keys() - {canonicalize_name(p.name) for p in packages if p.name}
-    if unused:
-        err.print(
-            f"Constraints on packages that are not requested were not imported: {len(unused)}",
-            style="yellow",
-        )
-
     for package in packages:
-        if package.name and package.link is None:
-            # pip caches parsed requirements, so don't change the shared object.
-            package.req = copy(package.req)
-            for constraint in constraints.get(canonicalize_name(package.name), ()):
-                if constraint.link is not None:
-                    package.link = package.original_link = constraint.link
-                package.req.specifier &= constraint.specifier
         if package.name not in BAD_PACKAGES:
             if primary_index_name:
                 package.index = primary_index_name

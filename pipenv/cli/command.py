@@ -12,7 +12,7 @@ from pipenv.cli.options import (
     build_parser,
     build_state,
 )
-from pipenv.exceptions import RequirementsIndexError
+from pipenv.exceptions import RequirementsConflictError, RequirementsIndexError
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.utils import console, err
@@ -1220,7 +1220,7 @@ def cli():
     else:
         try:
             handler(args, state)
-        except RequirementsIndexError as exc:
+        except (RequirementsConflictError, RequirementsIndexError) as exc:
             exc.show()
             sys.exit(exc.exit_code)
     return 0

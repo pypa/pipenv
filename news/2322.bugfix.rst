@@ -1,3 +1,6 @@
 Importing a ``requirements.txt`` file no longer adds every package of its ``-c`` constraints files to the Pipfile.
 A constraint now only limits the version of a package that the requirements file requests, wherever the ``-c`` line is.
-Pipenv prints how many constraints it did not import because their packages are not requested.
+Pipenv prints how many constraints it did not import because they match no named requirement.
+If a package has both a URL and a version limit, Pipenv stops with an error when they conflict, and prints a warning when it cannot tell which version the URL has.
+Two different URLs for one package are an error, too.
+After such an error, or an invalid index option, Pipenv no longer leaves behind a new Pipfile without the requirements.

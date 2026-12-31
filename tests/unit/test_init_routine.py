@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from pipenv.exceptions import RequirementsConflictError
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.init import do_project_init, parse_package_list
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
@@ -78,6 +79,21 @@ def test_yes_writes_defaults_and_imports_requirements(project, tmp_path):
     assert parsed["source"][0]["url"] == proj.default_source["url"]
     assert "python_version" in parsed["requires"]
     do_install.assert_not_called()
+
+
+def test_conflicting_requirements_leave_no_manifest(project, tmp_path):
+    (tmp_path / "limits.txt").write_text(
+        "delta @ https://files.example/delta-1.0-py3-none-any.whl\n"
+    )
+    (tmp_path / "requirements.txt").write_text("delta>=2\n-c limits.txt\n")
+
+    with pytest.raises(RequirementsConflictError):
+        do_project_init(project(), _ctx(), yes=True)
+
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "limits.txt",
+        "requirements.txt",
+    }
 
 
 def test_uses_own_interpreter_without_python_on_path(project, tmp_path, monkeypatch):

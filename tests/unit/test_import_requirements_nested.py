@@ -2,13 +2,14 @@
 
 import pytest
 
-from pipenv.exceptions import RequirementsIndexError
+from pipenv.exceptions import RequirementsConflictError, RequirementsIndexError
 from pipenv.patched.pip._internal.exceptions import (
     InstallationError,
     RequirementsFileParseError,
 )
 from pipenv.project import Project
 from pipenv.utils.dependencies import import_requirements
+from pipenv.utils.pipfile import ensure_pipfile
 
 INDEX = "https://private.example/simple"
 EXTRA = "https://extra.example/simple"
@@ -168,6 +169,122 @@ def test_constraint_limits_requested_package(
     assert list(data["packages"].values()) == [expected]
 
 
+WHEEL = "https://files.example/delta-1.0-py3-none-any.whl"
+
+
+@pytest.mark.parametrize(
+    ("package", "constraint", "message"),
+    [
+        ("delta>=2", f"delta @ {WHEEL}", "delta>=2 conflicts with version 1.0"),
+        (f"delta @ {WHEEL}", "delta>=2", "delta>=2 conflicts with version 1.0"),
+        ("delta", f"delta>=2\ndelta @ {WHEEL}", "delta>=2 conflicts with version 1.0"),
+        (
+            "delta>=2",
+            "delta @ https://files.example/delta-1.0.tar.gz",
+            "delta>=2 conflicts with version 1.0",
+        ),
+        (
+            f"delta @ {WHEEL}",
+            "delta @ https://files.example/delta-2.0-py3-none-any.whl",
+            "two different URLs",
+        ),
+    ],
+)
+@pytest.mark.parametrize("root", ["-c limits.txt\n{}\n", "{}\n-c limits.txt\n"])
+def test_conflicting_url_constraint_is_rejected(
+    project, tmp_path, root, package, constraint, message
+):
+    pipfile = tmp_path / "Pipfile"
+    before = pipfile.read_text()
+
+    with pytest.raises(RequirementsConflictError, match=message):
+        import_files(
+            project,
+            tmp_path,
+            root=f"-i {INDEX}\n" + root.format(package),
+            limits=f"{constraint}\n",
+        )
+
+    assert pipfile.read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("package", "url", "warns"),
+    [
+        ("delta>=0.5", WHEEL, False),
+        ("delta>=2", "https://files.example/archive/main.zip", True),
+        ("delta>=2 ; python_version < '3'", WHEEL, True),
+    ],
+)
+def test_version_limit_with_url_constraint(
+    project, tmp_path, capsys, package, url, warns
+):
+    data = import_files(
+        project,
+        tmp_path,
+        root=f"{package}\n-c limits.txt\n",
+        limits=f"delta @ {url}\n",
+    )
+
+    assert data["packages"]["delta"]["file"] == url
+    printed = " ".join(capsys.readouterr().err.split())
+    assert ("The limit delta>=2 was not imported" in printed) is warns
+
+
+def test_conflict_message_hides_secrets(project, tmp_path):
+    with pytest.raises(RequirementsConflictError) as exc_info:
+        import_files(
+            project,
+            tmp_path,
+            root="delta>=2\n-c limits.txt\n",
+            limits="delta @ https://u:hunter2@files.example/delta-1.0.zip?token=hunter2\n",
+        )
+
+    assert "files.example/delta-1.0.zip" in str(exc_info.value)
+    assert "hunter2" not in str(exc_info.value)
+
+
+def test_limit_on_unnamed_requirement_is_reported(project, tmp_path, capsys):
+    local = tmp_path / "local"
+    local.mkdir()
+    (local / "pyproject.toml").write_text('[project]\nname = "delta"\nversion = "1"\n')
+
+    import_files(
+        project,
+        tmp_path,
+        root=f"{local.as_posix()}\n-c limits.txt\n",
+        limits="delta>=2\n",
+    )
+
+    printed = "".join(capsys.readouterr().err.split())
+    assert "Constraintscan'tlimitrequirementswithoutapackagename:file:" in printed
+
+
+@pytest.mark.parametrize("existing", [None, ""])
+@pytest.mark.parametrize(
+    ("requirements", "error"),
+    [
+        ("delta>=2\n-c limits.txt\n", RequirementsConflictError),
+        ("-i\ndelta\n", RequirementsIndexError),
+    ],
+)
+def test_failed_conversion_leaves_no_new_pipfile(
+    tmp_path, monkeypatch, existing, requirements, error
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    pipfile = tmp_path / "Pipfile"
+    if existing is not None:
+        pipfile.write_text(existing)
+    (tmp_path / "requirements.txt").write_text(requirements)
+    (tmp_path / "limits.txt").write_text(f"delta @ {WHEEL}\n")
+
+    with pytest.raises(error):
+        ensure_pipfile(Project(chdir=False))
+
+    assert (pipfile.read_text() if pipfile.exists() else None) == existing
+
+
 def test_constraint_limits_every_line_of_a_package(project, tmp_path):
     data = import_files(
         project,
@@ -191,7 +308,7 @@ def test_constraint_does_not_add_a_package(project, tmp_path, capsys, root):
 
     # pip reads "-r" in a constraints file as requirements.
     assert data["packages"] == {"delta": "*", "beta": "*"}
-    assert "not requested were not imported: 1" in capsys.readouterr().err
+    assert "no named requirement were not imported: 1" in capsys.readouterr().err
 
 
 def test_constraint_does_not_affect_a_later_import(project, tmp_path):

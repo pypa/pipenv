@@ -5,6 +5,7 @@ import shlex
 import sys
 from pathlib import Path
 
+from pipenv.exceptions import RequirementsConflictError, RequirementsIndexError
 from pipenv.patched.pip._vendor.packaging.requirements import (
     InvalidRequirement,
     Requirement,
@@ -150,7 +151,11 @@ def do_project_init(project, ctx, yes=False, install=None):
     ):
         from pipenv.utils.dependencies import import_requirements
 
-        import_requirements(project, r=str(requirements), replace_default_source=True)
+        try:
+            import_requirements(project, r=str(requirements), replace_default_source=True)
+        except (RequirementsConflictError, RequirementsIndexError):
+            pipfile_path.unlink()  # So that `pipenv init` can run again.
+            raise
 
     data = project.pipfile.parsed
     requires = data.setdefault("requires", {})
