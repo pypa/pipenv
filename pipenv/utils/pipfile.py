@@ -899,12 +899,16 @@ class Pipfile:
             from pipenv.utils.locking import atomic_open_for_write
             from pipenv.utils.project_formats import write_manifest
 
+            self._refuse_unknown_edit()
             document = tomlkit.parse(self.read())
             rendered = write_manifest(document, data, Path(path).parent)
             with atomic_open_for_write(
                 path, encoding="utf-8", newline=self._newlines
             ) as f:
                 f.write(rendered)
+            if self.guard_writes:
+                written = rendered.replace("\n", self._newlines)
+                self._known_content = written.encode("utf-8")
             self._parsed_cache = self._parsed_mtime_ns = None
             return
         data = convert_toml_outline_tables(data, self._project)
@@ -932,10 +936,7 @@ class Pipfile:
         guarded = is_pipfile and self.guard_writes
         if guarded:
             expected = formatted_data.replace("\n", newlines).encode("utf-8")
-            if self.edited_since_snapshot():
-                raise PipenvException(
-                    "The Pipfile was edited before pipenv could write it."
-                )
+            self._refuse_unknown_edit()
         try:
             with open(path, "w", encoding="utf-8", newline=newlines) as f:
                 f.write(formatted_data)
@@ -961,6 +962,10 @@ class Pipfile:
     def edited_since_snapshot(self) -> bool:
         """``True`` if something other than pipenv changed the file since."""
         return self._read_bytes() != self._known_content
+
+    def _refuse_unknown_edit(self) -> None:
+        if self.guard_writes and self.edited_since_snapshot():
+            raise PipenvException("The Pipfile was edited before pipenv could write it.")
 
     def _read_bytes(self) -> bytes | None:
         try:
