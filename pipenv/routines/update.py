@@ -618,7 +618,22 @@ def get_stale_names(project, lockfile, locked_sections, *, manifest_changed):
         names |= _get_unlocked_entries(project, entries, locked, default=replaced)
         for name, entry in entries.items():
             pin = pins.get(canonicalize_name(name))
-            if pin is None or pin == replaced.get(canonicalize_name(name)):
+            if pin is None:
+                continue
+            if isinstance(entry, Mapping):
+                requested_extras = set(entry.get("extras", ()))
+                if not requested_extras.issubset(pin.get("extras", ())):
+                    names.add(name)
+                # A locked VCS revision is a commit, so it cannot prove which
+                # symbolic ref was requested after the manifest hash changes.
+                if any(source in entry for source in VCS_LIST):
+                    names.add(name)
+                # A changed marker can make a previously inactive requirement
+                # active without changing the package's version or source.
+                if "markers" in entry or "markers" in pin:
+                    if entry.get("markers") != pin.get("markers"):
+                        names.add(name)
+            if pin == replaced.get(canonicalize_name(name)):
                 continue
             pin = _name_locked_index_like_entry(project, entry, pin)
             if _has_new_source(project, name, entry, pin, category) or (
