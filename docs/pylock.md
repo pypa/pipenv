@@ -253,13 +253,18 @@ pipenv pylock --generate
 
 ### Generate pylock.toml from pyproject.toml
 
-Create a pylock.toml skeleton from your pyproject.toml dependencies (PEP 621/735):
+When `pyproject.toml` is the active manifest, resolve its dependencies and
+install the locked packages with these commands.
 
 ```bash
-pipenv pylock --from-pyproject
+pipenv lock
+pipenv sync
 ```
 
-**Note:** This only writes an unresolved skeleton: dependency names and markers, with no versions, artifacts, or hashes. It is not an installable lock file. Running `pipenv lock` does not complete this skeleton; it resolves dependencies from your `Pipfile` instead. To produce an installable `pylock.toml`, enable `use_pylock = true` under `[pipenv]` and run `pipenv lock`, or convert an existing `Pipfile.lock` with `pipenv pylock --generate`.
+`pipenv lock` writes an installable `pylock.toml` directly. No preview or
+`use_pylock` setting is needed. If a `Pipfile` sits beside `pyproject.toml`,
+Pipenv selects the `Pipfile` by default. See
+[How Pipenv chooses files](#how-pipenv-chooses-files).
 
 ### Validate pylock.toml
 
@@ -305,16 +310,23 @@ Shared dependencies retain each category's environment markers during conversion
 
 ## pyproject.toml Support
 
-Pipenv can read dependencies from `pyproject.toml` files following PEP 621 and PEP 735:
+Pipenv reads these dependency declarations from `pyproject.toml`.
 
-- `[project.dependencies]` - Main project dependencies
+- `dependencies` in `[project]` - Main project dependencies
 - `[project.optional-dependencies]` - Optional dependencies (extras)
 - `[dependency-groups]` - Dependency groups (PEP 735)
 
-Use `pipenv pylock --from-pyproject --output pylock.draft.toml` to preview
-the dependency names and markers. This command refuses to overwrite an
-existing file with a skeleton. Running `pipenv lock` without options reads
-the Pipfile and does not resolve this preview.
+To preview dependency names and markers without resolving them, run
+
+```bash
+pipenv pylock --from-pyproject --output preview.toml
+```
+
+This command refuses to overwrite an existing file. The preview has no
+resolved versions, artifacts or hashes and cannot be installed. Keep it
+outside the `pylock.*.toml` naming pattern. If `pylock.draft.toml` is the
+only lock in the project, `pipenv lock` can reuse that name and replace the
+preview when it resolves the active manifest.
 
 ## Installing a pipenv pylock.toml with other tools
 

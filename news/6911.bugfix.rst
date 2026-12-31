@@ -1,0 +1,2 @@
+Corrected the guidance for ``pipenv pylock`` and ``--from-pyproject``
+to explain how to create an installable lock from the active project manifest.

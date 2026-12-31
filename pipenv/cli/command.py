@@ -776,6 +776,17 @@ def cmd_requirements(args, state):
         sys.exit(1)
 
 
+def _pylock_resolution_hint(project):
+    from pipenv.routines.manifest_routing import is_pyproject_backed
+
+    if is_pyproject_backed(project):
+        return "Run 'pipenv lock' to resolve dependencies from pyproject.toml."
+    convert = "To convert an existing Pipfile.lock, use 'pipenv pylock --generate'."
+    if project.pipfile.exists:
+        return "'pipenv lock' reads dependencies from Pipfile. " + convert
+    return convert
+
+
 def cmd_pylock(args, state):
     from pipenv.utils.pylock import (
         PylockFile,
@@ -856,8 +867,7 @@ def cmd_pylock(args, state):
             )
             console.print(
                 "This skeleton has no resolved versions or hashes and cannot be "
-                "installed. Bare 'pipenv lock' reads dependencies from Pipfile. "
-                "To convert an existing Pipfile.lock, use 'pipenv pylock --generate'.",
+                "installed. " + _pylock_resolution_hint(project),
                 style="yellow",
             )
         except Exception as e:
@@ -968,12 +978,12 @@ def cmd_pylock(args, state):
                 )
         else:
             console.print("[dim]No pylock.toml found.[/dim]")
-            console.print(
-                "Use [bold]pipenv pylock --generate[/bold] to create one from Pipfile.lock"
-            )
-            console.print(
-                "Use [bold]pipenv pylock --from-pyproject[/bold] to create from pyproject.toml"
-            )
+            console.print(_pylock_resolution_hint(project))
+            if (Path(project.pipfile.project_directory) / "pyproject.toml").is_file():
+                console.print(
+                    "Use [bold]pipenv pylock --from-pyproject --output preview.toml"
+                    "[/bold] for an unresolved preview."
+                )
 
 
 def cmd_build(args, state):

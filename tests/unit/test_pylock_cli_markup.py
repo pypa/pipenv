@@ -159,16 +159,35 @@ def test_pylock_info_mode_path_and_parse_error(monkeypatch, capsys, tmp_path):
     assert "bad toml [/bad] [red]x[/red]" in err_out
 
 
-def test_skeleton_explains_limits_and_preserves_existing_lock(tmp_path, capsys):
+@pytest.mark.parametrize("with_pipfile", [False, True])
+def test_skeleton_explains_limits_and_preserves_existing_lock(
+    tmp_path, capsys, monkeypatch, with_pipfile
+):
+    from pipenv.project import Project
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\ndependencies = ["idna==3.10"]\n', encoding="utf-8"
+        '[project]\nname = "demo"\ndependencies = ["idna==3.10"]\n', encoding="utf-8"
     )
-    state = _make_state(tmp_path)
+    if with_pipfile:
+        (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    state = SimpleNamespace(project=Project(chdir=False))
+    cmd_pylock(_make_args(), state)
+    guidance = capsys.readouterr().out
     args = _make_args(from_pyproject=True)
     cmd_pylock(args, state)
     output = capsys.readouterr().out
     assert "cannot be installed" in output
-    assert "reads dependencies from Pipfile" in output
+    assert "preview" in guidance
+    for message in (guidance, output):
+        if with_pipfile:
+            assert "reads dependencies from Pipfile" in message
+            assert "pipenv pylock --generate" in message
+        else:
+            assert "pipenv lock" in message
+            assert "resolve dependencies from pyproject.toml" in message
+            assert "Pipfile" not in message
     lock = tmp_path / "pylock.toml"
     original = b"existing lock"
     lock.write_bytes(original)
