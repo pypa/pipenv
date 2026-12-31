@@ -472,13 +472,8 @@ def format_summary(infos, repo: ResolvedRepository, *, json_output: bool = False
 # mistaken target.
 _SKIP_EXISTING_HOSTS = frozenset({"upload.pypi.org", "test.pypi.org"})
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-# twine prints "Uploading <filename>" (stdout, rich) before each upload and
-# "Skipping <filename> because it appears to already exist" (warning) for
-# files skipped via --skip-existing. "Uploading distributions to <url>" is
-# the banner, not a file — exclude it.
-_UPLOADING_RE = re.compile(r"Uploading\s+(?!distributions\s+to\s)(.+?)\s*$")
-_SKIPPING_RE = re.compile(r"Skipping\s+(.+?)(?:\s+because|\s*$)")
+_ANSI_RE = re.compile(r"\x1b\[\??[0-9;]*[A-Za-z]")
+_TWINE_ACTION_RE = re.compile(r"\b(Uploading|Skipping)(?:\s+|$)(.*)")
 
 
 _TWINE_PROMPTS = (
@@ -519,8 +514,8 @@ def _run(cmd):
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        # Twine uses Rich even on pipes. Keep each upload/skip message on
-        # one line for _classify_uploads, independent of the caller's TTY.
+        # Encourage Rich to keep upload messages on one line even on pipes.
+        # Some terminals still wrap them, so the parser handles both forms.
         env={**os.environ, "COLUMNS": "512"},
         text=True,
         errors="replace",
@@ -564,18 +559,32 @@ def _classify_uploads(output, filenames, returncode):
     text = _ANSI_RE.sub("", output or "")
     attempted = []
     skipped = []
+    action = None
+    name = ""
     for line in text.splitlines():
-        match = _UPLOADING_RE.search(line)
+        # Rich can wrap after the verb and again within a long filename.
+        # A new action always starts a fresh record, even after a partial one.
+        match = _TWINE_ACTION_RE.search(line)
         if match:
-            name = match.group(1).strip()
-            if name in filenames and name not in attempted:
-                attempted.append(name)
+            action, fragment = match.groups()
+            name = ""
+        elif action and line.strip():
+            fragment = line
+        else:
+            action = None
             continue
-        match = _SKIPPING_RE.search(line)
-        if match:
-            name = match.group(1).strip()
-            if name in filenames and name not in skipped:
-                skipped.append(name)
+
+        if action == "Skipping":
+            fragment = fragment.partition(" because")[0]
+        name += fragment.strip()
+        if name in filenames:
+            records = attempted if action == "Uploading" else skipped
+            if name not in records:
+                records.append(name)
+            action = None
+        elif not any(f.startswith(name) for f in filenames):
+            # Discard banners and unrelated output immediately.
+            action = None
 
     attempted_set = set(attempted)
     skipped_set = set(skipped)

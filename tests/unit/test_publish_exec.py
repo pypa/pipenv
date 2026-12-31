@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from pipenv.routines.publish import _capture_upload, do_publish
+from pipenv.routines.publish import _capture_upload, _classify_uploads, do_publish
 
 WHEEL_METADATA = """\
 Metadata-Version: 2.1
@@ -397,6 +397,42 @@ def test_unparseable_upload_output_fails_everything(monkeypatch, tmp_path, state
     out = capsys.readouterr().out
     assert f"Failed (2):\n  {wheel.name}\n  {sdist.name}" in out
     assert "Unattempted (0)" in out
+
+
+def test_wrapped_twine_upload_at_80_columns():
+    wheel = "samplepkg" * 9 + "-1.0.0-py3-none-any.whl"
+    output = (
+        "Uploading distributions to https://example.org/legacy/\n"
+        f"Uploading \n{wheel[:80]}\n{wheel[80:]}\n"
+        "\x1b[2K100%\n"
+    )
+    assert _classify_uploads(output, [wheel], 0) == {
+        "uploaded": [wheel],
+        "skipped": [],
+        "failed": [],
+        "unattempted": [],
+    }
+
+
+def test_wrapped_skip_overrides_upload():
+    wheel = "samplepkg" * 9 + "-1.0.0-py3-none-any.whl"
+    output = (
+        f"Uploading {wheel}\n"
+        f"WARNING  Skipping\n         {wheel[:71]}\n"
+        f"         {wheel[71:]} because it appears to already exist\n"
+    )
+    result = _classify_uploads(output, [wheel], 0)
+    assert result["skipped"] == [wheel]
+    assert result["uploaded"] == []
+
+
+def test_incomplete_wrapped_upload_does_not_consume_next_record():
+    wheel = "demo-1.0-py3-none-any.whl"
+    sdist = "demo-1.0.tar.gz"
+    output = f"Uploading demo-1.0-\n\x1b[?25hUploading {sdist}\n"
+    result = _classify_uploads(output, [wheel, sdist], 0)
+    assert result["failed"] == [wheel]
+    assert result["uploaded"] == [sdist]
 
 
 def test_exit_zero_without_per_file_lines_fails_closed(
