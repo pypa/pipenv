@@ -1,0 +1,4 @@
+Fix ``pipenv lock --categories`` marking a lock as current when the categories that it did not lock are missing or outdated.
+``pipenv verify`` and ``pipenv install --deploy`` accepted such a lock and could install old pins or skip packages.
+The command still keeps the other pins as they are, but now names the outdated packages, asks to run ``pipenv lock`` and records the lock as out of date.
+This also applies to ``pipenv update --categories`` (#7195).

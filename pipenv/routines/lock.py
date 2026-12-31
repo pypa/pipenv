@@ -574,6 +574,7 @@ def do_lock(project, ctx: RoutineContext):
         if "packages" in categories:
             lockfile_categories.remove("packages")
             lockfile_categories.insert(0, "default")
+    manifest_changed = project.lockfile.hash() != project.pipfile.calculate_hash()
     # Create the lockfile.
     lockfile = project.lockfile.as_dict(categories=lockfile_categories)
     for category in lockfile_categories:
@@ -751,7 +752,26 @@ def do_lock(project, ctx: RoutineContext):
     for name, status in sorted(lock_statuses.items()):
         err.print(f"Warning: {name} is {status}.", markup=False, emoji=False)
     if write:
-        lockfile.update({"_meta": project.lockfile.meta()})
+        meta = project.lockfile.meta()
+        if categories:
+            from pipenv.routines.update import get_stale_names
+
+            # The hash covers the whole manifest. With other categories missing or
+            # outdated, it would make verify and --deploy accept this lock.
+            stale = get_stale_names(
+                project,
+                lockfile,
+                lockfile_categories,
+                manifest_changed=manifest_changed,
+            )
+            if stale:
+                err.print(
+                    f"Lockfile is out of date for {rich_escape(', '.join(stale))}. "
+                    "Run pipenv lock to refresh it.",
+                    style="yellow",
+                )
+                meta["hash"] = {"sha256": "stale"}
+        lockfile["_meta"] = meta
         from pipenv.utils.pylock import PylockError
 
         try:

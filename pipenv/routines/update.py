@@ -35,6 +35,7 @@ from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
     COMPARE_OP,
     add_index_to_pipfile_with_trust_check,
+    disjoint_platforms,
     expansive_install_req_from_line,
     filter_disjoint_platform_constraints,
     get_default_pins,
@@ -505,6 +506,49 @@ def _is_left_out_of_pylock(project, entry):
     return _is_excluded_by_marker(project, entry)
 
 
+def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
+    """Names of the manifest ``entries`` that ``locked`` certainly does not cover."""
+    names = set()
+    locked = {canonicalize_name(name): entry for name, entry in locked.items()}
+    resolved_names = {canonicalize_name(name) for name in resolved or ()}
+
+    for name, entry in entries.items():
+        key = canonicalize_name(name)
+        is_table = isinstance(entry, Mapping)
+        if isinstance(locked.get(key), Mapping):
+            specifier = entry.get("version") if is_table else entry
+            locked_version = locked[key].get("version")
+            is_default_pin = locked[key] == default.get(key)
+            if (
+                isinstance(specifier, str)
+                and isinstance(locked_version, str)
+                and _contradicts_specifier(specifier, locked_version)
+                and not (is_default_pin and _is_excluded_by_marker(project, entry))
+            ):
+                names.add(name)
+        elif resolved and key not in resolved_names:
+            continue  # A new lock would not have this name either.
+        elif is_table and any(
+            source in entry and locked_entry.get(source) == entry[source]
+            for source in (*VCS_LIST, "path", "file")
+            for locked_entry in locked.values()
+            if isinstance(locked_entry, Mapping)
+        ):
+            continue  # Locked with the real name of the project.
+        elif not (is_table and _is_left_out_of_pylock(project, entry)):
+            names.add(name)
+    return names
+
+
+def _get_default_entries(project, lockfile):
+    if not project.settings.get("use_default_constraints", True):
+        return {}
+    return {
+        canonicalize_name(name): entry
+        for name, entry in lockfile.get("default", {}).items()
+    }
+
+
 def _get_unlocked_names(project, lockfile, resolutions):
     """Names of Pipfile entries that ``lockfile`` certainly does not cover.
 
@@ -513,44 +557,108 @@ def _get_unlocked_names(project, lockfile, resolutions):
     refs (a branch is locked as a commit), extras and markers.
     """
     names = set()
-    default = {
-        canonicalize_name(name): entry
-        for name, entry in lockfile.get("default", {}).items()
-    }
+    default = _get_default_entries(project, lockfile)
     for category in project.pipfile.get_package_categories():
         section = get_lockfile_section_using_pipfile_category(category)
-        locked = {
-            canonicalize_name(name): entry
-            for name, entry in lockfile.get(section, {}).items()
-        }
-        resolved = resolutions.get(section)
-        resolved_names = {canonicalize_name(name) for name in resolved or ()}
+        names |= _get_unlocked_entries(
+            project,
+            project.pipfile.parsed.get(category, {}),
+            lockfile.get(section, {}),
+            default=default if section != "default" else {},
+            resolved=resolutions.get(section),
+        )
+    return sorted(names)
 
-        for name, entry in project.pipfile.parsed.get(category, {}).items():
-            key = canonicalize_name(name)
-            is_table = isinstance(entry, Mapping)
-            if isinstance(locked.get(key), Mapping):
-                if section != "default" and locked[key] == default.get(key):
-                    continue  # Replaced with the pin from default.
-                specifier = entry.get("version") if is_table else entry
-                locked_version = locked[key].get("version")
-                if (
-                    isinstance(specifier, str)
-                    and isinstance(locked_version, str)
-                    and _contradicts_specifier(specifier, locked_version)
-                ):
+
+def _name_locked_index_like_entry(project, entry, pin):
+    """Sources can share a URL, and the lock may have the name of either one."""
+    urls = {
+        source["name"]: source["url"].rstrip("/")
+        for source in project.sources.pipfile_sources(
+            expand_vars=False, apply_mirror=False
+        )
+    }
+    wanted = isinstance(entry, Mapping) and entry.get("index")
+    wanted = wanted or project.sources.get_default_index()["name"]
+    if pin.get("index") in urls and urls[pin["index"]] == urls.get(wanted):
+        return {**pin, "index": wanted}
+    return pin
+
+
+def get_stale_names(project, lockfile, locked_sections, *, manifest_changed):
+    """Names that a partial lock leaves missing or outdated in the other sections.
+
+    Like _get_unlocked_names, this must not report anything right after
+    ``pipenv lock``.
+    """
+    from pipenv.utils.pylock import PylockError
+
+    names = set()
+    default = _get_default_entries(project, lockfile)
+    for category in project.pipfile.get_package_categories():
+        section = get_lockfile_section_using_pipfile_category(category)
+        if section in locked_sections:
+            continue
+        locked = lockfile.get(section, {})
+        pins = {
+            canonicalize_name(name): pin
+            for name, pin in locked.items()
+            if isinstance(pin, Mapping)
+        }
+        if "default" in locked_sections:
+            names.update(
+                name
+                for name in pins.keys() & default.keys()
+                if pins[name].get("version") != default[name].get("version")
+                and not disjoint_platforms(default[name], pins[name])
+            )
+        if not manifest_changed:
+            continue
+        entries = project.pipfile.parsed.get(category, {})
+        replaced = default if section != "default" else {}
+        names |= _get_unlocked_entries(project, entries, locked, default=replaced)
+        for name, entry in entries.items():
+            pin = pins.get(canonicalize_name(name))
+            if pin is None:
+                continue
+            if isinstance(entry, Mapping):
+                requested_extras = set(entry.get("extras", ()))
+                if not requested_extras.issubset(pin.get("extras", ())):
                     names.add(name)
-            elif resolved and key not in resolved_names:
-                continue  # A new lock would not have this name either.
-            elif is_table and any(
-                source in entry and locked_entry.get(source) == entry[source]
-                for source in (*VCS_LIST, "path", "file")
-                for locked_entry in locked.values()
-                if isinstance(locked_entry, Mapping)
+                # A locked VCS revision is a commit, so it cannot prove which
+                # symbolic ref was requested after the manifest hash changes.
+                if any(source in entry for source in VCS_LIST):
+                    names.add(name)
+                # A changed marker can make a previously inactive requirement
+                # active without changing the package's version or source.
+                if "markers" in entry or "markers" in pin:
+                    if entry.get("markers") != pin.get("markers"):
+                        names.add(name)
+            if pin == replaced.get(canonicalize_name(name)):
+                continue
+            pin = _name_locked_index_like_entry(project, entry, pin)
+            if _has_new_source(project, name, entry, pin, category) or (
+                isinstance(entry, Mapping)
+                and any(key in entry and entry[key] != pin.get(key) for key in VCS_LIST)
             ):
-                continue  # Locked with the real name of the project.
-            elif not (is_table and _is_left_out_of_pylock(project, entry)):
                 names.add(name)
+
+    # Optional dependencies are only locked together with default, in pylock.toml.
+    if (
+        manifest_changed
+        and "default" not in locked_sections
+        and project.settings.use_pylock
+        and (extras := project.pipfile.get_optional_dependencies())
+    ):
+        try:
+            locked_extras = project.lockfile.load_pylock_extras()
+        except (OSError, PylockError):
+            locked_extras = {}
+        names |= extras.keys() - locked_extras.keys()
+        for extra, entries in extras.items():
+            names |= _get_unlocked_entries(
+                project, entries, locked_extras.get(extra, {}), default={}
+            )
     return sorted(names)
 
 
