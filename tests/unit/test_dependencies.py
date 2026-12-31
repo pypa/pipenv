@@ -1730,6 +1730,28 @@ class TestNameDiscoveryParsersMalformedInput:
         )
         assert self._setup(content) == "actual"
 
+    @pytest.mark.parametrize(
+        ("signature", "argument", "expected"),
+        [
+            ("NAME=NAME", "", "actual"),
+            ("*, NAME=about['name']", "", "actual"),
+            ("NAME=NAME", "NAME", "later"),
+            ("NAME=NAME", "NAME=NAME", "later"),
+        ],
+    )
+    def test_setup_py_nested_helper_default(self, signature, argument, expected):
+        content = (
+            "def main(NAME):\n"
+            "    about = {'name': 'actual'}\n"
+            f"    def publish({signature}):\n"
+            "        setup(name=NAME)\n"
+            "    NAME = 'later'\n"
+            "    about['name'] = 'later'\n"
+            f"    publish({argument})\n"
+            "main('actual')\n"
+        )
+        assert self._setup(content) == expected
+
     def test_setup_py_unpacked_keyword_overrides_default(self):
         content = (
             "from setuptools import setup\n"

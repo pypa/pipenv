@@ -1262,6 +1262,7 @@ def _setup_scan_helper(
     module_nodes,
     available_before,
     chain,
+    captured_defaults=None,
 ):
     if id(func_def) in chain or len(chain) >= 10:
         return None
@@ -1348,6 +1349,8 @@ def _setup_scan_helper(
             continue
         if entry is None:
             value = None
+        elif not entry[1] and captured_defaults is not None:
+            value = captured_defaults[entry[0]]
         else:
             expr, from_caller = entry
             value = _setup_resolve_value(
@@ -1360,7 +1363,19 @@ def _setup_scan_helper(
         else:
             helper_vars.pop(name, None)
             helper_dicts.pop(name, None)
-    for node in _setup_scope_nodes(func_def):
+    # Nested defaults capture values at the def statement. Explicit arguments
+    # and free variables still use the bindings at the call site.
+    nested_defaults = {}
+    nodes = _setup_scope_nodes(func_def)
+    nodes.extend(n for _, _, n in local_events if isinstance(n, ast.FunctionDef))
+    for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+        if isinstance(node, ast.FunctionDef):
+            nested_defaults[node] = {
+                expr: _setup_resolve_value(expr, helper_vars, helper_dicts)
+                for expr in (*node.args.defaults, *node.args.kw_defaults)
+                if expr is not None
+            }
+            continue
         if isinstance(node, _SETUP_NODE_TYPES[:-1]):
             _setup_apply_assignment(node, helper_vars, helper_dicts)
             continue
@@ -1387,6 +1402,7 @@ def _setup_scan_helper(
                     module_nodes,
                     available_before,
                     chain,
+                    nested_defaults.get(inner),
                 )
                 if name is not None:
                     return name
