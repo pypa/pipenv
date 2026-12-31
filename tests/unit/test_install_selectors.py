@@ -488,6 +488,8 @@ def test_other_editable_paths_refused_cleanly(
     _mock_install_pipeline(monkeypatch)
     plain = Console(width=80, stderr=True, color_system=None)
     monkeypatch.setattr("pipenv.routines.install.err", plain)
+    # Inside a virtualenv, pipenv prints a notice before the error.
+    monkeypatch.setenv("PIPENV_IGNORE_VIRTUALENVS", "1")
     (pyproject_dir / "other").mkdir()
 
     code = _run_cli(monkeypatch, ["install", "-e", path, "--skip-lock"])
