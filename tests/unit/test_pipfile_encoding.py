@@ -14,8 +14,8 @@ import pytest
 
 from pipenv.help import get_pipenv_diagnostics
 from pipenv.project import Project
-from pipenv.routines import check, scan
-from pipenv.utils import pipfile_models
+from pipenv.routines import pep508
+from pipenv.utils import err, pipfile_models
 from pipenv.utils.locking import Lockfile
 
 PIPFILE = """\
@@ -96,11 +96,28 @@ def test_locking_lockfile_load_reads_pipfile_lock_with_bom(tmp_path):
 
 
 @pytest.mark.utils
-@pytest.mark.parametrize("routine", [check, scan])
-def test_check_pep508_requirements_reads_pipfile_as_utf8(project, routine):
-    routine.check_pep508_requirements(project, {"python_version": "3.11"}, quiet=True)
-    with pytest.raises(SystemExit):
-        routine.check_pep508_requirements(project, {"python_version": "3.10"}, quiet=True)
+def test_check_pep508_requirements_reads_pipfile_as_utf8(project, monkeypatch, capsys):
+    monkeypatch.setattr(err, "_width", 80)
+    project.s.PIPENV_VERBOSITY = 0
+    matching = {"python_version": "3.11"}
+    pep508.check_pep508_requirements(project, matching, quiet=False)
+    assert capsys.readouterr().out.splitlines() == ["Passed!"]
+
+    pep508.check_pep508_requirements(project, matching, quiet=True)
+    assert capsys.readouterr() == ("", "")
+
+    project.s.PIPENV_VERBOSITY = -1
+    pep508.check_pep508_requirements(project, matching, quiet=False)
+    assert capsys.readouterr() == ("", "")
+
+    with pytest.raises(SystemExit) as exc:
+        pep508.check_pep508_requirements(project, {"python_version": "3.10"}, quiet=True)
+
+    assert exc.value.code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Specifier python_version does not match 3.11 (3.10).",
+        "Failed!",
+    ]
 
 
 @pytest.mark.utils
