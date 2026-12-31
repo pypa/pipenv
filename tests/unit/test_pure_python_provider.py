@@ -37,6 +37,7 @@ mirrors the discipline for consistency.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -109,6 +110,7 @@ def _make_provider(
     target_env: Any = None,
     index_urls: list[str] | None = None,
     allow_prereleases: bool = False,
+    supported_tags: Any = None,
 ):
     """Construct a :class:`PurePythonProvider` with dummy dependencies.
 
@@ -126,6 +128,7 @@ def _make_provider(
         target_env={} if target_env is None else target_env,
         index_urls=(["https://pypi.org/simple"] if index_urls is None else index_urls),
         allow_prereleases=allow_prereleases,
+        supported_tags=supported_tags,
     )
 
 
@@ -741,6 +744,48 @@ class TestFindMatchesPrefersWheelOverSdistAtSameVersion:
             ("0.8.32", True),
             ("0.8.31", True),
             ("0.8.30", False),
+        ]
+
+
+class TestFindMatchesWheelTags:
+    """A release needs a file that the target interpreter can install."""
+
+    LINUX = "cp313-cp313-manylinux_2_17_x86_64"
+    WINDOWS = "cp313-cp313-win_amd64"
+
+    def find(self, *files):
+        from pipenv.patched.pip._vendor.packaging.tags import parse_tag
+
+        cands = []
+        for version, tag in files:
+            cand = _cand(version=version, is_wheel=tag is not None)
+            if tag:
+                name = f"django-{version}-{tag}.whl"
+                cand = replace(cand, filename=name, wheel_tags=parse_tag(tag))
+            cands.append(cand)
+        provider = _make_provider(
+            cache=_FakeCache({(_INDEX, "django"): cands}),
+            index_urls=[_INDEX],
+            supported_tags=parse_tag(self.LINUX) | parse_tag("py3-none-any"),
+        )
+        identifier = ("django", frozenset())
+        found = provider.find_matches(identifier, {identifier: iter([])}, {})
+        return [(c.version, c.filename.split("-", 2)[-1]) for c in found]
+
+    def test_release_without_a_usable_file_is_skipped(self):
+        assert self.find(("2.0", self.WINDOWS), ("1.0", "py3-none-any")) == [
+            ("1.0", "py3-none-any.whl")
+        ]
+
+    def test_only_usable_wheels_supply_metadata(self):
+        assert self.find(("1.0", self.WINDOWS), ("1.0", self.LINUX), ("1.0", None)) == [
+            ("1.0", f"{self.LINUX}.whl")
+        ]
+
+    def test_sdist_keeps_a_release_without_starting_a_build(self):
+        assert self.find(("2.0", self.WINDOWS), ("2.0", None), ("1.0", self.LINUX)) == [
+            ("2.0", f"{self.WINDOWS}.whl"),
+            ("1.0", f"{self.LINUX}.whl"),
         ]
 
 
