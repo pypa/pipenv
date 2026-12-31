@@ -12,7 +12,12 @@ from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console
-from pipenv.utils.project_formats import read_manifest, write_manifest
+from pipenv.utils.project_formats import (
+    optional_dependency_refs,
+    read_manifest,
+    read_optional_dependencies,
+    write_manifest,
+)
 from pipenv.utils.pylock import PylockFile
 from pipenv.vendor import tomlkit
 
@@ -61,7 +66,7 @@ def _comparable(entry):
     return spec
 
 
-def _prepare_manifest(project, dest):
+def _prepare_manifest(project, dest, *, has_legacy_lock):
     doc = (
         tomlkit.parse(dest.read_text(encoding="utf-8-sig"))
         if dest.exists()
@@ -95,6 +100,16 @@ def _prepare_manifest(project, dest):
     if before and before != doc["project"].get("requires-python"):
         raise PipenvUsageError("The projects specify different Python requirements.")
     parsed_dest = tomlkit.parse(text)
+    optional_dependencies = read_optional_dependencies(parsed_dest)
+    optional_refs = optional_dependency_refs(parsed_dest)
+    if has_legacy_lock and (any(optional_dependencies.values()) or optional_refs):
+        raise PipenvUsageError(
+            "Pipfile.lock does not record the project's own optional dependency groups. "
+            "It records extras requested on individual dependencies, such as requests[socks]. "
+            "Move Pipfile.lock out of the project and set aside any existing Pipfile.bak. "
+            "Run pipenv migrate without --dry-run or --keep-legacy, then run pipenv lock "
+            "to include the extras. The new lock may choose different versions."
+        )
     normalized = read_manifest(parsed_dest)
     for key in ("scripts", "source", "pipenv", "requires"):
         if data.get(key) and data[key] != normalized.get(key):
@@ -104,16 +119,12 @@ def _prepare_manifest(project, dest):
         after_deps = {k: _comparable(v) for k, v in normalized.get(category, {}).items()}
         if before_deps != after_deps:
             raise PipenvUsageError(f"Cannot preserve {category} dependencies.")
-    from pipenv.utils.project_formats import (
-        optional_dependency_refs,
-        read_optional_dependencies,
-    )
-
-    return text, project.pipfile.hash_data(
+    digest = project.pipfile.hash_data(
         normalized,
-        optional_dependencies=read_optional_dependencies(parsed_dest),
-        optional_refs=optional_dependency_refs(parsed_dest),
+        optional_dependencies=optional_dependencies,
+        optional_refs=optional_refs,
     )
+    return text, digest, {name: {} for name in optional_dependencies}
 
 
 def migrate(project, *, dry_run=False, keep_legacy=False):
@@ -138,7 +149,10 @@ def migrate(project, *, dry_run=False, keep_legacy=False):
     originals = {
         p: p.read_bytes() if p.exists() else None for p in (manifest, lock, dest, pylock)
     }
-    text, digest = _prepare_manifest(project, dest)
+    has_legacy_lock = originals[lock] is not None
+    text, digest, extras_data = _prepare_manifest(
+        project, dest, has_legacy_lock=has_legacy_lock
+    )
     with TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
         new_manifest = stage / dest.name
@@ -148,7 +162,7 @@ def migrate(project, *, dry_run=False, keep_legacy=False):
             & (dest.stat().st_mode if dest.exists() else 0o666)
         )
         outputs = {dest: new_manifest}
-        if lock.exists():
+        if has_legacy_lock:
             data = json.loads(lock.read_text(encoding="utf-8-sig"))
             if not isinstance(data, dict) or not all(
                 isinstance(entries, dict) for entries in data.values()
@@ -161,7 +175,10 @@ def migrate(project, *, dry_run=False, keep_legacy=False):
                 raise PipenvUsageError("Pipfile.lock is stale. Run pipenv lock first.")
             data["_meta"]["hash"]["sha256"] = digest
             staged = PylockFile.from_lockfile(
-                lock, pylock_path=stage / pylock.name, lockfile_data=data
+                lock,
+                pylock_path=stage / pylock.name,
+                lockfile_data=data,
+                extras_data=extras_data,
             )
             staged.write()
             loaded = PylockFile.from_path(staged.path)

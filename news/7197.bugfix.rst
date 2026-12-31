@@ -1,0 +1,5 @@
+Preserve empty project extras when migrating a ``Pipfile.lock`` to ``pylock.toml``.
+Refuse migration if any extra has a dependency or references another extra because
+``Pipfile.lock`` does not record the project's own optional dependency groups.
+It records extras requested on individual dependencies, such as ``requests[socks]``
+(#7197).
