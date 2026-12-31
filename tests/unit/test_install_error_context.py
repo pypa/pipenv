@@ -272,3 +272,58 @@ def test_pip_install_deps_single_source_no_extra_index(monkeypatch, tmp_path):
     assert captured_env.get("PIP_CONFIG_FILE") == os.devnull
     assert captured_env.get("PIP_INDEX_URL") == "https://pypi.org/simple"
     assert "PIP_EXTRA_INDEX_URL" not in captured_env
+
+
+@pytest.mark.parametrize(
+    "deps, ignore_hashes, expected",
+    [
+        (["six==1.17.0 --hash=sha256:aa"], False, [1]),
+        # A second hashed line used to add a pip run on the empty unhashed file.
+        (["six==1.17.0 --hash=sha256:aa", "idna==3.10 --hash=sha256:bb"], False, [2]),
+        # A lone hashed line used to run pip on the empty hashed file instead.
+        (["six==1.17.0 --hash=sha256:aa"], True, [1]),
+        (["six==1.17.0 --hash=sha256:aa", "-e ."], False, [1, 1]),
+        (["-e .", "six==1.17.0 --hash=sha256:aa"], False, [1, 1]),
+        ([], False, []),
+    ],
+)
+def test_pip_install_deps_only_runs_pip_on_files_with_lines(
+    monkeypatch, tmp_path, deps, ignore_hashes, expected
+):
+    """Each pip run installs something, and every line is installed once."""
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from pipenv.utils import pip as pip_utils
+
+    settings = mock.Mock(
+        PIPENV_CACHE_DIR=str(tmp_path),
+        PIP_EXISTS_ACTION=None,
+        PIPENV_KEYRING_PROVIDER=None,
+        PIPENV_COMPILE_BYTECODE=None,
+    )
+    settings.is_verbose.return_value = False
+    project = mock.Mock(s=settings, settings={})
+    project.venv_locator.src_location = str(tmp_path / "src")
+    monkeypatch.setattr(pip_utils, "project_python", lambda *a, **k: "python")
+
+    installed = []
+
+    def fake_run(command, **kwargs):
+        with open(command[command.index("-r") + 1], encoding="utf-8") as handle:
+            installed.append(handle.read().splitlines())
+        return SimpleNamespace()
+
+    monkeypatch.setattr(pip_utils, "subprocess_run", fake_run)
+
+    pip_utils.pip_install_deps(
+        project=project,
+        deps=deps,
+        sources=[],
+        ignore_hashes=ignore_hashes,
+        no_deps=True,
+        requirements_dir=str(tmp_path),
+    )
+
+    assert [len(lines) for lines in installed] == expected
+    assert [line for lines in installed for line in lines] == deps
