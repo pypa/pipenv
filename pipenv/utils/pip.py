@@ -15,26 +15,7 @@ from pipenv.utils.processes import subprocess_run
 from pipenv.utils.shell import cmd_list_to_shell, project_python
 
 
-def pip_install_deps(
-    project,
-    deps,
-    sources,
-    allow_global=False,
-    ignore_hashes=False,
-    no_deps=False,
-    requirements_dir=None,
-    use_pep517=True,
-    extra_pip_args: list | None = None,
-):
-    if not allow_global:
-        src_dir = os.getenv(
-            "PIP_SRC", os.getenv("PIP_SRC_DIR", project.venv_locator.src_location)
-        )
-    else:
-        src_dir = os.getenv("PIP_SRC", os.getenv("PIP_SRC_DIR"))
-    if not requirements_dir:
-        requirements_dir = create_tracked_tempdir(prefix="pipenv", suffix="requirements")
-
+def _requirements_file_targets(project, deps, ignore_hashes, requirements_dir):
     standard_requirements = tempfile.NamedTemporaryFile(
         prefix="pipenv-", suffix="-hashed-reqs.txt", dir=requirements_dir, delete=False
     )
@@ -65,10 +46,51 @@ def pip_install_deps(
     standard_requirements.close()
     editable_requirements.close()
 
+    return [
+        (
+            "Standard" if file == standard_requirements else "Editable",
+            ["-r", normalize_path(file.name)],
+        )
+        for file in files
+    ]
+
+
+def pip_install_deps(
+    project,
+    deps,
+    sources,
+    allow_global=False,
+    ignore_hashes=False,
+    no_deps=False,
+    requirements_dir=None,
+    use_pep517=True,
+    extra_pip_args: list | None = None,
+    *,
+    editable_project=None,
+):
+    if not allow_global:
+        src_dir = os.getenv(
+            "PIP_SRC", os.getenv("PIP_SRC_DIR", project.venv_locator.src_location)
+        )
+    else:
+        src_dir = os.getenv("PIP_SRC", os.getenv("PIP_SRC_DIR"))
+    if not requirements_dir:
+        requirements_dir = create_tracked_tempdir(prefix="pipenv", suffix="requirements")
+
+    if editable_project is not None:
+        # Direct editables receive CLI build settings. Requirements files use
+        # per-line settings and preprocess comments and environment variables.
+        targets = [("Editable", ["-e", editable_project])]
+        deps = [f"-e {editable_project}"]
+    else:
+        targets = _requirements_file_targets(
+            project, deps, ignore_hashes, requirements_dir
+        )
+
     cmds = []
 
     # Build per-invocation pip config values that are constant across all
-    # file-based pip subprocesses.  In particular, write the temporary netrc
+    # pip subprocesses.  In particular, write the temporary netrc
     # file *once* here so that concurrent subprocesses (hashed reqs + editable
     # reqs) all read the same stable file rather than racing to rewrite it.
     # See GHSA-8xgg-v3jj-95m2.
@@ -151,7 +173,7 @@ def pip_install_deps(
 
         raise PipenvUsageError("compile_bytecode must be 'eager' or 'deferred'.")
 
-    for file in files:
+    for phase, target_args in targets:
         pip_command = [
             project_python(project, system=allow_global),
             get_runnable_pip(),
@@ -182,9 +204,8 @@ def pip_install_deps(
             pip_args.append("--no-compile" if compile_mode == "deferred" else "--compile")
         pip_command.extend(prepare_pip_source_args(sources))
         pip_command.extend(pip_args)
-        pip_command.extend(["-r", normalize_path(file.name)])
+        pip_command.extend(target_args)
         if project.s.is_verbose():
-            phase = "Standard" if file == standard_requirements else "Editable"
             msg = f"Install Phase: {phase} Requirements"
             err.print(msg, style="bold")
             for pip_line in deps:
@@ -255,7 +276,12 @@ def get_pip_args(
         if key in locals() and locals().get(key):
             arg_set.extend(args)
     arg_set += extra_pip_args or []
-    return list(dict.fromkeys(arg_set))
+    pip_args = []
+    for arg in arg_set:
+        # A repeated build setting is one more value for the backend.
+        if arg not in pip_args or arg.startswith("--config-settings="):
+            pip_args.append(arg)
+    return pip_args
 
 
 def get_trusted_hosts():

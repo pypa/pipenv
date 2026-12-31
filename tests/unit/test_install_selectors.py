@@ -10,17 +10,22 @@ CLI-level tests mock out the network/venv-touching machinery and let
 the real manifest-edit path run.
 """
 
+import json
 import re
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from pipenv.cli import cli
-from pipenv.exceptions import DeployException
+from pipenv.exceptions import DeployException, InstallError, PipenvUsageError
+from pipenv.patched.pip._internal.exceptions import InstallationError
+from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.project import Project
 from pipenv.routines.context import RoutineContext
 from pipenv.routines.install import handle_lockfile, handle_new_packages
 from pipenv.routines.update import upgrade
+from pipenv.utils.pip import get_pip_args
 
 LIB_MANIFEST = """\
 [project]
@@ -108,6 +113,8 @@ def _mock_upgrade_pipeline(monkeypatch):
         "pipenv.routines.update.get_reverse_dependencies", lambda project: {}
     )
     monkeypatch.setattr("pipenv.routines.update.venv_resolve_deps", lambda *a, **k: {})
+    monkeypatch.setattr("pipenv.routines.update.do_lock", lambda *a, **k: None)
+    monkeypatch.setattr("pipenv.routines.update.do_sync", lambda *a, **k: None)
 
 
 @pytest.fixture
@@ -142,12 +149,22 @@ def test_install_group_writes_dependency_group(tmp_path, monkeypatch, capsys):
     assert not (tmp_path / "pylock.toml").exists()
 
 
-def test_install_optional_writes_optional_dependencies(pyproject_dir, monkeypatch):
+@pytest.mark.parametrize("editables", [[], ["-e", "."]], ids=["package", "mixed"])
+def test_install_optional_writes_optional_dependencies(
+    pyproject_dir, monkeypatch, editables
+):
     _mock_install_pipeline(monkeypatch)
+    installed = []
+    monkeypatch.setattr(
+        "pipenv.routines.install.batch_install_iteration",
+        lambda project, ctx, deps, *args, editable_project: installed.append(
+            editable_project
+        ),
+    )
 
     code = _run_cli(
         monkeypatch,
-        ["install", "--optional", "postgres", "psycopg>=3", "--skip-lock"],
+        ["install", "--optional", "postgres", "psycopg>=3", *editables, "--skip-lock"],
     )
 
     assert code == 0
@@ -155,6 +172,7 @@ def test_install_optional_writes_optional_dependencies(pyproject_dir, monkeypatc
     assert "[project.optional-dependencies]" in text
     assert "postgres" in text
     assert "psycopg>=3" in text
+    assert installed == ([pyproject_dir.resolve().as_uri()] if editables else [])
 
 
 def test_install_group_and_optional_together_exits_2(pyproject_dir, monkeypatch, capsys):
@@ -379,15 +397,231 @@ postgres = [
     assert "psycopg" not in text
 
 
-def test_editable_install_refused_cleanly(tmp_path, monkeypatch, capsys):
-    (tmp_path / "pyproject.toml").write_text(LIB_MANIFEST, encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
+@pytest.mark.parametrize("path", [".", "./", "absolute"])
+def test_install_editable_project(pyproject_dir, monkeypatch, path):
     _mock_install_pipeline(monkeypatch)
+    installed = []
 
-    code = _run_cli(monkeypatch, ["install", "-e", ".", "--skip-lock"])
+    def install(
+        project, ctx, deps, sources, procs, requirements_dir, *, editable_project
+    ):
+        assert ctx.execution_options.no_deps
+        assert not ctx.package_selection.package_args
+        assert not deps
+        installed.append(editable_project)
 
+    monkeypatch.setattr("pipenv.routines.install.batch_install_iteration", install)
+    if path == "absolute":
+        path = str(pyproject_dir)
+    assert _run_cli(monkeypatch, ["install", "-e", path, "--skip-lock"]) == 0
+    assert installed == [pyproject_dir.resolve().as_uri()]
+    assert (pyproject_dir / "pyproject.toml").read_text(encoding="utf-8") == LIB_MANIFEST
+
+
+def test_editable_project_installs_default_and_group_with_build_settings(
+    pyproject_dir, monkeypatch
+):
+    (pyproject_dir / "pyproject.toml").write_text(LIB_GROUP_MANIFEST, encoding="utf-8")
+    _mock_install_pipeline(monkeypatch)
+    categories = []
+    pip_args = []
+
+    monkeypatch.setattr(
+        "pipenv.routines.install.do_install_dependencies",
+        lambda project, ctx, requirements_dir: categories.extend(
+            ctx.package_selection.categories
+        ),
+    )
+
+    def install(project, *, extra_pip_args, **kwargs):
+        pip_args.extend(get_pip_args(project, extra_pip_args=extra_pip_args))
+        return []
+
+    monkeypatch.setattr("pipenv.routines.install.pip_install_deps", install)
+    assert (
+        _run_cli(
+            monkeypatch,
+            [
+                "install",
+                "-e",
+                ".",
+                "--group",
+                "test",
+                "--skip-lock",
+                "--config-settings",
+                "a=1",
+                "--config-settings",
+                "b=2",
+            ],
+        )
+        == 0
+    )
+    assert categories == ["packages", "test"]
+    assert [arg for arg in pip_args if arg.startswith("--config-settings")] == [
+        "--config-settings=a=1",
+        "--config-settings=b=2",
+    ]
+
+
+@pytest.mark.parametrize(
+    "via_extra_pip_args", [False, True], ids=["direct", "passthrough"]
+)
+def test_editable_backend_receives_config_settings(
+    pyproject_dir, monkeypatch, capsys, via_extra_pip_args
+):
+    _mock_install_pipeline(monkeypatch)
+    monkeypatch.setenv("PIPENV_PYTHON", sys.executable)
+    monkeypatch.setenv("PIPENV_TEST_SETTING", "expanded")
+    (pyproject_dir / "pyproject.toml").write_text(
+        LIB_MANIFEST
+        + """
+[build-system]
+requires = []
+build-backend = "backend"
+backend-path = ["."]
+""",
+        encoding="utf-8",
+    )
+    (pyproject_dir / "backend.py").write_text(
+        r"""
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
+    Path(__file__).with_name("settings.json").write_text(
+        json.dumps(config_settings), encoding="utf-8"
+    )
+    name = "demo-0.1.0-py3-none-any.whl"
+    with ZipFile(Path(wheel_directory) / name, "w") as wheel:
+        wheel.writestr("demo-0.1.0.dist-info/METADATA",
+                       "Metadata-Version: 2.1\nName: demo\nVersion: 0.1.0\n")
+        wheel.writestr("demo-0.1.0.dist-info/WHEEL",
+                       "Wheel-Version: 1.0\nTag: py3-none-any\n")
+        wheel.writestr("demo-0.1.0.dist-info/RECORD", "")
+    return name
+""",
+        encoding="utf-8",
+    )
+    passthrough = ["--no-index", "--no-build-isolation", "--target", "installed"]
+    if via_extra_pip_args:
+        literal = "value"
+        passthrough += ["--config-settings", "mode=first"]
+        passthrough += [f"--config-settings=literal={literal}"]
+        passthrough += ["--config-settings", "mode=second"]
+        passthrough += ["--config-settings=mode=first"]
+        settings = []
+    else:
+        # pip would read " #" and "${...}" in a requirements file differently.
+        literal = r"""two words 'single' "double" \ # ${PIPENV_TEST_SETTING}"""
+        settings = ["--config-settings", "mode=first"]
+        settings += [f"--config-settings=literal={literal}"]
+        settings += ["--config-settings", "mode=second"]
+        settings += ["--config-settings=mode=first"]
+
+    args = ["install", "-e", ".", "--skip-lock", "--system", "--verbose"]
+    args += [f"--extra-pip-args={' '.join(passthrough)}", *settings]
+    assert _run_cli(monkeypatch, args) == 0
+    assert json.loads((pyproject_dir / "settings.json").read_text(encoding="utf-8")) == {
+        "mode": ["first", "second", "first"],
+        "literal": literal,
+    }
+    assert "Install Phase: Editable Requirements" in capsys.readouterr().err
+
+
+def test_editable_project_alone_refuses_optional_before_setup(pyproject_dir, monkeypatch):
+    monkeypatch.setattr(
+        "pipenv.routines.install.ensure_project",
+        lambda *args, **kwargs: pytest.fail("set up the project before refusing"),
+    )
+    with pytest.raises(PipenvUsageError, match=r"Use --extras postgres"):
+        _run_cli(monkeypatch, ["install", "-e", ".", "--optional", "postgres"])
+
+
+@pytest.mark.parametrize(
+    "explicit_manifest", [False, True], ids=["discovered", "override"]
+)
+def test_editable_project_reports_invalid_manifest(
+    pyproject_dir, monkeypatch, explicit_manifest
+):
+    manifest = pyproject_dir / "pyproject.toml"
+    manifest.write_text("[project\n", encoding="utf-8")
+    if explicit_manifest:
+        monkeypatch.setenv("PIPENV_PIPFILE", str(manifest))
+
+    with pytest.raises(PipenvUsageError, match=r"Invalid .*pyproject\.toml:"):
+        _run_cli(monkeypatch, ["install", "-e", "."])
+
+
+@pytest.mark.parametrize(
+    ("path", "displayed"), [("./other", "./other"), (".[extra]", ".")]
+)
+def test_other_editable_paths_refused_cleanly(
+    pyproject_dir, monkeypatch, capsys, path, displayed
+):
+    _mock_install_pipeline(monkeypatch)
+    plain = Console(width=80, stderr=True, color_system=None)
+    monkeypatch.setattr("pipenv.routines.install.err", plain)
+    # Inside a virtualenv, pipenv prints a notice before the error.
+    monkeypatch.setenv("PIPENV_IGNORE_VIRTUALENVS", "1")
+    (pyproject_dir / "other").mkdir()
+
+    code = _run_cli(monkeypatch, ["install", "-e", path, "--skip-lock"])
     assert code == 2
-    assert "pyproject.toml" in capsys.readouterr().err
+    output = " ".join(capsys.readouterr().err.split())
+    assert output == (
+        f"Cannot record '-e {displayed}' in pyproject.toml: "
+        f"Expected package name at the start of dependency specifier {displayed} ^. "
+        "Pass a PEP 508 requirement such as 'name>=1.0' or "
+        "'name @ https://...'."
+    )
+
+
+def test_unrelated_invalid_requirement_refused(pyproject_dir, monkeypatch):
+    _mock_install_pipeline(monkeypatch)
+    with pytest.raises(InstallationError) as exc:
+        _run_cli(monkeypatch, ["install", "???", "-e", ".", "--skip-lock"])
+    assert str(exc.value).splitlines()[0] == (
+        "Invalid requirement: '???': Expected package name at the start of dependency specifier"
+    )
+
+
+def test_mixed_editable_project_install_rolls_back_on_pip_failure(
+    pyproject_dir, monkeypatch, capsys
+):
+    _mock_install_pipeline(monkeypatch)
+    manifest = pyproject_dir / "pyproject.toml"
+    index_url = "https://example.invalid/simple"
+
+    def install(command, **kwargs):
+        assert "six" in manifest.read_text(encoding="utf-8")
+        assert "--no-deps" in command
+        assert "--no-build-isolation" in command
+        assert command[command.index("-i") + 1] == index_url
+        assert kwargs["env"]["PIP_INDEX_URL"] == index_url
+        return SimpleNamespace(returncode=1, stdout="", stderr="editable build failed")
+
+    monkeypatch.setattr("pipenv.utils.pip.project_python", lambda *a, **k: sys.executable)
+    monkeypatch.setattr("pipenv.utils.pip.subprocess_run", install)
+    with pytest.raises(InstallError) as exc:
+        _run_cli(
+            monkeypatch,
+            [
+                "install",
+                "six",
+                "-e",
+                ".",
+                "--skip-lock",
+                "--index",
+                index_url,
+                "--extra-pip-args=--no-build-isolation",
+            ],
+        )
+    exc.value.show()
+    output = capsys.readouterr().err
+    assert "editable build failed" in output
+    assert f"-e {pyproject_dir.resolve().as_uri()}" in str(exc.value)
+    assert manifest.read_text(encoding="utf-8") == LIB_MANIFEST
 
 
 def test_install_group_does_not_duplicate_into_project_deps(tmp_path, monkeypatch):

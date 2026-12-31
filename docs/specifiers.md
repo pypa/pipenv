@@ -186,6 +186,14 @@ my-package = {editable = true, path = "./path/to/package"}
 my-package = {editable = true, path = "."}
 ```
 
+In a project managed through `pyproject.toml` with a `[project]` table,
+`pipenv install -e .` installs the declared dependencies as usual and then
+installs the checkout in editable mode without adding it to the manifest or lockfile.
+Plain `pipenv sync` normally leaves that installation in place, but replaces it
+when it installs another version of the same distribution. It does not
+create the editable installation in a fresh environment. `pipenv clean` and `pipenv sync --clean`
+can remove the editable project because it is outside the lockfile.
+
 To install a local package without editable mode:
 
 ```bash

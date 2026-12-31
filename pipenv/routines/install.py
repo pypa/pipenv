@@ -3,6 +3,7 @@ import os
 import queue
 import shutil
 import sys
+import tomllib
 import warnings
 from collections import defaultdict
 from contextlib import contextmanager, suppress
@@ -735,6 +736,51 @@ def restore_files_on_failure(project):
         project.lockfile.published = None
 
 
+def _is_project_path(project, path, root):
+    # Relative to the invocation directory, before Project changed cwd. A URL or
+    # a path with extras does not exist as a path.
+    try:
+        return project.path_to(path).resolve(strict=True) == root
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _install_editable_project(project, ctx, root, requirements_dir):
+    console.print(
+        f"Installing -e {root}...", style="bold green", markup=False, emoji=False
+    )
+    target = ctx.target_env
+    opts = ctx.execution_options
+    sources = get_source_list(
+        project,
+        index=ctx.package_selection.index,
+        trusted_hosts=get_trusted_hosts(),
+        pypi_mirror=target.pypi_mirror,
+        lockfile_sources=_pipfile_install_sources(project)
+        if project.lockfile.pylock_exists
+        else None,
+    )
+    package_pip_args, pip_args = _split_config_settings_pip_args(
+        opts.config_settings, opts.extra_pip_args
+    )
+    pip_args.extend(f"--config-settings={setting}" for setting in package_pip_args[1::2])
+    install_ctx = replace(
+        ctx,
+        execution_options=replace(
+            opts, ignore_hashes=True, no_deps=True, extra_pip_args=pip_args
+        ),
+    )
+    batch_install_iteration(
+        project,
+        install_ctx,
+        [],
+        sources,
+        queue.Queue(),
+        requirements_dir,
+        editable_project=root.as_uri(),
+    )
+
+
 def do_install(project, ctx: RoutineContext) -> None:
     """Install user-requested packages and/or apply the Pipfile.
 
@@ -762,10 +808,35 @@ def do_install(project, ctx: RoutineContext) -> None:
     editable_normalized = tuple(
         normalize_editable_path_for_pip(p) for p in pkg_sel.editable_packages if p
     )
+    editable_root = None
+    if pyproject_backed and editable_normalized:
+        root = Path(project.pipfile.location).parent.resolve()
+        remaining = tuple(
+            p for p in editable_normalized if not _is_project_path(project, p, root)
+        )
+        if remaining != editable_normalized:
+            try:
+                manifest = tomllib.loads(project.pipfile.read())
+            except ValueError as exc:
+                raise exceptions.PipenvUsageError(
+                    f"Invalid {project.pipfile.location}: {exc}"
+                ) from exc
+            if isinstance(manifest.get("project"), dict):
+                editable_root = root
+                editable_normalized = remaining
     ctx = replace(
         ctx,
         package_selection=replace(pkg_sel, editable_packages=editable_normalized),
     )
+    if (
+        editable_root is not None
+        and pkg_sel.optionals
+        and not ctx.package_selection.package_args
+    ):
+        raise exceptions.PipenvUsageError(
+            "--optional chooses where to record packages. "
+            f"Use --extras {pkg_sel.optionals[0]} to install an extra."
+        )
 
     categories = pkg_sel.categories
     if pyproject_backed and (pkg_sel.groups or not categories):
@@ -848,6 +919,8 @@ def do_install(project, ctx: RoutineContext) -> None:
             install_categories = tuple(
                 dict.fromkeys(("packages", "dev-packages", *install_categories))
             )
+        elif editable_root is not None:
+            install_categories = tuple(dict.fromkeys(("packages", *install_categories)))
         deps_ctx = replace(
             ctx,
             package_selection=replace(
@@ -855,6 +928,10 @@ def do_install(project, ctx: RoutineContext) -> None:
             ),
         )
         do_install_dependencies(project, deps_ctx, requirements_directory)
+        if editable_root is not None:
+            _install_editable_project(
+                project, deps_ctx, editable_root, requirements_directory
+            )
     except BaseException as exc:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
@@ -1240,14 +1317,16 @@ def batch_install_iteration(
     sources,
     procs,
     requirements_dir,
+    *,
+    editable_project=None,
 ):
     """Run a single pip-install iteration for a batch of deps.
 
     Per T_C.7: consumes :class:`RoutineContext` for the install flags
     (``allow_global`` / ``no_deps`` / ``ignore_hashes`` / ``extra_pip_args``).
     The data-flow args (``deps_to_install``, ``sources``, ``procs``,
-    ``requirements_dir``) are call-state, not user-facing inputs, so they
-    stay as positional params (design doc section 3, "other" group).
+    ``requirements_dir``) are call-state. ``editable_project`` selects a direct
+    editable install for the current project.
 
     TODO(swarm): Design doc section 3 names a future ``BatchInstall``
     object to bundle these call-state args. Out of scope for T_C.7
@@ -1275,6 +1354,7 @@ def batch_install_iteration(
             extra_pip_args=list(exec_opts.extra_pip_args)
             if exec_opts.extra_pip_args
             else None,
+            editable_project=editable_project,
         )
 
         for c in cmds:
