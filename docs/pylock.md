@@ -49,6 +49,8 @@ A preview stages and validates the conversion. It may contact package indexes
 to match recorded hashes to distribution files. Migration uses existing pins
 without resolving new versions. For a project without a lock, run `pipenv lock`
 after migration before verifying and syncing.
+Migration refuses to convert a `Pipfile.lock` when `pyproject.toml` declares
+extras because the legacy lock does not record them.
 
 Pipenv keeps the originals as `Pipfile.bak` and `Pipfile.lock.bak`. Review the
 diff before committing. Keep backups out of version control, especially if a

@@ -1,0 +1,2 @@
+Refuse to migrate a ``Pipfile.lock`` when an existing ``pyproject.toml`` declares extras
+that the legacy lock cannot represent (#7197).
