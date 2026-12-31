@@ -85,13 +85,16 @@ def edit_toml(path, mutator, *, preview=False):
     :param preview: When true, do not write; return a unified diff string.
     :returns: Rendered TOML text, or the unified diff when ``preview=True``.
 
+    A leading byte order mark is accepted on input and not written back, as
+    for the Pipfile.
+
     Exceptions from tomlkit (unparseable input) or from ``mutator`` propagate
     unchanged and the file on disk is left byte-identical.
     """
     path = Path(path)
     raw = path.read_bytes()
     newline = _detect_newline(raw)
-    old_text = _normalize_newlines(raw.decode("utf-8"))
+    old_text = _normalize_newlines(raw.decode("utf-8-sig"))
     doc = tomlkit.parse(old_text)
     result = mutator(doc)
     new_doc = result if result is not None else doc

@@ -242,8 +242,7 @@ class Settings(MutableMapping):
         if not pyproject.is_file():
             return False
         try:
-            with open(pyproject, "rb") as handle:
-                doc = tomllib.load(handle)
+            doc = tomllib.loads(pyproject.read_text(encoding="utf-8-sig"))
         except (tomllib.TOMLDecodeError, OSError) as error:
             from pipenv.exceptions import PipenvUsageError
 

@@ -512,7 +512,7 @@ def _apply(path, target, preview, work):
     except FileNotFoundError:
         raise EditError(f"No such file: {path}") from None
 
-    probe = tomlkit.parse(raw.decode("utf-8"))
+    probe = tomlkit.parse(raw.decode("utf-8-sig"))
     _guard(probe, target)
     changed, action, message = work(probe)
     if not changed:

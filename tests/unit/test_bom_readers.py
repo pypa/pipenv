@@ -5,13 +5,25 @@ Editors such as Windows Notepad add a BOM when saving as UTF-8. Reading with
 parsers reject, so each reader decodes with ``utf-8-sig``.
 """
 
+import argparse
 import json
+import tomllib
 
 import pytest
 
+from pipenv.cli.options import build_parser
 from pipenv.project import Project
+from pipenv.routines.init import do_package_init
+from pipenv.routines.version import do_version
 from pipenv.utils import pipfile_models
+from pipenv.utils.manifest_edits import (
+    EditTarget,
+    add_requirement,
+    remove_requirement,
+)
 from pipenv.utils.pipfile import ProjectFile
+from pipenv.utils.policy import load_policy
+from pipenv.utils.project_formats import is_application_manifest
 from pipenv.utils.pylock import PylockFile
 
 PIPFILE = """\
@@ -109,3 +121,81 @@ def test_lockfile_load_reads_pipfile_lock_with_bom(tmp_path, monkeypatch):
     project = Project(chdir=False)
     loaded = project.lockfile.load(expand_env_vars=False)
     assert loaded["_meta"]["hash"]["sha256"] == "abc123"
+
+
+@pytest.fixture
+def bom_project(tmp_path, monkeypatch):
+    """A project whose only manifest is a ``pyproject.toml`` with a BOM."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+
+    def make(extra=""):
+        path = write_bom(tmp_path / "pyproject.toml", PYPROJECT + extra)
+        return path, Project(chdir=False)
+
+    return make
+
+
+@pytest.mark.utils
+def test_attestation_setting_defaults_to_false_with_bom(bom_project):
+    """Every ``pipenv lock`` that writes a pylock.toml reads this setting."""
+    _, project = bom_project()
+    assert project.settings.record_attestation_identities is False
+
+
+@pytest.mark.utils
+def test_attestation_setting_reads_pyproject_with_bom_next_to_pipfile(
+    bom_project, tmp_path
+):
+    (tmp_path / "Pipfile").write_text(PIPFILE)
+    _, project = bom_project("\n[tool.pipenv]\nrecord_attestation_identities = true\n")
+    assert project.settings.record_attestation_identities is True
+
+
+@pytest.mark.utils
+def test_supply_chain_policy_reads_pyproject_with_bom(bom_project):
+    _, project = bom_project("\n[tool.pipenv.supply-chain]\nrequire-hashes = true\n")
+    assert load_policy(project).require_hashes is True
+
+
+@pytest.mark.utils
+def test_application_manifest_with_bom_is_recognized(tmp_path):
+    path = write_bom(
+        tmp_path / "pyproject.toml", '[dependency-groups]\ndefault = ["requests"]\n'
+    )
+    assert is_application_manifest(path)
+
+
+@pytest.mark.utils
+def test_requirement_edits_accept_pyproject_with_bom(tmp_path):
+    path = write_bom(tmp_path / "pyproject.toml", PYPROJECT)
+    target = EditTarget("project")
+
+    assert add_requirement(path, "six", target).changed
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data["project"]["dependencies"] == ["requests>=2.28.0", "six"]
+
+    write_bom(path, path.read_text(encoding="utf-8"))
+    assert remove_requirement(path, "six", target).changed
+    # The BOM is dropped on write, as for the Pipfile.
+    assert path.read_text(encoding="utf-8") == PYPROJECT
+
+
+@pytest.mark.utils
+def test_version_command_accepts_pyproject_with_bom(bom_project):
+    path, _ = bom_project()
+    assert do_version(argparse.Namespace(kind="patch"), None) == 0
+    assert 'version = "1.0.1"' in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.utils
+def test_init_package_accepts_pyproject_with_bom(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = write_bom(tmp_path / "pyproject.toml", "[tool.black]\nline-length = 90\n")
+    args = build_parser().parse_args(
+        ["init", "--package", "--name", "demo", "--non-interactive"]
+    )
+    assert do_package_init(args) == 0
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data["project"]["name"] == "demo"
+    assert data["tool"]["black"] == {"line-length": 90}
