@@ -11,14 +11,16 @@ from unittest import mock
 import pytest
 
 from pipenv import pep508checker
+from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.project import Project
 from pipenv.routines import check, pep508, scan
-from pipenv.utils import err, processes
+from pipenv.utils import processes
 
 
 @pytest.fixture(autouse=True)
-def fixed_console_width(monkeypatch):
-    monkeypatch.setattr(err, "_width", 80)
+def plain_err(monkeypatch):
+    plain = Console(width=80, stderr=True, color_system=None)
+    monkeypatch.setattr(pep508, "err", plain)
 
 
 @pytest.mark.parametrize("system", [True, False], ids=["system", "virtualenv"])
