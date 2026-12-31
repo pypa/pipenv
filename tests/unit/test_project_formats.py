@@ -127,6 +127,20 @@ def test_migrate_conflict(root):
     assert (root / "Pipfile").exists()
 
 
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("1.2.3", "six==1.2.3"), ("1.2.*", "six==1.2.*"), ("", "six"), ("*", "six")],
+)
+@pytest.mark.parametrize("entry", ['"{}"', '{{version = "{}"}}'])
+def test_migrate_version_without_operator(root, version, expected, entry):
+    (root / "Pipfile").write_text(f"[packages]\nsix = {entry.format(version)}\n")
+
+    migrate(Project(chdir=False))
+
+    manifest = tomlkit.parse((root / "pyproject.toml").read_text())
+    assert manifest["project"]["dependencies"] == [expected]
+
+
 def test_rollback(root, monkeypatch):
     legacy = root / "Pipfile"
     legacy.write_text('[packages]\nsix="*"\n')

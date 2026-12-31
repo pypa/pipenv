@@ -24,6 +24,8 @@ Coverage focus:
 from importlib import import_module
 from unittest.mock import MagicMock
 
+import pytest
+
 
 def test_import_requirements_importable_from_dependencies():
     from pipenv.utils.dependencies import import_requirements
@@ -259,6 +261,14 @@ def test_requirement_from_pipfile_string_spec_without_operator():
     from pipenv.utils.dependencies import requirement_from_pipfile
 
     assert requirement_from_pipfile("requests", "2.31.0") == "requests==2.31.0"
+
+
+@pytest.mark.parametrize("spec", ["", {"version": ""}])
+def test_empty_version_returns_bare_name(spec):
+    from pipenv.utils.dependencies import convert_deps_to_pip, requirement_from_pipfile
+
+    assert requirement_from_pipfile("requests", spec) == "requests"
+    assert convert_deps_to_pip({"requests": spec}) == {"requests": "requests"}
 
 
 def test_requirement_from_pipfile_dict_version():
