@@ -96,44 +96,64 @@ def is_readonly_path(fn: os.PathLike) -> bool:
     return False
 
 
-def _wait_for_files(path):  # pragma: no cover
+def _wait_for_files(path, _deadline=None):
     """Retry with backoff up to 1 second to delete files from a directory.
+
+    The whole tree shares one deadline: a directory whose contents cannot
+    be removed reports them as remaining instead of looping on the
+    directory itself forever.
 
     :param path: The path to crawl to delete files from
     :return: A list of remaining paths or None
     :rtype: Optional[List[str]]
     """
-    timeout = 0.001  # noqa:S101
-    remaining = []
+    if _deadline is None:
+        _deadline = time.monotonic() + DIRECTORY_CLEANUP_TIMEOUT
     path_obj = Path(path)
 
-    while timeout < DIRECTORY_CLEANUP_TIMEOUT:
-        remaining = []
-        if path_obj.is_dir():
-            try:
-                for child_path in path_obj.iterdir():
-                    _remaining = _wait_for_files(child_path)
-                    if _remaining:
-                        remaining.extend(_remaining)
-                continue
-            except (PermissionError, FileNotFoundError):
-                # Handle cases where the directory no longer exists or isn't accessible
-                return None
-
+    if path_obj.is_dir() and not path_obj.is_symlink():
         try:
-            # Delete the file
+            # Contents of a read-only directory cannot be unlinked until
+            # the directory itself is writable.
+            set_write_bit(path_obj)
+        except OSError:
+            pass
+        try:
+            children = list(path_obj.iterdir())
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            return [str(path_obj)]
+        remaining = []
+        for child_path in children:
+            _remaining = _wait_for_files(child_path, _deadline)
+            if _remaining:
+                remaining.extend(_remaining)
+            elif child_path.is_dir() and not child_path.is_symlink():
+                # The child may have been emptied while its parent was
+                # read-only, so rmtree's own rmdir already failed; remove
+                # the now-empty directory here or the parent stays
+                # non-empty.
+                try:
+                    child_path.rmdir()
+                except OSError:
+                    remaining.append(str(child_path))
+        return remaining or None
+
+    timeout = 0.001
+    while True:
+        try:
             path_obj.unlink()
-        except FileNotFoundError as e:
-            if e.errno == errno.ENOENT:
-                return None
-        except (OSError, PermissionError):  # noqa:B014
-            time.sleep(timeout)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            remaining_time = _deadline - time.monotonic()
+            if remaining_time <= 0:
+                return [str(path_obj)]
+            time.sleep(min(timeout, remaining_time))
             timeout *= 2
-            remaining.append(str(path_obj))
         else:
             return None
-
-    return remaining
 
 
 def _walk_for_powershell(directory):
@@ -421,29 +441,44 @@ def handle_remove_readonly(func, path, exc):
         set_write_bit(path_obj)
         try:
             func(path)
-        except (OSError, FileNotFoundError, PermissionError) as e:  # pragma: no cover
-            if e.errno in PERM_ERRORS:
-                if e.errno == errno.ENOENT:
-                    return
-                remaining = None
-                if path_obj.is_dir():
-                    remaining = _wait_for_files(path_obj)
-                if remaining:
-                    warnings.warn(
-                        default_warning_message.format(path),
-                        ResourceWarning,
-                        stacklevel=2,
-                    )
-                else:
-                    func(path, ignore_errors=True)
+        except OSError as e:
+            if e.errno == errno.ENOENT:
                 return
+            is_directory = path_obj.is_dir() and not path_obj.is_symlink()
+            if e.errno not in PERM_ERRORS and not (
+                is_directory and e.errno == errno.ENOTEMPTY
+            ):
+                raise
+            if is_directory and not _wait_for_files(path_obj):
+                # Contents are gone; retry the one-argument callback
+                # (os.rmdir from shutil.rmtree) once. It does not accept
+                # ignore_errors, so a persistent failure warns instead of
+                # raising TypeError over the permission failure.
+                try:
+                    func(path)
+                    return
+                except OSError as retry_error:
+                    if retry_error.errno == errno.ENOENT:
+                        return
+                    if retry_error.errno not in PERM_ERRORS and (
+                        retry_error.errno != errno.ENOTEMPTY
+                    ):
+                        raise
+            warnings.warn(
+                default_warning_message.format(path),
+                ResourceWarning,
+                stacklevel=2,
+            )
+        return
 
     if exc_exception.errno in PERM_ERRORS:
         set_write_bit(path_obj)
         try:
             func(path)
-        except (OSError, FileNotFoundError, PermissionError) as e:  # noqa:B014
-            if e.errno in PERM_ERRORS and e.errno != errno.ENOENT:  # File still exists
+        except OSError as e:
+            if e.errno not in PERM_ERRORS:
+                raise
+            if e.errno != errno.ENOENT:  # File still exists
                 warnings.warn(
                     default_warning_message.format(path),
                     ResourceWarning,
