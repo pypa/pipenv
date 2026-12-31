@@ -373,6 +373,12 @@ def parse_direct_reference(line: str) -> DirectReference | None:
             )
 
     if _URL_SCHEME_RE.match(loc):
+        # Retain the declared digest while keeping egg/subdirectory metadata separate.
+        hashes = [
+            part for part in frag.split("&") if part.partition("=")[0].lower() == "sha256"
+        ]
+        if hashes:
+            loc += "#" + "&".join(hashes)
         return DirectReference(
             raw=original,
             url=loc,
@@ -650,12 +656,35 @@ def _prepare_local(ref: DirectReference) -> PreparedDirectRef:
     )
 
 
+def _expected_sha256(url: str) -> str | None:
+    """Return a declared SHA-256 digest, rejecting malformed or ambiguous values."""
+    fragment = urlsplit(url).fragment
+    values = [
+        part.partition("=")[2]
+        for part in fragment.split("&")
+        if part.partition("=")[0].lower() == "sha256"
+    ]
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(r"[0-9a-fA-F]{64}", values[0]):
+        raise DirectRefError("invalid direct reference SHA-256 checksum")
+    return values[0].lower()
+
+
+def _check_sha256(data: bytes, expected: str) -> None:
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise DirectRefError("direct reference SHA-256 checksum mismatch")
+
+
 def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
     url = ref.url
+    expected = _expected_sha256(url)
     if urlsplit(url).scheme == "file":
         local = _file_url_to_path(url)
         if local is None:
             raise DirectRefError(f"could not parse file URL: {url!r}")
+        if expected is not None:
+            _check_sha256(local.read_bytes(), expected)
         local_ref = DirectReference(
             raw=ref.raw,
             url=str(local),
@@ -704,6 +733,8 @@ def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
     if isinstance(body, str):
         body = body.encode("utf-8")
     digest = hashlib.sha256(body).hexdigest()
+    if expected is not None and digest != expected:
+        raise DirectRefError("direct reference SHA-256 checksum mismatch")
     filename = _filename_from_url(url)
     if filename.lower().endswith(".whl"):
         metadata = _wheel_metadata(body)
@@ -766,10 +797,9 @@ def direct_reference_from_requirement(
             url, ref, subdirectory = _vcs_parts(url)
             break
     else:
-        if "#" in url and "subdirectory=" in url.split("#", 1)[1]:
-            base, frag = _split_fragment(url)
+        if "#" in url:
+            _, frag = _split_fragment(url)
             _, _, subdirectory = _parse_fragment(frag)
-            url = base
     return DirectReference(
         raw=str(req),
         url=url,
