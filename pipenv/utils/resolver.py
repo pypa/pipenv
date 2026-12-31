@@ -39,7 +39,9 @@ from pipenv.patched.pip._internal.req.req_install import InstallRequirement
 from pipenv.patched.pip._internal.utils.temp_dir import global_tempdir_manager
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import Version
+from pipenv.patched.pip._vendor.rich.errors import MarkupError
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
+from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
     InternalError,
@@ -214,6 +216,37 @@ def get_package_finder(
     )
 
 
+def _metadata_failure_detail(detail):
+    """Plain-text package detail for a MetadataGenerationFailed diagnostic.
+
+    pip stores the detail in ``context`` already escaped for Rich markup,
+    but the caller renders through ``ResolutionFailure``, which escapes
+    the whole message once -- so unescape here to keep the detail escaped
+    exactly once in the final output. For unnamed requirements pip's
+    detail is ``from <link>``; printing the link would leak signed query
+    parameters into logs, so keep only its distribution filename.
+    """
+    if not isinstance(detail, str) or not detail.strip():
+        return "a package"
+    try:
+        plain = Text.from_markup(detail, emoji=False).plain
+    except MarkupError:
+        plain = detail
+    plain = " ".join(plain.split())
+    if plain.lower().startswith("from "):
+        import posixpath
+        from pathlib import PureWindowsPath
+        from urllib.parse import unquote, urlsplit
+
+        target = plain[5:].strip().strip("'\"")
+        if "\\" in target and "://" not in target:
+            name = PureWindowsPath(target.split("?")[0].split("#")[0]).name
+        else:
+            name = posixpath.basename(unquote(urlsplit(target).path).rstrip("/"))
+        return name if name not in ("", ".", "..") else "a package"
+    return plain or "a package"
+
+
 def _format_resolution_error(install_error):
     """Extract and format conflict details from an InstallationError exception chain.
 
@@ -230,7 +263,9 @@ def _format_resolution_error(install_error):
         from pipenv.patched.pip._internal.exceptions import MetadataGenerationFailed
 
         if isinstance(install_error, MetadataGenerationFailed):
-            pkg_name = getattr(install_error, "package_name", None) or "a package"
+            # pip stores the display detail in ``context``; there is no
+            # ``package_name`` attribute.
+            pkg_name = _metadata_failure_detail(getattr(install_error, "context", None))
             return (
                 f"Metadata generation failed for {pkg_name}.\n\n"
                 "This usually means the package uses a legacy build system "
