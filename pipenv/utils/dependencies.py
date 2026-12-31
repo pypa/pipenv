@@ -1493,8 +1493,8 @@ def find_package_name_from_filename(filename, file):
             return possible_name
 
     if basename == "setup.py":
-        content = file.read().decode()
-        possible_name = parse_setup_file(content)
+        # Pass bytes so that ast.parse honors a BOM or an encoding declaration.
+        possible_name = parse_setup_file(file.read())
         if possible_name:
             return possible_name
 

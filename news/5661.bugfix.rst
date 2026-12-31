@@ -1,0 +1,2 @@
+Fix ``pipenv install`` failing to determine the name of a package whose ``setup.py``
+declares an encoding other than UTF-8 or starts with a UTF-8 byte order mark.
