@@ -515,6 +515,70 @@ class TestDoSyncFlagRouting:
         do_sync(project, RoutineContext.from_cli(dev=True))
         patch_sync_pipeline["do_install_dependencies"].assert_called_once()
 
+    @pytest.mark.parametrize("pin", ["1.0", "==1.0"])
+    def test_legacy_string_pin_conflict(
+        self, sync_project_stub, patch_sync_pipeline, pin
+    ):
+        from pipenv import exceptions
+        from pipenv.routines.sync import do_sync
+
+        project = sync_project_stub
+        project.lockfile.uses_pylock = False
+        project.lockfile.load.return_value = {
+            "default": {"demo": pin},
+            "develop": {"demo": {"version": "==2.0"}},
+        }
+        with pytest.raises(exceptions.PipenvException) as exc:
+            do_sync(project, RoutineContext.from_cli(dev=True))
+        assert (
+            "Conflicting pins for demo: "
+            "[packages] requires ==1.0, [dev-packages] requires ==2.0."
+        ) in str(exc.value)
+        patch_sync_pipeline["do_install_dependencies"].assert_not_called()
+
+        # The same version in both sections is not a conflict.
+        project.lockfile.load.return_value["develop"]["demo"]["version"] = "==1.0"
+        do_sync(project, RoutineContext.from_cli(dev=True))
+        patch_sync_pipeline["do_install_dependencies"].assert_called_once()
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"path": "./demo", "version": "==1.0"},
+            {"file": "https://example.org/demo-1.0.tar.gz", "version": "==1.0"},
+            {"git": "https://example.org/demo.git", "ref": "abc123", "version": "==1.0"},
+        ],
+        ids=["path", "file", "git"],
+    )
+    def test_versioned_direct_references_are_left_to_the_installer(
+        self, sync_project_stub, patch_sync_pipeline, entry
+    ):
+        from pipenv.routines.sync import do_sync
+
+        project = sync_project_stub
+        project.lockfile.uses_pylock = False
+        project.lockfile.load.return_value = {
+            "default": {"demo": entry},
+            "develop": {"demo": {"version": "==2.0"}},
+        }
+        do_sync(project, RoutineContext.from_cli(dev=True))
+        patch_sync_pipeline["do_install_dependencies"].assert_called_once()
+
+    def test_malformed_pin_is_left_to_the_installer(
+        self, sync_project_stub, patch_sync_pipeline
+    ):
+        """The precheck lets the installer report an invalid name."""
+        from pipenv.routines.sync import do_sync
+
+        project = sync_project_stub
+        project.lockfile.uses_pylock = False
+        project.lockfile.load.return_value = {
+            "default": {"demo package": {"version": "==1.0"}},
+            "develop": {"demo package": {"version": "==2.0"}},
+        }
+        do_sync(project, RoutineContext.from_cli(dev=True))
+        patch_sync_pipeline["do_install_dependencies"].assert_called_once()
+
     def test_missing_lockfile_raises(self, sync_project_stub, patch_sync_pipeline):
         from pipenv import exceptions
         from pipenv.routines.sync import do_sync
