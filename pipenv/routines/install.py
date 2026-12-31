@@ -45,7 +45,11 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.indexes import get_source_list
 from pipenv.utils.internet import download_file, is_valid_url
-from pipenv.utils.locking import Lockfile, atomic_open_for_write
+from pipenv.utils.locking import (
+    Lockfile,
+    atomic_open_for_write,
+    resolve_write_target,
+)
 from pipenv.utils.manifest_edits import EditRefusedError, add_requirement
 from pipenv.utils.pip import (
     get_trusted_hosts,
@@ -685,7 +689,7 @@ def restore_project_files(
             if current == content:
                 continue
             if content is None:
-                path.unlink(missing_ok=True)
+                resolve_write_target(path).unlink(missing_ok=True)
             else:
                 with atomic_open_for_write(path, binary=True) as f:
                     f.write(content)

@@ -58,7 +58,7 @@ from tempfile import TemporaryDirectory
 from pipenv.utils import err, pipfile_models
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
-from pipenv.utils.locking import atomic_open_for_write
+from pipenv.utils.locking import atomic_open_for_write, resolve_write_target
 from pipenv.utils.pylock import (
     PylockError,
     PylockFile,
@@ -639,13 +639,19 @@ class Lockfile:
 
     def _write_pair(self, encoded, pylock):
         """Stage both formats before publishing and undo a failed second rename."""
-        target = Path(self.location)
-        output = pylock.path
-        with TemporaryDirectory(dir=target.parent) as directory:
+        target = resolve_write_target(Path(self.location))
+        output = resolve_write_target(pylock.path)
+        # A rename needs the staged file on the same filesystem as its target.
+        with (
+            TemporaryDirectory(dir=target.parent) as directory,
+            TemporaryDirectory(dir=output.parent) as output_directory,
+        ):
             stage = Path(directory)
             staged_json = stage / target.name
             json_bytes = self._write_json(staged_json, encoded)
-            staged_pylock = PylockFile(path=stage / output.name, data=pylock.data)
+            staged_pylock = PylockFile(
+                path=Path(output_directory) / output.name, data=pylock.data
+            )
             pylock_bytes = staged_pylock.write()
             PylockFile.from_path(staged_pylock.path).raise_for_malformed_fields()
 
@@ -666,8 +672,8 @@ class Lockfile:
                 raise
 
             if self.published is not None:
-                self.published[target] = json_bytes
-                self.published[output] = pylock_bytes
+                self.published[Path(self.location)] = json_bytes
+                self.published[pylock.path] = pylock_bytes
 
     # ---- derived accessors -----------------------------------------------
 
