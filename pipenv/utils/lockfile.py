@@ -49,6 +49,7 @@ See ``docs/dev/initiative-d-inventory.md`` for the T_D.1 inventory.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from contextlib import contextmanager
 from json.decoder import JSONDecodeError
@@ -641,6 +642,12 @@ class Lockfile:
         """Stage both formats before publishing and undo a failed second rename."""
         target = resolve_write_target(Path(self.location))
         output = resolve_write_target(pylock.path)
+        # The second rename would replace the lock that the first one published.
+        if os.path.realpath(target) == os.path.realpath(output):
+            raise PylockGenerationError(
+                f"{self.location} and {pylock.path} resolve to the same file: {output}. "
+                'With lock_format = "both", each lock needs its own file.'
+            )
         # A rename needs the staged file on the same filesystem as its target.
         with (
             TemporaryDirectory(dir=target.parent) as directory,

@@ -155,3 +155,27 @@ def test_failed_command_restores_symlinked_locks(linked_pair, existing):
     assert all(link.is_symlink() for link in linked_pair)
     after = {t: t.read_bytes() if t.exists() else None for t in linked_pair.values()}
     assert after == before
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("chained", [True, False])
+def test_pair_write_rejects_shared_target(linked_pair, existing, chained):
+    # Both links lead to one file, directly or through each other.
+    json_link, pylock_link = linked_pair
+    shared = linked_pair[json_link]
+    if not existing:
+        shared.unlink()
+    pylock_link.unlink()
+    pylock_link.symlink_to(json_link.name if chained else json_link.readlink())
+    links = {link: link.readlink() for link in linked_pair}
+    before = shared.read_bytes() if existing else None
+    files = sorted(shared.parent.iterdir())
+    project = Project(chdir=False)
+    candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+
+    with pytest.raises(PylockGenerationError, match="same file"):
+        project.lockfile.write(candidate)
+
+    assert {link: link.readlink() for link in linked_pair} == links
+    assert (shared.read_bytes() if shared.exists() else None) == before
+    assert sorted(shared.parent.iterdir()) == files
