@@ -1180,6 +1180,7 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
         ">=3.8,<4"   → "python_version >= '3.8' and python_version < '4'"
         ">=3.8.1"    → "python_full_version >= '3.8.1'"
         ">3.8"       → "python_full_version > '3.8'"
+        "<=3.8"      → "python_full_version <= '3.8'"
         "==3.*"      → "python_version >= '3.0' and python_version < '4.0'"
         None / ""    → None
         unparseable  → None  (defensive)
@@ -1210,16 +1211,16 @@ def _requires_python_to_marker(requires_python: str | None) -> str | None:
             continue
         op, ver = m.groups()
         ver = ver.strip().strip("'").strip('"')
-        # ``>3.8`` and ``!=3.8`` exclude 3.8.0 but admit 3.8.1, while
-        # ``python_version`` is ``3.8`` on both.
-        excludes_only_zero = op in (">", "!=") and not ver.endswith(".*")
+        # Without a wildcard, these operators treat 3.8.0 and 3.8.1 differently
+        # for ``3.8``, while ``python_version`` is ``3.8`` on both.
+        splits_minor = op in (">", "!=", "<=", "==") and not ver.endswith(".*")
         if op in ("==", "!=") and ver.endswith(".*") and ver.count(".") > 1:
             ver = ver[:-2]
         # ``python_version`` is only ``X.Y``, so a bound that names a micro
         # version must compare against ``python_full_version`` (as the pip
         # backend's ``format_pyversion`` does): ``python_version >= '3.8.1'``
         # is false on every 3.8.x.
-        full = excludes_only_zero or ver.count(".") >= 2
+        full = splits_minor or ver.count(".") >= 2
         key = "python_full_version" if full else "python_version"
         parts.append(f"{key} {op} '{ver}'")
     if not parts:

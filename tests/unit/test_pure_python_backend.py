@@ -2464,13 +2464,23 @@ class TestTranslateMappingT_M5Edges:
 
         assert _requires_python_to_marker(requires_python) == expected
 
-    @pytest.mark.parametrize("requires_python", [">3.12", "!=3.12"])
-    def test_requires_python_minor_bound_marker_admits_later_micros(
-        self, requires_python
+    @pytest.mark.parametrize(
+        "requires_python, admits_zero, admits_later",
+        [
+            (">3.12", False, True),
+            ("!=3.12", False, True),
+            ("<=3.12", True, False),
+            ("==3.12", True, False),
+            ("==3.12.*", True, True),
+            ("!=3.12.*", False, False),
+        ],
+    )
+    def test_requires_python_minor_bound_marker_checks_the_micro(
+        self, requires_python, admits_zero, admits_later
     ):
-        """``>3.12`` and ``!=3.12`` exclude 3.12.0 but admit 3.12.1.  Against
-        ``python_version`` they are false on every 3.12.x, so ``sync`` would
-        skip a package that was locked for the running Python."""
+        """Without a wildcard, 3.12.0 and 3.12.10 differ for these bounds.
+        ``python_version`` is the same on both, so ``sync`` would skip a
+        package that fits or install one that does not."""
         from pipenv.patched.pip._vendor.packaging.markers import Marker
         from pipenv.resolver.backends.pure_python import (
             _requires_python_to_marker,
@@ -2483,8 +2493,8 @@ class TestTranslateMappingT_M5Edges:
                 {"python_version": "3.12", "python_full_version": full_version}
             )
 
-        assert admits("3.12.1")
-        assert not admits("3.12.0")
+        assert admits("3.12.0") is admits_zero
+        assert admits("3.12.10") is admits_later
 
     @pytest.mark.parametrize(
         "requires_python, accepted, rejected",
