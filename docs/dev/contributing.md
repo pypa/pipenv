@@ -447,10 +447,19 @@ The separate resolver coverage gate still applies.
 
 Download and extract the `unit-coverage-attempt-*` artifact and open
 `html/index.html`. Select a file to see missed lines. The artifact also includes
-`coverage.json` and `junit.xml`. To generate the same report locally from the
-repository root with the development environment installed, run
+`coverage.json` and `junit.xml`.
+With the development environment, coverage.py 7.10.6 or later and pytest-cov 7 or later installed,
+generate the same report locally from the repository root with
 `pipenv run bash .github/unit-coverage.sh test-reports/unit-coverage`.
 
-The report excludes `pipenv/vendor` and `pipenv/patched`. Before removing
-uncovered code, check callers, integration tests, subprocesses and
-platform-specific paths. A missed line can also point to a missing test.
+The report also counts child Python processes that unit tests start with the same interpreter,
+even when the child runs in another directory.
+Reports from before that change (#7187) did not count them.
+Their totals are lower for the same tests, so do not compare them with newer ones.
+Children that run in another virtual environment without coverage are not counted.
+A process that is killed or replaced through `exec`, as `pipenv run` does on POSIX,
+loses the lines it ran before that.
+
+The report excludes `pipenv/vendor` and `pipenv/patched`.
+Before removing uncovered code, check callers, integration tests and platform-specific paths.
+A missed line can also point to a missing test.
