@@ -1,3 +1,4 @@
 Restore ``pipenv install -e .`` for ``pyproject.toml`` projects with a ``[project]`` table.
 Install the checkout in editable mode after its declared dependencies,
-without adding a self-dependency to the manifest or lockfile. (#7196)
+without adding a self-dependency to the manifest or lockfile.
+Forward build settings to the editable backend. (#7196)

@@ -447,6 +447,7 @@ class TestBatchInstallIterationSignature:
             "sources",
             "procs",
             "requirements_dir",
+            "editable_project",
         ]
 
 

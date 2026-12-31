@@ -760,8 +760,10 @@ def _install_editable_project(project, ctx, root, requirements_dir):
         if project.lockfile.pylock_exists
         else None,
     )
-    pip_args = list(opts.extra_pip_args)
-    pip_args.extend(f"--config-settings={setting}" for setting in opts.config_settings)
+    package_pip_args, pip_args = _split_config_settings_pip_args(
+        opts.config_settings, opts.extra_pip_args
+    )
+    pip_args.extend(f"--config-settings={setting}" for setting in package_pip_args[1::2])
     install_ctx = replace(
         ctx,
         execution_options=replace(
@@ -771,10 +773,11 @@ def _install_editable_project(project, ctx, root, requirements_dir):
     batch_install_iteration(
         project,
         install_ctx,
-        [f"-e {root.as_uri()}"],
+        [],
         sources,
         queue.Queue(),
         requirements_dir,
+        editable_project=root.as_uri(),
     )
 
 
@@ -1314,14 +1317,16 @@ def batch_install_iteration(
     sources,
     procs,
     requirements_dir,
+    *,
+    editable_project=None,
 ):
     """Run a single pip-install iteration for a batch of deps.
 
     Per T_C.7: consumes :class:`RoutineContext` for the install flags
     (``allow_global`` / ``no_deps`` / ``ignore_hashes`` / ``extra_pip_args``).
     The data-flow args (``deps_to_install``, ``sources``, ``procs``,
-    ``requirements_dir``) are call-state, not user-facing inputs, so they
-    stay as positional params (design doc section 3, "other" group).
+    ``requirements_dir``) are call-state. ``editable_project`` selects a direct
+    editable install for the current project.
 
     TODO(swarm): Design doc section 3 names a future ``BatchInstall``
     object to bundle these call-state args. Out of scope for T_C.7
@@ -1349,6 +1354,7 @@ def batch_install_iteration(
             extra_pip_args=list(exec_opts.extra_pip_args)
             if exec_opts.extra_pip_args
             else None,
+            editable_project=editable_project,
         )
 
         for c in cmds:
