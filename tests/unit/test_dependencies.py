@@ -21,6 +21,7 @@ from pipenv.utils.dependencies import (
     clean_resolved_dep,
     expansive_install_req_from_line,
     file_path_from_pipfile,
+    get_default_pins,
     install_req_from_pipfile,
     parse_metadata_file,
     parse_pkginfo_file,
@@ -1154,6 +1155,45 @@ class TestPep423Name:
         # matches the lowercase form.
         result = self._call("HTTPS://Example.com/pkg_name")
         assert result == "https://example.com/pkg_name"
+
+
+def test_default_pins_include_unlocked_pipfile_entries():
+    lockfile = {"default": {"locked-pkg": {"version": "==1.0"}}}
+    packages = {
+        "Locked.Pkg": "==2.0",
+        "any": "*",
+        "bare": "1.0",
+        "invalid": 1.11,
+        "local": {"path": "./local"},
+        "New_Pkg": {"version": "<2", "markers": "sys_platform == 'linux'"},
+    }
+
+    assert get_default_pins(lockfile, packages) == {
+        "locked-pkg": {"version": "==1.0"},
+        "bare": {"version": "==1.0"},
+        "new-pkg": {"version": "<2", "markers": "sys_platform == 'linux'"},
+    }
+    assert lockfile == {"default": {"locked-pkg": {"version": "==1.0"}}}
+
+
+@pytest.mark.parametrize(
+    "pin",
+    [
+        {"file": "https://example.org/pkg-1.0-py3-none-any.whl", "index": "pypi"},
+        {"git": "https://example.org/pkg.git", "ref": "0123abc"},
+        {"version": "*", "markers": "sys_platform == 'other'"},
+        {"version": ">=1", "markers": "sys_platform == 'other'"},
+        # How a range is read back from pylock.toml.
+        {"version": "==>=1", "markers": "sys_platform == 'other'"},
+    ],
+)
+def test_default_pins_use_the_pipfile_without_an_exact_version(pin):
+    lockfile = {"default": {"pkg": pin}}
+
+    assert get_default_pins(lockfile, {"pkg": "==2.0"}) == {"pkg": {"version": "==2.0"}}
+    # Without a specifier only a URL is worth keeping: uv can use it.
+    kept = {} if "version" in pin else {"pkg": pin}
+    assert get_default_pins(lockfile, {"pkg": "*"}) == kept
 
 
 class TestGetConstraintsFromResolvedDeps:

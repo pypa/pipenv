@@ -40,7 +40,7 @@ from pipenv.patched.pip._vendor.packaging.markers import (
 )
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
-from pipenv.patched.pip._vendor.packaging.version import parse
+from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version, parse
 
 if TYPE_CHECKING:
     from pipenv.patched.pip._internal.commands.install import InstallCommand
@@ -2118,6 +2118,52 @@ def get_constraints_from_resolved_deps(resolved_deps):
             canonical = canonicalize_name(dep_name)
             constraints.add(f"{canonical}{version}")
     return constraints
+
+
+def _is_url_lock_entry(pin):
+    return any(key in pin for key in (*VCS_LIST, "path", "file"))
+
+
+def _has_exact_version(pin):
+    """Whether a lock entry has a version that can constrain other categories.
+
+    Not one for a URL or path, or for an entry that its marker excludes. That is
+    locked with its own specifier, which can be ``*`` or a range.
+    """
+    version = pin.get("version")
+    if _is_url_lock_entry(pin) or not str(version).startswith("=="):
+        return False
+    try:
+        Version(version.removeprefix("=="))
+    except InvalidVersion:
+        return False
+    return True
+
+
+def get_default_pins(lockfile, pipfile_packages):
+    """Get the "default" pins for resolving another category without "default".
+
+    The Pipfile specifier is used for a ``[packages]`` entry without an exact
+    version in the lock, such as one that was added after the last lock.
+    """
+    pins = {
+        canonicalize_name(name): pin
+        for name, pin in lockfile.get("default", {}).items()
+        if isinstance(pin, Mapping)
+        and (_has_exact_version(pin) or _is_url_lock_entry(pin))
+    }
+    for name, entry in pipfile_packages.items():
+        canonical = canonicalize_name(name)
+        if not isinstance(entry, (str, Mapping)):
+            continue
+        if canonical in pins and _has_exact_version(pins[canonical]):
+            continue
+        for constraint in get_constraints_from_deps({name: entry}):
+            specifier = constraint.removeprefix(canonical)
+            if specifier:
+                fields = entry if isinstance(entry, Mapping) else {}
+                pins[canonical] = {**fields, "version": specifier}
+    return pins
 
 
 def prepare_constraint_file(

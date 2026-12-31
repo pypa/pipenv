@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from pipenv.exceptions import JSONParseError
+from pipenv.exceptions import JSONParseError, ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
@@ -33,8 +33,11 @@ from pipenv.routines.sync import do_sync
 from pipenv.utils import err
 from pipenv.utils.constants import VCS_LIST
 from pipenv.utils.dependencies import (
+    COMPARE_OP,
     add_index_to_pipfile_with_trust_check,
     expansive_install_req_from_line,
+    filter_disjoint_platform_constraints,
+    get_default_pins,
     get_lockfile_section_using_pipfile_category,
     get_pipfile_category_using_lockfile_section,
     translate_markers,
@@ -418,14 +421,76 @@ def get_modified_pipfile_entries(project, pipfile_categories):
 def _contradicts_specifier(specifier, locked_version):
     """Whether a pin is certainly not allowed by a specifier.
 
-    False for anything that is not a specifier and a pin: ``*``, a bare ``1.0``, or
-    an entry skipped on this platform, which is locked with its own specifier.
+    False for anything that is not a specifier and a pin: ``*``, or an entry skipped
+    on this platform, which is locked with its own specifier.
     """
+    if COMPARE_OP.match(specifier) is None:
+        specifier = f"=={specifier}"  # A bare version is a pin.
     try:
         version = Version(locked_version.removeprefix("=="))
         return not SpecifierSet(specifier).contains(version, prereleases=True)
     except ValueError:
         return False
+
+
+def _is_excluded_by_marker(project, entry):
+    """Whether the marker of a Pipfile or lock entry excludes the target environment."""
+    marker = isinstance(entry, Mapping) and translate_markers(entry).get("markers")
+    if not marker:
+        return False
+    environment = project.lockfile._pylock_marker_environment()
+    return not Marker(marker).evaluate(environment=environment)
+
+
+def get_outdated_default_pins(project, lockfile):
+    """Names of ``[packages]`` entries that do not allow their locked version.
+
+    Like _get_unlocked_names, this must not report anything right after
+    ``pipenv lock``. So it ignores entries that a marker excludes: their pin can
+    be there because another package requires it.
+    """
+    pins = {
+        canonicalize_name(name): pin
+        for name, pin in lockfile.get("default", {}).items()
+        if isinstance(pin, Mapping)
+    }
+    names = []
+    for name, entry in project.pipfile.packages.items():
+        pin = pins.get(canonicalize_name(name), {})
+        specifier = entry.get("version") if isinstance(entry, Mapping) else entry
+        locked_version = pin.get("version")
+        if (
+            isinstance(specifier, str)
+            and isinstance(locked_version, str)
+            and _contradicts_specifier(specifier, locked_version)
+            and not _is_excluded_by_marker(project, entry)
+            and not _is_excluded_by_marker(project, pin)
+        ):
+            names.append(name)
+    return sorted(names)
+
+
+def get_retained_default_pins(project, lockfile):
+    """The constraints for other categories while "default" stays as it is locked.
+
+    A resolved transitive dependency can inherit the marker of an inactive
+    direct requirement. Keep its artifact pin when both markers exclude it.
+    A skipped specifier without artifacts still falls back to the Pipfile.
+    """
+    packages = project.pipfile.packages
+    entries = {canonicalize_name(name): entry for name, entry in packages.items()}
+    pins = {}
+    for name, pin in lockfile.get("default", {}).items():
+        entry = entries.get(canonicalize_name(name))
+        if entry is not None:
+            entry_excluded = _is_excluded_by_marker(project, entry)
+            pin_excluded = _is_excluded_by_marker(project, pin)
+            if entry_excluded != pin_excluded:
+                continue
+            if pin_excluded and not pin.get("hashes"):
+                continue
+        pins[name] = pin
+    return get_default_pins({"default": pins}, packages)
 
 
 def _is_left_out_of_pylock(project, entry):
@@ -436,11 +501,7 @@ def _is_left_out_of_pylock(project, entry):
     """
     if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
         return False
-    marker = translate_markers(entry).get("markers")
-    if not marker:
-        return False
-    environment = project.lockfile._pylock_marker_environment()
-    return not Marker(marker).evaluate(environment=environment)
+    return _is_excluded_by_marker(project, entry)
 
 
 def _get_unlocked_names(project, lockfile, resolutions):
@@ -1088,6 +1149,8 @@ def upgrade(
             packages, lockfile, categories
         )
     categories.extend(additional_categories)
+    # The other sections are resolved against the pins of "default".
+    categories.sort(key=lambda section: section != "default")
 
     # Installed requirements can change when dependents are upgraded together.
     # Only the resolver can decide whether the Pipfile permits that upgrade.
@@ -1102,7 +1165,13 @@ def upgrade(
     # Process each category
     requested_packages = defaultdict(dict)
     category_resolutions = {}
-    resolved_default_deps = None
+    # When "default" is not upgraded, its locked pins still constrain the others.
+    # Without a lock, as_dict() has raw Pipfile entries here instead of pins.
+    resolved_default_deps = (
+        get_retained_default_pins(project, lockfile)
+        if project.lockfile.any_exists
+        else None
+    )
 
     for category in categories:
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
@@ -1132,20 +1201,37 @@ def upgrade(
 
         # For non-default categories, pass resolved default deps as constraints
         category_default_deps = None
-        if category != "default" and use_default_constraints:
-            category_default_deps = resolved_default_deps
+        if (
+            category != "default"
+            and use_default_constraints
+            and resolved_default_deps is not None
+        ):
+            category_default_deps = filter_disjoint_platform_constraints(
+                resolved_default_deps,
+                project.pipfile.get_section(pipfile_category),
+            )
 
         # Resolve dependencies and update lockfile
-        upgrade_lock_data = _resolve_and_update_lockfile(
-            project,
-            helper_ctx,
-            requested_packages=requested_packages,
-            pipfile_category=pipfile_category,
-            category=category,
-            package_args=package_args,
-            lockfile=lockfile,
-            resolved_default_deps=category_default_deps,
-        )
+        try:
+            upgrade_lock_data = _resolve_and_update_lockfile(
+                project,
+                helper_ctx,
+                requested_packages=requested_packages,
+                pipfile_category=pipfile_category,
+                category=category,
+                package_args=package_args,
+                lockfile=lockfile,
+                resolved_default_deps=category_default_deps,
+            )
+        except ResolutionFailure as exc:
+            if category_default_deps and "conflict" in str(exc).lower():
+                err.print(
+                    f"\\[{pipfile_category}] has to work with the versions locked for "
+                    "\\[packages]. If one of them is too old, run pipenv update and "
+                    "try again.",
+                    style="yellow",
+                )
+            raise
 
         # Store the full resolution for this category
         if upgrade_lock_data:
