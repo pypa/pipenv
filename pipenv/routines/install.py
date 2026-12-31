@@ -568,6 +568,15 @@ def handle_lockfile(project, ctx: RoutineContext):
                     old_hash=old_hash,
                     new_hash=new_hash,
                 )
+        elif policy.deploy:
+            from pipenv.utils.deploy_validation import lock_conflicts_with_manifest
+
+            reason = lock_conflicts_with_manifest(
+                project, project.lockfile.load_primary(repair=False)
+            )
+            if reason:
+                err.print(f"Cannot deploy: {reason}.", style="red")
+                raise exceptions.DeployException
     elif not project.lockfile.any_exists and not policy.skip_lock:
         handle_missing_lockfile(project, ctx)
 
