@@ -568,7 +568,7 @@ def handle_lockfile(project, ctx: RoutineContext):
                     old_hash=old_hash,
                     new_hash=new_hash,
                 )
-        elif policy.deploy:
+        elif policy.deploy and not project.lockfile.uses_pylock:
             from pipenv.utils.deploy_validation import lock_conflicts_with_manifest
 
             reason = lock_conflicts_with_manifest(
