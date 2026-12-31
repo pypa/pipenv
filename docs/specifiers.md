@@ -112,19 +112,12 @@ Or for more specific control:
 python_full_version = "3.10.4"  # Exactly Python 3.10.4
 ```
 
-```{warning}
-**`python_version` only accepts an exact version string**, such as `"3.10"` or `"3"`.
-It does **not** accept version range specifiers like `">= 3.6"` or `"~= 3.9"`.
+You can also use comparison operators with a `python_version`:
 
-If you write `python_version = ">= 3.6"`, Pipenv will warn that the required Python
-version was not found and may behave unexpectedly:
-
-    Warning: Python >= 3.6 was not found on your system...
-    Warning: Your Pipfile requires python_version >= 3.6, but you are using 3.9.2 (...)
-
-To express a minimum Python requirement, simply set the lowest version you support
-as the exact `python_version` (e.g. `python_version = "3.9"`). If you need
-a fully exact pin, use `python_full_version` instead (e.g. `python_full_version = "3.9.7"`).
+```toml
+# In your Pipfile
+[requires]
+python_version = "~=3.10"  # 3.10 or later, but not 4.0 or later
 ```
 
 ### Python Version Selection Logic

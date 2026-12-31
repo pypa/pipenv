@@ -373,12 +373,14 @@ def parse_direct_reference(line: str) -> DirectReference | None:
             )
 
     if _URL_SCHEME_RE.match(loc):
-        # Retain the declared digest while keeping egg/subdirectory metadata separate.
-        hashes = [
-            part for part in frag.split("&") if part.partition("=")[0].lower() == "sha256"
+        # Retain what the lock needs to install the same project, but not the egg name.
+        kept = [
+            part
+            for part in frag.split("&")
+            if part.partition("=")[0].lower() in ("sha256", "subdirectory")
         ]
-        if hashes:
-            loc += "#" + "&".join(hashes)
+        if kept:
+            loc += "#" + "&".join(kept)
         return DirectReference(
             raw=original,
             url=loc,
@@ -480,9 +482,20 @@ def _wheel_metadata(wheel_bytes: bytes) -> CoreMetadata:
     raise DirectRefError("wheel does not contain a .dist-info/METADATA file")
 
 
-def _archive_metadata(path: Path) -> CoreMetadata:
+def _archive_metadata(path: Path, subdirectory: str | None) -> CoreMetadata:
     with tempfile.TemporaryDirectory(prefix="pipenv-direct-src-") as src_dir:
         source_root = _extract_sdist(path, Path(src_dir))
+        if subdirectory:
+            archive_root = source_root.resolve()
+            source_root = source_root / subdirectory
+            if not source_root.resolve().is_relative_to(archive_root):
+                raise DirectRefError(
+                    f"subdirectory {subdirectory!r} is outside of {path.name!r}"
+                )
+            if not source_root.is_dir():
+                raise DirectRefError(
+                    f"subdirectory {subdirectory!r} does not exist in {path.name!r}"
+                )
         return _build_tree_metadata(source_root)
 
 
@@ -640,7 +653,7 @@ def _prepare_local(ref: DirectReference) -> PreparedDirectRef:
             is_wheel = True
             wheel_tags = _wheel_tags(filename)
         else:
-            metadata = _archive_metadata(loc)
+            metadata = _archive_metadata(loc, ref.subdirectory)
             is_wheel = False
             wheel_tags = None
     return _finalize(
@@ -752,7 +765,7 @@ def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
     with tempfile.TemporaryDirectory(prefix="pipenv-direct-dl-") as dl_dir:
         archive_path = Path(dl_dir) / filename
         archive_path.write_bytes(body)
-        metadata = _archive_metadata(archive_path)
+        metadata = _archive_metadata(archive_path, ref.subdirectory)
     return _finalize(
         ref,
         metadata=metadata,
