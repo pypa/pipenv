@@ -230,9 +230,6 @@ class TestDoLockFlagRouting:
         ctx = RoutineContext.from_cli(categories=("dev-packages",))
         do_lock(lock_project_stub, ctx)
 
-        # When categories supplied, get_package_categories is NOT used to
-        # pick the lockfile categories.
-        assert not lock_project_stub.pipfile.get_package_categories.called
         # ``lockfile.as_dict(categories=...)`` is invoked with the
         # canonical lockfile-section name (``develop``).
         lockfile_call = lock_project_stub.lockfile.as_dict.call_args

@@ -6,11 +6,13 @@ previous resolve records the pre-edit hash, so the deploy-style check in
 ``handle_lockfile`` must fail. Uses the offline file:// index fixture.
 """
 
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 from pipenv.utils.pylock import PylockFile
+from tests.integration.package_fixtures import add_to_index
 
 PYPROJECT = """\
 [project]
@@ -313,3 +315,280 @@ def test_lock_rejects_conditional_index_in_included_group(pipenv_instance_file_p
         assert "index='local' (group dev)" in output
         assert "index cannot have a narrower one" in output
         assert not (root / "pylock.toml").exists()
+
+
+LOCK_FORMATS = ["pipfile", "pylock", "both", "pyproject"]
+
+
+def _add_with_hash(index, name, version):
+    """Add a wheel to the index, with the hashes that pylock.toml needs."""
+    directory = add_to_index(index, name, version).parent
+    links = "".join(
+        f'<a href="{wheel.name}#sha256={sha256(wheel.read_bytes()).hexdigest()}">'
+        f"{wheel.name}</a>"
+        for wheel in sorted(directory.glob("*.whl"))
+    )
+    (directory / "index.html").write_text(f"<html><body>{links}</body></html>")
+
+
+@pytest.fixture
+def partial_lock_index(tmp_path):
+    index = tmp_path / "index"
+    for name in ("app", "tool", "shared"):
+        for version in ("1.0", "2.0"):
+            _add_with_hash(index, name, version)
+    return index
+
+
+def _write_manifest(p, index, lock_format, *, packages, dev, extra=()):
+    """Write the same dependencies to a Pipfile or a pyproject.toml."""
+    source = f'name = "local"\nurl = "{index.as_uri()}"\nverify_ssl = true\n'
+    if lock_format == "pyproject":
+        text = (
+            '[project]\nname = "demo"\nversion = "0.1.0"\n'
+            f"dependencies = {[n + v for n, v in packages.items()]}\n"
+        )
+        if extra:
+            text += f"[project.optional-dependencies]\ncli = {list(extra)}\n"
+        text += (
+            f"[dependency-groups]\ndev = {[n + v for n, v in dev.items()]}\n"
+            f"[[tool.pipenv.source]]\n{source}"
+        )
+        Path(p.path, "pyproject.toml").write_text(text, encoding="utf-8")
+        return
+    sections = {"packages": packages, "dev-packages": dev}
+    text = f'[[source]]\n{source}[pipenv]\nlock_format = "{lock_format}"\n'
+    for section, entries in sections.items():
+        text += f"[{section}]\n"
+        text += "".join(f'{n} = "{v or "*"}"\n' for n, v in entries.items())
+    Path(p.pipfile_path).write_text(text, encoding="utf-8")
+
+
+def _assert_deploy_is_rejected(p, name):
+    """verify and deploy refuse the lock, and nothing is installed."""
+    assert p.pipenv("verify").returncode == 1
+    deploy = p.pipenv("install --deploy --dev")
+    assert deploy.returncode != 0
+    assert "out of date" in " ".join((deploy.stdout + deploy.stderr).split())
+    assert p.pipenv(f'run python -c "import {name}"').returncode != 0
+
+
+def _assert_deploy_installs(p, **versions):
+    c = p.pipenv("verify")
+    assert c.returncode == 0, c.stderr
+    c = p.pipenv("install --deploy --dev")
+    assert c.returncode == 0, c.stderr
+    for name, version in versions.items():
+        c = p.pipenv(
+            f"run python -c \"from importlib.metadata import version as v; print(v('{name}'))\""
+        )
+        assert c.stdout.strip() == version
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("lock_format", LOCK_FORMATS)
+@pytest.mark.parametrize("has_lock", [False, True], ids=["initial", "changed-pin"])
+def test_partial_lock_does_not_certify_other_categories(
+    pipenv_instance_file_pypi, partial_lock_index, lock_format, has_lock
+):
+    index = partial_lock_index
+    with pipenv_instance_file_pypi(pipfile=lock_format != "pyproject") as p:
+        if has_lock:
+            _write_manifest(
+                p, index, lock_format, packages={"app": "==1.0"}, dev={"tool": "==1.0"}
+            )
+            c = p.pipenv("lock")
+            assert c.returncode == 0, c.stderr
+
+        _write_manifest(
+            p, index, lock_format, packages={"app": "==1.0"}, dev={"tool": "==2.0"}
+        )
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        message = " ".join(c.stderr.split())
+        assert "Lockfile is out of date for tool. Run pipenv lock" in message
+        _assert_deploy_is_rejected(p, "app")
+
+        # Locking the remaining category completes the lock.
+        c = p.pipenv("lock --categories dev-packages")
+        assert c.returncode == 0, c.stderr
+        assert "out of date" not in c.stderr
+        _assert_deploy_installs(p, app="1.0", tool="2.0")
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("lock_format", LOCK_FORMATS)
+def test_partial_lock_of_the_only_changed_category_is_current(
+    pipenv_instance_file_pypi, partial_lock_index, lock_format
+):
+    index = partial_lock_index
+    with pipenv_instance_file_pypi(pipfile=lock_format != "pyproject") as p:
+        _write_manifest(
+            p, index, lock_format, packages={"app": "==1.0"}, dev={"tool": "<2"}
+        )
+        assert p.pipenv("lock").returncode == 0
+
+        _write_manifest(
+            p, index, lock_format, packages={"app": "==2.0"}, dev={"tool": "<2"}
+        )
+        # Resolving dev-packages again would select a newer tool.
+        _add_with_hash(index, "tool", "1.5")
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        assert "out of date" not in c.stderr
+        _assert_deploy_installs(p, app="2.0", tool="1.0")
+
+
+@pytest.mark.lock
+def test_partial_lock_reports_a_new_default_package(
+    pipenv_instance_file_pypi, partial_lock_index
+):
+    index = partial_lock_index
+    with pipenv_instance_file_pypi() as p:
+        _write_manifest(p, index, "pipfile", packages={"app": ""}, dev={"tool": ""})
+        assert p.pipenv("lock").returncode == 0
+
+        packages = {"app": "", "shared": ""}
+        _write_manifest(p, index, "pipfile", packages=packages, dev={"tool": ""})
+        c = p.pipenv("lock --categories dev-packages")
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for shared." in " ".join(c.stderr.split())
+        _assert_deploy_is_rejected(p, "app")
+
+
+@pytest.mark.lock
+def test_partial_lock_reports_a_pin_that_differs_from_default(
+    pipenv_instance_file_pypi, partial_lock_index
+):
+    """The old pin in develop would replace the one that [packages] asks for."""
+    index = partial_lock_index
+    dev = {"tool": "", "shared": ""}
+    with pipenv_instance_file_pypi() as p:
+        _write_manifest(p, index, "pipfile", packages={"shared": "==1.0"}, dev=dev)
+        assert p.pipenv("lock").returncode == 0
+
+        _write_manifest(p, index, "pipfile", packages={"shared": "==2.0"}, dev=dev)
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for shared." in " ".join(c.stderr.split())
+        _assert_deploy_is_rejected(p, "shared")
+
+        assert p.pipenv("lock").returncode == 0
+        _assert_deploy_installs(p, shared="2.0")
+
+
+@pytest.mark.lock
+def test_partial_lock_reports_a_changed_source(
+    pipenv_instance_file_pypi, partial_lock_index
+):
+    index = partial_lock_index
+    with pipenv_instance_file_pypi() as p:
+        _write_manifest(p, index, "pipfile", packages={"app": ""}, dev={"tool": ""})
+        assert p.pipenv("lock").returncode == 0
+
+        pipfile = Path(p.pipfile_path)
+        pipfile.write_text(
+            pipfile.read_text(encoding="utf-8").replace(
+                'tool = "*"', 'tool = {path = "./tool"}'
+            ),
+            encoding="utf-8",
+        )
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for tool." in " ".join(c.stderr.split())
+        assert p.pipenv("verify").returncode == 1
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("lock_format", ["pipfile", "pylock"])
+@pytest.mark.parametrize("alias_is_same_url", [True, False])
+def test_partial_lock_compares_index_urls(
+    pipenv_instance_file_pypi,
+    partial_lock_index,
+    tmp_path,
+    lock_format,
+    alias_is_same_url,
+):
+    """Two sources can share a URL. The lock may then name either one."""
+    index = partial_lock_index
+    other = index
+    if not alias_is_same_url:
+        other = tmp_path / "other"
+        _add_with_hash(other, "tool", "1.0")
+
+    with pipenv_instance_file_pypi() as p:
+        pipfile = Path(p.pipfile_path)
+
+        def write(app, tool):
+            _write_manifest(
+                p, index, lock_format, packages={"app": app}, dev={"shared": ""}
+            )
+            text = pipfile.read_text(encoding="utf-8")
+            alias = (
+                f'[[source]]\nname = "other"\nurl = "{other.as_uri()}"\n'
+                "verify_ssl = true\n[pipenv]"
+            )
+            pipfile.write_text(
+                text.replace("[pipenv]", alias) + f"tool = {tool}\n", encoding="utf-8"
+            )
+
+        write("==1.0", '{version = "==1.0", index = "other"}')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+
+        write("==2.0", '{version = "==1.0", index = "other"}')
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        assert "out of date" not in c.stderr
+        assert p.pipenv("verify").returncode == 0
+
+        write("==2.0", '"==1.0"')
+        c = p.pipenv("lock --categories packages")
+        assert c.returncode == 0, c.stderr
+        assert ("Lockfile is out of date for tool." in " ".join(c.stderr.split())) is (
+            not alias_is_same_url
+        )
+        assert p.pipenv("verify").returncode == (0 if alias_is_same_url else 1)
+
+
+@pytest.mark.lock
+def test_partial_lock_reports_changed_optional_dependencies(
+    pipenv_instance_file_pypi, partial_lock_index
+):
+    index = partial_lock_index
+    entries = {"packages": {"app": "==1.0"}, "dev": {"tool": "==1.0"}}
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        _write_manifest(p, index, "pyproject", **entries, extra=["shared==1.0"])
+        assert p.pipenv("lock").returncode == 0
+
+        entries["dev"] = {"tool": "==2.0"}
+        _write_manifest(p, index, "pyproject", **entries, extra=["shared==1.0"])
+        c = p.pipenv("lock --categories dev-packages")
+        assert c.returncode == 0, c.stderr
+        assert p.pipenv("verify").returncode == 0
+
+        _write_manifest(p, index, "pyproject", **entries, extra=["shared==2.0"])
+        c = p.pipenv("lock --categories dev-packages")
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for shared." in " ".join(c.stderr.split())
+        assert p.pipenv("verify").returncode == 1
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("lock_format", ["pipfile", "pylock"])
+def test_failed_partial_lock_keeps_the_previous_lock(
+    pipenv_instance_file_pypi, partial_lock_index, lock_format
+):
+    index = partial_lock_index
+    with pipenv_instance_file_pypi() as p:
+        _write_manifest(p, index, lock_format, packages={"app": ""}, dev={"tool": ""})
+        assert p.pipenv("lock").returncode == 0
+        name = "Pipfile.lock" if lock_format == "pipfile" else "pylock.toml"
+        lock = Path(p.path, name)
+        before = lock.read_bytes()
+
+        _write_manifest(
+            p, index, lock_format, packages={"app": "==9"}, dev={"tool": "==1.0"}
+        )
+        assert p.pipenv("lock --categories packages").returncode != 0
+        assert lock.read_bytes() == before
