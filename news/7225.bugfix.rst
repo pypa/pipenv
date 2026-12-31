@@ -1,0 +1,1 @@
+Write git dependencies given in the SSH shorthand, such as ``git@github.com:org/repo.git``, to ``pyproject.toml`` as ``git+ssh://`` URLs. The ref was lost when the entry was read back, and ``pipenv migrate`` refused such a Pipfile.

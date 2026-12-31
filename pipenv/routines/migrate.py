@@ -12,6 +12,7 @@ from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console
+from pipenv.utils.dependencies import _expand_git_ssh_shorthand
 from pipenv.utils.project_formats import (
     optional_dependency_refs,
     read_manifest,
@@ -63,6 +64,8 @@ def _comparable(entry):
         spec["markers"] = Marker(spec["markers"])
     if "extras" in spec:
         spec["extras"] = sorted(spec["extras"])
+    if isinstance(spec.get("git"), str):
+        spec["git"] = _expand_git_ssh_shorthand(spec["git"])
     return spec
 
 

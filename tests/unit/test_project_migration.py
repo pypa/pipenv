@@ -117,3 +117,28 @@ def test_migrate_legacy_lock_preserves_pin_and_hash(root, locked_project):
     lock = pylock.convert_to_pipenv_lockfile()
     assert lock["default"]["idna"]["version"] == pin["version"]
     assert lock["default"]["idna"]["hashes"] == pin["hashes"]
+
+
+def test_migrate_git_ssh_shorthand(root):
+    shorthand = "git@example.test:org/repo.git"
+    commit = "a" * 40
+    (root / "Pipfile").write_text(
+        f'[packages]\npkg = {{git = "{shorthand}", ref = "v1"}}\n\n[dev-packages]\n',
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    data = {
+        "_meta": project.lockfile.meta(),
+        "default": {"pkg": {"git": shorthand, "ref": commit}},
+        "develop": {},
+    }
+    (root / "Pipfile.lock").write_text(json.dumps(data), encoding="utf-8")
+
+    migrate(project)
+
+    manifest = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["project"]["dependencies"] == [
+        "pkg @ git+ssh://git@example.test/org/repo.git@v1"
+    ]
+    lock = PylockFile.from_path(root / "pylock.toml").convert_to_pipenv_lockfile()
+    assert lock["default"]["pkg"]["ref"] == commit

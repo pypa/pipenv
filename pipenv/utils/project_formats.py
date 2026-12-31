@@ -622,7 +622,10 @@ def _python_spec(requires):
 
 
 def _render(name, spec):
-    from pipenv.utils.dependencies import requirement_from_pipfile
+    from pipenv.utils.dependencies import (
+        _expand_git_ssh_shorthand,
+        requirement_from_pipfile,
+    )
 
     if isinstance(spec, str):
         return requirement_from_pipfile(name, spec), {}
@@ -634,6 +637,9 @@ def _render(name, spec):
     for vcs in ("git", "hg", "svn", "bzr"):
         if vcs in extra:
             url = extra.pop(vcs)
+            if vcs == "git":
+                # In ``git+git@host:path@ref`` the ref cannot be told apart.
+                url = _expand_git_ssh_shorthand(url)
             if not url.startswith(vcs + "+"):
                 url = vcs + "+" + url
             if "ref" in extra:
