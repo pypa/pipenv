@@ -561,6 +561,28 @@ def test_get_activate_script_escapes_quotes_for_posix_shells():
 
 
 @pytest.mark.core
+@pytest.mark.parametrize(
+    "shell, command",
+    [
+        ("/bin/sh", "."),
+        ("dash", "."),
+        ("ash", "."),
+        ("ksh", "."),
+        ("bash", "source"),
+        ("zsh", "source"),
+    ],
+)
+def test_get_activate_script_uses_dot_for_plain_posix_shells(shell, command):
+    """``source`` is not in POSIX, and dash has no such command.
+
+    See: https://github.com/pypa/pipenv/issues/1371
+    """
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+    script = _get_activate_script(shell, "/venvs/proj-abc").strip()
+    assert script == f"{command} /venvs/proj-abc/{bin_dir}/activate"
+
+
+@pytest.mark.core
 @pytest.mark.skipif(os.name == "nt", reason="PTY/pexpect not available on Windows")
 def test_fork_compat_sentinel_handshake():
     """Regression test for GH-3615, GH-6572, GH-6633.

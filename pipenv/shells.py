@@ -192,8 +192,12 @@ def _get_activate_script(cmd, venv):
     elif shell_name in ("pwsh", "powershell"):
         suffix = ".ps1"
         command = "."
-    elif shell_name in ("sh", "bash", "zsh", "dash", "ash", "ksh"):
+    elif shell_name in ("bash", "zsh"):
         suffix = ""
+    elif shell_name in ("sh", "dash", "ash", "ksh"):
+        # ``source`` is not in POSIX, and dash (/bin/sh on Debian) lacks it.
+        suffix = ""
+        command = "."
     else:
         sys.exit(f"unknown shell {cmd}")
 
