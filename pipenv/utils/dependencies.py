@@ -10,6 +10,7 @@ import tomllib
 import zipfile
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
+from copy import copy
 from functools import cache
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -2467,8 +2468,32 @@ def import_requirements(
     packages_to_add = []
     req_path = str(r) if isinstance(r, Path) else r
 
+    # Read every constraint first: it limits a requested package wherever its -c line
+    # is, and requests nothing itself. Like pip, skip it if its marker doesn't match.
+    packages = []
+    constraints = {}
     for f in parse_requirements(req_path, session=PipSession()):
         package = install_req_from_parsed_requirement(f)
+        if not f.constraint:
+            packages.append(package)
+        elif package.name and package.match_markers():
+            constraints.setdefault(canonicalize_name(package.name), []).append(package)
+
+    unused = constraints.keys() - {canonicalize_name(p.name) for p in packages if p.name}
+    if unused:
+        err.print(
+            f"Constraints on packages that are not requested were not imported: {len(unused)}",
+            style="yellow",
+        )
+
+    for package in packages:
+        if package.name and package.link is None:
+            # pip caches parsed requirements, so don't change the shared object.
+            package.req = copy(package.req)
+            for constraint in constraints.get(canonicalize_name(package.name), ()):
+                if constraint.link is not None:
+                    package.link = package.original_link = constraint.link
+                package.req.specifier &= constraint.specifier
         if package.name not in BAD_PACKAGES:
             if primary_index_name:
                 package.index = primary_index_name

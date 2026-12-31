@@ -1,4 +1,4 @@
-"""``pipenv install -r`` reads the index options of the files it includes."""
+"""``pipenv install -r`` reads the files that a requirements file includes."""
 
 import pytest
 
@@ -128,3 +128,75 @@ def test_index_on_include_line_is_rejected(project, tmp_path, include):
 def test_missing_nested_constraint_is_reported_as_constraint(project, tmp_path):
     with pytest.raises(InstallationError, match="Could not open constraint file"):
         import_files(project, tmp_path, root="-r base.txt\n", base="-c missing.txt\n")
+
+
+@pytest.mark.parametrize(
+    ("package", "constraint", "expected"),
+    [
+        ("delta", "delta==1.0", "==1.0"),
+        ("Delta_Pkg", "delta-pkg==1.0", "==1.0"),
+        ("delta>=0.5", "delta<2", "<2,>=0.5"),
+        ("delta", "delta>=1\ndelta<2", "<2,>=1"),
+        ("delta[cli]", "delta==1.0", {"extras": ["cli"], "version": "==1.0"}),
+        (
+            "delta ; python_version > '3'",
+            "delta==1.0",
+            {"version": "==1.0", "markers": 'python_version > "3"'},
+        ),
+        ("delta", "delta==1.0 ; python_version > '3'", "==1.0"),
+        ("delta", "delta==1.0 ; python_version < '3'", "*"),
+        (
+            "delta",
+            "delta @ https://files.example/delta-1.0-py3-none-any.whl",
+            {"file": "https://files.example/delta-1.0-py3-none-any.whl"},
+        ),
+        (
+            "delta @ https://files.example/delta-1.0-py3-none-any.whl",
+            "delta==1.0",
+            {"file": "https://files.example/delta-1.0-py3-none-any.whl"},
+        ),
+    ],
+)
+@pytest.mark.parametrize("root", ["-c limits.txt\n{}\n", "{}\n-c limits.txt\n"])
+def test_constraint_limits_requested_package(
+    project, tmp_path, root, package, constraint, expected
+):
+    data = import_files(
+        project, tmp_path, root=root.format(package), limits=f"{constraint}\n"
+    )
+
+    assert list(data["packages"].values()) == [expected]
+
+
+def test_constraint_limits_every_line_of_a_package(project, tmp_path):
+    data = import_files(
+        project,
+        tmp_path,
+        root="delta ; python_version < '3'\ndelta\n-c limits.txt\n",
+        limits="delta==1.0\n",
+    )
+
+    assert data["packages"] == {"delta": "==1.0"}
+
+
+@pytest.mark.parametrize("root", ["-c limits.txt\ndelta\n", "delta\n-c limits.txt\n"])
+def test_constraint_does_not_add_a_package(project, tmp_path, capsys, root):
+    data = import_files(
+        project,
+        tmp_path,
+        root=root,
+        limits="gamma==1.0\nhttps://files.example/unnamed.zip\n-r more.txt\n",
+        more="beta\n",
+    )
+
+    # pip reads "-r" in a constraints file as requirements.
+    assert data["packages"] == {"delta": "*", "beta": "*"}
+    assert "not requested were not imported: 1" in capsys.readouterr().err
+
+
+def test_constraint_does_not_affect_a_later_import(project, tmp_path):
+    import_files(project, tmp_path, root="delta\n-c limits.txt\n", limits="delta==1.0\n")
+
+    data = import_files(project, tmp_path, root="delta\n")
+
+    assert data["packages"] == {"delta": "*"}
