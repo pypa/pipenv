@@ -507,7 +507,7 @@ class PurePythonProvider(AbstractProvider):
             seen.add(key)
             unique.append(cand)
 
-        unique = self._drop_unusable_wheels(unique)
+        unique = self._drop_unusable_wheels(unique, reqs)
 
         # Step 5b: per-version sdist suppression.  When a release has a
         # wheel anywhere in the cache (even if that wheel later gets
@@ -643,29 +643,39 @@ class PurePythonProvider(AbstractProvider):
         spec_key = frozenset(req.match_key for req in reqs)
         return (identifier, spec_key, rejected)
 
-    def _drop_unusable_wheels(self, candidates: list[Any]) -> list[Any]:
+    def _drop_unusable_wheels(
+        self, candidates: list[Any], reqs: Sequence[Requirement]
+    ) -> list[Any]:
         """Drop wheels built for another platform or interpreter.
 
         A release with nothing else to install must not be locked, and the
         dependencies must come from a wheel that ``sync`` can install.
 
-        If the release also has an sdist it stays installable.  Its wheels are
-        kept as the metadata source then, so locking does not start a build.
+        If the release also has an sdist that can be installed, it stays
+        installable.  Its wheels are kept as the metadata source then, so
+        locking does not start a build.
         """
         supported = self._supported_tags
         if supported is None:
             return candidates
+        target_python = self._target_python()
 
-        def usable(cand: Any) -> bool:
+        def fits(cand: Any) -> bool:
             return cand.wheel_tags is None or not supported.isdisjoint(cand.wheel_tags)
 
-        with_wheel = {c.version for c in candidates if c.is_wheel and usable(c)}
-        with_sdist = {c.version for c in candidates if not c.is_wheel}
+        def eligible(cand: Any) -> bool:
+            return self._candidate_requires_python_ok(
+                cand, target_python
+            ) and not self._candidate_is_skippable_yanked(cand, reqs)
+
+        installable = [c for c in candidates if fits(c) and eligible(c)]
+        with_wheel = {c.version for c in installable if c.is_wheel}
+        with_sdist = {c.version for c in installable if not c.is_wheel}
         metadata_only = with_sdist - with_wheel
         return [
             c
             for c in candidates
-            if not c.is_wheel or usable(c) or c.version in metadata_only
+            if fits(c) or (c.version in metadata_only and eligible(c))
         ]
 
     def _indexes_for(self, name):

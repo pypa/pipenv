@@ -757,8 +757,9 @@ class TestFindMatchesWheelTags:
         from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 
         cands = []
-        for version, tag in files:
-            cand = _cand(version=version, is_wheel=tag is not None)
+        for version, tag, *extra in files:
+            fields = extra[0] if extra else {}
+            cand = _cand(version=version, is_wheel=tag is not None, **fields)
             if tag:
                 name = f"django-{version}-{tag}.whl"
                 cand = replace(cand, filename=name, wheel_tags=parse_tag(tag))
@@ -766,6 +767,7 @@ class TestFindMatchesWheelTags:
         provider = _make_provider(
             cache=_FakeCache({(_INDEX, "django"): cands}),
             index_urls=[_INDEX],
+            target_env={"python_version": "3.13", "python_full_version": "3.13.1"},
             supported_tags=parse_tag(self.LINUX) | parse_tag("py3-none-any"),
         )
         identifier = ("django", frozenset())
@@ -787,6 +789,28 @@ class TestFindMatchesWheelTags:
             ("2.0", f"{self.WINDOWS}.whl"),
             ("1.0", f"{self.LINUX}.whl"),
         ]
+
+    INELIGIBLE = pytest.mark.parametrize(
+        "ineligible", [{"requires_python": ">=3.14"}, {"yanked": True}]
+    )
+
+    @INELIGIBLE
+    def test_ineligible_sdist_does_not_keep_a_release(self, ineligible):
+        assert self.find(
+            ("2.0", self.WINDOWS), ("2.0", None, ineligible), ("1.0", "py3-none-any")
+        ) == [("1.0", "py3-none-any.whl")]
+
+    @INELIGIBLE
+    def test_ineligible_foreign_wheel_does_not_hide_the_sdist(self, ineligible):
+        assert self.find(
+            ("2.0", self.WINDOWS, ineligible), ("2.0", None), ("1.0", "py3-none-any")
+        ) == [("2.0", "2.0.tar.gz"), ("1.0", "py3-none-any.whl")]
+
+    @INELIGIBLE
+    def test_ineligible_wheel_does_not_count_as_usable(self, ineligible):
+        assert self.find(
+            ("2.0", self.LINUX, ineligible), ("2.0", self.WINDOWS), ("2.0", None)
+        ) == [("2.0", f"{self.WINDOWS}.whl")]
 
 
 class TestFindMatchesYankedFilter:
