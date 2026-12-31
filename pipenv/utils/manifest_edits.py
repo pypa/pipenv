@@ -472,6 +472,26 @@ def _delete_indices(array, indices):
         del array[index]
 
 
+def _remove_overrides(doc, target, matches):
+    """Mirror read_manifest's category and exact dependency spelling."""
+    if target.kind == "optional":
+        return
+    category = "packages"
+    if target.kind == "group":
+        category = (
+            "dev-packages" if _normalize_group_name(target.name) == "dev" else target.name
+        )
+    overrides = doc.get("tool", {}).get("pipenv", {}).get("overrides", {})
+    entries = overrides.get(category)
+    if not entries:
+        return
+    for _, line in matches:
+        name = Requirement(line).name
+        # A path override defines a standalone local dependency.
+        if name in entries and "path" not in entries[name]:
+            del entries[name]
+
+
 def _location_desc(target):
     if target.kind == "project":
         return "[project] dependencies"
@@ -601,6 +621,7 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
                     f"Edit the owning group instead."
                 )
             return False, "unchanged", f"{requirement_or_name!r} not found"
+        _remove_overrides(doc, target, matches)
         _delete_indices(array, [i for i, _ in matches])
         entry_word = "entry" if len(matches) == 1 else "entries"
         if owners:
