@@ -436,3 +436,21 @@ export PATH
 # PIP_FIND_LINKS currently breaks test_uninstall.py
     unset PIP_FIND_LINKS
 ```
+
+### Inspect unit test coverage
+
+Open **Unit test line coverage** in the CI run summary for test counts,
+covered and missed lines, and the change from the pull request's base commit.
+The job runs the unit suite on Ubuntu with Python 3.12. It measures the proposed
+merge and the base using the same coverage settings. The report is informational.
+The separate resolver coverage gate still applies.
+
+Download and extract the `unit-coverage-attempt-*` artifact and open
+`html/index.html`. Select a file to see missed lines. The artifact also includes
+`coverage.json` and `junit.xml`. To generate the same report locally from the
+repository root with the development environment installed, run
+`pipenv run bash .github/unit-coverage.sh test-reports/unit-coverage`.
+
+The report excludes `pipenv/vendor` and `pipenv/patched`. Before removing
+uncovered code, check callers, integration tests, subprocesses and
+platform-specific paths. A missed line can also point to a missing test.

@@ -313,6 +313,61 @@ jobs:
         run: |
           echo "Pip backend suite outcome: ${{ steps.pip_backend_tests.outcome }}" >> "$GITHUB_STEP_SUMMARY"
 
+  unit-coverage:
+    name: Unit test line coverage
+    needs: [lint]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Prepare unit tests
+        run: |
+          git submodule update --init tests/pypi
+          # Resolver tests need an active virtualenv for both checkouts.
+          python -m venv "$RUNNER_TEMP/coverage-env"
+          source "$RUNNER_TEMP/coverage-env/bin/activate"
+          echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -e ".[tests,dev]" coverage pytest-cov pytz semver parse pyyaml
+      - name: Measure unit coverage
+        id: current
+        run: bash .github/unit-coverage.sh test-reports/unit-coverage
+      - name: Upload annotated source and test results
+        id: report
+        if: ${{ !cancelled() && hashFiles('test-reports/unit-coverage/coverage.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage-attempt-${{ github.run_attempt }}
+          path: test-reports/unit-coverage/
+          retention-days: 7
+      - name: Check out the PR base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: coverage-base
+      - name: Measure the base with the same Python environment
+        if: github.event_name == 'pull_request'
+        id: baseline
+        working-directory: coverage-base
+        run: |
+          git submodule update --init tests/pypi
+          python -m pip install --no-deps -e .
+          bash ../.github/unit-coverage.sh "$RUNNER_TEMP/base-report"
+      - name: Summarize unit tests and line coverage
+        if: ${{ !cancelled() }}
+        env:
+          ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
+          CURRENT: ${{ steps.current.outcome }}
+          BASELINE: ${{ steps.baseline.outcome }}
+        run: |
+          python tests/coverage_summary.py >> "$GITHUB_STEP_SUMMARY"
+
   resolver-module-coverage:
     # Initiative G phase 1 (T17): enforce per-module coverage floors
     # for the new pure-Python simple-API client surface.  Without this
