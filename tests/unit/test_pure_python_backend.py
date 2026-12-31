@@ -34,6 +34,7 @@ Mocks everything (no HTTP, no real resolvelib drive).
 
 from __future__ import annotations
 
+import tarfile
 from unittest import mock
 
 import pytest
@@ -891,6 +892,23 @@ class TestResolutionImpossibleFormattingEdges:
         assert "OPAQUE-PARENT-SENTINEL" in response.result.pip_message
 
 
+def _write_in_tree_project(path, name):
+    """Write a project with its own build backend, so it builds offline."""
+    path.mkdir(parents=True)
+    (path / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+    )
+    (path / "backend.py").write_text(
+        "import os\n"
+        "def prepare_metadata_for_build_wheel(directory, config_settings=None):\n"
+        f"    info = '{name}-1.0.dist-info'\n"
+        "    os.makedirs(os.path.join(directory, info))\n"
+        "    with open(os.path.join(directory, info, 'METADATA'), 'w') as f:\n"
+        f"        f.write('Metadata-Version: 2.1\\nName: {name}\\nVersion: 1.0\\n')\n"
+        "    return info\n"
+    )
+
+
 class TestSpecValueTranslation:
     """:meth:`PurePythonBackend._spec_value_to_pipfile_entry` translates
     the wire-shape ``pip-install`` argument string into a value the
@@ -1060,6 +1078,47 @@ class TestSpecValueTranslation:
         assert locked.path == str(pkg)
         assert locked.editable is True
         assert fetcher.populate_calls == []
+
+    @pytest.mark.parametrize("fragment", ["", "egg=subpkg&"])
+    @pytest.mark.parametrize("scheme", ["https", "file"])
+    def test_archive_url_uses_its_subdirectory(self, tmp_path, scheme, fragment):
+        """The project comes from ``#subdirectory=``, not from the archive
+        root, and the locked URL keeps the fragment for ``sync``."""
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        for folder, name in (("mono", "rootpkg"), ("mono/py", "subpkg")):
+            _write_in_tree_project(tmp_path / folder, name)
+        archive = tmp_path / "mono.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(tmp_path / "mono", "mono")
+        session = mock.MagicMock()
+        session.request.return_value = mock.Mock(status=200, data=archive.read_bytes())
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=_FakeFetcher(),
+            session=session,
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        url = "https://example.org/mono.tar.gz" if scheme == "https" else archive.as_uri()
+        url = f"{url}#{fragment}subdirectory="
+
+        response = backend.resolve(_build_request({"subpkg": f"subpkg @ {url}py"}))
+        assert isinstance(response.result, ResolverSuccess), response.result
+        (locked,) = response.result.locked
+        assert (locked.name, locked.version) == ("subpkg", "==1.0")
+        assert locked.file == f"{url}py"
+
+        for folder, error in (
+            ("missing", "does not exist in"),
+            ("..", "is outside of"),
+            ((tmp_path / "mono/py").as_posix(), "is outside of"),
+        ):
+            response = backend.resolve(
+                _build_request({"subpkg": f"subpkg @ {url}{folder}"})
+            )
+            assert isinstance(response.result, ResolutionError)
+            assert f"{folder!r} {error} 'mono.tar.gz'" in response.result.pip_message
 
     def test_url_direct_reference_fails_cleanly(self):
         """An unreachable direct URL surfaces a ResolutionError with a
