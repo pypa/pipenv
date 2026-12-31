@@ -1,0 +1,1 @@
+Fix ``pipenv migrate`` refusing a ``Pipfile.lock`` that contains a local path without a leading ``./``, such as ``.`` or ``libs/local``.

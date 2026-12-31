@@ -117,3 +117,51 @@ def test_migrate_legacy_lock_preserves_pin_and_hash(root, locked_project):
     lock = pylock.convert_to_pipenv_lockfile()
     assert lock["default"]["idna"]["version"] == pin["version"]
     assert lock["default"]["idna"]["hashes"] == pin["hashes"]
+
+
+@pytest.mark.parametrize("path", [".", "libs/local", "./libs/local"])
+def test_migrate_legacy_lock_with_editable_local_path(root, path):
+    (root / "Pipfile").write_text(
+        f'[packages]\nlocal = {{path = "{path}", editable = true}}\n\n[dev-packages]\n',
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    data = {
+        "_meta": project.lockfile.meta(),
+        "default": {"local": {"editable": True, "path": path}},
+        "develop": {},
+    }
+    (root / "Pipfile.lock").write_text(json.dumps(data), encoding="utf-8")
+
+    migrate(project)
+
+    lock = PylockFile.from_path(root / "pylock.toml").convert_to_pipenv_lockfile()
+    entry = lock["default"]["local"]
+    assert entry["editable"] is True
+    assert (root / entry["path"]).resolve() == (root / path).resolve()
+
+
+def test_migrate_refuses_changed_local_path(root, monkeypatch):
+    (root / "Pipfile").write_text(
+        '[packages]\nlocal = {path = "libs/local", editable = true}\n\n[dev-packages]\n',
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    data = {
+        "_meta": project.lockfile.meta(),
+        "default": {"local": {"editable": True, "path": "libs/local"}},
+        "develop": {},
+    }
+    (root / "Pipfile.lock").write_text(json.dumps(data), encoding="utf-8")
+    convert = PylockFile.convert_to_pipenv_lockfile
+
+    def changed(self, *args, **kwargs):
+        result = convert(self, *args, **kwargs)
+        result["default"]["local"]["path"] = "./libs/other"
+        return result
+
+    monkeypatch.setattr(PylockFile, "convert_to_pipenv_lockfile", changed)
+    with pytest.raises(
+        PipenvUsageError, match="Cannot preserve the pin for default.local"
+    ):
+        migrate(project)

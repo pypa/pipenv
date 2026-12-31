@@ -18,7 +18,7 @@ from pipenv.utils.project_formats import (
     read_optional_dependencies,
     write_manifest,
 )
-from pipenv.utils.pylock import PylockFile
+from pipenv.utils.pylock import PylockFile, _lockfile_path
 from pipenv.vendor import tomlkit
 
 
@@ -48,7 +48,11 @@ def _check_pins(original, staged):
                 "path",
                 "file",
             )
-            if target is None or any(item[k] != target.get(k) for k in keys if k in item):
+            # The converted entry spells local paths with a leading ``./``.
+            pin = {k: item[k] for k in keys if k in item}
+            if isinstance(pin.get("path"), str):
+                pin["path"] = _lockfile_path(pin["path"])
+            if target is None or any(v != target.get(k) for k, v in pin.items()):
                 raise PipenvUsageError(f"Cannot preserve the pin for {category}.{name}.")
             if set(item.get("hashes", [])) != set(target.get("hashes", [])):
                 raise PipenvUsageError(f"Cannot preserve hashes for {category}.{name}.")
