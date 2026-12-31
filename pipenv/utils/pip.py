@@ -45,6 +45,8 @@ def pip_install_deps(
     # Local import: pipenv.utils.dependencies imports this module indirectly.
     from pipenv.utils.dependencies import quote_editable_line_for_requirements_file
 
+    # Only run pip on the files that receive a line.
+    files = []
     for pip_line in deps:
         ignore_hash = ignore_hashes or "--hash" not in pip_line
 
@@ -57,17 +59,13 @@ def pip_install_deps(
         target = editable_requirements if ignore_hash else standard_requirements
         target.write(quote_editable_line_for_requirements_file(pip_line).encode())
         target.write(b"\n")
+        if target not in files:
+            files.append(target)
 
     standard_requirements.close()
     editable_requirements.close()
 
     cmds = []
-    files = []
-    for pip_line in deps:
-        if "--hash" in pip_line and standard_requirements not in files:
-            files.append(standard_requirements)
-        elif editable_requirements not in files:
-            files.append(editable_requirements)
 
     # Build per-invocation pip config values that are constant across all
     # file-based pip subprocesses.  In particular, write the temporary netrc
