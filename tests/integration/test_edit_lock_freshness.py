@@ -341,7 +341,6 @@ def partial_lock_index(tmp_path):
 
 
 def _write_manifest(p, index, lock_format, *, packages, dev, extra=()):
-    """Write the same dependencies to a Pipfile or a pyproject.toml."""
     source = f'name = "local"\nurl = "{index.as_uri()}"\nverify_ssl = true\n'
     if lock_format == "pyproject":
         text = (
@@ -365,7 +364,6 @@ def _write_manifest(p, index, lock_format, *, packages, dev, extra=()):
 
 
 def _assert_deploy_is_rejected(p, name):
-    """verify and deploy refuse the lock, and nothing is installed."""
     assert p.pipenv("verify").returncode == 1
     deploy = p.pipenv("install --deploy --dev")
     assert deploy.returncode != 0
@@ -409,7 +407,6 @@ def test_partial_lock_does_not_certify_other_categories(
         assert "Lockfile is out of date for tool. Run pipenv lock" in message
         _assert_deploy_is_rejected(p, "app")
 
-        # Locking the remaining category completes the lock.
         c = p.pipenv("lock --categories dev-packages")
         assert c.returncode == 0, c.stderr
         assert "out of date" not in c.stderr
@@ -460,7 +457,6 @@ def test_partial_lock_reports_a_new_default_package(
 def test_partial_lock_reports_a_pin_that_differs_from_default(
     pipenv_instance_file_pypi, partial_lock_index
 ):
-    """The old pin in develop would replace the one that [packages] asks for."""
     index = partial_lock_index
     dev = {"tool": "", "shared": ""}
     with pipenv_instance_file_pypi() as p:
@@ -509,7 +505,6 @@ def test_partial_lock_compares_index_urls(
     lock_format,
     alias_is_same_url,
 ):
-    """Two sources can share a URL. The lock may then name either one."""
     index = partial_lock_index
     other = index
     if not alias_is_same_url:
@@ -572,6 +567,80 @@ def test_partial_lock_reports_changed_optional_dependencies(
         assert c.returncode == 0, c.stderr
         assert "Lockfile is out of date for shared." in " ".join(c.stderr.split())
         assert p.pipenv("verify").returncode == 1
+
+
+@pytest.mark.lock
+def test_partial_lock_reports_a_new_empty_extra(
+    pipenv_instance_file_pypi, partial_lock_index
+):
+    entries = {"packages": {"app": "==1.0"}, "dev": {}}
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        _write_manifest(p, partial_lock_index, "pyproject", **entries)
+        assert p.pipenv("lock").returncode == 0
+
+        manifest = Path(p.path, "pyproject.toml")
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8")
+            + "[project.optional-dependencies]\nhttp = []\n",
+            encoding="utf-8",
+        )
+        c = p.pipenv("lock --categories dev-packages")
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for http." in " ".join(c.stderr.split())
+        assert p.pipenv("verify").returncode == 1
+
+        assert p.pipenv("lock").returncode == 0
+        c = p.pipenv("lock --categories dev-packages")
+        assert "out of date" not in c.stderr
+        assert p.pipenv("verify").returncode == 0
+        assert p.pipenv("sync --extras http").returncode == 0
+
+
+@pytest.mark.lock
+@pytest.mark.parametrize("command", ["lock --categories docs", "upgrade app"])
+@pytest.mark.parametrize("use_default_constraints", [True, False])
+def test_changed_dev_pin_that_equals_the_default_pin_is_stale(
+    pipenv_instance_file_pypi, partial_lock_index, command, use_default_constraints
+):
+    packages = {"app": "==1.0", "shared": "==1.0"}
+    with pipenv_instance_file_pypi() as p:
+
+        def write(dev_version):
+            _write_manifest(
+                p,
+                partial_lock_index,
+                "pipfile",
+                packages=packages,
+                dev={"shared": dev_version},
+            )
+            pipfile = Path(p.pipfile_path)
+            pipfile.write_text(
+                pipfile.read_text(encoding="utf-8").replace(
+                    "[pipenv]\n",
+                    "[pipenv]\nuse_default_constraints = "
+                    f"{str(use_default_constraints).lower()}\n",
+                )
+                + "[docs]\n",
+                encoding="utf-8",
+            )
+
+        write("==1.0")
+        assert p.pipenv("lock").returncode == 0
+
+        write("==2.0")
+        c = p.pipenv(command)
+        assert c.returncode == 0, c.stderr
+        assert "Lockfile is out of date for shared." in " ".join(c.stderr.split())
+        assert p.pipenv("verify").returncode == 1
+
+        c = p.pipenv("lock --categories dev-packages")
+        if use_default_constraints:
+            assert c.returncode != 0
+            assert p.pipenv("verify").returncode == 1
+        else:
+            assert c.returncode == 0, c.stderr
+            assert p.lockfile["develop"]["shared"]["version"] == "==2.0"
+            assert p.pipenv("verify").returncode == 0
 
 
 @pytest.mark.lock

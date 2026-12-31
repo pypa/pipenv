@@ -515,14 +515,14 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
         key = canonicalize_name(name)
         is_table = isinstance(entry, Mapping)
         if isinstance(locked.get(key), Mapping):
-            if locked[key] == default.get(key):
-                continue  # Replaced with the pin from default.
             specifier = entry.get("version") if is_table else entry
             locked_version = locked[key].get("version")
+            is_default_pin = locked[key] == default.get(key)
             if (
                 isinstance(specifier, str)
                 and isinstance(locked_version, str)
                 and _contradicts_specifier(specifier, locked_version)
+                and not (is_default_pin and _is_excluded_by_marker(project, entry))
             ):
                 names.add(name)
         elif resolved and key not in resolved_names:
@@ -539,7 +539,9 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
     return names
 
 
-def _get_default_entries(lockfile):
+def _get_default_entries(project, lockfile):
+    if not project.settings.get("use_default_constraints", True):
+        return {}
     return {
         canonicalize_name(name): entry
         for name, entry in lockfile.get("default", {}).items()
@@ -554,7 +556,7 @@ def _get_unlocked_names(project, lockfile, resolutions):
     refs (a branch is locked as a commit), extras and markers.
     """
     names = set()
-    default = _get_default_entries(lockfile)
+    default = _get_default_entries(project, lockfile)
     for category in project.pipfile.get_package_categories():
         section = get_lockfile_section_using_pipfile_category(category)
         names |= _get_unlocked_entries(
@@ -568,10 +570,7 @@ def _get_unlocked_names(project, lockfile, resolutions):
 
 
 def _name_locked_index_like_entry(project, entry, pin):
-    """Replace the index name of ``pin`` with the one ``entry`` uses for the same URL.
-
-    Sources can share a URL, and the lock may have the name of either one.
-    """
+    """Sources can share a URL, and the lock may have the name of either one."""
     urls = {
         source["name"]: source["url"].rstrip("/")
         for source in project.sources.pipfile_sources(
@@ -588,20 +587,13 @@ def _name_locked_index_like_entry(project, entry, pin):
 def get_stale_names(project, lockfile, locked_sections, *, manifest_changed):
     """Names that a partial lock leaves missing or outdated in the other sections.
 
-    ``locked_sections`` were just resolved. The other sections still have the pins
-    of the previous lock, if there was one. ``manifest_changed`` tells whether the
-    manifest differs from the one that lock was made for.
-
     Like _get_unlocked_names, this must not report anything right after
     ``pipenv lock``.
     """
     from pipenv.utils.pylock import PylockError
 
     names = set()
-    default = _get_default_entries(lockfile)
-    check_default_pins = "default" in locked_sections and project.settings.get(
-        "use_default_constraints", True
-    )
+    default = _get_default_entries(project, lockfile)
     for category in project.pipfile.get_package_categories():
         section = get_lockfile_section_using_pipfile_category(category)
         if section in locked_sections:
@@ -612,8 +604,7 @@ def get_stale_names(project, lockfile, locked_sections, *, manifest_changed):
             for name, pin in locked.items()
             if isinstance(pin, Mapping)
         }
-        if check_default_pins:
-            # A full lock gives both sections the same pin.
+        if "default" in locked_sections:
             names.update(
                 name
                 for name in pins.keys() & default.keys()
@@ -647,6 +638,7 @@ def get_stale_names(project, lockfile, locked_sections, *, manifest_changed):
             locked_extras = project.lockfile.load_pylock_extras()
         except (OSError, PylockError):
             locked_extras = {}
+        names |= extras.keys() - locked_extras.keys()
         for extra, entries in extras.items():
             names |= _get_unlocked_entries(
                 project, entries, locked_extras.get(extra, {}), default={}
