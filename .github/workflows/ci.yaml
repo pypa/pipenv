@@ -333,7 +333,7 @@ jobs:
           echo "VIRTUAL_ENV=$VIRTUAL_ENV" >> "$GITHUB_ENV"
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
           python -m pip install --upgrade pip setuptools wheel
-          python -m pip install -e ".[tests,dev]" coverage pytest-cov pytz semver parse pyyaml
+          python -m pip install -e ".[tests,dev]" "coverage>=7.10.6" "pytest-cov>=7" pytz semver parse pyyaml
       - name: Measure unit coverage
         id: current
         run: bash .github/unit-coverage.sh test-reports/unit-coverage
