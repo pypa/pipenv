@@ -1424,6 +1424,32 @@ class TestParseMetadataFile:
     def test_pkginfo_name_without_space(self):
         assert parse_pkginfo_file("Name:no-space\nVersion: 1.0\n") == "no-space"
 
+    def test_name_header_case_insensitive(self):
+        # Core metadata headers are email headers: field names are
+        # case-insensitive, so a lowercase ``name:`` still names the project.
+        assert parse_metadata_file("Metadata-Version: 2.1\nname: mypkg\n") == "mypkg"
+        assert parse_pkginfo_file("NAME: mypkg\nVersion: 1.0\n") == "mypkg"
+
+    def test_name_in_description_body_is_not_a_header(self):
+        # Everything after the first blank line is the long description;
+        # a ``Name:`` line there must not be taken as the project name.
+        content = "Metadata-Version: 2.1\nVersion: 1.0\n\nName: not-a-header\n"
+        assert parse_metadata_file(content) is None
+
+    def test_whitespace_only_line_continues_folded_header(self):
+        # A whitespace-only line can continue a folded header; only a
+        # genuinely empty line ends the header block, so a later ``Name:``
+        # header is still found.
+        content = (
+            "Metadata-Version: 2.1\n"
+            "Description: example\n"
+            "        \n"
+            "        more\n"
+            "Name: actual\n"
+            "Version: 1.0\n"
+        )
+        assert parse_metadata_file(content) == "actual"
+
 
 class TestInstallReqFromPipfileVcsExtras:
     """A Pipfile VCS entry that carries ``extras`` must not glue the extras
@@ -1598,6 +1624,164 @@ class TestNameDiscoveryParsersMalformedInput:
     def test_toml_invalid_project_name_can_use_poetry_name(self):
         content = '[project]\nname = 123\n[tool.poetry]\nname = "mylib"\n'
         assert self._toml(content) == "mylib"
+
+    def test_setup_py_annotated_name_assignment(self):
+        content = "NAME: str = 'mypkg'\nsetup(name=NAME)\n"
+        assert self._setup(content) == "mypkg"
+
+    def test_setup_py_bare_annotation_keeps_earlier_name(self):
+        content = "NAME = 'mypkg'\nNAME: str\nsetup(name=NAME)\n"
+        assert self._setup(content) == "mypkg"
+
+    def test_setup_py_nested_annotated_assignment_keeps_lexical_scope(self):
+        # An annotated assignment inside a function or class body binds in
+        # that scope, not at module level, so it must not replace the
+        # module-level name setup() reads.
+        content = (
+            "NAME = 'actual'\n"
+            "def helper():\n"
+            "    NAME: str = 'unrelated'\n"
+            "setup(name=NAME)\n"
+        )
+        assert self._setup(content) == "actual"
+        content = (
+            "NAME = 'actual'\n"
+            "class Helper:\n"
+            "    NAME: str = 'unrelated'\n"
+            "setup(name=NAME)\n"
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_nested_setup_call_keeps_lexical_scope(self):
+        # A setup() call inside a helper that never runs is not the
+        # module-level call, and must not resolve its name against the
+        # module bindings ahead of the real module-level setup().
+        content = (
+            'NAME: str = "example"\n'
+            "\n"
+            "def helper():\n"
+            '    NAME: str = "helper"\n'
+            "    setup(name=NAME)\n"
+            "\n"
+            'setup(name="actual")\n'
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_called_helper_setup_call(self):
+        # A setup() call inside a helper the script actually invokes (the
+        # common main() layout) is the project's setup call, even though it
+        # is not at module level.
+        content = (
+            "from setuptools import setup\n"
+            "\n"
+            "def main():\n"
+            '    setup(name="actual")\n'
+            "\n"
+            'if __name__ == "__main__":\n'
+            "    main()\n"
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_module_setup_takes_precedence_over_called_helper(self):
+        content = (
+            'def main():\n    setup(name="helper")\n\nmain()\nsetup(name="actual")\n'
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_called_helper_name_resolution_scope(self):
+        # The helper reads module bindings it does not shadow, and its own
+        # local bindings where it does.
+        content = 'NAME = "actual"\ndef main():\n    setup(name=NAME)\nmain()\n'
+        assert self._setup(content) == "actual"
+        content = (
+            'NAME = "module"\n'
+            "def main():\n"
+            '    NAME = "actual"\n'
+            "    setup(name=NAME)\n"
+            "main()\n"
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_module_helper_ignores_caller_locals(self):
+        # A module-level helper's free names resolve in the module
+        # namespace, not in the calling function's locals.
+        content = (
+            "from setuptools import setup\n"
+            'NAME = "actual"\n'
+            "def publish():\n"
+            "    setup(name=NAME)\n"
+            "def main():\n"
+            '    NAME = "wrong"\n'
+            "    publish()\n"
+            "main()\n"
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_default_argument_captured_at_definition(self):
+        # Defaults are evaluated when the function is defined, so a later
+        # module reassignment does not change what the default captured.
+        content = (
+            "from setuptools import setup\n"
+            'NAME = "actual"\n'
+            "def main(NAME=NAME):\n"
+            "    setup(name=NAME)\n"
+            'NAME = "wrong"\n'
+            "main()\n"
+        )
+        assert self._setup(content) == "actual"
+
+    def test_setup_py_unpacked_keyword_overrides_default(self):
+        content = (
+            "from setuptools import setup\n"
+            'def main(name="default"):\n'
+            "    setup(name=name)\n"
+            'main(**{"name": "real"})\n'
+        )
+        assert self._setup(content) == "real"
+
+    def test_setup_py_unknown_unpacked_keywords_return_none(self):
+        # An unknown mapping could override the default, so the name is
+        # undetermined rather than the default value.
+        content = (
+            "from setuptools import setup\n"
+            'def main(name="default"):\n'
+            "    setup(name=name)\n"
+            "main(**OPTS)\n"
+        )
+        assert self._setup(content) is None
+
+    def test_cfg_interpolation_error_returns_none(self):
+        # A literal ``%`` in the value makes configparser interpolation
+        # raise on access; best-effort discovery must return None.
+        assert self._cfg("[metadata]\nname = 100%pkg\n") is None
+
+    def test_non_utf8_metadata_still_yields_name(self):
+        # Older sdists carry latin-1 bytes in the description; decoding
+        # must not abort name discovery when the Name header is ASCII.
+        import io
+
+        from pipenv.utils.dependencies import find_package_name_from_filename
+
+        content = b"Metadata-Version: 2.1\nName: mypkg\n\ncaf\xe9\n"
+        assert find_package_name_from_filename("METADATA", io.BytesIO(content)) == "mypkg"
+
+    @pytest.mark.parametrize(
+        ("filename", "content"),
+        [
+            ("METADATA", b"Name: caf\xe9\n"),
+            ("PKG-INFO", b"Name: caf\xe9\n"),
+            ("setup.cfg", b"[metadata]\nname = caf\xe9\n"),
+            ("pyproject.toml", b'[project]\nname = "caf\xe9"\n'),
+        ],
+    )
+    def test_non_utf8_bytes_in_name_return_none(self, filename, content):
+        # Tolerant decoding must not turn invalid bytes inside the name
+        # itself into a replacement-character dependency key.
+        import io
+
+        from pipenv.utils.dependencies import find_package_name_from_filename
+
+        assert find_package_name_from_filename(filename, io.BytesIO(content)) is None
 
 
 def test_prepare_constraint_file_drops_cache_dir_value(tmp_path):

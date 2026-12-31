@@ -975,10 +975,18 @@ def parse_metadata_file(content: str):
     """
 
     for line in content.splitlines():
-        if line.startswith("Name:"):
-            # The space after the colon is optional in hand-written metadata;
-            # "Name:pypa" must be parsed rather than raising IndexError.
-            name = line.split(":", 1)[1].strip()
+        if not line:
+            # The first empty line ends the header block; a "Name:" line in
+            # the long description below it is not the project name. A
+            # whitespace-only line is a folded-header continuation, not the
+            # separator, so it must not end the block.
+            break
+        # Header field names are case-insensitive, and the space after the
+        # colon is optional in hand-written metadata; "name:pypa" must be
+        # parsed rather than missed or raising IndexError.
+        field, sep, value = line.partition(":")
+        if sep and field.lower() == "name":
+            name = value.strip()
             if name:
                 return name
 
@@ -995,14 +1003,8 @@ def parse_pkginfo_file(content: str):
     Returns:
     str: Name of the package or None if not found.
     """
-    for line in content.splitlines():
-        if line.startswith("Name:"):
-            # Same as parse_metadata_file: tolerate a missing space.
-            name = line.split(":", 1)[1].strip()
-            if name:
-                return name
-
-    return None
+    # Same header rules as parse_metadata_file.
+    return parse_metadata_file(content)
 
 
 def _setup_string(node):
@@ -1024,107 +1026,424 @@ def _update_setup_dict(values, mapping):
             values[name] = _setup_string(value)
 
 
-def parse_setup_file(content):
+_SETUP_NODE_TYPES = (ast.Assign, ast.AnnAssign, ast.Delete, ast.AugAssign, ast.Call)
+_SETUP_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _setup_scope_nodes(root):
+    """Assignment/call nodes that run in root's own scope, in source order.
+
+    Nodes inside a nested function, class or lambda body bind and run in
+    that lexical scope, not in root's: a helper that is never called must
+    not overwrite root's table, and its setup() call is not root's call.
+    """
+    nodes = []
+    stack = [(root, False)]
+    while stack:
+        current, nested = stack.pop()
+        if not nested and current is not root and isinstance(current, _SETUP_NODE_TYPES):
+            nodes.append(current)
+        child_nested = nested or (
+            current is not root and isinstance(current, _SETUP_SCOPE_TYPES)
+        )
+        stack.extend((child, child_nested) for child in ast.iter_child_nodes(current))
+    # ast.walk is breadth-first; a later assignment must not precede an
+    # earlier update() or setup() call just because it is less nested.
+    return sorted(nodes, key=lambda n: (n.lineno, n.col_offset))
+
+
+def _setup_target_names(target):
+    return [
+        ((sub.lineno, sub.col_offset), sub.id)
+        for sub in ast.walk(target)
+        if isinstance(sub, ast.Name) and isinstance(sub.ctx, (ast.Store, ast.Del))
+    ]
+
+
+def _setup_binding_events(root):
+    """(position, name, node) for names bound in root's own scope.
+
+    A FunctionDef node marks a statically identifiable local helper; any
+    other binding (assignment, import, class, ...) shadows whatever came
+    before it, so a later call of that name is not a call of the helper.
+    """
+    events = []
+    stack = [(root, False)]
+    while stack:
+        current, nested = stack.pop()
+        if not nested and current is not root and hasattr(current, "lineno"):
+            pos = (current.lineno, current.col_offset)
+            if isinstance(current, (ast.FunctionDef, ast.ClassDef)):
+                events.append((pos, current.name, current))
+            elif isinstance(current, (ast.Import, ast.ImportFrom)):
+                events.extend(
+                    (pos, alias.asname or alias.name.split(".")[0], current)
+                    for alias in current.names
+                )
+            elif isinstance(current, _SETUP_NODE_TYPES[:-1]):
+                # A bare annotation binds nothing.
+                if not (isinstance(current, ast.AnnAssign) and current.value is None):
+                    targets = (
+                        [current.target]
+                        if isinstance(current, (ast.AugAssign, ast.AnnAssign))
+                        else current.targets
+                    )
+                    for target in targets:
+                        events.extend(
+                            (tpos, name, current)
+                            for tpos, name in _setup_target_names(target)
+                        )
+            elif isinstance(current, (ast.For, ast.AsyncFor)):
+                events.extend(
+                    (tpos, name, current)
+                    for tpos, name in _setup_target_names(current.target)
+                )
+            elif isinstance(current, (ast.With, ast.AsyncWith)):
+                for item in current.items:
+                    if item.optional_vars is not None:
+                        events.extend(
+                            (tpos, name, current)
+                            for tpos, name in _setup_target_names(item.optional_vars)
+                        )
+            elif isinstance(current, ast.ExceptHandler) and current.name:
+                events.append((pos, current.name, current))
+            elif isinstance(current, ast.NamedExpr) and isinstance(
+                current.target, ast.Name
+            ):
+                target = current.target
+                events.append(((target.lineno, target.col_offset), target.id, current))
+        child_nested = nested or (
+            current is not root and isinstance(current, _SETUP_SCOPE_TYPES)
+        )
+        stack.extend((child, child_nested) for child in ast.iter_child_nodes(current))
+    return events
+
+
+def _setup_resolve_value(node, variables, dict_variables):
+    literal = _setup_string(node)
+    if literal is not None:
+        return literal
+    if isinstance(node, ast.Name):
+        return variables.get(node.id)
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+    ):
+        # Handle name=about["__title__"] style definitions: resolve the key
+        # against a statically known dict. The usual exec()-filled about
+        # dict is not statically known, so the name stays undetermined
+        # (None) rather than the literal key "__title__".
+        return dict_variables.get(node.value.id, {}).get(node.slice.value)
+    return None
+
+
+def _setup_apply_assignment(node, variables, dict_variables):
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        # A bare annotation (``NAME: str``) assigns nothing, so any earlier
+        # value stands.
+        return
+    value = node.value if isinstance(node, (ast.Assign, ast.AnnAssign)) else None
+    targets = (
+        [node.target]
+        if isinstance(node, (ast.AugAssign, ast.AnnAssign))
+        else node.targets
+    )
+    for target in targets:
+        if isinstance(target, ast.Name):
+            variables.pop(target.id, None)
+            dict_variables.pop(target.id, None)
+            if isinstance(value, ast.Dict):
+                _update_setup_dict(dict_variables.setdefault(target.id, {}), value)
+            elif (literal := _setup_string(value)) is not None:
+                variables[target.id] = literal
+        elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+            values = dict_variables.setdefault(target.value.id, {})
+            key = _setup_string(target.slice)
+            if key is None:
+                values.clear()
+            else:
+                values[key] = _setup_string(value)
+
+
+def _setup_apply_dict_call(node, dict_variables):
+    if not (
+        isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in dict_variables
+    ):
+        return
+    values = dict_variables[node.func.value.id]
+    if node.func.attr == "update":
+        for arg in node.args:
+            _update_setup_dict(values, arg)
+        for kw in node.keywords:
+            if kw.arg is None:
+                _update_setup_dict(values, kw.value)
+            else:
+                values[kw.arg] = _setup_string(kw.value)
+    elif node.func.attr == "pop" and node.args:
+        key = _setup_string(node.args[0])
+        if key is None:
+            values.clear()
+        else:
+            values.pop(key, None)
+    elif node.func.attr in ("clear", "popitem"):
+        values.clear()
+
+
+def _setup_call_name(node, variables, dict_variables):
+    if not (
+        getattr(node.func, "id", "") == "setup"
+        or isinstance(node.func, ast.Attribute)
+        and node.func.attr == "setup"
+    ):
+        return None
+    for keyword in node.keywords:
+        if keyword.arg == "name":
+            return _setup_resolve_value(keyword.value, variables, dict_variables)
+    return None
+
+
+def _setup_lookup_helper(name, module_events, local_events, call_pos, available_before):
+    # A binding in the calling scope shadows module bindings; module helpers
+    # only need to be defined before the module-level call that
+    # (transitively) reaches them, not before the textual inner call.
+    local = [e for e in local_events if e[1] == name and e[0] < call_pos]
+    candidates = local or [
+        e for e in module_events if e[1] == name and e[0] < available_before
+    ]
+    if not candidates:
+        return None
+    node = max(candidates, key=lambda e: e[0])[2]
+    return node if isinstance(node, ast.FunctionDef) else None
+
+
+def _setup_module_bindings(module_nodes, module_events, before_pos):
+    """Module string/dict bindings as of a source position.
+
+    Default arguments are evaluated when the function is defined, so a
+    later module reassignment must not change what a default captured.
+    """
     variables = {}
     dict_variables = {}
+    timeline = [
+        ((node.lineno, node.col_offset), node)
+        for node in module_nodes
+        if (node.lineno, node.col_offset) < before_pos
+    ]
+    timeline.extend(
+        (pos, (name, node))
+        for pos, name, node in module_events
+        if pos < before_pos
+        and isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))
+    )
+    for _, item in sorted(timeline, key=lambda entry: entry[0]):
+        if isinstance(item, tuple):
+            # A def/class/import rebinds the name to a non-string value.
+            variables.pop(item[0], None)
+            dict_variables.pop(item[0], None)
+        elif isinstance(item, _SETUP_NODE_TYPES[:-1]):
+            _setup_apply_assignment(item, variables, dict_variables)
+        else:
+            _setup_apply_dict_call(item, dict_variables)
+    return variables, dict_variables
+
+
+def _setup_scan_helper(
+    func_def,
+    call,
+    variables,
+    dict_variables,
+    module_variables,
+    module_dict_variables,
+    module_events,
+    module_nodes,
+    available_before,
+    chain,
+):
+    if id(func_def) in chain or len(chain) >= 10:
+        return None
+    chain = chain | {id(func_def)}
+    # Names assigned anywhere in the body are local throughout it, so a read
+    # before the assignment does not fall back to the module value.
+    local_events = _setup_binding_events(func_def)
+    global_names = set()
+    stack = [(func_def, False)]
+    while stack:
+        current, nested = stack.pop()
+        if not nested and isinstance(current, ast.Global):
+            global_names.update(current.names)
+        child_nested = nested or (
+            current is not func_def and isinstance(current, _SETUP_SCOPE_TYPES)
+        )
+        stack.extend((child, child_nested) for child in ast.iter_child_nodes(current))
+    local_names = {name for _, name, _ in local_events} - global_names
+    # A module-level helper's free names resolve in the module namespace,
+    # not in its caller's locals; only a nested helper closes over the
+    # calling scope. Explicit arguments are still evaluated by the caller.
+    is_module_helper = any(node is func_def for _, _, node in module_events)
+    lexical_vars = module_variables if is_module_helper else variables
+    lexical_dicts = module_dict_variables if is_module_helper else dict_variables
+    helper_vars = {k: v for k, v in lexical_vars.items() if k not in local_names}
+    helper_dicts = {k: dict(v) for k, v in lexical_dicts.items() if k not in local_names}
+    # Bind parameters from the call site, falling back to defaults (which
+    # are evaluated in the defining scope, when the function is defined).
+    params = list(func_def.args.posonlyargs) + list(func_def.args.args)
+    defaults = [None] * (len(params) - len(func_def.args.defaults)) + list(
+        func_def.args.defaults
+    )
+    param_names = {param.arg for param in params} | {
+        arg.arg for arg in func_def.args.kwonlyargs
+    }
+    # bound maps a parameter to (expression, resolve-in-caller-scope), or to
+    # None when an unpacked argument could supply an unknown value.
+    bound = {}
+    starred = False
+    for param, arg in zip(params, call.args, strict=False):
+        if isinstance(arg, ast.Starred):
+            starred = True
+            break
+        bound[param.arg] = (arg, True)
+    if starred:
+        # A starred argument can fill every parameter it reaches, so none
+        # of them may fall back to a default.
+        for param in params:
+            bound.setdefault(param.arg, None)
+    for kw in call.keywords:
+        if kw.arg is not None:
+            bound[kw.arg] = (kw.value, True)
+        elif isinstance(kw.value, ast.Dict) and all(
+            _setup_string(key) is not None for key in kw.value.keys
+        ):
+            for key, value in zip(kw.value.keys, kw.value.values, strict=True):
+                bound[_setup_string(key)] = (value, True)
+        else:
+            # An unknown mapping can override any parameter bound so far
+            # (or raise on a duplicate), so none of those values is known;
+            # explicit keywords after it still win.
+            for name in param_names:
+                bound[name] = None
+    for param, default in zip(params, defaults, strict=True):
+        if param.arg not in bound and default is not None:
+            bound[param.arg] = (default, False)
+    for arg, default in zip(
+        func_def.args.kwonlyargs, func_def.args.kw_defaults, strict=True
+    ):
+        if arg.arg not in bound and default is not None:
+            bound[arg.arg] = (default, False)
+    if is_module_helper and any(
+        entry is not None and not entry[1] for entry in bound.values()
+    ):
+        default_vars, default_dicts = _setup_module_bindings(
+            module_nodes,
+            module_events,
+            (func_def.lineno, func_def.col_offset),
+        )
+    else:
+        default_vars, default_dicts = variables, dict_variables
+    for name, entry in bound.items():
+        if name not in param_names:
+            continue
+        if entry is None:
+            value = None
+        else:
+            expr, from_caller = entry
+            value = _setup_resolve_value(
+                expr,
+                variables if from_caller else default_vars,
+                dict_variables if from_caller else default_dicts,
+            )
+        if value is not None:
+            helper_vars[name] = value
+        else:
+            helper_vars.pop(name, None)
+            helper_dicts.pop(name, None)
+    for node in _setup_scope_nodes(func_def):
+        if isinstance(node, _SETUP_NODE_TYPES[:-1]):
+            _setup_apply_assignment(node, helper_vars, helper_dicts)
+            continue
+        _setup_apply_dict_call(node, helper_dicts)
+        if (name := _setup_call_name(node, helper_vars, helper_dicts)) is not None:
+            return name
+        if isinstance(node.func, ast.Name):
+            inner = _setup_lookup_helper(
+                node.func.id,
+                module_events,
+                local_events,
+                (node.lineno, node.col_offset),
+                available_before,
+            )
+            if inner is not None:
+                name = _setup_scan_helper(
+                    inner,
+                    node,
+                    helper_vars,
+                    helper_dicts,
+                    module_variables,
+                    module_dict_variables,
+                    module_events,
+                    module_nodes,
+                    available_before,
+                    chain,
+                )
+                if name is not None:
+                    return name
+    return None
+
+
+def parse_setup_file(content):
     try:
         tree = ast.parse(content)
-        # ast.walk is breadth-first. A later assignment must not precede an
-        # earlier update() or setup() call just because it is less nested.
-        nodes = (
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign, ast.Call))
-        )
-        for node in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
-            if isinstance(node, (ast.Assign, ast.Delete, ast.AugAssign)):
-                value = node.value if isinstance(node, ast.Assign) else None
-                targets = (
-                    [node.target] if isinstance(node, ast.AugAssign) else node.targets
-                )
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        variables.pop(target.id, None)
-                        dict_variables.pop(target.id, None)
-                        if isinstance(value, ast.Dict):
-                            _update_setup_dict(
-                                dict_variables.setdefault(target.id, {}), value
-                            )
-                        elif (literal := _setup_string(value)) is not None:
-                            variables[target.id] = literal
-                    elif isinstance(target, ast.Subscript) and isinstance(
-                        target.value, ast.Name
-                    ):
-                        values = dict_variables.setdefault(target.value.id, {})
-                        key = _setup_string(target.slice)
-                        if key is None:
-                            values.clear()
-                        else:
-                            values[key] = _setup_string(value)
-
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id in dict_variables
-            ):
-                values = dict_variables[node.func.value.id]
-                if node.func.attr == "update":
-                    for arg in node.args:
-                        _update_setup_dict(values, arg)
-                    for kw in node.keywords:
-                        if kw.arg is None:
-                            _update_setup_dict(values, kw.value)
-                        else:
-                            values[kw.arg] = _setup_string(kw.value)
-                elif node.func.attr == "pop" and node.args:
-                    key = _setup_string(node.args[0])
-                    if key is None:
-                        values.clear()
-                    else:
-                        values.pop(key, None)
-                elif node.func.attr in ("clear", "popitem"):
-                    values.clear()
-
-            # Check function calls to extract the 'name' attribute from the setup function
-            if isinstance(node, ast.Call):
-                if (
-                    getattr(node.func, "id", "") == "setup"
-                    or isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "setup"
-                ):
-                    for keyword in node.keywords:
-                        if keyword.arg == "name":
-                            # If it's a variable, retrieve its value
-                            if (
-                                isinstance(keyword.value, ast.Name)
-                                and keyword.value.id in variables
-                            ):
-                                return variables[keyword.value.id]
-                            # Otherwise, check if it's directly provided
-                            elif isinstance(keyword.value, ast.Constant) and isinstance(
-                                keyword.value.value, str
-                            ):
-                                return keyword.value.value
-                            # Handle name=about["__title__"] style definitions:
-                            # resolve the key against a statically known dict.
-                            # The usual exec()-filled about dict is not
-                            # statically known, so the name stays undetermined
-                            # (None) rather than the literal key "__title__".
-                            elif isinstance(keyword.value, ast.Subscript):
-                                if (
-                                    isinstance(keyword.value.value, ast.Name)
-                                    and isinstance(keyword.value.slice, ast.Constant)
-                                    and isinstance(keyword.value.slice.value, str)
-                                ):
-                                    name = dict_variables.get(
-                                        keyword.value.value.id, {}
-                                    ).get(keyword.value.slice.value)
-                                    if name:
-                                        return name
     except (ValueError, SyntaxError):
-        pass  # We will not exec unsafe code to determine the name pre-resolver
+        return None  # We will not exec unsafe code to determine the name pre-resolver
 
+    module_events = _setup_binding_events(tree)
+    module_nodes = _setup_scope_nodes(tree)
+    variables = {}
+    dict_variables = {}
+    helper_calls = []
+    for node in module_nodes:
+        if isinstance(node, _SETUP_NODE_TYPES[:-1]):
+            _setup_apply_assignment(node, variables, dict_variables)
+            continue
+        _setup_apply_dict_call(node, dict_variables)
+        # A module-level setup() takes precedence over any helper, so it is
+        # resolved in this pass and helpers are only a fallback below.
+        if (name := _setup_call_name(node, variables, dict_variables)) is not None:
+            return name
+        if isinstance(node.func, ast.Name):
+            call_pos = (node.lineno, node.col_offset)
+            helper = _setup_lookup_helper(
+                node.func.id, module_events, module_events, call_pos, call_pos
+            )
+            if helper is not None:
+                # Snapshot the bindings as of the call: later module
+                # assignments do not change what the helper saw.
+                helper_calls.append(
+                    (
+                        helper,
+                        node,
+                        dict(variables),
+                        {k: dict(v) for k, v in dict_variables.items()},
+                    )
+                )
+    for helper, call, call_vars, call_dicts in helper_calls:
+        name = _setup_scan_helper(
+            helper,
+            call,
+            call_vars,
+            call_dicts,
+            call_vars,
+            call_dicts,
+            module_events,
+            module_nodes,
+            (call.lineno, call.col_offset),
+            frozenset(),
+        )
+        if name is not None:
+            return name
     return None
 
 
@@ -1139,9 +1458,9 @@ def parse_cfg_file(content):
         return None
     try:
         return config["metadata"]["name"]
-    except configparser.NoSectionError:
-        return None
-    except KeyError:
+    except (configparser.Error, KeyError):
+        # Missing section/option, or interpolation blowing up on a literal
+        # "%" in the value: the name cannot be determined here.
         return None
 
 
@@ -1479,36 +1798,34 @@ def determine_package_name(package: InstallRequirement):
 def find_package_name_from_filename(filename, file):
     # Extract basename to handle both full paths (from archives) and basenames (from directories)
     basename = Path(filename).name
+    possible_name = None
 
     if basename == "METADATA":
-        content = file.read().decode()
+        content = file.read().decode(errors="replace")
         possible_name = parse_metadata_file(content)
-        if possible_name:
-            return possible_name
 
-    if basename == "PKG-INFO":
-        content = file.read().decode()
+    elif basename == "PKG-INFO":
+        content = file.read().decode(errors="replace")
         possible_name = parse_pkginfo_file(content)
-        if possible_name:
-            return possible_name
 
-    if basename == "setup.py":
+    elif basename == "setup.py":
         # Pass bytes so that ast.parse honors a BOM or an encoding declaration.
         possible_name = parse_setup_file(file.read())
-        if possible_name:
-            return possible_name
 
-    if basename == "setup.cfg":
-        content = file.read().decode()
+    elif basename == "setup.cfg":
+        content = file.read().decode(errors="replace")
         possible_name = parse_cfg_file(content)
-        if possible_name:
-            return possible_name
 
-    if basename == "pyproject.toml":
-        content = file.read().decode()
+    elif basename == "pyproject.toml":
+        content = file.read().decode(errors="replace")
         possible_name = parse_toml_file(content)
-        if possible_name:
-            return possible_name
+
+    # Tolerant decoding keeps a valid ASCII name readable when other fields
+    # carry non-UTF-8 bytes, but a replacement character inside the name
+    # itself means the name was corrupted; report it as undetermined rather
+    # than letting it become the dependency key.
+    if possible_name and "\ufffd" not in possible_name:
+        return possible_name
     return None
 
 
