@@ -1,10 +1,12 @@
 import sys
+from pathlib import Path
 
 import pytest
 
 from pipenv.cli.command import cli
 from pipenv.project import Project
 from pipenv.routines.update import get_modified_pipfile_entries
+from pipenv.utils.pylock import PylockFile
 
 
 @pytest.mark.parametrize("cmd_option", ["", "--dev"])
@@ -372,3 +374,31 @@ def test_named_update_can_repair_conflicting_groups(
         assert "legacydep" in p.lockfile["docs"]
         result = p.pipenv("run python -m pip check")
         assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.update
+def test_update_with_new_range_excluded_by_marker_in_pylock(pipenv_instance_file_pypi):
+    manifest = """\
+[project]
+name = "demo"
+version = "0.1.0"
+dependencies = []
+
+[dependency-groups]
+tools = ["six"{}]
+"""
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        (root / "pyproject.toml").write_text(manifest.format(""))
+        c = p.pipenv(f"lock --pypi-mirror {p.index_url}")
+        assert c.returncode == 0, c.stderr
+
+        excluded = """, "colorama>=0.4; sys_platform == 'other'\""""
+        (root / "pyproject.toml").write_text(manifest.format(excluded))
+        c = p.pipenv(f"update --categories tools --pypi-mirror {p.index_url}")
+        assert c.returncode == 0, c.stderr
+        assert "Omitting 'colorama' from pylock.toml" in " ".join(c.stderr.split())
+        pylock = PylockFile.from_path(root / "pylock.toml")
+        assert [package["name"] for package in pylock.packages] == ["six"]
+        c = p.pipenv("verify")
+        assert c.returncode == 0, c.stderr

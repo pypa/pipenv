@@ -1564,6 +1564,17 @@ class PylockFile:
         return files_map
 
 
+def is_exact_version(version: Any) -> bool:
+    """Whether a version is a pin, the only kind PEP 751 ``packages.version`` allows."""
+    from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
+
+    try:
+        Version(str(version).removeprefix("=="))
+    except InvalidVersion:
+        return False
+    return True
+
+
 def _record_lockfile_packages(
     output_packages: list[dict[str, Any]],
     entries_by_name: dict[str, Any],
@@ -1589,11 +1600,12 @@ def _record_lockfile_packages(
         normalized_name = canonicalize_name(name)
         version = package_data.get("version")
         source = _pylock_source_from_lockfile_entry(package_data)
-        # Pipfile.lock records marker-excluded packages with
-        # ``"version": "*"`` and no hashes. Without a version, wheel,
-        # sdist or source location there is nothing PEP 751 can record,
-        # and pip rejects the whole file. Leave the entry out and warn.
-        if not source and (not version or version == "*"):
+        # Pipfile.lock records marker-excluded packages with their own
+        # specifier (``*`` or a range) and no hashes. Without a version,
+        # wheel, sdist or source location there is nothing PEP 751 can
+        # record, and pip rejects the whole file. Leave the entry out and warn.
+        is_pinned = is_exact_version(version)
+        if not source and not is_pinned:
             markers = package_data.get("markers") or "none"
             err.print(
                 f"Warning: Omitting {name!r} from pylock.toml "
@@ -1619,12 +1631,8 @@ def _record_lockfile_packages(
         package: dict[str, Any] = {"name": normalized_name, "marker": marker}
         entries_by_name.setdefault(normalized_name, []).append((package_data, package))
 
-        # Add version if present and not a wildcard
-        if version and version != "*":
-            if version.startswith("=="):
-                package["version"] = version[2:]
-            else:
-                package["version"] = version
+        if is_pinned:
+            package["version"] = version.removeprefix("==")
 
         # Packages from a local path, a VCS or a URL don't come from the
         # index: record where they come from (PEP 751 packages.directory,
