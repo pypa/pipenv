@@ -2396,7 +2396,7 @@ class TestTranslateMappingT_M5Edges:
 
     def test_requires_python_not_equal_operator_emits_marker(self):
         """``requires_python="!=3.11"`` → marker emits
-        ``python_version != '3.11'``.  Pins the rare-but-real
+        ``python_full_version != '3.11'``.  Pins the rare-but-real
         ``!=`` operator path through ``_requires_python_to_marker``.
         """
         from pipenv.resolver.backends.pure_python import (
@@ -2405,7 +2405,7 @@ class TestTranslateMappingT_M5Edges:
 
         # Direct helper assertion — the translator just delegates to
         # this function for the Requires-Python contribution.
-        assert _requires_python_to_marker("!=3.11") == "python_version != '3.11'"
+        assert _requires_python_to_marker("!=3.11") == "python_full_version != '3.11'"
 
     def test_requires_python_compatible_release_operator_emits_marker(self):
         """``requires_python="~=3.10"`` (PEP 440 compatible-release)
@@ -2448,6 +2448,7 @@ class TestTranslateMappingT_M5Edges:
             ),
             ("!=3.9.1", "python_full_version != '3.9.1'"),
             ("==3.8.*", "python_version == '3.8'"),
+            ("!=3.8.*", "python_version != '3.8'"),
         ],
     )
     def test_requires_python_micro_version_uses_full_version(
@@ -2462,6 +2463,38 @@ class TestTranslateMappingT_M5Edges:
         )
 
         assert _requires_python_to_marker(requires_python) == expected
+
+    @pytest.mark.parametrize(
+        "requires_python, admits_zero, admits_later",
+        [
+            (">3.12", False, True),
+            ("!=3.12", False, True),
+            ("<=3.12", True, False),
+            ("==3.12", True, False),
+            ("==3.12.*", True, True),
+            ("!=3.12.*", False, False),
+        ],
+    )
+    def test_requires_python_minor_bound_marker_checks_the_micro(
+        self, requires_python, admits_zero, admits_later
+    ):
+        """Without a wildcard, 3.12.0 and 3.12.10 differ for these bounds.
+        ``python_version`` is the same on both, so ``sync`` would skip a
+        package that fits or install one that does not."""
+        from pipenv.patched.pip._vendor.packaging.markers import Marker
+        from pipenv.resolver.backends.pure_python import (
+            _requires_python_to_marker,
+        )
+
+        marker = Marker(_requires_python_to_marker(requires_python))
+
+        def admits(full_version):
+            return marker.evaluate(
+                {"python_version": "3.12", "python_full_version": full_version}
+            )
+
+        assert admits("3.12.0") is admits_zero
+        assert admits("3.12.10") is admits_later
 
     @pytest.mark.parametrize(
         "requires_python, accepted, rejected",

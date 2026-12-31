@@ -408,7 +408,7 @@ class PurePythonProvider(AbstractProvider):
         constraints carried in ``requirements`` (specifier intersection)
         and the rejected-set in ``incompatibilities``, applies the
         candidate's own ``requires_python`` gate against
-        ``self._target_env["python_version"]``, and returns the
+        :meth:`_target_python`, and returns the
         filtered list sorted by :class:`packaging.version.Version`
         descending.
 
@@ -434,7 +434,7 @@ class PurePythonProvider(AbstractProvider):
              holds across all ``reqs``;
            * the candidate's identity tuple is not in ``rejected``;
            * the candidate's ``requires_python`` (if non-empty) admits
-             ``target_env["python_version"]``.
+             :meth:`_target_python`.
         8. Sort by :class:`packaging.version.Version` descending.
 
         sdist / wheel handling
@@ -529,9 +529,7 @@ class PurePythonProvider(AbstractProvider):
         # admitted.  See :meth:`_candidate_satisfies_requirements` for
         # the per-spec ``prereleases`` handling and the rationale for
         # not using the broken ``prereleases=None`` per-item shape.
-        target_python = None
-        if isinstance(self._target_env, Mapping):
-            target_python = self._target_env.get("python_version")
+        target_python = self._target_python()
 
         def _filter_pass(strict_prereleases: bool) -> list[Any]:
             out: list[Any] = []
@@ -733,6 +731,25 @@ class PurePythonProvider(AbstractProvider):
                 return False
         return True
 
+    def _target_python(self) -> str | None:
+        """Return the Python release that ``requires_python`` is checked
+        against, or ``None`` when the target environment names none.
+
+        ``python_version`` is only ``X.Y``, which a specifier reads as
+        ``X.Y.0``, so ``python_full_version`` is preferred.  Like pip, drop
+        a prerelease suffix: Python ``3.16.0a3`` satisfies ``>=3.16``.
+        """
+        if not isinstance(self._target_env, Mapping):
+            return None
+        full_version = self._target_env.get("python_full_version")
+        if full_version:
+            try:
+                # A CPython source build reports e.g. ``3.16.0a3+``.
+                return _parsed_version(full_version.removesuffix("+")).base_version
+            except InvalidVersion:
+                pass
+        return self._target_env.get("python_version")
+
     def _candidate_requires_python_ok(
         self,
         candidate: Any,
@@ -836,9 +853,7 @@ class PurePythonProvider(AbstractProvider):
         }
         if (candidate.name, candidate.version, candidate.filename) in rejected:
             return []
-        target_python = None
-        if isinstance(self._target_env, Mapping):
-            target_python = self._target_env.get("python_version")
+        target_python = self._target_python()
         if not self._candidate_requires_python_ok(candidate, target_python):
             return []
         return [candidate]
