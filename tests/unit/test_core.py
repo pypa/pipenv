@@ -162,6 +162,44 @@ def test_load_dot_env_suppresses_message_when_pipenv_active(monkeypatch, capsys,
 
 
 @pytest.mark.core
+@pytest.mark.parametrize(
+    "flags, shell_env, dotenv, expected",
+    [
+        (["--verbose"], {}, "SOME_KEY=1", 1),
+        (["--quiet"], {}, "SOME_KEY=1", -1),
+        (["--verbose"], {}, "PIPENV_VERBOSITY=-1", 1),
+        (["--quiet"], {}, "PIPENV_VERBOSE=1", -1),
+        # Without a flag, .env still overrides the variables of the shell.
+        ([], {}, "PIPENV_VERBOSE=1", 1),
+        ([], {"PIPENV_VERBOSE": "1"}, "PIPENV_VERBOSE=0", 0),
+        ([], {"PIPENV_VERBOSE": "1"}, "PIPENV_VERBOSITY=-1", -1),
+    ],
+)
+def test_verbosity_flags_survive_dot_env(
+    monkeypatch, tmp_path, flags, shell_env, dotenv, expected
+):
+    from pipenv.cli import command
+
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    (tmp_path / ".env").write_text(f"{dotenv}\n")
+    seen = []
+    monkeypatch.setitem(
+        command._DISPATCH,
+        "scripts",
+        lambda args, state: seen.append(state.project.s.PIPENV_VERBOSITY),
+    )
+    monkeypatch.setattr("sys.argv", ["pipenv", "scripts", *flags])
+    monkeypatch.chdir(tmp_path)
+    with temp_environ():
+        for name in ("PIPENV_VERBOSE", "PIPENV_QUIET", "PIPENV_VERBOSITY"):
+            os.environ.pop(name, None)
+        os.environ["PIPENV_PIPFILE"] = str(tmp_path / "Pipfile")
+        os.environ.update(shell_env)
+        command.cli()
+    assert seen == [expected]
+
+
+@pytest.mark.core
 def test_do_run_posix_expands_project_dir_from_child_env():
     script = Script("python", ["-c", "print('ok')", "$PIPENV_PROJECT_DIR/marker.txt"])
     env = {"PATH": "/usr/bin", "PIPENV_PROJECT_DIR": "/tmp/project-root"}

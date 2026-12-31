@@ -1095,9 +1095,14 @@ def cli():
     # parent Pipfile can change cwd, and a project .env can redirect an upload.
     state = None
     if args.command not in {"build", "publish"}:
+        verbosity_flag = args.verbose or args.quiet
         apply_env_vars(args)
         state = build_state(args)
+        verbosity = state.project.s.PIPENV_VERBOSITY
         load_dot_env(state.project, quiet=state.quiet)
+        if verbosity_flag:
+            # Loading .env rebuilds the settings from the environment only.
+            state.project.s.PIPENV_VERBOSITY = verbosity
 
     if "PIPENV_COLORBLIND" in os.environ:
         err.print(
