@@ -391,8 +391,9 @@ def test_wildcard_version_handling(tmp_path, capsys):
     assert converted_lockfile["default"]["requests"]["version"] == "==2.28.1"
 
 
-def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
-    """Marker-excluded packages with a wildcard version must not break the lock."""
+@pytest.mark.parametrize("version", ["*", ">=0.4", "~=0.4", ">=0.4,<1", "==0.4.*"])
+def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys, version):
+    """Marker-excluded packages without an exact version must not break the lock."""
     lockfile_content = """
 {
     "_meta": {
@@ -404,7 +405,7 @@ def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
     "default": {
         "colorama": {
             "markers": "sys_platform == 'win32'",
-            "version": "*"
+            "version": "VERSION"
         },
         "requests": {
             "version": "==2.28.1"
@@ -412,7 +413,7 @@ def test_from_lockfile_skips_unpinned_marker_excluded_package(tmp_path, capsys):
     },
     "develop": {}
 }
-"""
+""".replace("VERSION", version)
     lockfile_path = tmp_path / "Pipfile.lock"
     pylock_path = tmp_path / "pylock.toml"
     lockfile_path.write_text(lockfile_content)

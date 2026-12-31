@@ -46,6 +46,7 @@ from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.manifest_edits import EditRefusedError, upgrade_requirement
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
+from pipenv.utils.pylock import is_exact_version
 from pipenv.utils.resolver import _resolution_cache, venv_resolve_deps
 
 
@@ -496,10 +497,10 @@ def get_retained_default_pins(project, lockfile):
 def _is_left_out_of_pylock(project, entry):
     """Whether ``pylock.toml`` cannot record this Pipfile entry.
 
-    An entry that its marker excludes is locked without a pin. With a specifier it
-    is still written, but with ``*`` there is no version to record.
+    An entry that its marker excludes is locked with its own specifier. Only an
+    exact version can be recorded, not ``*`` or a range.
     """
-    if not project.lockfile.pylock_is_primary or entry.get("version", "*") != "*":
+    if not project.lockfile.pylock_is_primary or is_exact_version(entry.get("version")):
         return False
     return _is_excluded_by_marker(project, entry)
 
