@@ -101,9 +101,17 @@ def manifest_in(directory):
 def default_manifest(directory):
     directory = Path(directory)
     # Never overwrite an unrelated tool configuration or strand a legacy lock.
+    # setuptools prefers a [project] table to setup.py and setup.cfg, so a new
+    # one would replace the package's real name, version and dependencies.
     if any(
         (directory / name).exists()
-        for name in ("pyproject.toml", "Pipfile.lock", "requirements.txt")
+        for name in (
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "Pipfile.lock",
+            "requirements.txt",
+        )
     ):
         return directory / "Pipfile"
     return directory / "pyproject.toml"
