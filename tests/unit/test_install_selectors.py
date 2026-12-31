@@ -233,6 +233,72 @@ def test_uninstall_group_removes_requirement(tmp_path, monkeypatch):
     assert "click>=8" in text
 
 
+@pytest.mark.parametrize("options", [[], ["--skip-lock"]])
+def test_uninstall_removes_package_override(tmp_path, monkeypatch, options):
+    manifest = """\
+[project]
+name = "demo"
+version = "0.1.0"
+dependencies = ["Demo_Pkg==1.0", "idna"]
+
+[tool.pipenv.overrides.packages.Demo_Pkg]
+no_binary = true
+
+[tool.pipenv.overrides.packages.idna]
+no_binary = true
+
+[tool.pipenv.overrides.packages.local]
+path = "./local"
+"""
+    (tmp_path / "pyproject.toml").write_text(manifest, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_uninstall_pipeline(monkeypatch)
+
+    assert _run_cli(monkeypatch, ["uninstall", *options, "demo-pkg"]) == 0
+    assert Project().pipfile.get_section("packages") == {
+        "idna": {"version": "*", "no_binary": True},
+        "local": {"path": "./local"},
+    }
+
+
+@pytest.mark.parametrize(
+    "options, removed",
+    [
+        (["--group", "dev"], "dev-packages"),
+        (["--group", "docs"], "docs"),
+        (["--optional", "docs"], None),
+    ],
+)
+def test_uninstall_scopes_overrides(tmp_path, monkeypatch, options, removed):
+    manifest = (
+        LIB_MANIFEST
+        + """\
+[dependency-groups]
+dev = ["click"]
+docs = ["click"]
+
+[project.optional-dependencies]
+docs = ["click"]
+
+[tool.pipenv.overrides]
+packages = {click = {no_binary = true}}
+dev-packages = {click = {no_binary = true}}
+docs = {click = {no_binary = true}}
+"""
+    )
+    (tmp_path / "pyproject.toml").write_text(manifest, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_uninstall_pipeline(monkeypatch)
+
+    assert _run_cli(monkeypatch, ["uninstall", *options, "click"]) == 0
+    sections = Project().pipfile.parsed
+    for category in ("packages", "dev-packages", "docs"):
+        if category == removed:
+            assert "click" not in sections[category]
+        else:
+            assert sections[category]["click"]["no_binary"] is True
+
+
 def test_uninstall_group_and_extras_exits_2(tmp_path, monkeypatch, capsys):
     (tmp_path / "pyproject.toml").write_text(LIB_GROUP_MANIFEST, encoding="utf-8")
     monkeypatch.chdir(tmp_path)

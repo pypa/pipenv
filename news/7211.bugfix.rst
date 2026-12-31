@@ -1,0 +1,4 @@
+Remove a dependency's Pipenv override when uninstalling it from
+``pyproject.toml``.
+Previously the leftover override caused the uninstall to roll back or,
+with ``--skip-lock``, prevented Pipenv from reading the edited manifest.
