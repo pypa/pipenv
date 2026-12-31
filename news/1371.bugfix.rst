@@ -1,0 +1,2 @@
+``pipenv activate`` and ``pipenv shell`` now activate the virtualenv with ``.`` in ``sh``, ``dash``, ``ash`` and ``ksh``.
+They used ``source``, which ``dash`` (``/bin/sh`` on Debian and Ubuntu) does not have, so the virtualenv was not activated.
