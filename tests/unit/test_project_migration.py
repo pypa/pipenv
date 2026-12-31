@@ -167,8 +167,16 @@ def test_migrate_refuses_changed_local_path(root, monkeypatch):
         migrate(project)
 
 
-def test_migrate_git_ssh_shorthand(root):
-    shorthand = "git@example.test:org/repo.git"
+@pytest.mark.parametrize(
+    "shorthand",
+    [
+        "git@example.test:org/repo.git",
+        "git+git@example.test:org/repo.git",
+        "git@example.test:org/repo.git@old",
+        "git+git@example.test:org/repo.git@old",
+    ],
+)
+def test_migrate_git_ssh_shorthand(root, shorthand):
     commit = "a" * 40
     (root / "Pipfile").write_text(
         f'[packages]\npkg = {{git = "{shorthand}", ref = "v1"}}\n\n[dev-packages]\n',
@@ -190,3 +198,26 @@ def test_migrate_git_ssh_shorthand(root):
     ]
     lock = PylockFile.from_path(root / "pylock.toml").convert_to_pipenv_lockfile()
     assert lock["default"]["pkg"]["ref"] == commit
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ('git = "https://example.test/repo.git@old", ref = "v1"', "repo.git@v1"),
+        ('git = "https://example.test/repo.git@old"', "repo.git@old"),
+        ('git = "git+https://example.test/repo.git", ref = "v1"', "repo.git@v1"),
+        (
+            'git = "https://example.test/repo.git@old", ref = "v1", subdirectory = "src"',
+            "repo.git@v1#subdirectory=src",
+        ),
+    ],
+)
+def test_migrate_git_ref_in_url(root, entry, expected):
+    (root / "Pipfile").write_text(f"[packages]\npkg = {{{entry}}}\n", encoding="utf-8")
+
+    migrate(Project(chdir=False))
+
+    manifest = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["project"]["dependencies"] == [
+        f"pkg @ git+https://example.test/{expected}"
+    ]

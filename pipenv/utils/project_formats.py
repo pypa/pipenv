@@ -621,11 +621,24 @@ def _python_spec(requires):
     return ">=" + version if version[0].isdigit() else version
 
 
+def pop_vcs_url(spec):
+    """Remove the VCS keys of a Pipfile entry and return them as one URL.
+
+    An explicit ref replaces one in the URL, and the git SSH shorthand gets a
+    scheme: in ``git+git@host:path@ref`` the ref cannot be told apart.
+    """
+    from pipenv.utils.dependencies import _vcs_url_with_ref, _vcs_url_with_subdirectory
+
+    for vcs in ("git", "hg", "svn", "bzr"):
+        if vcs in spec:
+            url = _vcs_url_with_ref(vcs, spec.pop(vcs), spec.pop("ref", ""))
+            url = _vcs_url_with_subdirectory(url, spec.pop("subdirectory", ""))
+            return url if url.startswith(f"{vcs}+") else f"{vcs}+{url}"
+    return None
+
+
 def _render(name, spec):
-    from pipenv.utils.dependencies import (
-        _expand_git_ssh_shorthand,
-        requirement_from_pipfile,
-    )
+    from pipenv.utils.dependencies import requirement_from_pipfile
 
     if isinstance(spec, str):
         return requirement_from_pipfile(name, spec), {}
@@ -634,19 +647,7 @@ def _render(name, spec):
     extra = {k: v for k, v in spec.items() if k not in standard}
     line = requirement_from_pipfile(name, standard)
     url = extra.pop("file", None)
-    for vcs in ("git", "hg", "svn", "bzr"):
-        if vcs in extra:
-            url = extra.pop(vcs)
-            if vcs == "git":
-                # In ``git+git@host:path@ref`` the ref cannot be told apart.
-                url = _expand_git_ssh_shorthand(url)
-            if not url.startswith(vcs + "+"):
-                url = vcs + "+" + url
-            if "ref" in extra:
-                url += "@" + extra.pop("ref")
-            if "subdirectory" in extra:
-                url += "#subdirectory=" + extra.pop("subdirectory")
-            break
+    url = pop_vcs_url(extra) or url
     if url:
         suffix = (
             "[" + ",".join(standard["extras"]) + "]" if standard.get("extras") else ""
