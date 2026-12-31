@@ -1,9 +1,89 @@
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from pipenv.patched.pip._vendor.packaging.markers import Marker
+
+
+@pytest.mark.install
+def test_install_editable_project(pipenv_instance_file_pypi, tmp_path):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        manifest = root / "pyproject.toml"
+        manifest.write_text(
+            f"""\
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "editable-root-demo"
+version = "0.1.0"
+dependencies = ["idna==2.7"]
+
+[[tool.pipenv.source]]
+name = "local"
+url = "{p.index_url}"
+verify_ssl = true
+""",
+            encoding="utf-8",
+        )
+        original = manifest.read_bytes()
+        module = root / "src" / "editable_root_demo" / "__init__.py"
+        module.parent.mkdir(parents=True)
+        module.write_text("VALUE = 'original'\n", encoding="utf-8")
+
+        for command in ("install -e .", "verify"):
+            result = p.pipenv(command)
+            assert result.returncode == 0, result.stdout + result.stderr
+        assert manifest.read_bytes() == original
+
+        def check_import(value):
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pipenv",
+                    "run",
+                    "python",
+                    "-IB",
+                    "-c",
+                    (
+                        "import idna, editable_root_demo as demo\n"
+                        "print(idna.__version__)\n"
+                        "print(demo.__file__)\n"
+                        "print(demo.VALUE)"
+                    ),
+                ],
+                cwd=tmp_path,
+                env={**os.environ, "PIPENV_PIPFILE": str(manifest)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            version, imported, actual = result.stdout.splitlines()
+            assert version == "2.7"
+            assert Path(imported).resolve() == module.resolve()
+            assert actual == value
+
+        check_import("original")
+        module.write_text("VALUE = 'edited'\n", encoding="utf-8")
+        check_import("edited")
+
+        result = p.pipenv("install -e .")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert manifest.read_bytes() == original
+
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stdout + result.stderr
+        check_import("edited")
+        result = p.pipenv("clean --dry-run")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "editable-root-demo" in result.stdout
 
 
 @pytest.mark.install
