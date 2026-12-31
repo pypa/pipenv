@@ -38,7 +38,7 @@ def _read_document(pyproject):
     except OSError as exc:
         return None, f"cannot read {pyproject}: {exc}"
     try:
-        doc = tomlkit.parse(raw.decode("utf-8"))
+        doc = tomlkit.parse(raw.decode("utf-8-sig"))
     except Exception as exc:
         return None, f"cannot parse {pyproject}: {exc}"
     return doc, None

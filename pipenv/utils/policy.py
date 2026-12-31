@@ -357,8 +357,7 @@ def _read_pyproject_section(project) -> dict:
         return {}
     source_desc = f"{pyproject} [tool.pipenv.supply-chain]"
     try:
-        with open(pyproject, "rb") as handle:
-            doc = tomllib.load(handle)
+        doc = tomllib.loads(pyproject.read_text(encoding="utf-8-sig"))
     except tomllib.TOMLDecodeError as error:
         raise SupplyChainError(f"Could not parse {pyproject}: {error}") from error
     except OSError as error:

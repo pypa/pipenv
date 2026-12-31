@@ -65,7 +65,7 @@ def is_application_manifest(path) -> bool:
     import tomllib
 
     try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception:
         return False
     if not isinstance(data, dict):

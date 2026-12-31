@@ -610,7 +610,7 @@ def do_package_init(args, state=None):
 
     existed = pyproject.is_file()
     existed_nonempty = existed and pyproject.stat().st_size > 0
-    old_text = pyproject.read_text(encoding="utf-8") if existed else ""
+    old_text = pyproject.read_text(encoding="utf-8-sig") if existed else ""
     try:
         doc = tomlkit.parse(_normalize_newlines(old_text))
     except Exception as exc:
