@@ -992,8 +992,9 @@ def select_inventory(
     project.  Without it, ``project`` (a pipenv Project) is required and its
     primary lock file is used, or with ``extras`` the pylock if the project
     installs from one.  A ``Pipfile.lock`` has no extras, so asking for them is
-    an error.  ``environment`` defaults to the running interpreter probed via
-    the pep508checker subprocess probe.
+    an error, as is requesting an extra not declared in ``pylock.toml``.
+    ``environment`` defaults to the running interpreter probed via the
+    pep508checker subprocess probe.
 
     Raises :class:`SupplyChainError` (exit-2 family) on any failure.
     """
@@ -1085,8 +1086,33 @@ def _load_pipfile_lock(path):
     return lock
 
 
+def _validate_pylock_extras(pylock, extras, source_name):
+    available = pylock.extras
+    if not isinstance(available, list) or not all(
+        isinstance(extra, str) for extra in available
+    ):
+        raise SupplyChainError(f"extras in {source_name} must be an array of strings")
+    known = {canonicalize_name(extra) for extra in available}
+    unknown = _dedupe(extra for extra in extras if canonicalize_name(extra) not in known)
+    if not unknown:
+        return
+    missing = ", ".join(repr(extra) for extra in unknown)
+    if available:
+        avail = ", ".join(available)
+        raise SupplyChainError(
+            f"Unknown extra(s): {missing}. Available extras in {source_name}: {avail}."
+        )
+    raise SupplyChainError(
+        f"Unknown extra(s): {missing}. No optional dependencies are defined in "
+        f"{source_name}."
+    )
+
+
 def _select_pylock_inventory(path, categories, extras, environment, skip_editable):
     pylock = _load_pylock(path)
+    extras = list(extras) if extras else None
+    if extras:
+        _validate_pylock_extras(pylock, extras, path.name)
     entries, selected_groups, skipped_groups = _select_pylock(
         pylock, environment, categories, extras, skip_editable
     )

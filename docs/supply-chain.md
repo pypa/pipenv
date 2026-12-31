@@ -146,7 +146,7 @@ pipenv sbom --lockfile pylock.toml --strict
 |--------|-------------|
 | `--lockfile PATH` | Read this lock file (`Pipfile.lock` or `pylock.toml`) instead of the project lock; works without a project. Format is detected by extension with a content sniff fallback. |
 | `--categories CATEGORIES` | Space/comma-separated list of dependency categories to include. |
-| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`). |
+| `--extras EXTRAS` | Comma/space-separated list of extras to select (read from `pylock.toml`; unknown names are an error). |
 | `--output-file PATH` | Write the SBOM to `PATH` atomically instead of stdout. |
 | `--strict` | Emit nothing and exit 2 when any locked entry has unverifiable evidence. |
 | `--allow-source SOURCE` | Allow a package source as `scheme://host[/path-prefix]` (repeatable). Overrides the configured allow-source list. |

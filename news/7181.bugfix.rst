@@ -1,0 +1,4 @@
+Reject unknown ``--extras`` names in ``pipenv sbom`` and
+``pipenv verify --artifacts``.
+Before, both commands left the packages of a misspelled extra out of their
+output without a warning.
