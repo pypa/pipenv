@@ -1,3 +1,187 @@
+2027.0.0 (2026-12-31)
+=====================
+pipenv 2027.0.0 (2026-12-31)
+============================
+
+
+Features & Improvements
+-----------------------
+
+- Lock and install the packages of included dependency groups (``{include-group = "name"}`` in ``pyproject.toml``, PEP 735).
+  Changing an include makes the lock stale (#7065).
+  Reject an index override that would apply outside its platform marker
+  when combining included groups (#7029).  `#7065 <https://github.com/pypa/pipenv/issues/7065>`_
+- Lock ``[project.optional-dependencies]`` (extras) alongside default dependencies in ``pylock.toml`` using PEP 751 ``extras`` and ``'NAME' in extras`` markers, expand self-referencing extras, include extras in the manifest content hash, and allow selecting them with ``--extras`` on ``pipenv sync`` and ``pipenv install`` (including ``--deploy``).
+  When exporting optional dependencies, ``pipenv pylock --generate`` reads pins and artifacts from the configured project lock
+  and refuses to overwrite the destination if either lock is out of date (#7092).  `#7066 <https://github.com/pypa/pipenv/issues/7066>`_
+- ``pipenv attest`` now reads expected ``[[packages.attestation-identities]]`` from ``pylock.toml`` (or ``--lockfile``) when ``--publisher`` is omitted, supporting GitHub and GitLab.com locked identities as well as explicit GitLab.com ``--publisher`` URIs, while reporting unsupported publisher kinds as unverified. (#7069)  `#7069 <https://github.com/pypa/pipenv/issues/7069>`_
+- Add ``pipenv new`` (scaffold a library or application project, fully
+  offline), ``pipenv init --package`` (adopt ``pyproject.toml`` distribution
+  metadata in an existing directory with a preview and confirmation) and
+  ``pipenv version`` (show or set ``[project].version``). ``pipenv install``,
+  ``pipenv uninstall`` and ``pipenv upgrade`` now accept ``--group`` and
+  ``--optional`` to edit ``[dependency-groups]`` and
+  ``[project.optional-dependencies]`` in ``pyproject.toml`` (PEP 621,
+  PEP 735, PEP 440).
+  For pyproject.toml projects, uninstalling a direct project or group
+  dependency refreshes an existing lock unless ``--skip-lock`` is set.
+  On Windows, ``pipenv new`` uses defaults without prompting when stdin
+  is redirected from ``NUL``.
+  Application locks select the ``app`` group by default for sync and requirements export.
+  See `PR #7029 <https://github.com/pypa/pipenv/pull/7029>`_.  `#pyproject-authoring <https://github.com/pypa/pipenv/issues/pyproject-authoring>`_
+
+Behavior Changes
+----------------
+
+- Pipenv 2027 uses the ``pure-python`` resolver backend by default.
+  To continue using pip's resolver, pass ``--backend pip`` to ``pipenv lock``,
+  set ``PIPENV_RESOLVER=pip``, or set ``resolver_backend = "pip"`` in the
+  ``[pipenv]`` section of your Pipfile.
+- Use pyproject.toml and pylock.toml for new projects in empty directories.
+  Existing Pipfile projects retain their workflow.
+  Preview an explicit migration with ``pipenv migrate --dry-run``
+  (see the 2027 roadmap discussion #6896).
+
+Bug Fixes
+---------
+
+- Accept a ``pyproject.toml`` saved as UTF-8 with a byte order mark (BOM) in
+  ``pipenv lock``, ``install``, ``uninstall``, ``upgrade``, ``version`` and
+  ``init --package``.
+  Before, ``pipenv lock`` stopped with "Invalid statement (at line 1, column 1)".
+- Avoid duplicating an ``os_name`` marker in the lockfile when the resolver
+  and Pipfile use different quote styles (#6894).
+- Changing a package that is already in the Pipfile, for example with ``pipenv install "requests==2.32"``, now keeps its position and the comment at the end of its line.
+  The package used to move to the end of the section, so a comment above it ended up over another package.
+- Distribution inspection now rejects empty member names and members landing
+  under a file or link member spelled with a trailing slash, which extraction
+  cannot create as named.
+- Distribution inspection now rejects member and link target components
+  that exceed 255 UTF-8 bytes for portability across filesystems.
+  Error messages abbreviate long paths. (#7152)
+- Distribution inspection now rejects wheel and zip sdist members landing
+  under a regular-file or symlink member spelled with a trailing slash,
+  matching the existing tar sdist check.
+- Fix ``pipenv publish`` reporting successful uploads as failures
+  when Twine wraps long filenames across multiple lines.
+  Wrapped skip messages now also count as skipped uploads.
+- Leave a dependency with a version range out of ``pylock.toml`` when its marker excludes the locked platform, and print a warning.
+  The range used to be recorded as its version, so ``pipenv update``, ``sync`` and ``install`` failed with ``Invalid requirement``.
+- Pipenv no longer creates a ``pyproject.toml`` with a ``[project]`` table next to an existing ``setup.py`` or ``setup.cfg``.
+  setuptools prefers that table, so the package was built with a wrong name and version and without its dependencies. Pipenv creates a ``Pipfile`` there again.
+- The default ``pure-python`` resolver now checks ``Requires-Python`` against the full Python version, as the ``pip`` backend does.
+  It used to compare only ``X.Y``, so on Python 3.12.10 it rejected releases that need ``>=3.12.1`` and locked releases that need ``<=3.12``, which then failed to install.
+  Bounds without a wildcard, such as ``>3.12``, ``!=3.12``, ``<=3.12`` and ``==3.12``, are now locked as ``python_full_version`` markers, so ``pipenv sync`` neither skips a package that supports the running Python nor installs one that does not.
+- The default ``pure-python`` resolver now locks a package whose ``Requires-Python`` is ``==3.*`` with a marker that matches Python 3.
+  It used to write ``python_version == '3'``, which is never true, so ``pipenv sync`` and ``pipenv install`` silently skipped the package.
+- When the Pipfile lists a package under several spellings, such as ``My_Tool`` and ``"my.tool"``, changing it now keeps the comments above the removed entries with the remaining one.
+  They used to end up over the next package.
+  Preserve single-package updates when sorting a Pipfile with dotted package keys. (#7173)
+- ``--verbose`` and ``--quiet`` now take effect in projects with a ``.env`` file.
+  Loading the file used to reset the verbosity to the environment's settings.
+- ``pipenv install`` and ``pipenv sync`` no longer start a second pip process with an empty requirements file when they install two or more locked packages.
+- ``pipenv install`` and ``pipenv upgrade`` now record a new or changed direct URL for a package that is already in ``pyproject.toml``.
+  The new URL used to be ignored.
+  A direct URL with an environment marker no longer fails with ``Failed to update pyproject.toml``.
+  ``pipenv install <package>`` without a URL now replaces a direct URL requirement, as it already does in a Pipfile.
+- ``pipenv uninstall`` no longer removes other packages with a dot in their name, such as ``ruamel.yaml``, from an existing ``Pipfile.lock``.
+  Older releases lock them under that name, while the default ``pure-python`` resolver returns ``ruamel-yaml``, so they looked unused.
+- ``pipenv uninstall`` now keeps a dependency installed after removing its
+  direct pin if it remains in the lock and another installed package in
+  that group still needs it without extras.
+- ``pipenv update --extras`` without package names now locks and installs
+  the selected Pipfile categories alongside the default packages.
+  Both ``update`` and ``sync`` keep categories selected by
+  ``PIPENV_DEFAULT_CATEGORIES`` when adding extras.
+  Before installing, ``sync`` and ``update`` without package arguments now
+  report incompatible pins across selected ``Pipfile.lock`` categories
+  when both pins apply to the target environment.
+- ``pipenv activate`` and ``pipenv shell`` now activate the virtualenv with ``.`` in ``sh``, ``dash``, ``ash`` and ``ksh``.
+  They used ``source``, which ``dash`` (``/bin/sh`` on Debian and Ubuntu) does not have, so the virtualenv was not activated.  `#1371 <https://github.com/pypa/pipenv/issues/1371>`_
+- Fix ``pipenv install`` failing to determine the name of a package whose ``setup.py``
+  declares an encoding other than UTF-8 or starts with a UTF-8 byte order mark.  `#5661 <https://github.com/pypa/pipenv/issues/5661>`_
+- ``pipenv check --system`` and ``pipenv check --scan --system`` no longer fail when the project has no virtualenv.
+  With ``--use-installed``, they now list the packages of the system Python instead of those of the project's virtualenv.  `#6345 <https://github.com/pypa/pipenv/issues/6345>`_
+- Keep hashes for all platforms when the pure-Python resolver's cache
+  is cleared during locking (#6894).  `#6894 <https://github.com/pypa/pipenv/issues/6894>`_
+- Pipenv now separates the editable VCS package name from existing URL fragment fields with ``&``.
+  Pip can then read the correct subdirectory from requirements exported with or without a lockfile.  `#7148 <https://github.com/pypa/pipenv/issues/7148>`_
+- Use only the default index for packages without an explicit source
+  when locking with the pure-Python resolver.
+  Omit the index field for transitive dependencies without a source pin
+  so a later upgrade can apply an explicit index.  `#7151 <https://github.com/pypa/pipenv/issues/7151>`_
+- Exit with 128 plus the signal number, as a shell does,
+  when a signal ends a command in a script list or a script that starts with ``exec``.  `#7154 <https://github.com/pypa/pipenv/issues/7154>`_
+- Fix pip backend locking on Python prereleases while preserving full versions for dependency markers (#7156).  `#7156 <https://github.com/pypa/pipenv/issues/7156>`_
+- Allow new pyproject.toml projects created on prerelease Python to install their own lock files (#7157).  `#7157 <https://github.com/pypa/pipenv/issues/7157>`_
+- ``pipenv install --dev``, ``upgrade --dev`` and ``update --dev`` with a package name now resolve ``[dev-packages]`` against the versions locked for ``[packages]``, as ``pipenv lock`` does.
+  Before, the lock could get a development package that does not support the locked version of a shared dependency.
+  This also applies to custom categories, and to ``pipenv lock --categories`` and ``update --categories`` without ``packages``.
+  If nothing fits the locked versions, the command now fails and leaves the Pipfile and the lock as they were.
+  ``lock --categories`` and ``update --categories`` without ``packages`` also fail if a specifier in ``[packages]`` no longer allows the locked version.
+  Partial locks retain resolved versions needed by other packages even when a direct requirement is inactive.
+  If retained versions conflict, the error suggests running ``pipenv lock`` to resolve all categories together.  `#7160 <https://github.com/pypa/pipenv/issues/7160>`_
+- Keep lockfile paths on one line in ``pipenv attest`` error messages
+  so users can copy them from narrow terminals. (#7161)
+  Resolve relative artifact and explicit lockfile paths from the invocation directory. (#7161)
+  Report malformed lock data and invalid artifact URLs as evaluation errors.
+  Distinguish a missing wheel from a conflicting SHA-256 digest. (#7161)  `#7161 <https://github.com/pypa/pipenv/issues/7161>`_
+- Fix ``pipenv requirements`` omitting packages from ``pylock.toml``
+  when their markers require multiple selected dependency groups.  `#7165 <https://github.com/pypa/pipenv/issues/7165>`_
+- ``pipenv requirements`` reports a ``pylock.toml`` with a format error or an unsupported version
+  as a message on stderr instead of a traceback.  `#7168 <https://github.com/pypa/pipenv/issues/7168>`_
+- Include packages that require multiple selected dependency groups
+  when auditing a primary ``pylock.toml`` with ``pipenv audit --locked``.  `#7171 <https://github.com/pypa/pipenv/issues/7171>`_
+- Include optional-dependency extras from the primary ``pylock.toml``
+  in ``pipenv audit --locked`` when no categories are specified.
+  Audit the re-locked extras before applying ``--locked --fix``.  `#7174 <https://github.com/pypa/pipenv/issues/7174>`_
+- Read extras from ``pylock.toml`` for ``pipenv sbom --extras`` and
+  ``pipenv verify --artifacts --extras`` with ``lock_format = "both"``, and
+  fail instead of leaving them out when the lock read is a ``Pipfile.lock``.  `#7177 <https://github.com/pypa/pipenv/issues/7177>`_
+- Reject unknown ``--extras`` names in ``pipenv sbom`` and
+  ``pipenv verify --artifacts``.
+  Before, both commands left the packages of a misspelled extra out of their
+  output without a warning.  `#7181 <https://github.com/pypa/pipenv/issues/7181>`_
+- Cache clearing no longer retries a read-only removal that already succeeded,
+  and a persistent permission failure warns instead of failing on callbacks
+  that do not accept ``ignore_errors``. (#7188)  `#7188 <https://github.com/pypa/pipenv/issues/7188>`_
+- Metadata generation failures during locking now name the package pip
+  identified instead of reporting a generic package. (#7192)  `#7192 <https://github.com/pypa/pipenv/issues/7192>`_
+- Fix ``pipenv lock --categories`` marking a lock as current when the categories that it did not lock are missing or outdated.
+  ``pipenv verify`` and ``pipenv install --deploy`` accepted such a lock and could install old pins or skip packages.
+  The command still keeps the other pins as they are, but now names the outdated packages, asks to run ``pipenv lock`` and records the lock as out of date.
+  This also applies to ``pipenv update --categories`` (#7195).  `#7195 <https://github.com/pypa/pipenv/issues/7195>`_
+- Restore ``pipenv install -e .`` for ``pyproject.toml`` projects with a ``[project]`` table.
+  Install the checkout in editable mode after its declared dependencies,
+  without adding a self-dependency to the manifest or lockfile.
+  Forward build settings to the editable backend. (#7196)  `#7196 <https://github.com/pypa/pipenv/issues/7196>`_
+- Preserve empty project extras when migrating a ``Pipfile.lock`` to ``pylock.toml``.
+  Refuse migration if any extra has a dependency or references another extra because
+  ``Pipfile.lock`` does not record the project's own optional dependency groups.
+  It records extras requested on individual dependencies, such as ``requests[socks]``
+  (#7197).  `#7197 <https://github.com/pypa/pipenv/issues/7197>`_
+- Preserve ``--`` immediately after the command or script name in ``pipenv run``
+  so that the invoked program receives its argument separator.  `#7210 <https://github.com/pypa/pipenv/issues/7210>`_
+- Remove a dependency's Pipenv override when uninstalling it from
+  ``pyproject.toml``.
+  Previously the leftover override caused the uninstall to roll back or,
+  with ``--skip-lock``, prevented Pipenv from reading the edited manifest.  `#7211 <https://github.com/pypa/pipenv/issues/7211>`_
+- Reject deploy locks whose sources or directly requested packages contradict the
+  Pipfile, even when the recorded Pipfile hash matches.  `#deploy-lock-validation <https://github.com/pypa/pipenv/issues/deploy-lock-validation>`_
+- Verify declared SHA-256 checksums for direct archive URLs before reading package
+  metadata, and retain the checksum when importing a URL into the Pipfile.  `#direct-url-hash <https://github.com/pypa/pipenv/issues/direct-url-hash>`_
+
+Vendored Libraries
+------------------
+
+- Update python-dotenv to 1.2.5 for faster loading of large .env files.
+  Refresh pip's bundled CacheControl to 0.15.0, certifi to 2026.11.20,
+  and Pygments to 2.21.1.  `#7150 <https://github.com/pypa/pipenv/issues/7150>`_
+- Make the TLS 1.2 minimum explicit in pip's vendored urllib3 while preserving stricter settings
+  (CodeQL alert 21).
+  Restrict the benchmark server to known response headers and reject invalid values
+  (CodeQL alerts 31 and 32).  `#codeql-replay-tls <https://github.com/pypa/pipenv/issues/codeql-replay-tls>`_
+
 2026.20.3 (2026-12-30)
 ======================
 pipenv 2026.20.3 (2026-12-30)

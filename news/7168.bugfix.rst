@@ -1,2 +1,0 @@
-``pipenv requirements`` reports a ``pylock.toml`` with a format error or an unsupported version
-as a message on stderr instead of a traceback.

@@ -1,2 +1,0 @@
-Exit with 128 plus the signal number, as a shell does,
-when a signal ends a command in a script list or a script that starts with ``exec``.

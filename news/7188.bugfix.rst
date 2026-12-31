@@ -1,3 +1,0 @@
-Cache clearing no longer retries a read-only removal that already succeeded,
-and a persistent permission failure warns instead of failing on callbacks
-that do not accept ``ignore_errors``. (#7188)

@@ -1,4 +1,0 @@
-Lock and install the packages of included dependency groups (``{include-group = "name"}`` in ``pyproject.toml``, PEP 735).
-Changing an include makes the lock stale (#7065).
-Reject an index override that would apply outside its platform marker
-when combining included groups (#7029).

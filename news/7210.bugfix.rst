@@ -1,2 +1,0 @@
-Preserve ``--`` immediately after the command or script name in ``pipenv run``
-so that the invoked program receives its argument separator.

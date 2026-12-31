@@ -1,2 +1,0 @@
-Count Python subprocesses in the informational unit coverage report,
-including CLI calls made from a different working directory.

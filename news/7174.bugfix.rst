@@ -1,3 +1,0 @@
-Include optional-dependency extras from the primary ``pylock.toml``
-in ``pipenv audit --locked`` when no categories are specified.
-Audit the re-locked extras before applying ``--locked --fix``.

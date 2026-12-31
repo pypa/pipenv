@@ -1,3 +1,0 @@
-Lock ``[project.optional-dependencies]`` (extras) alongside default dependencies in ``pylock.toml`` using PEP 751 ``extras`` and ``'NAME' in extras`` markers, expand self-referencing extras, include extras in the manifest content hash, and allow selecting them with ``--extras`` on ``pipenv sync`` and ``pipenv install`` (including ``--deploy``).
-When exporting optional dependencies, ``pipenv pylock --generate`` reads pins and artifacts from the configured project lock
-and refuses to overwrite the destination if either lock is out of date (#7092).

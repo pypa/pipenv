@@ -1,2 +1,0 @@
-Metadata generation failures during locking now name the package pip
-identified instead of reporting a generic package. (#7192)
