@@ -703,7 +703,16 @@ def do_lock(project, ctx: RoutineContext):
             )
         except RuntimeError:
             sys.exit(1)
-        except ResolutionFailure:
+        except ResolutionFailure as exc:
+            if (
+                category_default_deps
+                and "default" not in lockfile_categories
+                and "conflict" in str(exc).lower()
+            ):
+                err.print(
+                    "To resolve all categories together, run pipenv lock.",
+                    style="yellow",
+                )
             # The resolver already printed pip's message; a traceback for
             # an unresolvable requirement is just noise.
             if project.s.is_verbose():

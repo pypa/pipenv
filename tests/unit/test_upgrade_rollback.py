@@ -720,6 +720,20 @@ def test_a_conflict_with_the_default_pins_is_explained(
     assert Path("Pipfile.lock").read_bytes() == LOCK
 
 
+def test_partial_lock_conflict_suggests_full_lock(project, monkeypatch, capsys):
+    failure = ResolutionFailure("The conflict is caused by: sphinx depends on idna>=2")
+    monkeypatch.setattr(
+        "pipenv.utils.resolver.venv_resolve_deps", mock.Mock(side_effect=failure)
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        do_lock(project, RoutineContext.from_cli(categories=("docs",)))
+
+    assert exc.value.code == 1
+    assert "run pipenv lock" in capsys.readouterr().err
+    assert Path("Pipfile.lock").read_bytes() == LOCK
+
+
 def test_other_categories_can_ignore_the_default_pins(project, resolve):
     settings = b"[pipenv]\nuse_default_constraints = false\n\n"
     Path("Pipfile").write_bytes(settings + PIPFILE)

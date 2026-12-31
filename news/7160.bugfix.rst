@@ -3,3 +3,5 @@ Before, the lock could get a development package that does not support the locke
 This also applies to custom categories, and to ``pipenv lock --categories`` and ``update --categories`` without ``packages``.
 If nothing fits the locked versions, the command now fails and leaves the Pipfile and the lock as they were.
 ``lock --categories`` and ``update --categories`` without ``packages`` also fail if a specifier in ``[packages]`` no longer allows the locked version.
+Partial locks retain resolved versions needed by other packages even when a direct requirement is inactive.
+If retained versions conflict, the error suggests running ``pipenv lock`` to resolve all categories together.

@@ -473,18 +473,23 @@ def get_outdated_default_pins(project, lockfile):
 def get_retained_default_pins(project, lockfile):
     """The constraints for other categories while "default" stays as it is locked.
 
-    If a marker excludes a ``[packages]`` entry, in the Pipfile or in the lock, the
-    specifier in the Pipfile counts and not the pin. See get_outdated_default_pins.
+    A resolved transitive dependency can inherit the marker of an inactive
+    direct requirement. Keep its artifact pin when both markers exclude it.
+    A skipped specifier without artifacts still falls back to the Pipfile.
     """
     packages = project.pipfile.packages
     entries = {canonicalize_name(name): entry for name, entry in packages.items()}
     pins = {}
     for name, pin in lockfile.get("default", {}).items():
         entry = entries.get(canonicalize_name(name))
-        if entry is None or not (
-            _is_excluded_by_marker(project, entry) or _is_excluded_by_marker(project, pin)
-        ):
-            pins[name] = pin
+        if entry is not None:
+            entry_excluded = _is_excluded_by_marker(project, entry)
+            pin_excluded = _is_excluded_by_marker(project, pin)
+            if entry_excluded != pin_excluded:
+                continue
+            if pin_excluded and not pin.get("hashes"):
+                continue
+        pins[name] = pin
     return get_default_pins({"default": pins}, packages)
 
 

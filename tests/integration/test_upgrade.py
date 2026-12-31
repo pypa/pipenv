@@ -662,6 +662,8 @@ def test_partial_lock_with_a_default_entry_that_is_not_comparable(
     add_to_index(index, "app", "1.0", requires=[f"shared @ {wheel.as_uri()}"])
     add_to_index(index, "tool", "1.0", requires=["shared<2"])
     add_to_index(index, "unrelated", "1.0")
+    add_to_index(index, "consumer", "1.0", requires=["shared"])
+    add_to_index(index, "consumer", "2.0", requires=["shared>=2"])
 
     with pipenv_instance_file_pypi() as p:
 
@@ -693,7 +695,20 @@ name = "pypi"
         assert p.lockfile["default"] == default
         assert p.lockfile["develop"]["unrelated"]["version"] == "==1.0"
 
-        if edited:
+        if edited is None:
+            # The excluded direct requirement must not hide tool's active shared<2.
+            edit_pipfile(locked, 'consumer = "*"')
+            c = p.pipenv(f"lock --categories dev-packages --resolver {backend}")
+            assert c.returncode == 0, c.stderr
+            partial = p.lockfile["develop"]
+            c = p.pipenv(f"lock --resolver {backend}")
+            assert c.returncode == 0, c.stderr
+            assert partial == p.lockfile["develop"]
+            assert partial["shared"]["version"] == default["shared"]["version"]
+            if backend == "pure-python":
+                assert partial["shared"]["version"] == "==1.0"
+                assert partial["consumer"]["version"] == "==1.0"
+        else:
             lock = p.lockfile_path.read_bytes()
             edit_pipfile(edited, 'tool = "*"')
             c = p.pipenv(f"lock --categories dev-packages --resolver {backend}")
