@@ -273,8 +273,12 @@ def _unused_dependencies(project: Project, locked, resolved, system=False):
     ``resolved`` has the newest versions the Pipfile allows, but the lock keeps its
     pins. A pinned version can need packages that the newest one no longer does.
     """
-    unused = {canonicalize_name(name): name for name in locked if name not in resolved}
-    pending = [canonicalize_name(name) for name in locked if name in resolved]
+    # An older lock can have "dot.pkg" where the resolver returns "dot-pkg".
+    resolved_names = {canonicalize_name(name) for name in resolved}
+    unused = {canonicalize_name(name): name for name in locked}
+    pending = [name for name in unused if name in resolved_names]
+    for name in pending:
+        del unused[name]
     if not unused or not pending:
         return list(unused.values())
     requirements = _installed_requirements(project, locked, system=system)
