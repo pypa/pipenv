@@ -1324,6 +1324,26 @@ def test_run_passes_dash_h_through_to_command():
 
 
 @pytest.mark.core
+@pytest.mark.parametrize(
+    ("argv", "command", "forwarded"),
+    [
+        (["webtest", "--", "--coverage"], "webtest", ["--", "--coverage"]),
+        (["--system", "tool", "--"], "tool", ["--"]),
+        (["tool", "--", "--", "-h"], "tool", ["--", "--", "-h"]),
+        (["--", "-tool", "--", "--system"], "-tool", ["--", "--system"]),
+        (["npm", "test", "--", "-v"], "npm", ["test", "--", "-v"]),
+        (["--"], None, []),
+    ],
+)
+def test_run_preserves_separators_after_command(argv, command, forwarded):
+    from pipenv.cli.options import build_parser
+
+    args = build_parser().parse_args(["run", *argv])
+    assert args.run_command == command
+    assert args.run_args == forwarded
+
+
+@pytest.mark.core
 def test_run_help_before_command_still_shows_help():
     """``pipenv run --help`` and ``pipenv run -h`` with no command must still
     trigger help (not be swallowed by the REMAINDER positional)."""

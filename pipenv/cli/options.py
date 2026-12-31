@@ -960,6 +960,17 @@ def apply_env_vars(namespace):
 # ── Main parser factory ───────────────────────────────────────────────────────
 
 
+class _RunCommand(argparse.Action):
+    """Keep the command and its arguments together so argparse preserves '--'."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        # Only a separator before the command belongs to Pipenv.
+        if values and values[0] == "--":
+            values = values[1:]
+        namespace.run_command = values[0] if values else None
+        namespace.run_args = values[1:]
+
+
 class _PipenvArgumentParser(argparse.ArgumentParser):
     """ArgumentParser subclass that appends 'Did you mean …?' suggestions
     when the user types an unrecognised subcommand name."""
@@ -1327,12 +1338,15 @@ def build_parser():
 
     # ── run ───────────────────────────────────────────────────────────────────
     p = subs.add_parser(
-        "run", add_help=False, help="Spawn a command installed into the virtualenv."
+        "run",
+        add_help=False,
+        usage="%(prog)s [-h] [--system] [command]",
+        help="Spawn a command installed into the virtualenv.",
     )
     # Only -h/--help and --system are intentionally kept on the run subparser:
     #   -h/--help — needed so ``pipenv run --help`` shows run-specific help.
     #     -h/--help placed *before* run_command triggers help; anything after
-    #     the command name is captured by ``run_args`` (nargs=REMAINDER) so
+    #     the command name is passed through in ``run_args`` so
     #     e.g. ``pipenv run psql -h host`` passes -h through to psql. See #6641.
     #   --system  — pipenv-specific flag used by do_run() to skip venv creation.
     #
@@ -1345,17 +1359,14 @@ def build_parser():
     _add_system_option(p)
     #
     # Use dest="run_command" to avoid overwriting the subparser dest ("command").
-    # ``run_args`` uses argparse.REMAINDER so that every argument after the
-    # command name — including flags that happen to collide with pipenv's own
-    # options like ``-h`` — is captured verbatim and passed through unchanged.
+    # A separate optional command positional would consume a following "--".
     p.add_argument(
         "run_command",
         metavar="command",
-        nargs="?",
-        default=None,
+        nargs=argparse.REMAINDER,
+        action=_RunCommand,
         help="Command to run.",
     )
-    p.add_argument("run_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     # ── check ─────────────────────────────────────────────────────────────────
     p = subs.add_parser(
