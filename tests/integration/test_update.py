@@ -652,20 +652,24 @@ def build_wheel(directory, config_settings=None, metadata_directory=None):
 
 @pytest.mark.update
 @pytest.mark.parametrize("backend", ["pip", "pure-python"])
-@pytest.mark.parametrize("available", [True, False])
+@pytest.mark.parametrize(
+    "branch, available", [("main", True), ("main", False), ("deadbeef", True)]
+)
 def test_install_keeps_commit_of_unrelated_vcs_dependency(
-    pipenv_instance_pypi, tmp_path, monkeypatch, backend, available
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend, branch, available
 ):
     from tests.integration.package_fixtures import add_to_index
 
     repo, git = _make_vcs_dependency(tmp_path)
+    if branch != "main":
+        git("branch", "-m", branch)
     first = git("rev-parse", "HEAD")
     index = tmp_path / "index"
     add_to_index(index, "shared", "1")
     add_to_index(index, "cap", "1", requires=["shared"])
     with pipenv_instance_pypi(index_url=index.as_uri()) as p:
         pipfile = Path(p.pipfile_path)
-        entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "main"}}'
+        entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "{branch}"}}'
         pipfile.write_text(
             pipfile.read_text().replace("[packages]", f'[packages]\ncap = "*"\n{entry}')
         )
@@ -898,3 +902,41 @@ def test_install_accepts_a_locked_tag_that_looks_like_a_commit(
         assert result.returncode == 0, result.stderr
         assert "out of date for gitdep" in result.stderr
         assert p.pipenv("verify").returncode != 0
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_without_environment_keeps_retained_parents_dependency(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "1")
+    add_to_index(tmp_path, "parent", "1", requires=["shared<2"])
+    add_to_index(tmp_path, "other", "1")
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        pipfile = Path(p.pipfile_path)
+        pipfile.write_text(
+            pipfile.read_text().replace("[packages]", '[packages]\nparent = "*"')
+        )
+        result = p.pipenv(f"lock --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+
+        # Only the newer parent drops shared. No installed metadata is available.
+        add_to_index(tmp_path, "parent", "2")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} other")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["parent"]["version"] == locked["shared"]["version"] == "==1"
+        assert p.pipenv("verify").returncode == 0
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stdout
+
+        # Once the parent itself is upgraded, shared really is unused.
+        result = p.pipenv(f"upgrade --resolver {backend} parent")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["default"]["parent"]["version"] == "==2"
+        assert "shared" not in p.lockfile["default"]

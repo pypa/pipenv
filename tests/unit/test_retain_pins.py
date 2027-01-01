@@ -55,15 +55,20 @@ def test_explicit_names_include_vcs_arguments():
     assert "parent" not in names
 
 
-def test_explicit_commit_is_not_replaced_by_the_locked_one():
+def test_explicit_commit_is_not_replaced_by_the_locked_one(monkeypatch):
+    monkeypatch.setattr(
+        update, "_list_git_refs", lambda url: {"refs/heads/deadbeef": "b" * 40}
+    )
     url = "https://example.com/repo.git"
     old = {"pkg": {"git": url, "ref": "a" * 40}}
 
     def preferred(ref):
         return update._get_preferred_pins({"Pkg": {"git": url, "ref": ref}}, old, set())
 
-    assert preferred("main") == {"pkg": {"ref": "a" * 40}}
+    assert preferred("main") == preferred("deadbeef") == {"pkg": {"ref": "a" * 40}}
     assert preferred("b" * 40) == preferred("bbbbbbb") == {}
+    monkeypatch.setattr(update, "_list_git_refs", lambda url: None)
+    assert preferred("deadbeef") == {}
 
 
 def test_unresolved_category_accepts_matching_commit_prefix(monkeypatch):

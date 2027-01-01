@@ -1065,6 +1065,19 @@ def _retain_pins(resolve, packages, resolution, fixed, preferred):
     return resolution
 
 
+def _can_retain_vcs_ref(spec):
+    """Do not override an explicit commit, including an abbreviated one."""
+    ref = spec.get("ref")
+    if not _is_commit(ref):
+        return True
+    if not spec.get("git") or len(ref) in (40, 64):
+        return False
+    # A short hex ref can name a moving branch. Only retain the old commit
+    # when Git confirms the branch, never on an ambiguous or failed lookup.
+    refs = _list_git_refs(spec["git"])
+    return refs is not None and f"refs/heads/{ref}" in refs
+
+
 def _get_preferred_pins(packages, old, skip):
     """Exact versions and VCS commits of the lock entries to keep if possible."""
     specs = {canonicalize_name(name): spec for name, spec in packages.items()}
@@ -1082,7 +1095,7 @@ def _get_preferred_pins(packages, old, skip):
                 pin.get("ref")
                 and isinstance(spec, Mapping)
                 and spec.get(vcs) == pin[vcs]
-                and not _is_commit(spec.get("ref"))
+                and _can_retain_vcs_ref(spec)
             ):
                 preferred[name] = {"ref": pin["ref"]}
         elif is_exact_version(pin.get("version")):
@@ -1207,7 +1220,8 @@ def _resolve_and_update_lockfile(
         for name, spec in complete_packages.items()
     )
     roots = set()
-    if package_args and not retained_extras and _is_environment_synced(project, old):
+    synced = bool(old) and _is_environment_synced(project, old)
+    if package_args and not retained_extras and synced:
         roots = {canonicalize_name(name) for name in requested_packages[pipfile_category]}
     different = any(
         entry
@@ -1217,6 +1231,9 @@ def _resolve_and_update_lockfile(
     shared = (requested & old.keys() & pins.keys()) - roots
     if old and (
         different
+        # Without installed parents, cleanup cannot tell whether an old pin
+        # missing from the latest solution is still needed by a retained release.
+        or (not synced and old.keys() - pins.keys())
         or any(
             old[key].get(field) != pins[key].get(field)
             for key in shared

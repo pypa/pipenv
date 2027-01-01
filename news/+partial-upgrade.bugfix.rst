@@ -9,3 +9,5 @@ Direct upgrades account for constraints enabled by a retained package's extras.
 An edited VCS commit in a category left untouched by an upgrade keeps the lock
 out of date until that category is locked again.
 Checking a Git commit tolerates unrelated tags with non-UTF-8 names (#7238).
+Named upgrades retain commits of Git branches with hexadecimal names and
+preserve dependencies of retained releases even before the first sync.
