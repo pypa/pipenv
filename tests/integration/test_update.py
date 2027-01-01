@@ -402,3 +402,39 @@ tools = ["six"{}]
         assert [package["name"] for package in pylock.packages] == ["six"]
         c = p.pipenv("verify")
         assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.update
+@pytest.mark.parametrize(
+    "backend, backtrack", [("pip", False), ("pure-python", False), ("pure-python", True)]
+)
+def test_install_changes_shared_dependency(
+    pipenv_instance_pypi, tmp_path, backend, monkeypatch, backtrack
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "2")
+    add_to_index(tmp_path, "parent", "2", requires=["shared>=2"])
+    add_to_index(tmp_path, "bystander", "1", requires=["shared"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        add_to_index(tmp_path, "limit", "1")
+        result = p.pipenv(f"install --resolver {backend} parent bystander limit==1")
+        assert result.returncode == 0, result.stderr
+
+        add_to_index(tmp_path, "shared", "1")
+        add_to_index(tmp_path, "parent", "1", requires=["shared<2"])
+        add_to_index(tmp_path, "bystander", "2", requires=["shared"])
+        add_to_index(tmp_path, "newpkg", "1", requires=["shared<2"])
+        if backtrack:
+            # The subset chooses newpkg 2, which does not require shared.
+            # Only the full resolution sees the constraint on limit.
+            add_to_index(tmp_path, "limit", "2")
+            add_to_index(tmp_path, "newpkg", "2", requires=["limit>=2"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"install --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["parent"]["version"] == "==1"
+        assert locked["bystander"]["version"] == "==1"
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stdout

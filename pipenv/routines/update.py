@@ -10,7 +10,10 @@ from pathlib import Path
 
 from pipenv.exceptions import JSONParseError, ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.markers import Marker
-from pipenv.patched.pip._vendor.packaging.requirements import Requirement
+from pipenv.patched.pip._vendor.packaging.requirements import (
+    InvalidRequirement,
+    Requirement,
+)
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
@@ -941,6 +944,44 @@ def _process_package_args(
             }
 
 
+def _incompatible_parents(project, locked, requested, changed):
+    """Check requirements of retained pins, including their selected extras."""
+    conflicts = set()
+    if not changed or not locked.keys() - requested:
+        return conflicts
+
+    environment = project.lockfile._pylock_marker_environment() or {}
+    for dist in project.installed_packages:
+        name = canonicalize_name(dist.name) if dist.name else None
+        if name in requested or name not in locked:
+            continue
+        pin = locked[name]
+        version = pin.get("version")
+        if (
+            not dist.version
+            or not is_exact_version(version)
+            or not _locked_version_satisfies_pipfile_specifier(version, dist.version)
+        ):
+            continue
+        for raw in dist.requires or ():
+            try:
+                req = Requirement(raw)
+            except InvalidRequirement:
+                continue
+            target = changed.get(canonicalize_name(req.name))
+            if not target or req.specifier.contains(
+                target.removeprefix("=="), prereleases=True
+            ):
+                continue
+            if not req.marker or any(
+                req.marker.evaluate({**environment, "extra": extra})
+                for extra in ("", *pin.get("extras", ()))
+            ):
+                conflicts.add(name)
+                break
+    return conflicts
+
+
 def _resolve_and_update_lockfile(
     project,
     ctx: RoutineContext,
@@ -982,51 +1023,85 @@ def _resolve_and_update_lockfile(
     # Groups which can't be combined should fail here, not in the resolver process.
     complete_packages = project.pipfile.get_section(pipfile_category)
 
-    # Resolve package to generate constraints of new package data
-    upgrade_lock_data = venv_resolve_deps(
-        requested_packages[pipfile_category],
-        which=project.venv_locator._which,
-        project=project,
-        lockfile={},
-        pipfile_category=pipfile_category,
-        pre=pre,
-        allow_global=system,
-        pypi_mirror=pypi_mirror,
-        pipfile=requested_packages[pipfile_category],
-        resolved_default_deps=resolved_default_deps,
-        resolver_backend=resolver,
-    )
+    def resolve(packages):
+        return venv_resolve_deps(
+            packages,
+            which=project.venv_locator._which,
+            project=project,
+            lockfile={},
+            pipfile_category=pipfile_category,
+            pre=pre,
+            allow_global=system,
+            pypi_mirror=pypi_mirror,
+            pipfile=packages,
+            resolved_default_deps=resolved_default_deps,
+            resolver_backend=resolver,
+        )
 
+    upgrade_lock_data = resolve(requested_packages[pipfile_category])
     if not upgrade_lock_data:
         err.print("Nothing to upgrade!")
         return None
 
-    # Upgrade a subset of packages
-    full_lock_resolution = venv_resolve_deps(
-        complete_packages,
-        which=project.venv_locator._which,
-        project=project,
-        lockfile={},
-        pipfile_category=pipfile_category,
-        pre=pre,
-        allow_global=system,
-        pypi_mirror=pypi_mirror,
-        pipfile=complete_packages,
-        resolved_default_deps=resolved_default_deps,
-        resolver_backend=resolver,
-    )
-
+    full_lock_resolution = resolve(complete_packages)
     # A subset resolution may spell a name differently from the full
     # resolution or existing lock. Update the original key instead of leaving
     # the old pin beside a second entry for the same distribution.
     requested = {canonicalize_name(name) for name in upgrade_lock_data}
     locked = {canonicalize_name(name): name for name in lockfile.get(category, {})}
+    old = {
+        canonicalize_name(name): entry
+        for name, entry in lockfile.get(category, {}).items()
+        if isinstance(entry, Mapping)
+    }
+    pins = {canonicalize_name(k): v for k, v in full_lock_resolution.items() if v}
+    # A different release can have dependencies missing from the subset.
+    different = any(
+        entry
+        and entry.get("version") != pins.get(canonicalize_name(name), {}).get("version")
+        for name, entry in upgrade_lock_data.items()
+    )
+    changed = {
+        key: pins[key]["version"]
+        for key in old.keys() & pins.keys()
+        if (different or key in requested)
+        and is_exact_version(pins[key].get("version"))
+        and pins[key]["version"] != old[key].get("version")
+    }
+    conflicts = _incompatible_parents(project, old, requested, changed)
+    if old and (different or conflicts):
+        # Give the resolver the other direct pins so it sees their requirements
+        # and extras. Never splice a second set of pins into this result.
+        retained = dict(complete_packages)
+        for name, spec in complete_packages.items():
+            key = canonicalize_name(name)
+            if key not in old or key in requested or key in conflicts:
+                continue
+            version = old[key].get("version")
+            selected = pins.get(key, {}).get("version")
+            if not is_exact_version(version) or version == selected:
+                continue
+            entry = spec if isinstance(spec, Mapping) else {"version": spec}
+            if _locked_version_satisfies_pipfile_specifier(
+                entry.get("version", "*"), version
+            ):
+                retained[name] = {**entry, "version": version}
+        if retained != complete_packages:
+            try:
+                full_lock_resolution = resolve(retained)
+            except ResolutionFailure:
+                err.print(
+                    "Cannot keep the other pins. Using the full category resolution."
+                )
+        lockfile[category] = full_lock_resolution
+        return full_lock_resolution
+
     for name, entry in full_lock_resolution.items():
         key = canonicalize_name(name)
         if key in requested and entry:
             lockfile.setdefault(category, {})[locked.get(key, name)] = entry
 
-    return upgrade_lock_data
+    return full_lock_resolution
 
 
 def _clean_unused_dependencies(
@@ -1323,7 +1398,7 @@ def upgrade(
 
         # Resolve dependencies and update lockfile
         try:
-            upgrade_lock_data = _resolve_and_update_lockfile(
+            full_lock_resolution = _resolve_and_update_lockfile(
                 project,
                 helper_ctx,
                 requested_packages=requested_packages,
@@ -1344,21 +1419,7 @@ def upgrade(
             raise
 
         # Store the full resolution for this category
-        if upgrade_lock_data:
-            complete_packages = project.pipfile.get_section(pipfile_category)
-            full_lock_resolution = venv_resolve_deps(
-                complete_packages,
-                which=project.venv_locator._which,
-                project=project,
-                lockfile={},
-                pipfile_category=pipfile_category,
-                pre=pre,
-                allow_global=system,
-                pypi_mirror=pypi_mirror,
-                pipfile=complete_packages,
-                resolved_default_deps=category_default_deps,
-                resolver_backend=resolver,
-            )
+        if full_lock_resolution:
             category_resolutions[category] = full_lock_resolution
 
             # Clean up unused dependencies, passing the reverse-dependency map so
