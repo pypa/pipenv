@@ -1,6 +1,7 @@
 """Unit tests for pipenv.routines.update helpers."""
 
 import json
+import tomllib
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,6 +18,8 @@ from pipenv.routines.update import (
     get_reverse_dependencies,
     upgrade,
 )
+from pipenv.utils.manifest_edits import EditTarget
+from pipenv.utils.project_formats import read_manifest
 
 
 def _make_project(verbose=False):
@@ -496,6 +499,48 @@ def test_process_package_args_writes_an_explicit_request(package, index_name, en
     project.pipfile.add_entry.assert_called_once_with(
         "requests", "requests", entry, category="packages"
     )
+
+
+@pytest.mark.parametrize("lock_only", [False, True])
+@pytest.mark.parametrize(
+    ("package", "entry"),
+    [
+        ("requests[socks]>=2.32", {"version": ">=2.32", "extras": ["socks"]}),
+        ("requests @ https://example.org/r.zip", {"file": "https://example.org/r.zip"}),
+        (
+            "requests @ git+https://github.com/psf/requests@v2.32.5",
+            {"git": "https://github.com/psf/requests", "ref": "v2.32.5"},
+        ),
+    ],
+)
+def test_process_package_args_pyproject_resolves_the_whole_request(
+    tmp_path, package, entry, lock_only
+):
+    """Without the extras or the URL, other dependencies would be locked."""
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text('[project]\nname = "demo"\ndependencies = []\n')
+    project = MagicMock()
+    project.pipfile.get_entry.side_effect = lambda name, category: read_manifest(
+        tomllib.loads(manifest.read_text())
+    )[category].get(name)
+    requested_packages = {"packages": {}}
+
+    _process_package_args(
+        project,
+        RoutineContext.from_cli(lock_only=lock_only),
+        package_args=[package],
+        pipfile_category="packages",
+        index_name=None,
+        reverse_deps={},
+        explicitly_requested={"requests": ["default"]},
+        category="default",
+        has_package_args=True,
+        requested_packages=requested_packages,
+        pyproject_targets=[EditTarget("project")],
+        manifest_path=manifest,
+    )
+
+    assert requested_packages["packages"] == {"requests": entry}
 
 
 # ---------------------------------------------------------------------------

@@ -47,6 +47,7 @@ from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.manifest_edits import EditRefusedError, upgrade_requirement
 from pipenv.utils.processes import run_command
 from pipenv.utils.project import ensure_project
+from pipenv.utils.project_formats import _entry_from_requirement
 from pipenv.utils.pylock import is_exact_version
 from pipenv.utils.resolver import _resolution_cache, venv_resolve_deps
 
@@ -788,11 +789,6 @@ def _process_package_args_pyproject(
         parsed.append((package, name, specifier_line))
 
     for _package, normalized_name, specifier_line in parsed:
-        specifier = "*"
-        if specifier_line is not None:
-            spec = Requirement(specifier_line).specifier
-            specifier = str(spec) if spec else "*"
-
         if (
             not lock_only
             and has_package_args
@@ -810,7 +806,12 @@ def _process_package_args_pyproject(
             results = run_edit(lambda: apply_edits(pyproject_targets, edit))
             print_results(results)
 
-        requested_packages[pipfile_category][normalized_name] = specifier
+        # Resolve what the manifest says now: without the extras or the URL, their
+        # dependencies are missing from the lock.
+        entry = project.pipfile.get_entry(normalized_name, pipfile_category)
+        if specifier_line is not None and (lock_only or not entry):
+            _, entry = _entry_from_requirement(Requirement(specifier_line))
+        requested_packages[pipfile_category][normalized_name] = entry or "*"
 
         # Handle reverse dependencies
         if normalized_name in reverse_deps:
