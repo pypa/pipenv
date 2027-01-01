@@ -62,3 +62,17 @@ def test_explicit_commit_is_not_replaced_by_the_locked_one():
 
     assert preferred("main") == {"pkg": {"ref": "a" * 40}}
     assert preferred("b" * 40) == preferred("bbbbbbb") == {}
+
+
+def test_unresolved_category_accepts_matching_commit_prefix():
+    url = "https://example.com/repo.git"
+    locked = {"pkg": {"git": url, "ref": "a" * 40}}
+
+    def unlocked(ref):
+        return update._get_unlocked_entries(
+            None, {"Pkg": {"git": url, "ref": ref}}, locked, default={}
+        )
+
+    assert not unlocked("A" * 8)
+    assert not unlocked("main")
+    assert unlocked("b" * 8) == {"Pkg"}

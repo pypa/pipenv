@@ -5,5 +5,6 @@ of VCS dependencies, and reports other pins that change when resolving the
 category together.
 The pure-python resolver now reports a package that fails to build as a failed
 resolution instead of an internal error.
-An edited commit of a VCS dependency is no longer ignored when upgrading
-another package.
+Direct upgrades account for constraints enabled by a retained package's extras.
+An edited VCS commit in a category left untouched by an upgrade keeps the lock
+out of date until that category is locked again.

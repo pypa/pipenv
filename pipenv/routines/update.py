@@ -534,16 +534,13 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
                 and not (is_default_pin and _is_excluded_by_marker(project, entry))
             ):
                 names.add(name)
-            # A branch can have moved since it was locked, but a commit cannot.
-            # Compare what it resolves to: the manifest can have a short hash.
-            elif (
-                is_table
-                and not is_default_pin
-                and _is_commit(entry.get("ref"))
-                and resolved.get(key)
-                and resolved[key].get("ref") != locked[key].get("ref")
-            ):
-                names.add(name)
+            elif is_table and not is_default_pin and _is_commit(entry.get("ref")):
+                # An untouched category has no resolution to compare with.
+                # Its manifest may specify an abbreviated commit.
+                expected = (resolved.get(key) or {}).get("ref") or entry["ref"]
+                actual = locked[key].get("ref") or ""
+                if not actual.lower().startswith(expected.lower()):
+                    names.add(name)
         elif resolved and key not in resolved:
             continue  # A new lock would not have this name either.
         elif is_table and any(
@@ -1152,13 +1149,18 @@ def _resolve_and_update_lockfile(
     # A different release can have dependencies absent from the subset.
     # A changed transitive dependency can also inherit extras or constraints
     # from a retained parent. A simple direct upgrade needs neither retry: the
-    # installed parents of a named package are requested too. Without them, or for
-    # an edited manifest entry, its own change has to be checked as well.
-    roots = (
-        {canonicalize_name(name) for name in requested_packages[pipfile_category]}
-        if package_args and _is_environment_synced(project, old)
-        else set()
+    # installed parents of a named package are requested too. But installed
+    # metadata alone cannot tell us which extras the manifest activated.
+    # Read selections from the manifest: pylock.toml omits per-package extras.
+    retained_extras = any(
+        isinstance(spec, Mapping)
+        and spec.get("extras")
+        and canonicalize_name(name) not in requested
+        for name, spec in complete_packages.items()
     )
+    roots = set()
+    if package_args and not retained_extras and _is_environment_synced(project, old):
+        roots = {canonicalize_name(name) for name in requested_packages[pipfile_category]}
     different = any(
         entry
         and entry.get("version") != pins.get(canonicalize_name(name), {}).get("version")

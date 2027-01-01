@@ -701,9 +701,12 @@ def test_install_keeps_commit_of_unrelated_vcs_dependency(
 
 @pytest.mark.update
 @pytest.mark.parametrize("backend", ["pip", "pure-python"])
-@pytest.mark.parametrize("shared_changes", [True, False])
+@pytest.mark.parametrize(
+    "shared_changes, section",
+    [(True, "default"), (False, "default"), (True, "develop")],
+)
 def test_upgrade_does_not_hide_an_edited_commit(
-    pipenv_instance_pypi, tmp_path, monkeypatch, backend, shared_changes
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend, shared_changes, section
 ):
     from tests.integration.package_fixtures import add_to_index
 
@@ -715,12 +718,12 @@ def test_upgrade_does_not_hide_an_edited_commit(
     with pipenv_instance_pypi(index_url=index.as_uri()) as p:
         pipfile = Path(p.pipfile_path)
         entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "main"}}'
-        pipfile.write_text(
-            pipfile.read_text().replace("[packages]", f'[packages]\ncap = "*"\n{entry}')
-        )
+        header = "[packages]" if section == "default" else "[dev-packages]"
+        manifest = pipfile.read_text().replace("[packages]", '[packages]\ncap = "*"')
+        pipfile.write_text(manifest.replace(header, f"{header}\n{entry}"))
         result = p.pipenv(f"lock --resolver {backend}")
         assert result.returncode == 0, result.stderr
-        assert p.lockfile["default"]["gitdep"]["ref"] == first
+        assert p.lockfile[section]["gitdep"]["ref"] == first
 
         git("commit", "--allow-empty", "-m", "second")
         second = git("rev-parse", "HEAD")
@@ -734,18 +737,18 @@ def test_upgrade_does_not_hide_an_edited_commit(
         result = p.pipenv(f"upgrade --resolver {backend} newpkg")
         assert result.returncode == 0, result.stderr
         verified = p.pipenv("verify").returncode == 0
-        if shared_changes:
+        if shared_changes and section == "default":
             # The whole category was resolved again, so the lock is complete.
-            assert p.lockfile["default"]["gitdep"]["ref"] == second
+            assert p.lockfile[section]["gitdep"]["ref"] == second
             assert verified
         else:
-            # Only newpkg was locked. The lock must not pass as up to date.
-            assert p.lockfile["default"]["gitdep"]["ref"] == first
+            # The edited commit was outside the part of the lock being updated.
+            assert p.lockfile[section]["gitdep"]["ref"] == first
             assert "out of date for gitdep" in result.stderr
             assert not verified
             result = p.pipenv(f"lock --resolver {backend}")
             assert result.returncode == 0, result.stderr
-            assert p.lockfile["default"]["gitdep"]["ref"] == second
+            assert p.lockfile[section]["gitdep"]["ref"] == second
             assert p.pipenv("verify").returncode == 0
 
 
@@ -808,3 +811,49 @@ def test_install_keeps_dependency_of_a_rejected_release(
         locked = p.lockfile["default"]
         assert locked["newpkg"]["version"] == "==1"
         assert locked["stray"]["version"] == "==1"
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("pylock", [False, True])
+def test_named_upgrade_checks_parent_with_selected_extra(
+    pipenv_instance_pypi, local_package_server, monkeypatch, backend, pylock
+):
+    from hashlib import sha256
+
+    from tests.integration.package_fixtures import write_wheel
+
+    index, url = local_package_server
+
+    def add(name, version, **kwargs):
+        wheel = write_wheel(index / name, name, version, **kwargs)
+        # pylock.toml needs the artifact hashes from the index.
+        digest = sha256(wheel.read_bytes()).hexdigest()
+        with (wheel.parent / "index.html").open("a") as page:
+            page.write(f'<a href="{wheel.name}#sha256={digest}">{wheel.name}</a>\n')
+
+    add("shared", "1")
+    add("parent", "1", requires=["shared<2; extra == 'x'"], extras=["x"])
+    with pipenv_instance_pypi(index_url=url) as p:
+        if pylock:
+            with p.pipfile_path.open("a") as manifest:
+                manifest.write('\n[pipenv]\nlock_format = "pylock"\n')
+        result = p.pipenv(f"install --resolver {backend} parent[x] shared")
+        assert result.returncode == 0, result.stderr
+
+        add("shared", "2")
+        add("parent", "2", requires=["shared>=2; extra == 'x'"], extras=["x"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(index / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} shared==2")
+        assert result.returncode == 0, result.stderr
+        if pylock:
+            packages = PylockFile.from_path(Path(p.path) / "pylock.toml").packages
+            assert {pkg["name"]: pkg["version"] for pkg in packages} == {
+                "parent": "2",
+                "shared": "2",
+            }
+        else:
+            locked = p.lockfile["default"]
+            assert locked["shared"]["version"] == locked["parent"]["version"] == "==2"
+            assert locked["parent"]["extras"] == ["x"]
+        assert p.pipenv("verify").returncode == 0
