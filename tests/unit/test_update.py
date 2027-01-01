@@ -987,6 +987,82 @@ def test_get_modified_pipfile_entries_compares_the_index_of_dev_packages(
 
 
 # ---------------------------------------------------------------------------
+# sections that follow "default"
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "before, pin, is_outdated",
+    [
+        ({"version": "==1.0"}, {"version": "==1.0"}, True),
+        (None, {"version": "==1.0"}, True),
+        ({"version": "==1.0"}, {"version": "==2.0"}, False),
+        # The sections already differed, and "default" did not change.
+        ({"version": "==2.0"}, {"version": "==1.0"}, False),
+        # The same version, but it was not installed in this environment before.
+        (
+            {"version": "==2.0", "markers": "sys_platform == 'win32'"},
+            {"version": "==1.0"},
+            True,
+        ),
+        # Not installed in this environment.
+        (
+            {"version": "==1.0"},
+            {"version": "==1.0", "markers": "sys_platform == 'win32'"},
+            False,
+        ),
+        ({"version": "==1.0"}, {"git": "https://example.com/a.git"}, False),
+    ],
+)
+def test_get_outdated_shared_pins(before, pin, is_outdated):
+    from pipenv.routines.update import _get_outdated_shared_pins
+
+    project = MagicMock()
+    project.lockfile._pylock_marker_environment.return_value = {"sys_platform": "linux"}
+    new = {"version": "==2.0", "markers": "sys_platform == 'linux'"}
+    original = {"Shared-Dep": before} if before else {}
+
+    outdated = _get_outdated_shared_pins(
+        project, {"shared_dep": new}, {"shared.dep": pin}, original
+    )
+
+    assert outdated == ({"shared-dep": new} if is_outdated else {})
+    # A "default" pin for another platform does not replace a usable one.
+    other = {**new, "markers": "sys_platform == 'win32'"}
+    pins = {"shared.dep": pin}
+    assert not _get_outdated_shared_pins(project, {"shared_dep": other}, pins, original)
+
+
+@pytest.mark.parametrize("markers", [None, "sys_platform != 'darwin'"])
+def test_following_section_keeps_its_own_markers(markers):
+    from pipenv.routines.update import _follow_default_pins
+
+    project = MagicMock()
+    project.lockfile._pylock_marker_environment.return_value = {"sys_platform": "linux"}
+    default = {
+        "shared": {
+            "version": "==2.0",
+            "index": "pypi",
+            "markers": "sys_platform == 'linux'",
+        },
+        "helper": {"version": "==2.0"},
+        "tool": {"version": "==2.0", "markers": "sys_platform == 'win32'"},
+    }
+    own = {"markers": markers} if markers else {}
+    others = {
+        # Either pin is for another platform, so they were not resolved together.
+        "helper": {"version": "==1.0", "markers": "sys_platform == 'win32'"},
+        "tool": {"version": "==1.0"},
+    }
+
+    pins = _follow_default_pins(
+        project, default, {"shared": {"version": "==2.0", **own}, **others}
+    )
+
+    assert pins == {"shared": {"version": "==2.0", "index": "pypi", **own}, **others}
+
+
+# ---------------------------------------------------------------------------
 # get_reverse_dependencies
 # ---------------------------------------------------------------------------
 

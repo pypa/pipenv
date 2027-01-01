@@ -110,6 +110,8 @@ class TestResolveAndUpdateLockfileSignature:
             "package_args",
             "lockfile",
             "resolved_default_deps",
+            "shared_pins",
+            "complete_packages",
         ]
         # Everything after ctx is keyword-only.
         for name in params[2:]:

@@ -2,10 +2,13 @@ import json
 import os
 import shutil
 import sys
+from functools import partial
+from hashlib import sha256
 
 import pytest
 
 from pipenv.cli.command import cli
+from pipenv.utils.pylock import PylockFile
 from tests.integration.package_fixtures import add_to_index
 
 
@@ -545,6 +548,354 @@ app = "*"
         c = p.pipenv("lock")
         assert c.returncode == 0, c.stderr
         assert p.lockfile == lockfile
+
+
+def _write_shared_project(p, index, packages, dev_packages, extra=""):
+    p.pipfile_path.write_text(
+        f"""
+[[source]]
+url = "{index.as_uri()}"
+verify_ssl = true
+name = "pypi"
+
+[packages]
+{packages}
+
+[dev-packages]
+{dev_packages}
+
+{extra}
+"""
+    )
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize(
+    "command, backend",
+    [
+        ("install", "pure-python"),
+        ("update", "pure-python"),
+        ("upgrade", "pure-python"),
+        ("upgrade", "pip"),
+    ],
+)
+def test_other_sections_follow_the_new_default_pins(
+    pipenv_instance_file_pypi, tmp_path, monkeypatch, command, backend
+):
+    index = tmp_path / "index"
+    add_to_index(index, "base", "1.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+    add_to_index(index, "tool", "2.0", requires=["shared>=2"])
+    add_to_index(index, "unrelated", "1.0")
+
+    with pipenv_instance_file_pypi() as p:
+        _write_shared_project(
+            p,
+            index,
+            'base = "*"',
+            'tool = "*"\nunrelated = "*"',
+            '[docs]\ntool = "*"\n',
+        )
+        c = p.pipenv(f"lock --resolver {backend}")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["develop"]["tool"]["version"] == "==2.0"
+        c = p.pipenv("sync --dev")
+        assert c.returncode == 0, c.stderr
+
+        add_to_index(index, "base", "2.0")
+        add_to_index(index, "unrelated", "2.0")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        c = p.pipenv(f"{command} --resolver {backend} app")
+        assert c.returncode == 0, c.stderr
+        assert "Also updating shared, tool" in " ".join(c.stderr.split())
+        lockfile = p.lockfile
+        assert lockfile["default"]["shared"]["version"] == "==1.0"
+        for section in ("develop", "docs"):
+            assert lockfile[section]["shared"]["version"] == "==1.0"
+            # tool 2.0 requires shared>=2.
+            assert lockfile[section]["tool"]["version"] == "==1.0"
+        # A newer release alone is no reason to change a pin.
+        assert lockfile["default"]["base"]["version"] == "==1.0"
+        assert lockfile["develop"]["unrelated"]["version"] == "==1.0"
+
+        c = p.pipenv("sync --dev")
+        assert c.returncode == 0, c.stderr
+        c = p.pipenv("run python -m pip check")
+        assert c.returncode == 0, c.stdout
+
+
+def _add_with_hash(index, name, version, requires=()):
+    """pylock.toml needs the artifact hashes from the index."""
+    directory = add_to_index(index, name, version, requires=requires).parent
+    links = "".join(
+        f'<a href="{wheel.name}#sha256={sha256(wheel.read_bytes()).hexdigest()}">'
+        f"{wheel.name}</a>"
+        for wheel in sorted(directory.glob("*.whl"))
+    )
+    (directory / "index.html").write_text(f"<html><body>{links}</body></html>")
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("lock_format", ["pipfile", "pylock"])
+def test_dev_packages_follow_a_compatible_default_upgrade(
+    pipenv_instance_file_pypi, tmp_path, monkeypatch, lock_format
+):
+    index = tmp_path / "index"
+    add = partial(_add_with_hash, index)
+    add("shared", "1.0")
+    add("app", "1.0", ["shared"])
+    add("tool", "1.0", ["shared"])
+
+    with pipenv_instance_file_pypi() as p:
+        _write_shared_project(
+            p,
+            index,
+            'app = "*"',
+            'tool = "*"',
+            f'[pipenv]\nlock_format = "{lock_format}"\n',
+        )
+        for command in ("lock", "sync --dev"):
+            c = p.pipenv(command)
+            assert c.returncode == 0, c.stderr
+
+        add("shared", "2.0")
+        add("app", "2.0", ["shared>=2"])
+        add("tool", "2.0", ["shared"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        c = p.pipenv("upgrade app")
+        assert c.returncode == 0, c.stderr
+
+        if lock_format == "pylock":
+            path = p.pipfile_path.with_name("pylock.toml")
+            locked = {
+                (package["name"], package["version"])
+                for package in PylockFile.from_path(path).packages
+            }
+        else:
+            locked = {
+                (name, pin["version"].removeprefix("=="))
+                for section in ("default", "develop")
+                for name, pin in p.lockfile[section].items()
+            }
+        assert locked == {("app", "2.0"), ("shared", "2.0"), ("tool", "1.0")}
+        for command in ("verify", "sync --dev"):
+            c = p.pipenv(command)
+            assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.upgrade
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_optional_dependencies_follow_the_new_default_pins(
+    pipenv_instance_file_pypi, tmp_path, monkeypatch, backend
+):
+    index = tmp_path / "index"
+    add = partial(_add_with_hash, index)
+    add("shared", "1.0")
+    add("app", "1.0", ["shared"])
+    # unrelated is shared too, but its version does not change.
+    add("tool", "1.0", ["shared", "unrelated"])
+    add("other", "1.0", ["unrelated"])
+    add("unrelated", "1.0")
+
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = p.pipfile_path.parent
+        (root / "pyproject.toml").write_text(
+            f"""
+[project]
+name = "demo"
+version = "1.0"
+requires-python = ">=3.11"
+dependencies = ["app"]
+
+[project.optional-dependencies]
+fast = ["tool"]
+other = ["other"]
+
+[dependency-groups]
+dev = ["tool"]
+
+[[tool.pipenv.source]]
+name = "pypi"
+url = "{index.as_uri()}"
+verify_ssl = true
+"""
+        )
+        for command in (f"lock --resolver {backend}", "sync --dev"):
+            c = p.pipenv(command)
+            assert c.returncode == 0, c.stderr
+
+        add("shared", "2.0")
+        add("app", "2.0", ["shared>=2"])
+        add("unrelated", "2.0")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        c = p.pipenv(f"upgrade --resolver {backend} app")
+        assert c.returncode == 0, c.stderr
+        locked = {
+            (package["name"], package["version"])
+            for package in PylockFile.from_path(root / "pylock.toml").packages
+        }
+        assert locked == {
+            ("app", "2.0"),
+            ("other", "1.0"),
+            ("shared", "2.0"),
+            ("tool", "1.0"),
+            ("unrelated", "1.0"),
+        }
+        c = p.pipenv("sync --dev --extras fast,other")
+        assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_dev_packages_stay_usable_on_other_platforms(
+    pipenv_instance_file_pypi, tmp_path, backend
+):
+    marker = f"sys_platform == '{sys.platform}'"
+    index = tmp_path / "index"
+    add_to_index(index, "base", "1.0")
+    add_to_index(index, "app", "1.0", requires=[f"shared<2; {marker}"])
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+
+    with pipenv_instance_file_pypi() as p:
+        other_marker = "sys_platform == 'other'"
+        _write_shared_project(
+            p,
+            index,
+            'base = "*"',
+            f'tool = "*"\ndirect = {{version = "*", markers = "{other_marker}"}}',
+        )
+        c = p.pipenv(f"lock --resolver {backend}")
+        assert c.returncode == 0, c.stderr
+        # Locked on another platform, where tool has one more dependency.
+        other = {"version": "==1.0", "markers": other_marker}
+        lockfile = p.lockfile
+        lockfile["develop"].update(direct=other, helper=other)
+        p.lockfile_path.write_text(json.dumps(lockfile))
+
+        c = p.pipenv(f"upgrade --resolver {backend} app")
+        assert c.returncode == 0, c.stderr
+        default, develop = p.lockfile["default"], p.lockfile["develop"]
+        assert default["shared"]["version"] == develop["shared"]["version"] == "==1.0"
+        assert default["shared"]["markers"] == marker
+        # tool needs shared on every platform.
+        assert "markers" not in develop["shared"]
+        assert develop["direct"] == develop["helper"] == other
+        message = " ".join(c.stderr.split())
+        assert "Also updating shared to keep" in message
+        assert "Also removing" not in message
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_dev_dependents_accept_the_replaced_shared_pin(
+    pipenv_instance_file_pypi, tmp_path, monkeypatch, backend
+):
+    """The upgraded package is in both sections, but needs shared only in one."""
+    index = tmp_path / "index"
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2; extra == 'x'"], extras=["x"])
+    add_to_index(index, "tool", "1.0", requires=["shared<2"])
+
+    with pipenv_instance_file_pypi() as p:
+        _write_shared_project(
+            p,
+            index,
+            'app = {version = "*", extras = ["x"]}',
+            'app = "*"\ntool = "*"',
+        )
+        for command in (f"lock --resolver {backend}", "sync --dev"):
+            c = p.pipenv(command)
+            assert c.returncode == 0, c.stderr
+
+        add_to_index(
+            index, "app", "2.0", requires=["shared>=2; extra == 'x'"], extras=["x"]
+        )
+        add_to_index(index, "tool", "2.0", requires=["shared"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        c = p.pipenv(f"upgrade --resolver {backend} app")
+        assert c.returncode == 0, c.stderr
+        for section in ("default", "develop"):
+            assert p.lockfile[section]["shared"]["version"] == "==2.0"
+        # tool 1.0 requires shared<2.
+        assert p.lockfile["develop"]["tool"]["version"] == "==2.0"
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+def test_dev_install_repairs_a_lock_with_different_shared_pins(
+    pipenv_instance_file_pypi, tmp_path
+):
+    index = tmp_path / "index"
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+    add_to_index(index, "tool", "2.0", requires=["shared>=2"])
+    add_to_index(index, "plain", "1.0")
+
+    with pipenv_instance_file_pypi() as p:
+        _write_shared_project(p, index, 'app = "*"', 'tool = "*"')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        lockfile = p.lockfile
+        for name in ("shared", "tool"):
+            lockfile["develop"][name] = {"version": "==2.0"}
+        p.lockfile_path.write_text(json.dumps(lockfile))
+
+        c = p.pipenv("upgrade --dev plain")
+        assert c.returncode == 0, c.stderr
+        # Replacing only shared would leave tool 2.0, which requires shared>=2.
+        assert p.lockfile["develop"]["shared"]["version"] == "==1.0"
+        assert p.lockfile["develop"]["tool"]["version"] == "==1.0"
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("use_default_constraints", [True, False])
+def test_upgrade_that_dev_packages_reject(
+    pipenv_instance_file_pypi, tmp_path, use_default_constraints, backend
+):
+    index = tmp_path / "index"
+    add_to_index(index, "base", "1.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+
+    with pipenv_instance_file_pypi() as p:
+        _write_shared_project(
+            p,
+            index,
+            'base = "*"',
+            'shared = "==2.0"',
+            f"[pipenv]\nuse_default_constraints = {str(use_default_constraints).lower()}\n",
+        )
+        c = p.pipenv(f"lock --resolver {backend}")
+        assert c.returncode == 0, c.stderr
+        pipfile = p.pipfile_path.read_bytes()
+        lock = p.lockfile_path.read_bytes()
+
+        c = p.pipenv(f"upgrade --resolver {backend} app")
+        if use_default_constraints:
+            assert c.returncode == 1, c.stderr
+            message = " ".join(c.stderr.split())
+            assert "[dev-packages] has to work with the versions" in message
+            assert p.pipfile_path.read_bytes() == pipfile
+            assert p.lockfile_path.read_bytes() == lock
+        else:
+            assert c.returncode == 0, c.stderr
+            assert p.lockfile["default"]["shared"]["version"] == "==1.0"
+            assert p.lockfile["develop"]["shared"]["version"] == "==2.0"
 
 
 @pytest.mark.dev
