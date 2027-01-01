@@ -412,9 +412,15 @@ def handle_new_packages(
                             err.print(str(exc))
                             sys.exit(2)
 
-                        def edit(target, preview, line=line):
+                        pinned_index = getattr(pkg_requirement, "index", None)
+
+                        def edit(target, preview, line=line, index=pinned_index):
                             return add_requirement(
-                                manifest_path, line, target, preview=preview
+                                manifest_path,
+                                line,
+                                target,
+                                index=index,
+                                preview=preview,
                             )
 
                         results = run_edit(lambda: apply_edits(pyproject_targets, edit))

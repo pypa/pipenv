@@ -472,15 +472,63 @@ def _delete_indices(array, indices):
         del array[index]
 
 
+def _override_category(target):
+    """The table of ``tool.pipenv.overrides`` that read_manifest uses for a target."""
+    if target.kind == "project":
+        return "packages"
+    return "dev-packages" if _normalize_group_name(target.name) == "dev" else target.name
+
+
+def _checked_index(target, requirement, index):
+    """Return the index to record. A direct URL does not come from one."""
+    if not index or requirement.url:
+        return None
+    if target.kind == "optional":
+        raise EditRefusedError(
+            f"Cannot record index {index!r} for {requirement.name!r}: Pipenv does "
+            "not support an index for optional dependencies."
+        )
+    return index
+
+
+def _record_index(doc, target, name, index):
+    """Set the index of a dependency. Return whether the document changed."""
+    overrides = doc
+    for key in ("tool", "pipenv", "overrides"):
+        if key not in overrides:
+            overrides[key] = tomlkit.table(is_super_table=True)
+        overrides = overrides[key]
+    category = _override_category(target)
+    if category not in overrides:
+        table = tomlkit.table()
+        table[name] = tomlkit.inline_table()
+        table.add(tomlkit.nl())
+        overrides[category] = table
+    entry = overrides[category].setdefault(name, tomlkit.inline_table())
+    if entry.get("index") == index:
+        return False
+    entry["index"] = index
+    return True
+
+
+def _rename_override(doc, target, old, new):
+    """Keep the override of a dependency whose name is now spelled differently."""
+    overrides = doc.get("tool", {}).get("pipenv", {}).get("overrides", {})
+    entries = overrides.get(_override_category(target), {})
+    if target.kind == "optional" or old == new or old not in entries or new in entries:
+        return
+    if "path" not in entries[old]:
+        # A fresh table: tomlkit misplaces one written with dotted keys.
+        entry = tomlkit.inline_table()
+        entry.update(entries.pop(old).unwrap())
+        entries[new] = entry
+
+
 def _remove_overrides(doc, target, matches):
     """Mirror read_manifest's category and exact dependency spelling."""
     if target.kind == "optional":
         return
-    category = "packages"
-    if target.kind == "group":
-        category = (
-            "dev-packages" if _normalize_group_name(target.name) == "dev" else target.name
-        )
+    category = _override_category(target)
     overrides = doc.get("tool", {}).get("pipenv", {}).get("overrides", {})
     entries = overrides.get(category)
     if not entries:
@@ -536,30 +584,40 @@ def _apply(path, target, preview, work):
 # -- public API ---------------------------------------------------------------
 
 
-def add_requirement(path, requirement, target, *, preview=False):
+def add_requirement(path, requirement, target, *, index=None, preview=False):
     """Add ``requirement`` to the target, creating the table/group if absent.
 
     An identical existing entry is a no-op. Same name with a different
     specifier replaces the existing entry in place (install semantics),
     carrying over any marker/extras the new requirement does not set.
+    ``index`` names the package source to record for the requirement.
     """
     _validate_target(target)
     req = _parse_requirement(requirement, "given")
     canon = canonicalize_name(req.name)
     raw = requirement.strip()
+    index = _checked_index(target, req, index)
 
     def work(doc):
         array = _get_array(doc, target, create=True)
         matches = _direct_matches(array, canon)
         if matches:
-            index, old_raw = matches[0]
+            position, old_raw = matches[0]
             candidate = _build_requirement(raw, old_raw)
             if _canonical_key(Requirement(candidate)) == _canonical_key(
                 Requirement(old_raw)
             ):
+                if index and _record_index(
+                    doc, target, _parse_requirement(old_raw, "existing").name, index
+                ):
+                    return True, "added", f"set index {index} for {old_raw}"
                 return False, "unchanged", f"requirement already present: {old_raw}"
             _delete_indices(array, [i for i, _ in matches[1:]])
-            array[index] = candidate
+            array[position] = candidate
+            old_name = _parse_requirement(old_raw, "existing").name
+            _rename_override(doc, target, old_name, req.name)
+            if index:
+                _record_index(doc, target, req.name, index)
             return (
                 True,
                 "added",
@@ -576,6 +634,8 @@ def add_requirement(path, requirement, target, *, preview=False):
                         f"{', '.join(owners)}"
                     )
         array.append(raw)
+        if index:
+            _record_index(doc, target, req.name, index)
         return True, "added", f"added {raw} to {_location_desc(target)}{note}"
 
     return _apply(path, target, preview, work)
@@ -638,7 +698,7 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
     return _apply(path, target, preview, work)
 
 
-def upgrade_requirement(path, name, requirement, target, *, preview=False):
+def upgrade_requirement(path, name, requirement, target, *, index=None, preview=False):
     """Upgrade ``name`` in place to ``requirement``.
 
     ``requirement`` may be ``None`` to keep the existing specifier (a no-op
@@ -646,7 +706,7 @@ def upgrade_requirement(path, name, requirement, target, *, preview=False):
     bare ``name``) is appended, mirroring install semantics. The remove half
     follows the same include rules as :func:`remove_requirement`. Markers and
     extras carried by the existing entry are preserved unless the new
-    requirement sets them.
+    requirement sets them. ``index`` names the package source to record.
     """
     _validate_target(target)
     try:
@@ -656,7 +716,8 @@ def upgrade_requirement(path, name, requirement, target, *, preview=False):
     canon = canonicalize_name(named.name)
     new_raw = requirement.strip() if requirement is not None else None
     if new_raw is not None:
-        _parse_requirement(new_raw, "given")
+        named = _parse_requirement(new_raw, "given")
+    index = _checked_index(target, named, index)
 
     def work(doc):
         exists = _target_exists(doc, target)
@@ -676,15 +737,26 @@ def upgrade_requirement(path, name, requirement, target, *, preview=False):
                 )
             new_line = new_raw if new_raw is not None else name
             array.append(new_line)
+            if index:
+                _record_index(doc, target, Requirement(new_line).name, index)
             return True, "added", f"added {new_line} to {_location_desc(target)}"
-        index, old_raw = matches[0]
+        position, old_raw = matches[0]
+        old_name = _parse_requirement(old_raw, "existing").name
         if new_raw is None:
+            if index and _record_index(doc, target, old_name, index):
+                return True, "upgraded", f"set index {index} for {old_raw}"
             return False, "unchanged", f"no new requirement specified for {name!r}"
         candidate = _build_requirement(new_raw, old_raw)
         if _canonical_key(Requirement(candidate)) == _canonical_key(Requirement(old_raw)):
+            if index and _record_index(doc, target, old_name, index):
+                return True, "upgraded", f"set index {index} for {old_raw}"
             return False, "unchanged", f"{old_raw} already satisfies {new_raw}"
         _delete_indices(array, [i for i, _ in matches[1:]])
-        array[index] = candidate
+        array[position] = candidate
+        new_name = Requirement(candidate).name
+        _rename_override(doc, target, old_name, new_name)
+        if index:
+            _record_index(doc, target, new_name, index)
         extra = ""
         if owners:
             extra = (

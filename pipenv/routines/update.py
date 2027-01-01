@@ -759,6 +759,7 @@ def _process_package_args_pyproject(
     project,
     *,
     package_args,
+    index_name,
     lock_only,
     explicitly_requested,
     category,
@@ -779,6 +780,8 @@ def _process_package_args_pyproject(
     contamination guards do not apply: the targets are explicit
     (``--group`` / ``--optional`` / the default target).
     """
+    if index_name == project.sources.get_default_index()["name"]:
+        index_name = None
     parsed = []
     for package in package_args:
         try:
@@ -800,7 +803,7 @@ def _process_package_args_pyproject(
 
             def edit(target, preview, name=normalized_name, line=specifier_line):
                 return upgrade_requirement(
-                    manifest_path, name, line, target, preview=preview
+                    manifest_path, name, line, target, index=index_name, preview=preview
                 )
 
             results = run_edit(lambda: apply_edits(pyproject_targets, edit))
@@ -809,9 +812,16 @@ def _process_package_args_pyproject(
         # Resolve what the manifest says now: without the extras or the URL, their
         # dependencies are missing from the lock.
         entry = project.pipfile.get_entry(normalized_name, pipfile_category)
+        index = index_name or (entry.get("index") if isinstance(entry, Mapping) else None)
         if specifier_line is not None and (lock_only or not entry):
             _, entry = _entry_from_requirement(Requirement(specifier_line))
-        requested_packages[pipfile_category][normalized_name] = entry or "*"
+        entry = entry or "*"
+        if index:
+            # --lock-only does not write the index to the manifest.
+            entry = dict(entry) if isinstance(entry, Mapping) else {"version": entry}
+            if "version" in entry:
+                entry["index"] = index
+        requested_packages[pipfile_category][normalized_name] = entry
 
         # Handle reverse dependencies
         if normalized_name in reverse_deps:
@@ -860,6 +870,7 @@ def _process_package_args(
         _process_package_args_pyproject(
             project,
             package_args=package_args,
+            index_name=index_name,
             lock_only=lock_only,
             explicitly_requested=explicitly_requested,
             category=category,
