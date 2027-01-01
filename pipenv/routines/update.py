@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 from collections.abc import Mapping
@@ -45,11 +46,12 @@ from pipenv.utils.dependencies import (
 )
 from pipenv.utils.dependency_tree import graph_command
 from pipenv.utils.manifest_edits import EditRefusedError, upgrade_requirement
-from pipenv.utils.processes import run_command
+from pipenv.utils.processes import run_command, subprocess_run
 from pipenv.utils.project import ensure_project
 from pipenv.utils.project_formats import _entry_from_requirement
 from pipenv.utils.pylock import is_exact_version
 from pipenv.utils.resolver import _resolution_cache, venv_resolve_deps
+from pipenv.utils.shell import expand_url_credentials
 
 
 def do_update(project, ctx: RoutineContext):
@@ -508,8 +510,49 @@ def _is_left_out_of_pylock(project, entry):
 
 
 def _is_commit(ref):
-    """Whether a manifest ``ref`` names a commit rather than a branch or tag."""
+    """Whether a manifest ``ref`` looks like a commit. A tag ``20240101`` does too."""
     return isinstance(ref, str) and bool(re.fullmatch("[0-9a-fA-F]{7,64}", ref))
+
+
+def _list_git_refs(url):
+    """Map the refs of a repository to their hashes, or None if it cannot be read."""
+    url = expand_url_credentials(url).removeprefix("git+")
+    try:
+        result = subprocess_run(
+            ["git", "ls-remote", "--", url],
+            env={"GIT_TERMINAL_PROMPT": "0"},
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    lines = (line.split("\t", 1) for line in result.stdout.splitlines() if "\t" in line)
+    return {name: commit for commit, name in lines}
+
+
+def _is_edited_commit(entry, locked_ref):
+    """Whether the commit-like ``ref`` of ``entry`` is not the locked commit."""
+    ref = entry["ref"].lower()
+    locked_ref = (locked_ref or "").lower()
+    if locked_ref.startswith(ref):
+        return False
+    if not locked_ref:
+        return True  # It was not locked from a repository.
+    refs = _list_git_refs(entry["git"]) if entry.get("git") else None
+    if refs is None:
+        # Only a full hash is unlikely to be the name of a branch or tag.
+        return len(ref) in (40, 64)
+    if f"refs/heads/{entry['ref']}" in refs:
+        return False  # A branch can have moved since it was locked.
+    for name, commit in refs.items():
+        # An annotated tag has its own hash, and lists its commit as "<tag>^{}".
+        if name.startswith("refs/tags/") and (
+            name == f"refs/tags/{entry['ref']}" or commit.startswith(ref)
+        ):
+            return refs.get(f"{name}^{{}}", commit) != locked_ref
+    return True
 
 
 def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
@@ -535,11 +578,14 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
             ):
                 names.add(name)
             elif is_table and not is_default_pin and _is_commit(entry.get("ref")):
+                locked_ref = locked[key].get("ref")
+                resolved_ref = (resolved.get(key) or {}).get("ref")
                 # An untouched category has no resolution to compare with.
-                # Its manifest may specify an abbreviated commit.
-                expected = (resolved.get(key) or {}).get("ref") or entry["ref"]
-                actual = locked[key].get("ref") or ""
-                if not actual.lower().startswith(expected.lower()):
+                if (
+                    resolved_ref != locked_ref
+                    if resolved_ref
+                    else _is_edited_commit(entry, locked_ref)
+                ):
                     names.add(name)
         elif resolved and key not in resolved:
             continue  # A new lock would not have this name either.

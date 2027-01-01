@@ -1,3 +1,5 @@
+import pytest
+
 from pipenv.exceptions import ResolutionFailure
 from pipenv.routines import update
 
@@ -64,7 +66,8 @@ def test_explicit_commit_is_not_replaced_by_the_locked_one():
     assert preferred("b" * 40) == preferred("bbbbbbb") == {}
 
 
-def test_unresolved_category_accepts_matching_commit_prefix():
+def test_unresolved_category_accepts_matching_commit_prefix(monkeypatch):
+    monkeypatch.setattr(update, "_list_git_refs", lambda url: {})
     url = "https://example.com/repo.git"
     locked = {"pkg": {"git": url, "ref": "a" * 40}}
 
@@ -76,3 +79,36 @@ def test_unresolved_category_accepts_matching_commit_prefix():
     assert not unlocked("A" * 8)
     assert not unlocked("main")
     assert unlocked("b" * 8) == {"Pkg"}
+
+
+@pytest.mark.parametrize(
+    "ref, edited",
+    [
+        ("20240101", False),
+        ("20240202", True),
+        ("c" * 40, False),
+        ("d" * 40, True),
+        ("deadbeef", False),
+        ("e" * 40, True),
+    ],
+    ids=["tag", "other-tag", "tag-hash", "other-tag-hash", "branch", "commit"],
+)
+def test_ref_that_looks_like_a_commit_is_looked_up(monkeypatch, ref, edited):
+    refs = {
+        "refs/heads/deadbeef": "b" * 40,
+        "refs/tags/20240101": "a" * 40,
+        "refs/tags/20240202": "d" * 40,
+        "refs/tags/20240202^{}": "b" * 40,
+        "refs/tags/v1": "c" * 40,
+        "refs/tags/v1^{}": "a" * 40,
+    }
+    monkeypatch.setattr(update, "_list_git_refs", lambda url: refs)
+    entry = {"git": "https://example.com/repo.git", "ref": ref}
+    assert update._is_edited_commit(entry, "a" * 40) is edited
+
+
+def test_only_a_full_hash_is_certain_without_the_repository(monkeypatch, tmp_path):
+    entry = {"git": (tmp_path / "missing").as_uri()}
+    assert update._list_git_refs(entry["git"]) is None
+    assert not update._is_edited_commit({**entry, "ref": "20240101"}, "a" * 40)
+    assert update._is_edited_commit({**entry, "ref": "b" * 40}, "a" * 40)

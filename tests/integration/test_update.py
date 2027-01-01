@@ -857,3 +857,41 @@ def test_named_upgrade_checks_parent_with_selected_extra(
             assert locked["shared"]["version"] == locked["parent"]["version"] == "==2"
             assert locked["parent"]["extras"] == ["x"]
         assert p.pipenv("verify").returncode == 0
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("kind", ["date", "hash"])
+def test_install_accepts_a_locked_tag_that_looks_like_a_commit(
+    pipenv_instance_pypi, tmp_path, backend, kind
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    repo, git = _make_vcs_dependency(tmp_path)
+    git("tag", "20240101")
+    git("tag", "-a", "v1", "-m", "v1")
+    git("commit", "--allow-empty", "-m", "second")
+    git("tag", "20240202")
+    ref = "20240101" if kind == "date" else git("rev-parse", "v1")
+    index = tmp_path / "index"
+    add_to_index(index, "newpkg", "1")
+    add_to_index(index, "another", "1")
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        pipfile = Path(p.pipfile_path)
+        entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "{ref}"}}'
+        pipfile.write_text(
+            pipfile.read_text().replace("[dev-packages]", f"[dev-packages]\n{entry}")
+        )
+        result = p.pipenv(f"lock --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv(f"install --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        assert "out of date" not in result.stderr
+        assert p.pipenv("verify").returncode == 0
+
+        # Another tag is an edit that the lock does not have yet.
+        pipfile.write_text(pipfile.read_text().replace(ref, "20240202"))
+        result = p.pipenv(f"install --resolver {backend} another")
+        assert result.returncode == 0, result.stderr
+        assert "out of date for gitdep" in result.stderr
+        assert p.pipenv("verify").returncode != 0
