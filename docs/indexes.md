@@ -78,6 +78,15 @@ You can also specify the index by URL, and Pipenv will add it to the `Pipfile` w
 $ pipenv install torch --index=https://download.pytorch.org/whl/cu113/
 ```
 
+In a project with a `pyproject.toml`, Pipenv records the index in the `tool.pipenv.overrides` table, because a standard requirement has no place for it:
+
+```toml
+[tool.pipenv.overrides.packages]
+torch = {index = "pytorch"}
+```
+
+Dependencies in `[project.optional-dependencies]` cannot have an index.
+
 ```{note}
 In prior versions of Pipenv, you could use `--extra-index-urls` to search multiple indexes without specifying which package came from which index. This functionality was deprecated in favor of index-restricted packages for security reasons.
 ```

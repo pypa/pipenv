@@ -14,6 +14,7 @@ from pipenv.utils.manifest_edits import (
     remove_requirement,
     upgrade_requirement,
 )
+from pipenv.utils.project_formats import read_manifest
 from pipenv.vendor import tomlkit
 
 LIB = """\
@@ -589,3 +590,144 @@ def test_add_bare_name_replaces_url(tmp_path):
     result = add_requirement(path, "requests", _project())
     assert result.changed
     assert _dependencies(path) == ["click>=8", "requests"]
+
+
+@pytest.mark.parametrize("edit", ["add", "upgrade"])
+@pytest.mark.parametrize(
+    ("target", "category"),
+    [
+        (EditTarget("project"), "packages"),
+        (EditTarget("group", "Dev"), "dev-packages"),
+        (EditTarget("group", "docs"), "docs"),
+    ],
+)
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "",
+        "\n[tool.ruff]\nline-length = 90\n",
+        '\n[tool.pipenv.overrides.packages.click]\nindex = "other"\n',
+    ],
+)
+def test_index_is_recorded(tmp_path, edit, target, category, tail):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB + tail)
+
+    def apply():
+        if edit == "add":
+            return add_requirement(path, "My.Lib>=1", target, index="private")
+        return upgrade_requirement(path, "my-lib", "My.Lib>=1", target, index="private")
+
+    assert apply().changed
+    text = path.read_text()
+    assert tail in text
+    overrides = tomlkit.parse(text)["tool"]["pipenv"]["overrides"]
+    assert overrides[category]["My.Lib"] == {"index": "private"}
+    section = read_manifest(tomlkit.parse(text))[category]
+    assert section["My.Lib"] == {"version": ">=1", "index": "private"}
+    # The same command again changes nothing.
+    assert not apply().changed
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda path, target: add_requirement(path, "click>=8", target, index="private"),
+        lambda path, target: upgrade_requirement(
+            path, "click", None, target, index="private"
+        ),
+    ],
+)
+def test_index_of_an_existing_requirement(tmp_path, edit):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        LIB + "\n[tool.pipenv.overrides.packages]\nclick = {editable = true}\n"
+    )
+    assert edit(path, EditTarget("project")).changed
+    doc = tomlkit.parse(path.read_text())
+    assert doc["project"]["dependencies"] == ["click>=8", "requests>=2"]
+    entry = doc["tool"]["pipenv"]["overrides"]["packages"]["click"]
+    assert entry == {"editable": True, "index": "private"}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        add_requirement,
+        lambda path, line, **kwargs: upgrade_requirement(path, "click", line, **kwargs),
+    ],
+)
+@pytest.mark.parametrize("line", ["click", "click>=9", "Click>=9"])
+def test_default_index_replaces_a_recorded_one(tmp_path, edit, line):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB)
+    target = EditTarget("project")
+    edit(path, line, target=target, index="pypi", default_index="pypi")
+    assert "overrides" not in path.read_text()
+
+    edit(path, line, target=target, index="private", default_index="pypi")
+    assert edit(path, line, target=target, index="pypi", default_index="pypi").changed
+    (entry,) = tomlkit.parse(path.read_text())["tool"]["pipenv"]["overrides"][
+        "packages"
+    ].values()
+    assert entry == {"index": "pypi"}
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "[tool.pipenv]\noverrides = {packages = {click = {editable = true}}}\n",
+        "[tool]\npipenv = {allow_prereleases = true}\n",
+    ],
+)
+def test_index_in_an_inline_table(tmp_path, tail):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(f"{LIB}\n{tail}")
+    add_requirement(path, "six", EditTarget("group", "docs"), index="private")
+    section = read_manifest(tomlkit.parse(path.read_text()))["docs"]
+    assert section["six"] == {"version": "*", "index": "private"}
+
+
+def test_index_of_an_optional_dependency_is_refused(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB)
+    with pytest.raises(EditRefusedError, match="optional dependencies"):
+        add_requirement(path, "six", EditTarget("optional", "web"), index="private")
+    assert path.read_text() == LIB
+
+
+def test_no_index_for_a_direct_url(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB)
+    url = "six @ https://example.org/six-1.0.tar.gz"
+    add_requirement(path, url, EditTarget("project"), index="private")
+    assert "overrides" not in path.read_text()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda path, target: add_requirement(path, "Click>=9", target),
+        lambda path, target: upgrade_requirement(path, "click", "Click>=9", target),
+    ],
+)
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        '[tool.pipenv.overrides.packages]\nclick = {index = "private"}\n',
+        '[tool.pipenv.overrides.packages.click]\nindex = "private"\n',
+        '[tool.pipenv.overrides]\npackages.click.index = "private"\n',
+        # An override for the new spelling stays, the old one would be invalid.
+        """[tool.pipenv.overrides.packages]
+click = {index = "old"}
+Click = {index = "private"}
+""",
+    ],
+)
+def test_override_follows_a_new_spelling(tmp_path, edit, overrides):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(f"{LIB}\n{overrides}")
+    assert edit(path, EditTarget("project")).changed
+    packages = read_manifest(tomlkit.parse(path.read_text()))["packages"]
+    assert packages["Click"] == {"version": ">=9", "index": "private"}
+    assert "click" not in packages

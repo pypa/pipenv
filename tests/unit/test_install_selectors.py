@@ -10,6 +10,7 @@ CLI-level tests mock out the network/venv-touching machinery and let
 the real manifest-edit path run.
 """
 
+import contextlib
 import json
 import re
 import sys
@@ -366,6 +367,62 @@ def test_upgrade_group_and_optional_together_exits_2(tmp_path, monkeypatch, caps
     assert code == 2
     err = capsys.readouterr().err
     assert "--group" in err and "--optional" in err
+
+
+@pytest.mark.parametrize("command", ["install", "upgrade"])
+@pytest.mark.parametrize(("index", "expected"), [("private", 2), ("pypi", 0)])
+def test_index_of_an_optional_dependency(
+    tmp_path, monkeypatch, capsys, command, index, expected
+):
+    """Overrides do not support optional dependencies, so don't ignore the index."""
+    manifest = tmp_path / "pyproject.toml"
+    text = LIB_MANIFEST + "".join(
+        f'\n[[tool.pipenv.source]]\nname = "{name}"\n'
+        f'url = "https://{name}.example.org/simple"\nverify_ssl = true\n'
+        for name in ("pypi", "private")
+    )
+    manifest.write_text(text, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_install_pipeline(monkeypatch)
+    _mock_upgrade_pipeline(monkeypatch)
+
+    argv = [command, "--optional", "web", "six", "--index", index]
+    if command == "install":
+        argv.append("--skip-lock")
+    if expected:
+        assert _run_cli(monkeypatch, argv) == expected
+        assert "optional dependencies" in capsys.readouterr().err.replace("\n", " ")
+        assert manifest.read_text(encoding="utf-8") == text
+    else:
+        monkeypatch.setattr(sys, "argv", ["pipenv", *argv])
+        # Only some commands exit explicitly after success.
+        with contextlib.suppress(SystemExit):
+            cli()
+        assert "six" in manifest.read_text(encoding="utf-8")
+        assert "overrides" not in manifest.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", ["install", "upgrade"])
+def test_default_index_replaces_a_recorded_one(tmp_path, monkeypatch, command):
+    manifest = tmp_path / "pyproject.toml"
+    text = LIB_GROUP_MANIFEST + "".join(
+        f'\n[[tool.pipenv.source]]\nname = "{name}"\n'
+        f'url = "https://{name}.example.org/simple"\nverify_ssl = true\n'
+        for name in ("pypi", "private")
+    )
+    overrides = '\n[tool.pipenv.overrides.test]\npytest = {index = "private"}\n'
+    manifest.write_text(text + overrides, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_install_pipeline(monkeypatch)
+    _mock_upgrade_pipeline(monkeypatch)
+
+    argv = ["pipenv", command, "--group", "test", "pytest", "--index", "pypi"]
+    if command == "install":
+        argv.append("--skip-lock")
+    monkeypatch.setattr(sys, "argv", argv)
+    with contextlib.suppress(SystemExit):
+        cli()
+    assert 'pytest = {index = "pypi"}' in manifest.read_text(encoding="utf-8")
 
 
 def test_dynamic_dependencies_refusal_exits_2(tmp_path, monkeypatch, capsys):

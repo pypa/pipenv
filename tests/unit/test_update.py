@@ -543,6 +543,59 @@ def test_process_package_args_pyproject_resolves_the_whole_request(
     assert requested_packages["packages"] == {"requests": entry}
 
 
+@pytest.mark.parametrize(
+    ("recorded", "index_name", "lock_only", "expected"),
+    [
+        (None, "private", False, "private"),
+        ("private", None, False, "private"),
+        ("private", None, True, "private"),
+        # An explicit default index replaces the recorded one.
+        ("private", "pypi", False, "pypi"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("package", "entry"),
+    [
+        ("requests", {"version": ">=2"}),
+        ("requests[socks]>=2.32", {"version": ">=2.32", "extras": ["socks"]}),
+    ],
+)
+def test_process_package_args_pyproject_resolves_from_the_index(
+    tmp_path, package, entry, recorded, index_name, lock_only, expected
+):
+    """The index comes from --index or from the manifest."""
+    manifest = tmp_path / "pyproject.toml"
+    text = '[project]\nname = "demo"\ndependencies = ["requests>=2"]\n'
+    if recorded:
+        text += f'[tool.pipenv.overrides.packages]\nrequests = {{index = "{recorded}"}}\n'
+    manifest.write_text(text)
+    project = MagicMock()
+    project.sources.get_default_index.return_value = {"name": "pypi"}
+    project.pipfile.get_entry.side_effect = lambda name, category: read_manifest(
+        tomllib.loads(manifest.read_text())
+    )[category].get(name)
+    requested_packages = {"packages": {}}
+
+    _process_package_args(
+        project,
+        RoutineContext.from_cli(lock_only=lock_only),
+        package_args=[package],
+        pipfile_category="packages",
+        index_name=index_name,
+        reverse_deps={},
+        explicitly_requested={"requests": ["default"]},
+        category="default",
+        has_package_args=True,
+        requested_packages=requested_packages,
+        pyproject_targets=[EditTarget("project")],
+        manifest_path=manifest,
+    )
+
+    assert requested_packages["packages"]["requests"] == {**entry, "index": expected}
+    if lock_only:
+        assert manifest.read_text() == text
+
+
 # ---------------------------------------------------------------------------
 # do_update routing – `pipenv update` (no args) must do lock + sync (issue #6672)
 # ---------------------------------------------------------------------------
