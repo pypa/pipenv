@@ -472,7 +472,11 @@ def cleanup_virtualenv(project, bare=True) -> bool:
     identity = _read_redirect_record(location)
     try:
         # Delete the virtualenv.
-        shutil.rmtree(location)
+        # Use onexc for Python 3.12+ and onerror for earlier versions
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(location, onexc=_remove_read_only)
+        else:
+            shutil.rmtree(location, onerror=_remove_read_only)
     except OSError as e:
         err.print(
             "[bold][red]Error:[/red][/bold] An error occurred while removing "
@@ -487,6 +491,30 @@ def cleanup_virtualenv(project, bare=True) -> bool:
     if removed and identity:
         remove_venv_redirect(project, location, identity)
     return removed
+
+
+def _remove_read_only(func, path, exc):
+    """Error handler for shutil.rmtree that raises if *path* can't be removed.
+
+    Windows doesn't delete read-only files, such as the objects of a git
+    checkout in ``src``. ``funktools.handle_remove_readonly`` only warns about
+    a file that stays, which hides the cause and can hide the failure.
+    """
+    if isinstance(exc, tuple):  # onerror, before Python 3.12
+        exc = exc[1]
+    # Only retry a deletion. Anything else, such as the check whether the
+    # virtualenv is a link, can succeed without removing anything.
+    if func not in (os.unlink, os.rmdir):
+        raise exc
+    # Only Windows has st_file_attributes. Elsewhere the permissions of the file
+    # itself don't matter.
+    attributes = getattr(os.lstat(path), "st_file_attributes", 0)
+    if not attributes & stat.FILE_ATTRIBUTE_READONLY:
+        raise exc
+    # On Windows, os.chmod() doesn't follow links by default. Path.chmod() does
+    # from Python 3.13, and would change files outside the virtualenv.
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def _is_empty_dir(path):

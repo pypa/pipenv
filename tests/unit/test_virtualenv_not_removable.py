@@ -44,7 +44,7 @@ def test_partial_removal_stops_recreation(monkeypatch, tmp_path):
     activate.touch()
     assert project.venv_locator.exists
 
-    def partial_removal(path):
+    def partial_removal(path, **kwargs):
         activate.unlink()
         raise PermissionError("Cannot remove remaining files")
 
