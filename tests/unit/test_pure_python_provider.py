@@ -2120,6 +2120,46 @@ class TestFindMatchesPrereleaseStrictExclusion:
         versions = [c.version for c in result]
         assert versions == ["3.0.0a2", "3.0.0a1"]
 
+    @pytest.mark.parametrize(
+        ("spec", "expected"),
+        [
+            # A conflict ruled out the stable version, so there is no match.
+            ("", []),
+            (">=1.0", []),
+            # Here a specifier opts in to prereleases itself.
+            (">=1.0a1", ["2.0rc1"]),
+        ],
+    )
+    def test_rejected_stable_does_not_admit_prereleases(self, spec, expected):
+        stable = _cand(name="alpha", version="1.0")
+        cands = (stable, _cand(name="alpha", version="2.0rc1"))
+        cache = _FakeCache({(_INDEX, "alpha"): cands})
+        provider = _make_provider(cache=cache, index_urls=[_INDEX])
+        identifier = ("alpha", frozenset())
+        reqs = [
+            _make_requirement(name="alpha", spec=spec),
+            _make_requirement(name="alpha", spec=">=0.5"),
+        ]
+        result = provider.find_matches(
+            identifier,
+            requirements={identifier: iter(reqs)},
+            incompatibilities={identifier: iter([stable])},
+        )
+        assert [c.version for c in result] == expected
+
+    def test_rejected_prerelease_leaves_the_other_prereleases(self):
+        newest = _cand(name="alpha", version="2.0rc2")
+        cands = (newest, _cand(name="alpha", version="2.0rc1"))
+        cache = _FakeCache({(_INDEX, "alpha"): cands})
+        provider = _make_provider(cache=cache, index_urls=[_INDEX])
+        identifier = ("alpha", frozenset())
+        result = provider.find_matches(
+            identifier,
+            requirements={identifier: iter([_make_requirement(name="alpha")])},
+            incompatibilities={identifier: iter([newest])},
+        )
+        assert [c.version for c in result] == ["2.0rc1"]
+
 
 class TestFindMatchesRequiresPythonEdgeCases:
     """Cover the three permissive branches of
