@@ -66,6 +66,7 @@ import tarfile
 import tempfile
 import tomllib as _toml_loader
 import zipfile
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -460,7 +461,9 @@ def _resolve_build_backend(source_root: Path) -> tuple[str, list[str] | None]:
 # ---------------------------------------------------------------------------
 
 
-def _build_metadata_in_isolated_env(source_root: Path, metadata_dir: Path) -> Path:
+def _build_metadata_in_isolated_env(
+    source_root: Path, metadata_dir: Path, *, quiet: bool = False
+) -> Path:
     """Build the project's ``.dist-info`` in a throwaway PEP 517 venv.
 
     Returns the on-disk path to the produced ``.dist-info`` directory
@@ -484,11 +487,19 @@ def _build_metadata_in_isolated_env(source_root: Path, metadata_dir: Path) -> Pa
     :mod:`build` is imported lazily so wheel-only resolves never pay
     the import cost.
     """
+    from pipenv.patched.pip._vendor.pyproject_hooks import (
+        default_subprocess_runner,
+        quiet_subprocess_runner,
+    )
     from pipenv.vendor.build import ProjectBuilder
     from pipenv.vendor.build.env import DefaultIsolatedEnv
 
     with DefaultIsolatedEnv() as env:
-        builder = ProjectBuilder.from_isolated_env(env, str(source_root))
+        builder = ProjectBuilder.from_isolated_env(
+            env,
+            str(source_root),
+            runner=quiet_subprocess_runner if quiet else default_subprocess_runner,
+        )
         env.install(builder.build_system_requires)
         # ``get_requires_for_build`` accepts ``"sdist"`` or ``"wheel"``;
         # metadata extraction shares the wheel-build dependency set in
@@ -502,6 +513,8 @@ def _run_prepare_metadata(
     backend: str,
     backend_path: list[str] | None,
     metadata_dir: Path,
+    *,
+    quiet: bool = False,
 ) -> CoreMetadata:
     """Drive PEP 517 ``prepare_metadata_for_build_wheel`` in an isolated env.
 
@@ -535,7 +548,14 @@ def _run_prepare_metadata(
     # worker that outlives this function (e.g. on timeout) will be
     # reaped automatically when the process exits.
     try:
-        future = pool.submit(_build_metadata_in_isolated_env, source_root, metadata_dir)
+        # Name discovery reports one actionable error instead of printing
+        # a backend traceback. Keep normal resolver diagnostics unchanged.
+        build = (
+            partial(_build_metadata_in_isolated_env, quiet=True)
+            if quiet
+            else _build_metadata_in_isolated_env
+        )
+        future = pool.submit(build, source_root, metadata_dir)
         try:
             dist_info_path = future.result(timeout=_BUILD_TIMEOUT_SECONDS)
         except concurrent.futures.TimeoutError as exc:

@@ -1429,79 +1429,96 @@ def determine_vcs_revision_hash(
         return revision
 
 
+class PackageNameError(ValueError):
+    """An unnamed install target could not supply its project name."""
+
+
+def _source_package_name(path, package, allow_build):
+    """Try static metadata before asking the backend, while the source still exists."""
+    from pipenv.resolver.direct_refs import (
+        DirectRefError,
+        build_source_name,
+        is_hash_fragment,
+    )
+    from pipenv.resolver.pure_python_metadata import MetadataFetchError
+
+    link = package.link
+    source = Path(path)
+    subdirectory = unquote(link.subdirectory_fragment or "")
+    try:
+        if source.is_dir():
+            if subdirectory:
+                root = source.resolve()
+                source = root / subdirectory
+                if not source.resolve().is_relative_to(root) or not source.is_dir():
+                    raise DirectRefError(f"invalid subdirectory {subdirectory!r}")
+            name = find_package_name_from_directory(str(source))
+        elif path.endswith(".whl"):
+            return find_package_name_from_zipfile(path)
+        elif path.endswith(".zip"):
+            name = find_package_name_from_zipfile(path, subdirectory)
+        elif path.endswith((".tar.gz", ".tar.bz2", ".tgz", ".tar", ".tar.xz")):
+            name = find_package_name_from_tarball(path, subdirectory)
+        else:
+            return None
+        if name or not allow_build:
+            return name
+        return build_source_name(source, link.url, subdirectory)
+    except (
+        DirectRefError,
+        MetadataFetchError,
+        OSError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+    ) as exc:
+        url = _display_url(link)
+        fragments = [
+            part
+            for part in urlsplit(link.url).fragment.split("&")
+            if is_hash_fragment(part) or part.startswith("subdirectory=")
+        ]
+        if fragments:
+            url += "#" + "&".join(fragments)
+        location = ensure_path_is_relative(link.file_path) if link.is_file else url
+        editable = "-e " if package.editable else ""
+        raise PackageNameError(
+            f"Could not determine the package name of {location}: {exc}\n"
+            f'Name it explicitly: pipenv install {editable}"NAME @ {url}"'
+        ) from exc
+
+
 @cache
-def determine_package_name(package: InstallRequirement):
-    req_name = None
+def determine_package_name(package: InstallRequirement, *, allow_build=False):
     if package.name:
-        req_name = package.name
-    elif "#egg=" in str(package):
-        req_name = str(package).split("#egg=")[1]
-        req_name = req_name.split("[")[0]
-    elif " @ " in str(package):
-        req_name = str(package).split("@ ")[0]
-        req_name = req_name.split("[")[0]
-    elif package.link and package.link.scheme in REMOTE_SCHEMES:
+        return package.name
+    link = package.link
+    if link and link.egg_fragment:
+        return link.egg_fragment
+    if " @ " in str(package):
+        return str(package).split("@ ")[0].split("[")[0]
+
+    req_name = None
+    if link and link.scheme in REMOTE_SCHEMES:
         from pipenv.patched.pip._internal.network.download import Downloader
         from pipenv.utils.unpack import unpack_url
 
-        try:  # Windows python 3.7 will sometimes raise PermissionError cleaning up
-            with TemporaryDirectory() as td:
-                cmd = get_pip_command()
-                options, _ = cmd.parser.parse_args([])
-                session = cmd._build_session(options)
+        with TemporaryDirectory() as td:
+            cmd = get_pip_command()
+            options, _ = cmd.parser.parse_args([])
+            with cmd._build_session(options) as session:
                 session.resume_retries = 5
                 local_file = unpack_url(
-                    link=package.link,
+                    link=link,
                     location=td,
                     download=Downloader(session, "off"),
                     verbosity=1,
                 )
-                if local_file.path.endswith(".whl") or local_file.path.endswith(".zip"):
-                    req_name = find_package_name_from_zipfile(
-                        local_file.path, package.link.subdirectory_fragment
-                    )
-                elif local_file.path.endswith(".tar.gz") or local_file.path.endswith(
-                    ".tar.bz2"
-                ):
-                    req_name = find_package_name_from_tarball(
-                        local_file.path, package.link.subdirectory_fragment
-                    )
-                else:
-                    req_name = find_package_name_from_directory(local_file.path)
-        except PermissionError:
-            pass  # Name discovery is best-effort for unreadable local paths.
-    elif package.link and package.link.scheme in [
-        "bzr+file",
-        "git+file",
-        "hg+file",
-        "svn+file",
-    ]:
-        parsed_url = urlparse(package.link.url)
-        repository_path = parsed_url.path
-        repository_path = repository_path.rsplit("@", 1)[
-            0
-        ]  # extract the actual directory path
-        repository_path = repository_path.split("#egg=")[0]
-        req_name = find_package_name_from_directory(repository_path)
-    elif package.link and package.link.scheme == "file":
-        if package.link.file_path.endswith(".whl") or package.link.file_path.endswith(
-            ".zip"
-        ):
-            req_name = find_package_name_from_zipfile(
-                package.link.file_path, package.link.subdirectory_fragment
-            )
-        elif package.link.file_path.endswith(
-            ".tar.gz"
-        ) or package.link.file_path.endswith(".tar.bz2"):
-            req_name = find_package_name_from_tarball(
-                package.link.file_path, package.link.subdirectory_fragment
-            )
-        else:
-            req_name = find_package_name_from_directory(package.link.file_path)
+            req_name = _source_package_name(local_file.path, package, allow_build)
+    elif link and link.scheme == "file":
+        req_name = _source_package_name(link.file_path, package, allow_build)
     if req_name:
         return req_name
-    else:
-        raise ValueError(f"Could not determine package name from {package}")
+    raise PackageNameError(f"Could not determine package name from {package}")
 
 
 def find_package_name_from_filename(filename, file):
