@@ -2620,9 +2620,10 @@ def import_requirements(
                         target = f"{name} @ {target}"
                     package_string = f"-e {target}"
                 else:
-                    package_string = unquote(
-                        redact_auth_from_url(package.original_link.url)
-                    )
+                    package_string = redact_auth_from_url(package.original_link.url)
+                    # Decoding a file URL can change the path: %23 is not a fragment.
+                    if package.original_link.scheme != "file":
+                        package_string = unquote(package_string)
             else:
                 package_string = str(package.req)
                 if package.markers:

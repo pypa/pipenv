@@ -143,6 +143,17 @@ def _split_fragment(url: str) -> tuple[str, str]:
     return url, ""
 
 
+def _split_path_fragment(path: str) -> tuple[str, str]:
+    """Split a fragment such as ``#egg=name`` from a local path.
+
+    Any other ``#`` is a part of the path, as in ``./demo #1/demo.whl``.
+    """
+    base, _, frag = path.rpartition("#")
+    if base and all(re.match(r"\s*[A-Za-z]\w*=", part) for part in frag.split("&")):
+        return base, frag
+    return path, ""
+
+
 def _parse_fragment(frag: str) -> tuple[str | None, tuple[str, ...], str | None]:
     """Parse ``egg=name[extras]&subdirectory=dir`` fragments.
 
@@ -341,7 +352,8 @@ def parse_direct_reference(line: str) -> DirectReference | None:
 
     # ---------------- Fallback: bare URL / path / editable ----------------
     body, marker = _split_marker(s)
-    base, frag = _split_fragment(body)
+    is_url = _URL_SCHEME_RE.match(body) or body.lower().startswith(tuple(_VCS_PREFIXES))
+    base, frag = _split_fragment(body) if is_url else _split_path_fragment(body)
     egg, egg_extras, subdirectory = _parse_fragment(frag)
 
     # Extras in the classic "loc[extra]" position (e.g. ``./demo[dev]``).
