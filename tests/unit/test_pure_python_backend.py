@@ -2843,3 +2843,108 @@ def test_release_without_a_file_for_this_platform_is_not_locked():
     )
     response = backend.resolve(_build_request({"alpha": "*"}))
     assert isinstance(response.result, ResolutionError)
+
+
+_NOT_REQUIRED = "not required without the extra"
+
+
+@pytest.mark.parametrize("kind", ["index", "direct", "unnamed"])
+@pytest.mark.parametrize("extra_first", [False, True])
+@pytest.mark.parametrize(
+    ("base_marker", "extra_marker", "expected"),
+    [
+        (None, "sys_platform == 'win32'", None),
+        ("sys_platform == 'win32'", None, None),
+        (
+            "sys_platform == 'win32'",
+            "os_name == 'nt'",
+            {'sys_platform == "win32"', 'os_name == "nt"'},
+        ),
+        (_NOT_REQUIRED, "sys_platform == 'win32'", {'sys_platform == "win32"'}),
+    ],
+)
+def test_marker_covers_a_package_with_and_without_extras(
+    base_marker, extra_marker, expected, extra_first, kind
+):
+    """Both become one lock entry, which has to apply wherever one is needed."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from pipenv.patched.pip._vendor.packaging.markers import Marker
+    from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+    from pipenv.patched.pip._vendor.resolvelib.structs import RequirementInformation
+    from pipenv.resolver.backends.pure_python import PurePythonBackend
+    from pipenv.resolver.pure_python_requirement import Requirement
+
+    fast = frozenset({"fast"})
+    base = _wheel_candidate("pkg", "1.0")
+    with_extra = replace(base, extras=fast)
+
+    def row(marker, parent, extras=frozenset()):
+        requirement = Requirement(
+            name="pkg",
+            specifier=SpecifierSet(),
+            extras=extras,
+            marker=None,
+            source="transitive",
+            parent=parent.name,
+            introducing_marker=Marker(marker) if marker else None,
+        )
+        return RequirementInformation(requirement, parent)
+
+    # "pkg[fast]" requires the same version of "pkg".
+    base_rows = [row(None, with_extra)]
+    if base_marker != _NOT_REQUIRED:
+        base_rows.append(row(base_marker, _wheel_candidate("alpha", "1.0")))
+    extra_rows = [row(extra_marker, _wheel_candidate("beta", "1.0"), fast)]
+    entries = [
+        (("pkg", frozenset()), base, base_rows),
+        (("pkg", fast), with_extra, extra_rows),
+    ]
+    if extra_first:
+        entries.reverse()
+    direct_refs = {}
+    if kind == "direct":
+        direct_refs = {
+            identifier: SimpleNamespace(
+                vcs=None,
+                editable=False,
+                url="https://example.org/pkg-1.0.tar.gz",
+                path=None,
+                subdirectory=None,
+                hashes=("sha256:" + "0" * 64,),
+            )
+            for identifier, _, _ in entries
+        }
+    elif kind == "unnamed":
+        # The name then comes from the identifier.
+        entries = [
+            (identifier, mock.Mock(spec=["version"], version="1.0"), rows)
+            for identifier, _, rows in entries
+        ]
+    backend = PurePythonBackend(
+        cache=_FakeCache({(_INDEX, "pkg"): (base,)}),
+        fetcher=_FakeFetcher(),
+        session=mock.MagicMock(),
+        metadata_cache=mock.MagicMock(),
+    )
+    locked = backend._translate_mapping(
+        _FakeResult(
+            mapping={identifier: candidate for identifier, candidate, _ in entries},
+            criteria={
+                identifier: _FakeCriterion(rows) for identifier, _, rows in entries
+            },
+        ),
+        [_INDEX],
+        direct_refs=direct_refs,
+    )
+    assert {entry.name for entry in locked} == {"pkg"}
+    # A direct reference is merged here, other packages when the lock is written.
+    assert len(locked) == (1 if kind == "direct" else 2)
+    if kind == "direct":
+        assert locked[0].extras == ("fast",)
+    for entry in locked:
+        if expected is None:
+            assert entry.markers is None
+        else:
+            assert {m.strip("()") for m in entry.markers.split(" or ")} == expected
