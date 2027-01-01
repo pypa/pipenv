@@ -26,6 +26,28 @@ def test_atomic_write_replaces_target(tmp_path, binary, existing):
     assert list(tmp_path.iterdir()) == [target]
 
 
+def test_atomic_write_follows_symlink(tmp_path):
+    shared = tmp_path / "shared"
+    project = tmp_path / "project"
+    shared.mkdir()
+    project.mkdir()
+    target = shared / "Pipfile.lock"
+    target.write_bytes(OLD_LOCK)
+    link = project / "Pipfile.lock"
+    try:
+        link.symlink_to(Path("..", "shared", "Pipfile.lock"))
+    except OSError:
+        pytest.skip("cannot create symlinks")
+
+    with atomic_open_for_write(link, binary=True) as stream:
+        stream.write(NEW_LOCK)
+
+    assert link.is_symlink()
+    assert target.read_bytes() == NEW_LOCK
+    assert list(project.iterdir()) == [link]
+    assert list(shared.iterdir()) == [target]
+
+
 @pytest.mark.parametrize("binary", [False, True])
 def test_atomic_write_preserves_target_on_replace_error(tmp_path, monkeypatch, binary):
     target = tmp_path / "Pipfile.lock"

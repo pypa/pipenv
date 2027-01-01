@@ -49,6 +49,7 @@ See ``docs/dev/initiative-d-inventory.md`` for the T_D.1 inventory.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from contextlib import contextmanager
 from json.decoder import JSONDecodeError
@@ -58,7 +59,7 @@ from tempfile import TemporaryDirectory
 from pipenv.utils import err, pipfile_models
 from pipenv.utils.dependencies import get_canonical_names
 from pipenv.utils.exceptions import LockfileCorruptException
-from pipenv.utils.locking import atomic_open_for_write
+from pipenv.utils.locking import atomic_open_for_write, resolve_write_target
 from pipenv.utils.pylock import (
     PylockError,
     PylockFile,
@@ -639,13 +640,26 @@ class Lockfile:
 
     def _write_pair(self, encoded, pylock):
         """Stage both formats before publishing and undo a failed second rename."""
-        target = Path(self.location)
-        output = pylock.path
-        with TemporaryDirectory(dir=target.parent) as directory:
+        target = resolve_write_target(Path(self.location))
+        output = resolve_write_target(pylock.path)
+        # The second rename would replace the lock that the first one published.
+        if os.path.realpath(target) == os.path.realpath(output):
+            raise PylockGenerationError(
+                f"{self.location} and {pylock.path} resolve to the same file: {output}. "
+                'With lock_format = "both", each lock needs its own file.'
+            )
+        # A rename needs the staged file on the same filesystem as its target.
+        with (
+            TemporaryDirectory(dir=target.parent) as directory,
+            TemporaryDirectory(dir=output.parent) as output_directory,
+        ):
             stage = Path(directory)
-            staged_json = stage / target.name
+            # Not target.name: a symlink can lead to any name, even the backup's.
+            staged_json = stage / "Pipfile.lock"
             json_bytes = self._write_json(staged_json, encoded)
-            staged_pylock = PylockFile(path=stage / output.name, data=pylock.data)
+            staged_pylock = PylockFile(
+                path=Path(output_directory) / output.name, data=pylock.data
+            )
             pylock_bytes = staged_pylock.write()
             PylockFile.from_path(staged_pylock.path).raise_for_malformed_fields()
 
@@ -666,8 +680,8 @@ class Lockfile:
                 raise
 
             if self.published is not None:
-                self.published[target] = json_bytes
-                self.published[output] = pylock_bytes
+                self.published[Path(self.location)] = json_bytes
+                self.published[pylock.path] = pylock_bytes
 
     # ---- derived accessors -----------------------------------------------
 

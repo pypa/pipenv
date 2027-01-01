@@ -133,6 +133,14 @@ def prepare_lockfile(
     return lockfile_section
 
 
+def resolve_write_target(path: Path) -> Path:
+    """Return the file to replace when writing to ``path``.
+
+    Replacing a symlink would leave the file that it points to unchanged.
+    """
+    return Path(os.path.realpath(path)) if path.is_symlink() else path
+
+
 @contextmanager
 def atomic_open_for_write(
     target, binary=False, newline=None, encoding=None
@@ -185,7 +193,7 @@ def atomic_open_for_write(
             writing some new text
     """
     # Convert target to Path object
-    target_path = Path(target)
+    target_path = resolve_write_target(Path(target))
 
     # Create mode string
     mode = "w+b" if binary else "w"
