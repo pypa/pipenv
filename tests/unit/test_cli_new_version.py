@@ -68,6 +68,21 @@ def test_new_dispatch_creates_project(monkeypatch, capsys, tmp_path):
     assert (tmp_path / "my-library" / "pyproject.toml").is_file()
 
 
+def test_new_from_subdirectory_creates_project_there(monkeypatch, tmp_path):
+    (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    services = tmp_path / "services"
+    services.mkdir()
+    monkeypatch.chdir(services)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "new", "--yes", "--app", "dashboard"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli()
+
+    assert exc_info.value.code == 0
+    assert (services / "dashboard" / "pyproject.toml").is_file()
+    assert not (tmp_path / "dashboard").exists()
+
+
 def test_version_help_renders():
     parser = build_parser()
     sub = _get_subparser(parser, "version")
@@ -147,6 +162,21 @@ def test_init_package_dispatches_to_package_init(monkeypatch, capsys, tmp_path):
         cli()
     assert exc_info.value.code == 0
     assert (tmp_path / "pyproject.toml").is_file()
+
+
+def test_init_package_from_subdirectory_writes_metadata_there(monkeypatch, tmp_path):
+    (tmp_path / "Pipfile").write_text("[packages]\n", encoding="utf-8")
+    services = tmp_path / "services"
+    services.mkdir()
+    monkeypatch.chdir(services)
+    monkeypatch.setattr(sys, "argv", ["pipenv", "init", "--package", "--yes"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli()
+
+    assert exc_info.value.code == 0
+    assert (services / "pyproject.toml").is_file()
+    assert not (tmp_path / "pyproject.toml").exists()
 
 
 def test_init_existing_flags_still_parse():
