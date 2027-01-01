@@ -405,9 +405,8 @@ tools = ["six"{}]
 
 
 @pytest.mark.update
-@pytest.mark.parametrize(
-    "backend, backtrack", [("pip", False), ("pure-python", False), ("pure-python", True)]
-)
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("backtrack", [False, True])
 def test_install_changes_shared_dependency(
     pipenv_instance_pypi, tmp_path, backend, monkeypatch, backtrack
 ):
@@ -415,15 +414,19 @@ def test_install_changes_shared_dependency(
 
     add_to_index(tmp_path, "shared", "2")
     add_to_index(tmp_path, "parent", "2", requires=["shared>=2"])
-    add_to_index(tmp_path, "bystander", "1", requires=["shared"])
+    add_to_index(tmp_path, "outer", "2", requires=["parent==2"])
+    add_to_index(tmp_path, "leaf", "1")
+    add_to_index(tmp_path, "bystander", "1", requires=["shared", "leaf"])
     with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
         add_to_index(tmp_path, "limit", "1")
-        result = p.pipenv(f"install --resolver {backend} parent bystander limit==1")
+        result = p.pipenv(f"install --resolver {backend} outer bystander limit==1")
         assert result.returncode == 0, result.stderr
 
         add_to_index(tmp_path, "shared", "1")
         add_to_index(tmp_path, "parent", "1", requires=["shared<2"])
-        add_to_index(tmp_path, "bystander", "2", requires=["shared"])
+        add_to_index(tmp_path, "outer", "1", requires=["parent==1"])
+        add_to_index(tmp_path, "leaf", "2")
+        add_to_index(tmp_path, "bystander", "2", requires=["shared", "leaf"])
         add_to_index(tmp_path, "newpkg", "1", requires=["shared<2"])
         if backtrack:
             # The subset chooses newpkg 2, which does not require shared.
@@ -433,8 +436,96 @@ def test_install_changes_shared_dependency(
         monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
         result = p.pipenv(f"install --resolver {backend} newpkg")
         assert result.returncode == 0, result.stderr
+        assert "Locking Failed!" not in result.stdout + result.stderr
+        assert "Resolution impossible" not in result.stderr
+        assert "outer" in result.stderr and "parent" in result.stderr
         locked = p.lockfile["default"]
+        assert locked["outer"]["version"] == "==1"
+        assert locked["leaf"]["version"] == "==1"
         assert locked["parent"]["version"] == "==1"
         assert locked["bystander"]["version"] == "==1"
         result = p.pipenv("run python -m pip check")
         assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_install_keeps_unrelated_transitive_pin(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "1")
+    add_to_index(tmp_path, "cap", "1", requires=["shared<3"])
+    add_to_index(tmp_path, "leaf", "1")
+    add_to_index(tmp_path, "other", "1", requires=["leaf"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv(f"install --resolver {backend} cap other")
+        assert result.returncode == 0, result.stderr
+        add_to_index(tmp_path, "shared", "2")
+        add_to_index(tmp_path, "shared", "3")
+        add_to_index(tmp_path, "leaf", "2")
+        add_to_index(tmp_path, "newpkg", "1", requires=["shared"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"install --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["shared"]["version"] == "==2"
+        assert locked["leaf"]["version"] == "==1"
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_keeps_extra_from_retained_parent(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "1", extras=["x"])
+    add_to_index(tmp_path, "parent", "1", requires=["shared[x]"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv(f"install --resolver {backend} parent")
+        assert result.returncode == 0, result.stderr
+        add_to_index(tmp_path, "parent", "2", requires=["shared"])
+        add_to_index(tmp_path, "helper", "1")
+        add_to_index(
+            tmp_path, "shared", "2", extras=["x"], requires=["helper; extra == 'x'"]
+        )
+        add_to_index(tmp_path, "newpkg", "1", requires=["shared>=2"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["parent"]["version"] == "==1"
+        assert locked["shared"]["version"] == "==2"
+        assert "helper" in locked
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_lock_only_releases_only_unavailable_pin(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "target", "1")
+    add_to_index(tmp_path, "leaf", "1")
+    add_to_index(tmp_path, "other", "1", requires=["leaf"])
+    unavailable = add_to_index(tmp_path, "removed", "1")
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv(f"install --resolver {backend} target other removed")
+        assert result.returncode == 0, result.stderr
+        unavailable.unlink()
+        add_to_index(tmp_path, "removed", "2")
+        add_to_index(tmp_path, "target", "1.5")
+        add_to_index(tmp_path, "target", "2")
+        add_to_index(tmp_path, "leaf", "2")
+        add_to_index(tmp_path, "other", "2", requires=["leaf"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --lock-only --resolver {backend} target==1.5")
+        assert result.returncode == 0, result.stderr
+        assert "Locking Failed!" not in result.stdout + result.stderr
+        assert "Also updating removed" in result.stderr
+        locked = p.lockfile["default"]
+        assert locked["removed"]["version"] == "==2"
+        assert locked["other"]["version"] == locked["leaf"]["version"] == "==1"
