@@ -299,3 +299,24 @@ def test_setuptools_package_keeps_its_metadata(tmp_path, monkeypatch, name, argv
 
     assert (tmp_path / "Pipfile").exists()
     assert not (tmp_path / "pyproject.toml").exists()
+
+
+@pytest.mark.parametrize(
+    ("url", "expanded"),
+    [
+        ("git@example.test:org/repo.git", "ssh://git@example.test/org/repo.git"),
+        ("git+git@example.test:org/repo.git", "ssh://git@example.test/org/repo.git"),
+        ("example.test:org/repo.git", "ssh://example.test/~/org/repo.git"),
+        ("ssh://git@example.test/org/repo.git", "ssh://git@example.test/org/repo.git"),
+    ],
+)
+@pytest.mark.parametrize(
+    "extra", [{}, {"ref": "v1"}, {"ref": "v1", "subdirectory": "src", "editable": True}]
+)
+def test_git_ssh_shorthand_round_trip(root, url, expanded, extra):
+    data = {"packages": {"pkg": {"git": url, **extra}}}
+
+    text = write_manifest(tomlkit.document(), data, root)
+
+    entry = read_manifest(tomlkit.parse(text))["packages"]["pkg"]
+    assert entry == {"git": expanded, **extra}

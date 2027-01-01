@@ -127,6 +127,8 @@ def default_lock_format(project):
 
 
 def _entry_from_requirement(req):
+    from pipenv.utils.dependencies import _split_vcs_path_ref
+
     version = str(req.specifier) or "*"
     entry = {}
     if req.url:
@@ -139,9 +141,14 @@ def _entry_from_requirement(req):
                         "Unsupported VCS URL fragment in pyproject.toml"
                     )
                 entry["subdirectory"] = fragment.split("=", 1)[1]
-            if "@" in url.partition("://")[2].partition("/")[2]:
-                url, entry["ref"] = url.rsplit("@", 1)
-            entry[kind] = url
+            # Like pip, look for the ref in the path only, not in the query.
+            url, separator, query = url.partition("?")
+            scheme, scheme_end, location = url.partition("://")
+            host, slash, path = location.partition("/")
+            path, ref = _split_vcs_path_ref(slash + path)
+            if ref:
+                entry["ref"] = ref
+            entry[kind] = scheme + scheme_end + host + path + separator + query
         else:
             entry["file"] = req.url
     else:
@@ -621,6 +628,22 @@ def _python_spec(requires):
     return ">=" + version if version[0].isdigit() else version
 
 
+def pop_vcs_url(spec):
+    """Remove the VCS keys of a Pipfile entry and return them as one URL.
+
+    An explicit ref replaces one in the URL, and the git SSH shorthand gets a
+    scheme: in ``git+git@host:path@ref`` the ref cannot be told apart.
+    """
+    from pipenv.utils.dependencies import _vcs_url_with_ref, _vcs_url_with_subdirectory
+
+    for vcs in ("git", "hg", "svn", "bzr"):
+        if vcs in spec:
+            url = _vcs_url_with_ref(vcs, spec.pop(vcs), spec.pop("ref", ""))
+            url = _vcs_url_with_subdirectory(url, spec.pop("subdirectory", ""))
+            return url if url.startswith(f"{vcs}+") else f"{vcs}+{url}"
+    return None
+
+
 def _render(name, spec):
     from pipenv.utils.dependencies import requirement_from_pipfile
 
@@ -631,16 +654,7 @@ def _render(name, spec):
     extra = {k: v for k, v in spec.items() if k not in standard}
     line = requirement_from_pipfile(name, standard)
     url = extra.pop("file", None)
-    for vcs in ("git", "hg", "svn", "bzr"):
-        if vcs in extra:
-            url = extra.pop(vcs)
-            if not url.startswith(vcs + "+"):
-                url = vcs + "+" + url
-            if "ref" in extra:
-                url += "@" + extra.pop("ref")
-            if "subdirectory" in extra:
-                url += "#subdirectory=" + extra.pop("subdirectory")
-            break
+    url = pop_vcs_url(extra) or url
     if url:
         suffix = (
             "[" + ",".join(standard["extras"]) + "]" if standard.get("extras") else ""

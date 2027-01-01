@@ -15,6 +15,7 @@ from pipenv.utils import console
 from pipenv.utils.dependencies import COMPARE_OP
 from pipenv.utils.project_formats import (
     optional_dependency_refs,
+    pop_vcs_url,
     read_manifest,
     read_optional_dependencies,
     write_manifest,
@@ -71,6 +72,8 @@ def _comparable(entry):
         spec["markers"] = Marker(spec["markers"])
     if "extras" in spec:
         spec["extras"] = sorted(spec["extras"])
+    if vcs_url := pop_vcs_url(spec):
+        spec["vcs_url"] = vcs_url
     return spec
 
 
