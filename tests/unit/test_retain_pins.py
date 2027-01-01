@@ -1,0 +1,53 @@
+from pipenv.exceptions import ResolutionFailure
+from pipenv.routines import update
+
+
+def _resolver(names, rejected, calls):
+    def resolve(packages, constraints):
+        calls.append(constraints)
+        if rejected & constraints.keys():
+            raise ResolutionFailure("conflict")
+        return {name: constraints.get(name, {"version": "==2"}) for name in names}
+
+    return resolve
+
+
+def _retain(names, rejected):
+    calls = []
+    result = update._retain_pins(
+        _resolver(names, rejected, calls),
+        dict.fromkeys(names, "*"),
+        {name: {"version": "==2"} for name in names},
+        {},
+        {name: {"version": "==1"} for name in names},
+    )
+    return {name for name in names if result[name]["version"] == "==1"}, len(calls)
+
+
+def test_only_rejected_pin_is_released():
+    names = [f"p{number:02}" for number in range(50)]
+    kept, calls = _retain(names, {"p20"})
+    assert kept == set(names) - {"p20"}
+    assert calls < update._MAX_RETAIN_ATTEMPTS
+
+
+def test_attempts_are_limited(capsys):
+    names = [f"p{number:03}" for number in range(200)]
+    rejected = set(names[1::5])
+    kept, calls = _retain(names, rejected)
+    assert calls == update._MAX_RETAIN_ATTEMPTS
+    # What was accepted before the limit stays.
+    assert kept
+    assert not kept & rejected
+    assert "Not trying to keep the rest" in capsys.readouterr().err
+
+
+def test_explicit_names_include_vcs_arguments():
+    requested = {
+        "My_Package": {"git": "https://example.com/repo.git"},
+        "parent": {"my-package": "*"},
+    }
+    args = ["-e git+https://example.com/repo.git#egg=my-package"]
+    names = update._get_explicit_names(args, requested)
+    assert "my-package" in names
+    assert "parent" not in names

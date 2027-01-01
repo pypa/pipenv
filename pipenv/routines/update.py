@@ -941,35 +941,101 @@ def _process_package_args(
             }
 
 
+# Each rejected group costs two more resolutions, so many conflicts could
+# otherwise keep a large project resolving for a very long time.
+_MAX_RETAIN_ATTEMPTS = 32
+
+
 def _retain_pins(resolve, packages, resolution, fixed, preferred):
     """Keep compatible pins without making transitive dependencies into roots.
 
     Try all preferences together. Split a rejected group so one conflict
     cannot release unrelated pins. Every successful solve includes all pins
     accepted so far. The original resolution is always a valid fallback.
+
+    A preference is either a ``version``, passed as a constraint, or the
+    ``ref`` of a VCS entry in ``packages``, which a constraint cannot express.
     """
     # If two preferences cannot coexist, try the direct dependency first.
     direct = {canonicalize_name(name) for name in packages}
     pending = [sorted(preferred, key=lambda name: (name not in direct, name))]
+    refs = {}
+    attempts = 0
     while pending:
         names = pending.pop()
         trial = {name: preferred[name] for name in names}
+        trial_refs = {name: pin for name, pin in trial.items() if "ref" in pin}
+        versions = {name: pin for name, pin in trial.items() if "ref" not in pin}
         current = {canonicalize_name(k): v for k, v in resolution.items() if v}
         if any(
-            name in current and current[name].get("version") != pin["version"]
+            name in current and current[name].get(field) != value
             for name, pin in trial.items()
+            for field, value in pin.items()
         ):
+            if attempts == _MAX_RETAIN_ATTEMPTS:
+                err.print(
+                    "Too many locked versions conflict. Not trying to keep the rest.",
+                    style="yellow",
+                )
+                break
+            if not attempts:
+                # The output of the attempts is hidden, and they can take a while.
+                err.print("Trying to keep the other locked versions...")
+            attempts += 1
+            pinned = {**refs, **trial_refs}
+            trial_packages = {
+                name: {**spec, **pinned[canonicalize_name(name)]}
+                if canonicalize_name(name) in pinned
+                else spec
+                for name, spec in packages.items()
+            }
             try:
                 # A rejected preference is expected during backtracking.
                 with console.capture(), err.capture():
-                    resolution = resolve(packages, {**fixed, **trial})
+                    resolution = resolve(trial_packages, {**fixed, **versions})
             except ResolutionFailure:
                 if len(names) > 1:
                     mid = len(names) // 2
                     pending.extend((names[mid:], names[:mid]))
                 continue
-        fixed.update(trial)
+        fixed.update(versions)
+        refs.update(trial_refs)
     return resolution
+
+
+def _get_preferred_pins(packages, old, skip):
+    """Exact versions and VCS commits of the lock entries to keep if possible."""
+    specs = {canonicalize_name(name): spec for name, spec in packages.items()}
+    preferred = {}
+    for name, pin in old.items():
+        if name in skip:
+            continue
+        vcs = next((key for key in VCS_LIST if key in pin), None)
+        if vcs:
+            # Only the manifest entry can carry the commit, and only if it still
+            # points to the same repository.
+            spec = specs.get(name)
+            if pin.get("ref") and isinstance(spec, Mapping) and spec.get(vcs) == pin[vcs]:
+                preferred[name] = {"ref": pin["ref"]}
+        elif is_exact_version(pin.get("version")):
+            preferred[name] = {"version": pin["version"]}
+    return preferred
+
+
+def _get_explicit_names(package_args, requested):
+    """Canonical names of the packages that the user asked to change."""
+    if not package_args:
+        return {canonicalize_name(name) for name in requested}
+    names = {_requirement_name(arg) for arg in package_args}
+    for name, entry in requested.items():
+        # An argument such as ``-e git+https://...`` does not start with the name.
+        if isinstance(entry, Mapping) and any(
+            entry.get(vcs) and entry[vcs] in arg
+            for vcs in VCS_LIST
+            for arg in package_args
+        ):
+            names.add(canonicalize_name(name))
+    return names
 
 
 def _resolve_and_update_lockfile(
@@ -1047,8 +1113,14 @@ def _resolve_and_update_lockfile(
     pins = {canonicalize_name(k): v for k, v in full_lock_resolution.items() if v}
     # A different release can have dependencies absent from the subset.
     # A changed transitive dependency can also inherit extras or constraints
-    # from a retained parent. A simple direct upgrade needs neither retry.
-    roots = {canonicalize_name(name) for name in requested_packages[pipfile_category]}
+    # from a retained parent. A simple direct upgrade needs neither retry: the
+    # parents of a named package are requested too. Those of an edited manifest
+    # entry are not, so its own change has to be checked as well.
+    roots = (
+        {canonicalize_name(name) for name in requested_packages[pipfile_category]}
+        if package_args
+        else set()
+    )
     different = any(
         entry
         and entry.get("version") != pins.get(canonicalize_name(name), {}).get("version")
@@ -1071,22 +1143,19 @@ def _resolve_and_update_lockfile(
         fixed.update(
             {canonicalize_name(k): v for k, v in (resolved_default_deps or {}).items()}
         )
-        preferred = {
-            name: {"version": pin["version"]}
-            for name, pin in old.items()
-            if name not in requested
-            and name not in fixed
-            and is_exact_version(pin.get("version"))
-        }
+        preferred = _get_preferred_pins(complete_packages, old, requested | fixed.keys())
         result = _retain_pins(
             resolve, complete_packages, full_lock_resolution, fixed, preferred
         )
         final = {canonicalize_name(k): v for k, v in result.items() if v}
-        explicit = {_requirement_name(arg) for arg in package_args} or roots
+        explicit = _get_explicit_names(package_args, requested_packages[pipfile_category])
         changed = sorted(
             name
             for name in old.keys() - explicit
-            if name not in final or final[name].get("version") != old[name].get("version")
+            if name not in final
+            or any(
+                final[name].get(key) != old[name].get(key) for key in ("version", "ref")
+            )
         )
         if changed:
             err.print(
