@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 import pytest
 
 from pipenv.utils.processes import subprocess_run
+from pipenv.utils.pylock import PylockFile
 from pipenv.utils.shell import temp_environ
 from pipenv.utils.virtualenv import virtualenv_scripts_dir
 
@@ -223,6 +224,20 @@ def test_extras_install(pipenv_instance_file_pypi):
         assert "idna" in p.lockfile["default"]
         assert "urllib3" in p.lockfile["default"]
         assert "pysocks" in p.lockfile["default"]
+
+
+@pytest.mark.extras
+@pytest.mark.install
+def test_extras_install_in_new_project(pipenv_instance_file_pypi):
+    """The packages of an extra are locked with pyproject.toml, too."""
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        c = p.pipenv(f"install requests[socks]==2.19.1 --pypi-mirror {p.index_url}")
+        assert c.returncode == 0, c.stderr
+
+        pylock = PylockFile.from_path(Path(p.path) / "pylock.toml")
+        assert "pysocks" in [package["name"] for package in pylock.packages]
+        c = p.pipenv('run python -c "import socks"')
+        assert c.returncode == 0, c.stderr
 
 
 @pytest.mark.pin
