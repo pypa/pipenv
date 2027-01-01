@@ -654,7 +654,8 @@ class Lockfile:
             TemporaryDirectory(dir=output.parent) as output_directory,
         ):
             stage = Path(directory)
-            staged_json = stage / target.name
+            # Not target.name: a symlink can lead to any name, even the backup's.
+            staged_json = stage / "Pipfile.lock"
             json_bytes = self._write_json(staged_json, encoded)
             staged_pylock = PylockFile(
                 path=Path(output_directory) / output.name, data=pylock.data

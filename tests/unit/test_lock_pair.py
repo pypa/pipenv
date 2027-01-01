@@ -114,6 +114,22 @@ def test_pair_write_follows_symlinks(linked_pair):
     assert PylockFile.from_path(pylock_target).data["created-by"] == "pipenv"
 
 
+def test_pair_write_follows_symlink_to_backup_name(linked_pair):
+    # The staged lock must not share a path with the backup of the old one.
+    json_link, pylock_link = linked_pair
+    target = linked_pair[json_link].rename(linked_pair[json_link].with_name("original"))
+    json_link.unlink()
+    json_link.symlink_to(target)
+    project = Project(chdir=False)
+    candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
+
+    project.lockfile.write(candidate)
+
+    assert json_link.is_symlink()
+    assert json.loads(target.read_bytes())["_meta"] == candidate["_meta"]
+    assert PylockFile.from_path(linked_pair[pylock_link]).data["created-by"] == "pipenv"
+
+
 def test_failed_second_rename_preserves_symlinks(linked_pair, monkeypatch):
     project = Project(chdir=False)
     candidate = {"_meta": project.lockfile.meta(), "default": {}, "develop": {}}
