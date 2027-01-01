@@ -8,3 +8,4 @@ resolution instead of an internal error.
 Direct upgrades account for constraints enabled by a retained package's extras.
 An edited VCS commit in a category left untouched by an upgrade keeps the lock
 out of date until that category is locked again.
+Checking a Git commit tolerates unrelated tags with non-UTF-8 names (#7238).

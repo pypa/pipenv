@@ -884,6 +884,9 @@ def test_install_accepts_a_locked_tag_that_looks_like_a_commit(
         )
         result = p.pipenv(f"lock --resolver {backend}")
         assert result.returncode == 0, result.stderr
+        if sys.platform.startswith("linux"):
+            # An unrelated ref can contain bytes that are invalid in UTF-8.
+            git("tag", b"caf\xe9")
         result = p.pipenv(f"install --resolver {backend} newpkg")
         assert result.returncode == 0, result.stderr
         assert "out of date" not in result.stderr

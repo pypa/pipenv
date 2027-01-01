@@ -521,6 +521,8 @@ def _list_git_refs(url):
         result = subprocess_run(
             ["git", "ls-remote", "--", url],
             env={"GIT_TERMINAL_PROMPT": "0"},
+            # Git ref names can contain arbitrary non-UTF-8 bytes.
+            errors="surrogateescape",
             stdin=subprocess.DEVNULL,
             timeout=30,
         )
