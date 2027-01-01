@@ -582,9 +582,10 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
             elif is_table and not is_default_pin and _is_commit(entry.get("ref")):
                 locked_ref = locked[key].get("ref")
                 resolved_ref = (resolved.get(key) or {}).get("ref")
-                # An untouched category has no resolution to compare with.
+                # An untouched category has no resolution to compare with. In others,
+                # a branch with a hexadecimal name can have moved since it was locked.
                 if (
-                    resolved_ref != locked_ref
+                    resolved_ref != locked_ref and not _can_retain_vcs_ref(entry)
                     if resolved_ref
                     else _is_edited_commit(entry, locked_ref)
                 ):

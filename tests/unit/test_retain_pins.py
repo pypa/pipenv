@@ -117,3 +117,20 @@ def test_only_a_full_hash_is_certain_without_the_repository(monkeypatch, tmp_pat
     assert update._list_git_refs(entry["git"]) is None
     assert not update._is_edited_commit({**entry, "ref": "20240101"}, "a" * 40)
     assert update._is_edited_commit({**entry, "ref": "b" * 40}, "a" * 40)
+
+
+def test_moved_branch_with_a_hexadecimal_name_is_not_an_edit(monkeypatch):
+    monkeypatch.setattr(
+        update, "_list_git_refs", lambda url: {"refs/heads/deadbeef": "b" * 40}
+    )
+    url = "https://example.com/repo.git"
+    locked = {"pkg": {"git": url, "ref": "a" * 40}}
+    resolved = {"pkg": {"git": url, "ref": "b" * 40}}
+
+    def unlocked(ref):
+        return update._get_unlocked_entries(
+            None, {"Pkg": {"git": url, "ref": ref}}, locked, default={}, resolved=resolved
+        )
+
+    assert not unlocked("deadbeef")
+    assert unlocked("b" * 8) == unlocked("b" * 40) == {"Pkg"}

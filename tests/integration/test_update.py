@@ -940,3 +940,33 @@ def test_upgrade_without_environment_keeps_retained_parents_dependency(
         assert result.returncode == 0, result.stderr
         assert p.lockfile["default"]["parent"]["version"] == "==2"
         assert "shared" not in p.lockfile["default"]
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_install_accepts_a_moved_branch_that_looks_like_a_commit(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    repo, git = _make_vcs_dependency(tmp_path)
+    git("branch", "-m", "deadbeef")
+    first = git("rev-parse", "HEAD")
+    index = tmp_path / "index"
+    add_to_index(index, "newpkg", "1")
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        pipfile = Path(p.pipfile_path)
+        entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "deadbeef"}}'
+        pipfile.write_text(
+            pipfile.read_text().replace("[packages]", f"[packages]\n{entry}")
+        )
+        result = p.pipenv(f"lock --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+        git("commit", "--allow-empty", "-m", "second")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        # Nothing else changes, so only newpkg is added to the lock.
+        result = p.pipenv(f"install --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["default"]["gitdep"]["ref"] == first
+        assert "out of date" not in result.stderr
+        assert p.pipenv("verify").returncode == 0
