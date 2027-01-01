@@ -139,9 +139,11 @@ def _entry_from_requirement(req):
                         "Unsupported VCS URL fragment in pyproject.toml"
                     )
                 entry["subdirectory"] = fragment.split("=", 1)[1]
+            # Like pip, look for the ref in the path only, not in the query.
+            url, separator, query = url.partition("?")
             if "@" in url.partition("://")[2].partition("/")[2]:
                 url, entry["ref"] = url.rsplit("@", 1)
-            entry[kind] = url
+            entry[kind] = url + separator + query
         else:
             entry["file"] = req.url
     else:

@@ -5,6 +5,7 @@ import pytest
 from pipenv.exceptions import PipenvUsageError
 from pipenv.project import Project
 from pipenv.routines.migrate import migrate
+from pipenv.utils.project_formats import read_manifest, write_manifest
 from pipenv.utils.pylock import PylockFile
 from pipenv.vendor import tomlkit
 
@@ -220,4 +221,24 @@ def test_migrate_git_ref_in_url(root, entry, expected):
     manifest = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert manifest["project"]["dependencies"] == [
         f"pkg @ git+https://example.test/{expected}"
+    ]
+
+
+@pytest.mark.parametrize("query", ["project=one", "user=me@example.test"])
+def test_migrate_git_url_with_query(root, query):
+    url = f"https://example.test/repo.git?{query}"
+    (root / "Pipfile").write_text(
+        f'[packages]\npkg = {{git = "{url}", ref = "v1"}}\n', encoding="utf-8"
+    )
+
+    migrate(Project(chdir=False))
+
+    doc = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
+    data = read_manifest(doc)
+    assert data["packages"]["pkg"] == {"git": url, "ref": "v1"}
+
+    data["packages"]["pkg"]["ref"] = "v2"
+    updated = tomlkit.parse(write_manifest(doc, data, root))
+    assert updated["project"]["dependencies"] == [
+        f"pkg @ git+https://example.test/repo.git@v2?{query}"
     ]
