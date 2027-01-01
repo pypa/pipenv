@@ -104,7 +104,7 @@ class PackageDAG:
         }
 
     @classmethod
-    def from_pkgs(cls, pkgs, *, explicit_extras=False):
+    def from_pkgs(cls, pkgs, *, explicit_extras=False, root_extras=None):
         packages = {}
         requirements = {}
         provided_extras = {}
@@ -131,7 +131,12 @@ class PackageDAG:
 
         edges = {pkg: [] for pkg in packages.values()}
         optional = defaultdict(list)
-        pending = []
+        # Extras selected by the manifest have no incoming requirement edge.
+        pending = [
+            replace(packages[key], extras=frozenset(map(canonicalize_name, extras)))
+            for key, extras in (root_extras or {}).items()
+            if key in packages
+        ]
         for key, pkg in packages.items():
             for raw in requirements[key]:
                 try:

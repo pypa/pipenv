@@ -828,3 +828,42 @@ def test_upgrade_keeps_compatible_packages_if_the_environment_is_outdated(
         assert "Also locking" not in c.stderr
         assert p.lockfile["default"]["newshared"]["version"] == "==2.1"
         assert p.lockfile["default"]["newparent"]["version"] == "==2.0"
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("direct_extra", [True, False])
+def test_install_respects_direct_requirements(
+    pipenv_instance_pypi, tmp_path, monkeypatch, direct_extra
+):
+    add_to_index(tmp_path, "shared", "1.0")
+    if direct_extra:
+        add_to_index(
+            tmp_path, "parent", "1.0", requires=["shared<2; extra == 'x'"], extras=["x"]
+        )
+    else:
+        add_to_index(tmp_path, "middle", "1.0", requires=["shared<2"])
+        add_to_index(tmp_path, "bridge", "1.0", requires=["middle"])
+        add_to_index(tmp_path, "parent", "1.0", requires=["bridge"])
+        add_to_index(tmp_path, "rootpkg", "1.0", requires=["parent"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv("install parent[x]" if direct_extra else "install rootpkg")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["default"]["shared"]["version"] == "==1.0"
+
+        add_to_index(tmp_path, "shared", "2.0")
+        add_to_index(tmp_path, "parent", "2.0", requires=["shared>=2"], extras=["x"])
+        if not direct_extra:
+            add_to_index(tmp_path, "rootpkg", "2.0", requires=["parent"])
+        add_to_index(tmp_path, "newpkg", "1.0", requires=["shared>=2"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cache"))
+        result = p.pipenv("install newpkg")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["shared"]["version"] == "==2.0"
+        assert locked["parent"]["version"] == "==2.0"
+        if direct_extra:
+            assert locked["parent"]["extras"] == ["x"]
+        else:
+            assert locked["rootpkg"]["version"] == "==1.0"
+            assert "bridge" not in locked
+            assert "middle" not in locked

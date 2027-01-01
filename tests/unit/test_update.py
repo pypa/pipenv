@@ -1003,13 +1003,10 @@ def _upgrade_new_package(names, closures, reverse_deps, locked, installed=None):
     """Add "new" to a lock of version 1. The full resolution has version 2 of ``names``."""
     resolution = {name: {"version": "==2", "hashes": ["sha256:2"]} for name in names}
     project = _make_project()
-    project.environment.reverse_dependencies.return_value = {
-        name.title(): {"installed": version}
-        for name, version in {
-            **dict.fromkeys((*locked, "manual"), "1.0"),
-            "broken": None,  # No version in the metadata.
-            **(installed or {}),
-        }.items()
+    installed = {
+        **dict.fromkeys((*locked, "manual"), "1.0"),
+        "broken": None,
+        **(installed or {}),
     }
     complete = project.pipfile.get_section.return_value = {"new": "*", "parent": "*"}
     lockfile = {"default": {name: {"version": "==1"} for name in locked}}
@@ -1034,6 +1031,7 @@ def _upgrade_new_package(names, closures, reverse_deps, locked, installed=None):
             package_args=["new"],
             lockfile=lockfile,
             reverse_deps=reverse_deps,
+            installed=installed,
         )
     versions = {name: pin["version"] for name, pin in lockfile["default"].items()}
     return versions, [call.args[0] for call in resolver.call_args_list]
@@ -1114,3 +1112,26 @@ def test_incompatible_package_outside_the_lock_is_ignored():
         ["shared"],
     )
     assert len(resolved) == 2
+
+
+def test_cleanup_keeps_the_chain_reachable_from_an_unchanged_pin():
+    original = {
+        "default": {
+            name: {"version": "==1"} for name in ("root", "middle", "leaf", "a", "b")
+        }
+    }
+    lockfile = {"default": original["default"].copy()}
+    _clean_unused_dependencies(
+        _make_project(),
+        lockfile,
+        "default",
+        {"root": {"version": "==2"}},
+        original,
+        {
+            "middle": {("root", "Any")},
+            "leaf": {("middle", "Any")},
+            "a": {("b", "Any")},
+            "b": {("a", "Any")},
+        },
+    )
+    assert set(lockfile["default"]) == {"root", "middle", "leaf"}

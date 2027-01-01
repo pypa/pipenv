@@ -111,6 +111,7 @@ class TestResolveAndUpdateLockfileSignature:
             "lockfile",
             "resolved_default_deps",
             "reverse_deps",
+            "installed",
         ]
         # Everything after ctx is keyword-only.
         for name in params[2:]:

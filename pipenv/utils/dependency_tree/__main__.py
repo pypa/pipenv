@@ -13,6 +13,7 @@ def main():
         "mode", choices=("ascii", "unicode", "json", "json-tree", "dependents")
     )
     parser.add_argument("--reverse", action="store_true")
+    parser.add_argument("--root-extras", type=json.loads)
     args = parser.parse_args()
 
     # Capture the project paths before making Pipenv's own installation visible.
@@ -22,7 +23,9 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from pipenv.utils.dependency_tree import PackageDAG
 
-    tree = PackageDAG.from_pkgs(distributions(path=paths), explicit_extras=True)
+    tree = PackageDAG.from_pkgs(
+        distributions(path=paths), explicit_extras=True, root_extras=args.root_extras
+    )
     if args.mode == "dependents":
         print(json.dumps(tree.dependents()))
         return

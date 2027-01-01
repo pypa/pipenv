@@ -944,18 +944,45 @@ def _process_package_args(
             }
 
 
-def _get_installed_as_locked(project, locked):
-    """Names in ``locked`` that the environment has at the locked version."""
-    installed = {
-        canonicalize_name(name): canonicalize_version(package["installed"] or "")
-        for name, package in project.environment.reverse_dependencies().items()
+def _installed_requirements(project, locked, reverse_deps):
+    """Read direct constraints and installed versions using the project's Python."""
+    extras = {
+        canonicalize_name(name): entry["extras"]
+        for name, entry in locked.items()
+        if isinstance(entry, Mapping) and entry.get("extras")
     }
+    if not reverse_deps and not extras:
+        return {}, {}
+    cmd = graph_command(project.venv_locator.python(), "json")
+    if extras:
+        cmd.extend(["--root-extras", json.dumps(extras)])
+    result = run_command(cmd, is_verbose=project.s.is_verbose())
+    try:
+        graph = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise JSONParseError(result.stdout, result.stderr) from exc
+
+    installed = {}
+    parents = defaultdict(set)
+    for node in graph:
+        package = node["package"]
+        name = package["key"]
+        installed[name] = package["installed_version"]
+        for dep in node["dependencies"]:
+            if dep["key"] != name and dep["installed_version"] != "?":
+                parents[dep["key"]].add((name, dep["required_version"]))
+    return parents, installed
+
+
+def _get_installed_as_locked(installed, locked):
+    """Names in ``locked`` that the environment has at the locked version."""
     return {
         canonicalize_name(name)
         for name, entry in locked.items()
         if isinstance(entry, Mapping)
-        and canonicalize_version(entry.get("version", "").removeprefix("=="))
-        == installed.get(canonicalize_name(name))
+        and entry.get("version")
+        and canonicalize_version(entry["version"].removeprefix("=="))
+        == canonicalize_version(installed.get(canonicalize_name(name)) or "")
     }
 
 
@@ -969,11 +996,18 @@ def _get_outgrown_dependents(resolution, requested, locked, reverse_deps):
     for name in requested & resolution.keys():
         version = resolution[name].get("version", "").removeprefix("==")
         conflicts = check_version_conflicts(name, version, reverse_deps, locked)
-        for dependent in conflicts & locked:
-            outgrown.add(dependent)
-            if dependent not in resolution:
-                outgrown.update(parent for parent, _ in reverse_deps.get(dependent, ()))
-    return (outgrown & locked & resolution.keys()) - requested
+        outgrown.update(conflicts & locked)
+
+    # Follow dropped dependencies only as far as the first surviving parent
+    # on each path. Its own parents may still accept its replacement.
+    pending = list(outgrown - resolution.keys())
+    while pending:
+        for parent, _ in reverse_deps.get(pending.pop(), ()):
+            if parent in locked and parent not in outgrown:
+                outgrown.add(parent)
+                if parent not in resolution:
+                    pending.append(parent)
+    return (outgrown & resolution.keys()) - requested
 
 
 def _resolve_and_update_lockfile(
@@ -987,6 +1021,7 @@ def _resolve_and_update_lockfile(
     lockfile,
     resolved_default_deps=None,
     reverse_deps=None,
+    installed=None,
 ):
     """Resolve dependencies and update lockfile.
 
@@ -994,7 +1029,7 @@ def _resolve_and_update_lockfile(
     inputs (``pre`` / ``system`` / ``pypi_mirror``). Upgrade-internal
     data flow (``requested_packages`` / ``pipfile_category`` /
     ``category`` / ``package_args`` / ``lockfile`` /
-    ``resolved_default_deps`` / ``reverse_deps``) stays as keyword-only
+    ``resolved_default_deps`` / ``reverse_deps`` / ``installed``) stays as keyword-only
     direct params (design doc section 3, "other" group).
     """
     pre = ctx.install_policy.pre
@@ -1058,7 +1093,7 @@ def _resolve_and_update_lockfile(
         if entry
     }
     known = (
-        _get_installed_as_locked(project, lockfile.get(category, {}))
+        _get_installed_as_locked(installed or {}, lockfile.get(category, {}))
         if reverse_deps
         else set()
     )
@@ -1130,38 +1165,32 @@ def _clean_unused_dependencies(
     # Compare canonical keys, preserving the spelling in each lockfile.
     unused_packages = original_entries.keys() - resolved_packages
 
-    # Remove unused packages from the lockfile
+    # Follow the old dependencies of unchanged pins reachable from the new
+    # resolution. An orphaned chain must not keep itself alive just because
+    # its intermediate pins have not yet been removed.
+    if reverse_deps and unused_packages:
+        children = defaultdict(set)
+        for child in unused_packages:
+            for parent, _ in reverse_deps.get(child, ()):
+                children[parent].add(child)
+        pending = list(resolved_packages & children.keys())
+        while pending:
+            parent = pending.pop()
+            current = lockfile[category].get(current_names.get(parent), {})
+            version = current.get("version")
+            if not version or version != original_entries.get(parent, {}).get("version"):
+                continue
+            for child in children[parent] & unused_packages:
+                unused_packages.remove(child)
+                pending.append(child)
+                if project.s.is_verbose():
+                    err.print(
+                        f"Keeping {child} (still needed by a package at its pinned version)"
+                    )
+
     for key in unused_packages:
         package_name = current_names.get(key)
         if package_name in lockfile[category]:
-            # Before removing, check whether this package is still needed as a
-            # transitive dependency of a package whose version was NOT changed by
-            # this upgrade.  full_lock_resolution resolves every Pipfile entry to
-            # its *latest* available version, so its transitive closure only
-            # reflects the latest versions – not the versions currently pinned in
-            # the lockfile.  If a requiring package stayed at its original pinned
-            # version its own dependencies have not changed, so we must keep P.
-            if reverse_deps is not None:
-                still_needed = False
-                for parent, _ in reverse_deps.get(key, ()):
-                    current = lockfile[category].get(current_names.get(parent), {})
-                    current_version = current.get("version")
-                    original_version = original_entries.get(parent, {}).get("version")
-                    # If the requiring package's version is unchanged, its
-                    # transitive dependencies haven't changed either – keep P.
-                    if (
-                        current_version is not None
-                        and current_version == original_version
-                    ):
-                        still_needed = True
-                        break
-                if still_needed:
-                    if project.s.is_verbose():
-                        err.print(
-                            f"Keeping {package_name} (still needed by a package at its pinned version)"
-                        )
-                    continue
-
             if project.s.is_verbose():
                 err.print(f"Removing unused dependency: {package_name}")
             del lockfile[category][package_name]
@@ -1380,6 +1409,14 @@ def upgrade(
                 project.pipfile.get_section(pipfile_category),
             )
 
+        # The command-line graph includes indirect ancestors as unconstrained
+        # dependents. Only direct edges tell us which pins actually need changing.
+        parents, installed = {}, {}
+        if requested_packages[pipfile_category] and lockfile.get(category):
+            parents, installed = _installed_requirements(
+                project, lockfile[category], reverse_deps
+            )
+
         # Resolve dependencies and update lockfile
         try:
             upgrade_lock_data = _resolve_and_update_lockfile(
@@ -1391,7 +1428,8 @@ def upgrade(
                 package_args=package_args,
                 lockfile=lockfile,
                 resolved_default_deps=category_default_deps,
-                reverse_deps=reverse_deps,
+                reverse_deps=parents,
+                installed=installed,
             )
         except ResolutionFailure as exc:
             if category_default_deps and "conflict" in str(exc).lower():
@@ -1429,7 +1467,7 @@ def upgrade(
                 category,
                 full_lock_resolution,
                 original_lockfile,
-                reverse_deps,
+                parents,
             )
 
         # After resolving default, capture resolved pins for constraining
