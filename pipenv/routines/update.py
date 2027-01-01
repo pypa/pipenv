@@ -1269,17 +1269,23 @@ def _resolve_and_update_lockfile(
         )
         final = {canonicalize_name(k): v for k, v in result.items() if v}
         explicit = _get_explicit_names(package_args, requested_packages[pipfile_category])
+        others = old.keys() - explicit
         changed = sorted(
             name
-            for name in old.keys() - explicit
-            if name not in final
-            or any(
+            for name in others & final.keys()
+            if any(
                 final[name].get(key) != old[name].get(key) for key in ("version", "ref")
             )
         )
         if changed:
             err.print(
                 f"Also updating {', '.join(changed)} to keep dependencies compatible."
+            )
+        # This includes packages that were locked for another platform.
+        removed = sorted(others - final.keys())
+        if removed:
+            err.print(
+                f"Also removing {', '.join(removed)}, not required in this environment."
             )
         lockfile[category] = result
         return result

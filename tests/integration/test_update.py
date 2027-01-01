@@ -970,3 +970,29 @@ def test_install_accepts_a_moved_branch_that_looks_like_a_commit(
         assert p.lockfile["default"]["gitdep"]["ref"] == first
         assert "out of date" not in result.stderr
         assert p.pipenv("verify").returncode == 0
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_reports_removed_packages_separately(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "2")
+    add_to_index(tmp_path, "helper", "1")
+    add_to_index(tmp_path, "parent", "2", requires=["shared>=2", "helper"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv(f"install --resolver {backend} parent")
+        assert result.returncode == 0, result.stderr
+        add_to_index(tmp_path, "shared", "1")
+        # The only compatible parent does not need helper.
+        add_to_index(tmp_path, "parent", "1", requires=["shared<2"])
+        add_to_index(tmp_path, "newpkg", "1", requires=["shared<2"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        assert "helper" not in p.lockfile["default"]
+        output = " ".join(result.stderr.split())
+        assert "Also updating parent, shared to keep" in output
+        assert "Also removing helper, not required in this environment." in output
