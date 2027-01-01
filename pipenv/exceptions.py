@@ -212,6 +212,12 @@ class RequirementsIndexError(PipenvUsageError):
     exit_code = 2
 
 
+class RequirementsConflictError(PipenvUsageError):
+    """A constraint contradicts a requirement in a requirements file."""
+
+    exit_code = 2
+
+
 class PipenvFileError(_MarkupMessageMixin, _FileError):
     formatted_message = "{} {{}} {{}}".format("[bold red]ERROR:[/bold red]")
 

@@ -90,7 +90,11 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from pipenv import environments
-from pipenv.exceptions import PipenvException, RequirementsIndexError
+from pipenv.exceptions import (
+    PipenvException,
+    RequirementsConflictError,
+    RequirementsIndexError,
+)
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.utils import console, err, pipfile_models
@@ -198,6 +202,7 @@ def ensure_pipfile(
                 f"[bold yellow]{rich_escape(str(requirements_dir_path))}[/bold yellow] "
                 "instead of [bold]Pipfile[/bold]! Converting..."
             )
+            pipfile_existed = project.pipfile.exists
             # Create a Pipfile...
             project.create_pipfile(python=python)
             with console.status(
@@ -210,7 +215,14 @@ def ensure_pipfile(
                         categories=pipfile_categories,
                         replace_default_source=True,
                     )
-                except RequirementsIndexError:
+                except (RequirementsConflictError, RequirementsIndexError):
+                    # The next command would use the new Pipfile and never import
+                    # the requirements.
+                    pipfile_path = Path(project.pipfile.location)
+                    if pipfile_existed:
+                        pipfile_path.write_text("")
+                    else:
+                        pipfile_path.unlink()
                     raise
                 except Exception:
                     err.print(environments.PIPENV_SPINNER_FAIL_TEXT.format("Failed..."))
