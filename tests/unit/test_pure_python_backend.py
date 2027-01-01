@@ -34,6 +34,7 @@ Mocks everything (no HTTP, no real resolvelib drive).
 
 from __future__ import annotations
 
+import sys
 import tarfile
 from dataclasses import replace
 from unittest import mock
@@ -2743,6 +2744,20 @@ class TestBootstrapFromRequest:
         assert backend._session is prior_session
         assert backend._metadata_cache is prior_metadata_cache
 
+    def test_bootstrap_targets_the_python_in_requires(self):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        backend = PurePythonBackend()
+        running = dict(PurePythonBackend()._resolved_target_env())
+        request = replace(_build_request(), python_marker_override="3.42.7")
+        backend._bootstrap_from_request(request)
+
+        assert backend._resolved_target_env() == {
+            **running,
+            "python_version": "3.42",
+            "python_full_version": "3.42.7",
+        }
+
     def test_bootstrap_preserves_injected_collaborators(self):
         """Tests that pass collaborators via ``__init__`` kwargs must
         not have them silently replaced by the bootstrap step.  Pinned
@@ -2948,3 +2963,72 @@ def test_marker_covers_a_package_with_and_without_extras(
             assert entry.markers is None
         else:
             assert {m.strip("()") for m in entry.markers.split(" or ")} == expected
+
+
+@pytest.mark.parametrize(
+    "override, expected",
+    [
+        ("3.42.7", {"alpha": "==2.0", "future": "==1.0", "past": "*"}),
+        ("3.2.0", {"alpha": "==1.0", "future": "*", "past": "==1.0"}),
+    ],
+)
+def test_requires_python_version_selects_releases_and_dependencies(override, expected):
+    """``[requires]`` decides instead of the interpreter running the resolver."""
+    from pipenv.resolver.backends.pure_python import PurePythonBackend
+    from pipenv.resolver.pure_python_metadata import CoreMetadata
+
+    newer = replace(_wheel_candidate("alpha", "2.0"), requires_python=">=3.42")
+    cache = _FakeCache(
+        {
+            (_INDEX, "alpha"): (_wheel_candidate("alpha", "1.0"), newer),
+            (_INDEX, "future"): (_wheel_candidate("future", "1.0"),),
+            (_INDEX, "past"): (_wheel_candidate("past", "1.0"),),
+        }
+    )
+    backend = PurePythonBackend(
+        cache=cache,
+        fetcher=_FakeFetcher(),
+        session=mock.MagicMock(),
+        metadata_cache=mock.MagicMock(),
+    )
+    request = replace(
+        _build_request(
+            {
+                "alpha": "*",
+                "future": "future; python_version >= '3.42'",
+                "past": "past; python_version < '3.3'",
+            }
+        ),
+        python_marker_override=override,
+    )
+    metadata = CoreMetadata(
+        name="any",
+        version="1.0",
+        requires_python=None,
+        requires_dist=(),
+        provides_extras=frozenset(),
+        summary=None,
+    )
+    with mock.patch(
+        "pipenv.resolver.backends.pure_python.fetch_metadata", return_value=metadata
+    ):
+        response = backend.resolve(request)
+
+    assert isinstance(response.result, ResolverSuccess), response
+    pins = {entry.name: entry.version for entry in response.result.locked}
+    assert pins == expected
+
+
+@pytest.mark.skipif(sys.implementation.name != "cpython", reason="CPython tags")
+def test_requires_python_version_selects_wheels():
+    from pipenv.resolver.backends.pure_python import _supported_tags
+
+    running = f"cp{sys.version_info[0]}{sys.version_info[1]}-none-any"
+    other = _supported_tags("3.42.0")
+    assert parse_tag("cp342-none-any") <= other
+    assert parse_tag("py3-none-any") <= other
+    assert not parse_tag("cp343-none-any") <= other
+    assert parse_tag(running) <= _supported_tags(None)
+    assert _supported_tags(None) == _supported_tags(
+        ".".join(map(str, sys.version_info[:3]))
+    )
