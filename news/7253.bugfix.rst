@@ -1,0 +1,2 @@
+Make ``pipenv new`` and ``pipenv init --package`` write to the calling
+directory when run from a subdirectory of an existing Pipenv project.

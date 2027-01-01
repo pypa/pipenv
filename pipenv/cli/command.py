@@ -130,6 +130,8 @@ def cmd_init(args, state):
     if getattr(args, "package", False):
         from pipenv.routines.init import do_package_init
 
+        # The current directory becomes the package, not the project above it.
+        os.chdir(state.project.path_to("."))
         sys.exit(do_package_init(args, state))
 
     from pipenv.routines.context import RoutineContext
@@ -152,6 +154,8 @@ def cmd_new(args, state):
             markup=False,
         )
         sys.exit(1)
+    # Scaffold in the current directory, not in the project found above it.
+    os.chdir(state.project.path_to("."))
     sys.exit(do_new(args, state))
 
 
