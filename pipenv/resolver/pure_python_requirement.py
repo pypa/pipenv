@@ -169,7 +169,7 @@ class Requirement:
           parsed.  ``"version": "*"`` also flattens to an empty
           :class:`SpecifierSet`.
 
-        ``name`` is canonicalised via
+        ``name`` and extra names (PEP 685) are canonicalised via
         :func:`pipenv.patched.pip._vendor.packaging.utils.canonicalize_name` —
         ``"Django_Rest"`` → ``"django-rest"`` — so callers don't have
         to pre-normalise.
@@ -217,7 +217,7 @@ class Requirement:
         else:
             specifier = SpecifierSet(spec_string)
 
-        extras = frozenset(str(e) for e in extras_iter)
+        extras = frozenset(canonicalize_name(str(e)) for e in extras_iter)
 
         marker: Marker | None
         if markers_string:

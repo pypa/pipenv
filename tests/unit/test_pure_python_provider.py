@@ -1565,6 +1565,22 @@ class TestGetDependenciesWheelRequiresDist:
         assert dep.parent == "django"
         assert dep.marker is None
 
+    def test_equivalent_index_extras_share_an_identifier(self):
+        from pipenv.resolver.pure_python_requirement import Requirement
+
+        cand = _cand(name="django", version="4.2.0", is_wheel=True)
+        meta = _metadata(requires_dist=("shared[Fast_X]", "shared[fast-x]"))
+        provider = _make_provider(
+            metadata_fetcher=_metadata_fetcher_stub({cand.url: meta})
+        )
+        first, second = provider.get_dependencies(cand)
+        root = Requirement.from_pipfile_entry("shared", {"extras": ["FAST._X", "fast-x"]})
+
+        expected = ("shared", frozenset({"fast-x"}))
+        assert provider.identify(first) == expected
+        assert provider.identify(second) == expected
+        assert provider.identify(root) == expected
+
     def test_repeated_expansion_reuses_dependencies_but_respects_extras(self):
         from dataclasses import replace
 

@@ -10,7 +10,7 @@ from tempfile import mkdtemp
 import pytest
 
 from pipenv.utils.shell import temp_environ
-from tests.integration.package_fixtures import write_wheel
+from tests.integration.package_fixtures import add_to_index, write_wheel
 
 
 @pytest.mark.lock
@@ -269,6 +269,22 @@ maya = "*"
 
         c = p.pipenv("install")
         assert c.returncode == 0
+
+
+@pytest.mark.lock
+@pytest.mark.extras
+def test_lock_matches_local_wheel_extras_by_normalized_name(
+    pipenv_instance_pypi, tmp_path
+):
+    wheel = write_wheel(tmp_path, "shared", "1", extras=["fast-x"])
+    add_to_index(tmp_path, "app", "1", requires=["shared[fast-x]"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as project:
+        project._pipfile.install("app", "*")
+        project._pipfile.install("shared", {"path": str(wheel), "extras": ["Fast_X"]})
+
+        result = project.pipenv("lock --resolver pure-python")
+        assert result.returncode == 0, result.stderr
+        assert project.lockfile["default"]["shared"]["extras"] == ["Fast_X"]
 
 
 @pytest.mark.lock

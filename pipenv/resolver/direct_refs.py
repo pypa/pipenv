@@ -603,6 +603,7 @@ def _finalize(
 ) -> PreparedDirectRef:
     name = canonicalize_name(metadata.name)
     version = metadata.version
+    extras = frozenset(canonicalize_name(e) for e in ref.extras)
     candidate = Candidate(
         name=name,
         version=version,
@@ -617,13 +618,13 @@ def _finalize(
         upload_time=None,
         is_wheel=is_wheel,
         wheel_tags=wheel_tags,
-        extras=frozenset(ref.extras),
+        extras=extras,
     )
     return PreparedDirectRef(
         candidate=candidate,
         metadata=metadata,
         name=name,
-        extras=frozenset(ref.extras),
+        extras=extras,
         marker=ref.marker,
         editable=ref.editable,
         vcs=ref.vcs,
