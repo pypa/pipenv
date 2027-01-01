@@ -165,3 +165,22 @@ def test_migrate_refuses_changed_local_path(root, monkeypatch):
         PipenvUsageError, match="Cannot preserve the pin for default.local"
     ):
         migrate(project)
+
+
+def test_migrate_legacy_lock_with_editable_git_package(root):
+    url = "https://example.test/org/repo.git"
+    (root / "Pipfile").write_text(
+        f'[packages]\npkg = {{git = "{url}", ref = "v1", editable = true}}\n\n'
+        "[dev-packages]\n",
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    pin = {"editable": True, "git": url, "ref": "a" * 40}
+    data = {"_meta": project.lockfile.meta(), "default": {"pkg": pin}, "develop": {}}
+    (root / "Pipfile.lock").write_text(json.dumps(data), encoding="utf-8")
+
+    migrate(project)
+
+    lock = PylockFile.from_path(root / "pylock.toml").convert_to_pipenv_lockfile()
+    entry = lock["default"]["pkg"]
+    assert {key: entry.get(key) for key in pin} == pin
