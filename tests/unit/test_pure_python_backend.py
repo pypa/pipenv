@@ -1397,6 +1397,34 @@ class TestTranslateMappingEdges:
         assert isinstance(response.result, ResolverSuccess)
         assert tuple(response.result.locked) == ()
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_lock_keeps_extras_from_multiple_requirements(self, reverse):
+        from dataclasses import replace
+
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+        from pipenv.utils.locking import prepare_lockfile
+
+        base = _wheel_candidate("pkg", "1.0")
+        backend = PurePythonBackend(
+            cache=_FakeCache({(_INDEX, "pkg"): (base,)}),
+            fetcher=_FakeFetcher(),
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+        )
+        # Two dependencies require pkg[fast,common] and pkg[slow,common].
+        extras = [
+            frozenset(),
+            frozenset({"fast", "common"}),
+            frozenset({"slow", "common"}),
+        ]
+        if reverse:
+            extras.reverse()
+        mapping = {("pkg", group): replace(base, extras=group) for group in extras}
+        locked = backend._translate_mapping(mapping, [_INDEX])
+        section = prepare_lockfile(mock.MagicMock(), locked, {}, {})
+
+        assert section["pkg"]["extras"] == ["common", "fast", "slow"]
+
     def test_candidate_with_extras_and_multiple_hashes(self):
         from pipenv.resolver.backends.pure_python import PurePythonBackend
 
