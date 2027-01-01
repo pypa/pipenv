@@ -1,0 +1,1 @@
+``pipenv check`` works in projects that use ``pyproject.toml``, where it stopped with a traceback. It also accepts a range or ``*`` as the required ``python_version``, as ``pipenv install`` does.

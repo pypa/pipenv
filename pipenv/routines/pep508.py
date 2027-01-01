@@ -4,8 +4,9 @@ from pathlib import Path
 
 from pipenv import pep508checker
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
-from pipenv.utils import console, err, pipfile_models
+from pipenv.utils import console, err
 from pipenv.utils.processes import run_command
+from pipenv.utils.project import _python_version_matches_required
 from pipenv.utils.shell import project_python
 
 
@@ -30,20 +31,26 @@ def run_pep508_check(project, system, python):
 
 def check_pep508_requirements(project, results, quiet):
     """Verify PEP 508 environment markers in Pipfile match the current environment."""
-    with open(project.pipfile.location, encoding="utf-8-sig") as pipfile:
-        p = pipfile_models.Pipfile.load(pipfile)
-    p = pipfile_models.Lockfile.with_meta_from(p)
     failed = False
 
-    for marker, specifier in p._data["_meta"]["requires"].items():
-        if marker in results:
-            if results[marker] != specifier:
-                failed = True
-                err.print(
-                    f"Specifier [green]{rich_escape(str(marker))}[/green]"
-                    f" does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
-                    f"([yellow]{rich_escape(str(results[marker]))}[/yellow])."
-                )
+    for marker, specifier in project.pipfile.parsed.get("requires", {}).items():
+        if marker not in results or specifier in ("", "*"):
+            continue
+        actual = results[marker]
+        if marker == "python_version":
+            # This can be a range, such as the requires-python of a pyproject.toml,
+            # and a range can name a patch release.
+            actual = results.get("python_full_version", actual)
+            matches = _python_version_matches_required(actual, specifier)
+        else:
+            matches = actual == specifier
+        if not matches:
+            failed = True
+            err.print(
+                f"Specifier [green]{rich_escape(str(marker))}[/green]"
+                f" does not match [cyan]{rich_escape(str(specifier))}[/cyan] "
+                f"([yellow]{rich_escape(str(actual))}[/yellow])."
+            )
 
     if failed:
         err.print("[red]Failed![/red]")
