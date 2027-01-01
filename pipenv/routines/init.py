@@ -15,6 +15,7 @@ from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.patched.pip._vendor.rich.prompt import Confirm, Prompt
 from pipenv.utils import console, err
 from pipenv.utils.internet import url_scheme
+from pipenv.utils.versions import VersionError, normalize_requires_python
 
 
 def parse_package_list(text):
@@ -263,17 +264,11 @@ def _resolve_name(args, root, interactive, problems):
 def _resolve_requires_python(args, problems):
     raw = getattr(args, "requires_python", None)
     if raw:
-        from pipenv.patched.pip._vendor.packaging.specifiers import (
-            InvalidSpecifier,
-            SpecifierSet,
-        )
-
         try:
-            SpecifierSet(raw)
-        except (InvalidSpecifier, TypeError) as exc:
+            return normalize_requires_python(raw)
+        except VersionError as exc:
             problems.append(f"--requires-python {raw!r}: {exc}")
             return None
-        return raw
     return _DEFAULT_REQUIRES_PYTHON
 
 

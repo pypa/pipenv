@@ -46,6 +46,7 @@ from pipenv.utils.package_names import (
     validate_import_name,
 )
 from pipenv.utils.templates import render_template
+from pipenv.utils.versions import VersionError, normalize_requires_python
 
 _DEFAULT_VERSION = "0.1.0"
 _DEFAULT_REQUIRES_PYTHON = ">=3.11"
@@ -87,25 +88,12 @@ def _report_problems(problems, headline="Cannot create the project:"):
     return 2
 
 
-def _validate_specifier(spec):
-    from pipenv.patched.pip._vendor.packaging.specifiers import (
-        InvalidSpecifier,
-        SpecifierSet,
-    )
-
-    try:
-        SpecifierSet(spec)
-    except (InvalidSpecifier, TypeError) as exc:
-        raise ValueError(str(exc)) from exc
-    return spec
-
-
 def _resolve_requires_python(args, interactive, problems):
     raw = getattr(args, "requires_python", None)
     if raw:
         try:
-            return _validate_specifier(raw)
-        except ValueError as exc:
+            return normalize_requires_python(raw)
+        except VersionError as exc:
             problems.append(f"--requires-python {raw!r}: {exc}")
             return None
     if interactive:
@@ -115,8 +103,8 @@ def _resolve_requires_python(args, interactive, problems):
             console=err,
         ).strip()
         try:
-            return _validate_specifier(spec)
-        except ValueError as exc:
+            return normalize_requires_python(spec)
+        except VersionError as exc:
             problems.append(f"--requires-python {spec!r}: {exc}")
             return None
     return _DEFAULT_REQUIRES_PYTHON

@@ -2,6 +2,7 @@
 
 import socket
 import sys
+import tomllib
 
 from pipenv.cli.options import build_parser
 from pipenv.routines import new as new_module
@@ -186,6 +187,14 @@ def test_valid_requires_python_is_written(tmp_path, monkeypatch):
     assert code == 0
     text = (tmp_path / "my-library" / "pyproject.toml").read_text(encoding="utf-8")
     assert 'requires-python = ">=3.9,<3.13"' in text
+
+
+def test_multiline_requires_python_is_written_on_one_line(tmp_path, monkeypatch):
+    code = _run(tmp_path, monkeypatch, "my-library", "--requires-python", ">=3.9,\n<3.13")
+
+    assert code == 0
+    with (tmp_path / "my-library" / "pyproject.toml").open("rb") as f:
+        assert tomllib.load(f)["project"]["requires-python"] == ">=3.9, <3.13"
 
 
 def test_missing_name_reports_name(tmp_path, monkeypatch, capsys):

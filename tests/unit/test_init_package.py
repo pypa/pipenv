@@ -169,6 +169,17 @@ def test_non_interactive_lists_all_unresolved_inputs(tmp_path, monkeypatch, caps
     assert not (tmp_path / "pyproject.toml").exists()
 
 
+def test_multiline_requires_python_is_written_on_one_line(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    code = _run(
+        "--name", "mypkg", "--non-interactive", "--requires-python", ">=3.9,\r\n<3.13"
+    )
+
+    assert code == 0
+    doc = _read_toml(tmp_path / "pyproject.toml")
+    assert doc["project"]["requires-python"] == ">=3.9, <3.13"
+
+
 def test_write_failure_restores_existing_file(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     original = "[tool.black]\nline-length = 100\n"
