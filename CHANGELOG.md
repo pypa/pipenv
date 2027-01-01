@@ -1,3 +1,44 @@
+2027.0.4 (2027-01-01)
+=====================
+pipenv 2027.0.4 (2027-01-01)
+============================
+
+
+Bug Fixes
+---------
+
+- Don't limit a locked package to the marker of one requirement when another needs the
+  same package everywhere, with or without extras, in the pure-python resolver.
+- Install and lock local files whose path contains ``#`` or a percent escape such as
+  ``%20`` when they are given as a path or listed in a requirements file.
+  Requirements files with spaces in the path of a local file can be locked too.
+- Named installs and upgrades now keep shared dependencies compatible with
+  other packages in the same category (see #6281).
+  Pipenv tries to retain both direct and transitive pins, including the commits
+  of VCS dependencies, and reports other pins that change when resolving the
+  category together.
+  The pure-python resolver now reports a package that fails to build as a failed
+  resolution instead of an internal error.
+  Direct upgrades account for constraints enabled by a retained package's extras.
+  An edited VCS commit in a category left untouched by an upgrade keeps the lock
+  out of date until that category is locked again.
+  Checking a Git commit tolerates unrelated tags with non-UTF-8 names (#7238).
+  Named upgrades retain commits of Git branches with hexadecimal names and
+  preserve dependencies of retained releases even before the first sync.
+  A changed Git repository URL keeps the lock out of date until the new
+  repository is locked, even when both repositories share a branch or commit.
+- Preserve percent escapes in explicit ``file:`` URLs when writing the Pipfile.
+  A filename containing ``#`` or a literal ``%20`` could otherwise point to a
+  different path when Pipenv read the URL back.
+- Record the index of ``pipenv install PACKAGE --index NAME`` and ``pipenv upgrade
+  PACKAGE --index NAME`` in ``pyproject.toml``. It was ignored, so the package came from
+  the default index.
+- Report a dependency conflict in the pure-python resolver instead of locking a
+  pre-release when all stable versions of a package conflict with other requirements.
+- Resolve for the Python version in ``[requires]`` in the pure-python resolver when
+  it differs from the running one, as the pip resolver does: for markers,
+  ``Requires-Python`` and wheel tags.
+
 2027.0.3 (2027-01-01)
 =====================
 pipenv 2027.0.3 (2027-01-01)
