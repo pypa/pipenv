@@ -1,2 +1,0 @@
-Preserve inline tables for callable scripts when ``pipenv migrate`` writes
-``pyproject.toml`` so ``pipenv run`` and ``pipenv scripts`` can still read them.

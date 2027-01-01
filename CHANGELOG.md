@@ -1,3 +1,21 @@
+2027.0.6 (2027-01-01)
+=====================
+pipenv 2027.0.6 (2027-01-01)
+============================
+
+
+Bug Fixes
+---------
+
+- Keep all requested extras in the lock file when different dependencies require
+  different extras of the same package with the pure-Python resolver.
+- Write multiline ``--requires-python`` specifiers on one line in ``pipenv new``
+  and ``pipenv init --package`` so the generated projects can be built.
+- Preserve inline tables for callable scripts when ``pipenv migrate`` writes
+  ``pyproject.toml`` so ``pipenv run`` and ``pipenv scripts`` can still read them.  `#7251 <https://github.com/pypa/pipenv/issues/7251>`_
+- Make ``pipenv new`` and ``pipenv init --package`` write to the calling
+  directory when run from a subdirectory of an existing Pipenv project.  `#7253 <https://github.com/pypa/pipenv/issues/7253>`_
+
 2027.0.5 (2027-01-01)
 =====================
 pipenv 2027.0.5 (2027-01-01)
