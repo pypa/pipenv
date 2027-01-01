@@ -6,19 +6,20 @@ This guide will help you get started with Pipenv quickly. It covers installation
 
 ### Install Pipenv
 
+Pipenv requires Python 3.11 or newer. We recommend installing it with [pipx](https://pipx.pypa.io/):
+
 ```bash
-# Install for the current user
-$ pip install --user pipenv
+$ pipx install pipenv
 ```
 
 Verify the installation:
 
 ```bash
 $ pipenv --version
-pipenv, version 2024.0.0
+pipenv, version 2027.0.3
 ```
 
-If the command isn't found, you may need to add the user site-packages bin directory to your PATH. See the [Installation](installation.md) page for detailed instructions.
+If the command isn't found, run `pipx ensurepath` and open a new terminal. See the [Installation](installation.md) page for other ways to install Pipenv.
 
 ## Creating a New Project
 
@@ -33,15 +34,27 @@ $ cd my_project
 $ pipenv install
 ```
 
-This creates a `Pipfile` in your project directory and a virtual environment for your project.
+In a new directory, this creates:
+
+- `pyproject.toml`, which lists the packages you ask for
+- `pylock.toml`, which records the exact version and hashes of everything installed
+- a virtual environment for the project
+
+```{note}
+If the project already has a `Pipfile`, Pipenv keeps using it, along with `Pipfile.lock`.
+The commands in this guide work the same way. See [how Pipenv chooses files](pylock.md).
+```
 
 ### Specify Python Version
 
-To use a specific Python version:
+To create the project with a specific Python version:
 
 ```bash
-$ pipenv --python 3.10
+$ pipenv --python 3.14
 ```
+
+Pipenv records the exact version it finds, such as `requires-python = "==3.14.4"`, in `pyproject.toml`.
+To accept other versions too, change that line, for example to `requires-python = ">=3.14"`.
 
 ## Managing Dependencies
 
@@ -52,7 +65,7 @@ $ pipenv --python 3.10
 $ pipenv install requests
 
 # Install a package with version constraint
-$ pipenv install "django>=4.0.0"
+$ pipenv install "django>=5.0"
 
 # Install a development dependency
 $ pipenv install pytest --dev
@@ -85,7 +98,7 @@ $ pipenv shell
 
 # Now you're in the virtual environment
 (my_project) $ python --version
-Python 3.10.0
+Python 3.14.4
 
 # Exit the environment
 (my_project) $ exit
@@ -103,46 +116,50 @@ $ pipenv run python app.py
 $ pipenv run pytest
 ```
 
-## Working with Pipfiles
+## Working with Project Files
 
-### Understanding the Pipfile
+### Understanding pyproject.toml
 
-After installing packages, your `Pipfile` will look something like this:
+After installing packages, your `pyproject.toml` will look something like this:
 
 ```toml
-[[source]]
+[project]
+name = "my-project"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["requests", "django>=5.0"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[[tool.pipenv.source]]
 url = "https://pypi.org/simple"
 verify_ssl = true
 name = "pypi"
 
-[packages]
-requests = "*"
-django = ">=4.0.0"
-
-[dev-packages]
-pytest = "*"
-
-[requires]
-python_version = "3.10"
+[tool.pipenv.requires]
+python_version = "3.14"
 ```
+
+For projects that use a `Pipfile`, see [Pipfile Format](pipfile.md).
 
 ### Locking Dependencies
 
-Generate a `Pipfile.lock` with exact versions and hashes:
+`pipenv install` updates the lock file for you. If you edit `pyproject.toml` by hand, update the lock file with:
 
 ```bash
 $ pipenv lock
 ```
 
-### Installing from Pipfile.lock
+### Installing from the Lock File
 
-Install the exact versions specified in `Pipfile.lock`:
+Install the exact versions recorded in the lock file:
 
 ```bash
 $ pipenv sync
 ```
 
-This is useful for deployment or when you want to ensure exact package versions.
+Add `--dev` to include development packages. Commit both `pyproject.toml` and `pylock.toml` to version control, so that everyone installs the same versions.
 
 ## Common Workflows
 
@@ -153,8 +170,8 @@ This is useful for deployment or when you want to ensure exact package versions.
 $ git clone https://github.com/example/project.git
 $ cd project
 
-# Install dependencies including development packages
-$ pipenv install --dev
+# Install the locked dependencies, including development packages
+$ pipenv sync --dev
 
 # Activate environment
 $ pipenv shell
@@ -169,10 +186,7 @@ $ pipenv install new-package
 ### Deployment Workflow
 
 ```bash
-# Ensure Pipfile.lock is up-to-date
-$ pipenv lock
-
-# Install only production dependencies
+# Install only production dependencies, and stop if the lock file is out of date
 $ pipenv install --deploy
 ```
 
@@ -182,6 +196,8 @@ $ pipenv install --deploy
 # Scan for security vulnerabilities
 $ pipenv audit
 ```
+
+This uses `pip-audit`. Pipenv offers to install it if it is missing.
 
 ## Environment Variables
 
@@ -214,9 +230,6 @@ api_key = os.environ.get("API_KEY")
 # Create project
 $ mkdir django_project
 $ cd django_project
-
-# Initialize with Python 3.10
-$ pipenv --python 3.10
 
 # Install Django
 $ pipenv install django
@@ -253,7 +266,8 @@ $ cd cli_tool
 $ pipenv install click
 
 # Create main.py
-$ echo 'import click
+$ cat > main.py <<'EOF'
+import click
 
 @click.command()
 @click.option("--name", default="World", help="Who to greet")
@@ -262,7 +276,8 @@ def hello(name):
     click.echo(f"Hello, {name}!")
 
 if __name__ == "__main__":
-    hello()' > main.py
+    hello()
+EOF
 
 # Run the tool
 $ pipenv run python main.py --name Friend
@@ -290,7 +305,7 @@ $ pipenv --py
 ### Generate requirements.txt
 
 ```bash
-# Generate requirements.txt from Pipfile.lock
+# Generate requirements.txt from the lock file
 $ pipenv requirements > requirements.txt
 ```
 
@@ -308,14 +323,16 @@ $ pipenv install
 
 ### Custom Script Shortcuts
 
-Add custom scripts to your Pipfile:
+Add custom scripts to your `pyproject.toml`:
 
 ```toml
-[scripts]
+[tool.pipenv.scripts]
 start = "python app.py"
 test = "pytest"
 lint = "flake8"
 ```
+
+In a `Pipfile`, the table is named `[scripts]`.
 
 Run them with:
 
@@ -329,6 +346,8 @@ $ pipenv run test
 Now that you're familiar with the basics of Pipenv, you can explore more advanced topics:
 
 - [Detailed Commands Reference](commands.md)
+- [Project and Lock File Formats](pylock.md)
+- [Creating Libraries and Applications](authoring.md)
 - [Pipfile Format](pipfile.md)
 - [Best Practices](best_practices.md)
 - [Workflows](workflows.md)
