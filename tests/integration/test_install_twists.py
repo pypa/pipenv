@@ -459,6 +459,31 @@ def test_failed_package_addition_restores_lockfile(pipenv_instance_pypi, tmp_pat
 
 
 @pytest.mark.install
+@pytest.mark.requirements
+def test_failed_requirements_import_restores_pipfile(pipenv_instance_pypi, tmp_path):
+    index = tmp_path / "simple"
+    add_to_index(index, "okleaf", "1.0.0")
+    add_to_index(index, "newleaf", "1.0.0")
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        p._pipfile.install("okleaf", "==1.0.0")
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        pipfile_before = p.pipfile_path.read_bytes()
+        lock_before = p.lockfile_path.read_bytes()
+
+        requirements = p.pipfile_path.with_name("reqs.txt")
+        requirements.write_text("newleaf\nmissingleaf==1.0.0\n", encoding="utf-8")
+        result = p.pipenv("install -r reqs.txt")
+        assert result.returncode == 1, result.stderr
+        assert "missingleaf" in result.stderr
+        assert p.pipfile_path.read_bytes() == pipfile_before
+        assert p.lockfile_path.read_bytes() == lock_before
+
+        result = p.pipenv("install --deploy")
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.install
 @pytest.mark.skip_lock
 def test_install_skip_lock(pipenv_instance_file_pypi):
     # needs_internet dropped: six is vendored in the offline index.

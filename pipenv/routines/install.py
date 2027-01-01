@@ -6,7 +6,7 @@ import sys
 import tomllib
 import warnings
 from collections import defaultdict
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -704,7 +704,7 @@ def restore_project_files(
 
 
 @contextmanager
-def restore_files_on_failure(project):
+def restore_files_on_failure(project, *, skip_lock=False):
     """Put the Pipfile and the lock files back if the block does not finish.
 
     If something else saved the Pipfile meanwhile, leave all of them: the snapshot
@@ -712,7 +712,7 @@ def restore_files_on_failure(project):
     written: the error can say to run `pipenv lock`, which needs the new entry.
     """
     pipfile_snapshot = project.pipfile.snapshot()
-    lock_snapshots = snapshot_locks(project)
+    lock_snapshots = {} if skip_lock else snapshot_locks(project)
     project.lockfile.published = {}
     project.pipfile.guard_writes = True
     project.pipfile.keeps_edit = False
@@ -878,70 +878,78 @@ def do_install(project, ctx: RoutineContext) -> None:
         lock_snapshots = snapshot_locks(project)
 
     try:
-        with span(
-            "project",
-            reason="disabled" if target.system else "reuse",
+        # A requirements import can wait for a download, so keep what others save.
+        with (
+            restore_files_on_failure(project, skip_lock=policy.skip_lock)
+            if sel.requirementstxt and not adding_packages
+            else nullcontext()
         ):
-            ensure_project(
-                project,
-                python=target.python,
-                system=target.system,
-                warn=True,
-                deploy=policy.deploy,
-                skip_requirements=False,
-                pypi_mirror=target.pypi_mirror,
-                site_packages=target.site_packages,
-                pipfile_categories=pipfile_categories,
-                lockfile_only=policy.ignore_pipfile,
-            )
+            with span(
+                "project",
+                reason="disabled" if target.system else "reuse",
+            ):
+                ensure_project(
+                    project,
+                    python=target.python,
+                    system=target.system,
+                    warn=True,
+                    deploy=policy.deploy,
+                    skip_requirements=False,
+                    pypi_mirror=target.pypi_mirror,
+                    site_packages=target.site_packages,
+                    pipfile_categories=pipfile_categories,
+                    lockfile_only=policy.ignore_pipfile,
+                )
 
-        do_install_validations(project, ctx, requirements_directory)
-        if (
-            pyproject_backed
-            and sel.extras
-            and project.pipfile.exists
-            and not policy.deploy
-            and not policy.ignore_pipfile
-        ):
-            _validate_requested_extras(
-                _parse_requested_extras(sel.extras),
-                project.pipfile.get_optional_dependency_names(),
-                source_name="pyproject.toml",
-            )
-        do_init(project, ctx)
+            do_install_validations(project, ctx, requirements_directory)
+            if (
+                pyproject_backed
+                and sel.extras
+                and project.pipfile.exists
+                and not policy.deploy
+                and not policy.ignore_pipfile
+            ):
+                _validate_requested_extras(
+                    _parse_requested_extras(sel.extras),
+                    project.pipfile.get_optional_dependency_names(),
+                    source_name="pyproject.toml",
+                )
+            do_init(project, ctx)
 
-        if not adding_packages:
-            # Keep the existing Pipfile rollback boundary for plain installs.
-            pipfile_snapshot = project.pipfile.snapshot()
-            restore_pipfile = True
+            if not adding_packages and not sel.requirementstxt:
+                # Keep the existing Pipfile rollback boundary for plain installs.
+                pipfile_snapshot = project.pipfile.snapshot()
+                restore_pipfile = True
 
-        if not policy.deploy:
-            handle_new_packages(
-                project,
+            if not policy.deploy:
+                handle_new_packages(
+                    project,
+                    ctx,
+                    perform_upgrades=not policy.skip_lock,
+                )
+            # When --dev was requested, install both default and dev categories
+            # from the Pipfile (the historical do_install behaviour), and any
+            # other selected category.
+            install_categories = tuple(pipfile_categories)
+            if sel.dev:
+                install_categories = tuple(
+                    dict.fromkeys(("packages", "dev-packages", *install_categories))
+                )
+            elif editable_root is not None:
+                install_categories = tuple(
+                    dict.fromkeys(("packages", *install_categories))
+                )
+            deps_ctx = replace(
                 ctx,
-                perform_upgrades=not policy.skip_lock,
+                package_selection=replace(
+                    ctx.package_selection, categories=install_categories
+                ),
             )
-        # When --dev was requested, install both default and dev categories
-        # from the Pipfile (the historical do_install behaviour), and any
-        # other selected category.
-        install_categories = tuple(pipfile_categories)
-        if sel.dev:
-            install_categories = tuple(
-                dict.fromkeys(("packages", "dev-packages", *install_categories))
-            )
-        elif editable_root is not None:
-            install_categories = tuple(dict.fromkeys(("packages", *install_categories)))
-        deps_ctx = replace(
-            ctx,
-            package_selection=replace(
-                ctx.package_selection, categories=install_categories
-            ),
-        )
-        do_install_dependencies(project, deps_ctx, requirements_directory)
-        if editable_root is not None:
-            _install_editable_project(
-                project, deps_ctx, editable_root, requirements_directory
-            )
+            do_install_dependencies(project, deps_ctx, requirements_directory)
+            if editable_root is not None:
+                _install_editable_project(
+                    project, deps_ctx, editable_root, requirements_directory
+                )
     except BaseException as exc:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
