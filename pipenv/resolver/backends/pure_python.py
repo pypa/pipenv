@@ -830,6 +830,16 @@ class PurePythonBackend:
             lines.append(f"  - {parent_label} requires {req_name}{req_spec}")
         return "\n".join(lines)
 
+    @staticmethod
+    def _name_and_extras(identifier: Any, candidate: Any) -> tuple[str, frozenset]:
+        """Return the package name and extras of an entry in ``Result.mapping``."""
+        # identifier is (name, frozenset(extras)) per T3.
+        try:
+            name, extras = identifier
+        except (TypeError, ValueError):
+            name, extras = str(identifier), frozenset()
+        return getattr(candidate, "name", name), extras
+
     def _translate_mapping(
         self,
         result: Any,
@@ -863,8 +873,10 @@ class PurePythonBackend:
             - the Requires-Python marker derived from
               ``candidate.requires_python`` (T_M3), and
             - the ``or``-join of every ``Requirement.introducing_marker``
-              attached to the criterion's ``information`` rows (T_M2 +
-              T_M3).
+              in the criteria's ``information`` rows of all identifiers
+              with the same package name, so of ``pkg`` and ``pkg[extra]``
+              (T_M2 + T_M3). Rows whose parent is the package itself do
+              not count.
           ``None`` when neither source contributes.  See
           :func:`_requires_python_to_marker` and
           :func:`_introducing_marker_for` for the per-source rules.
@@ -904,21 +916,14 @@ class PurePythonBackend:
         # as "pkg[extra]" does of "pkg", does not say when it is needed.
         information: dict[str, list[Any]] = defaultdict(list)
         for identifier, candidate in mapping.items():
-            name = getattr(candidate, "name", str(identifier))
+            name, _ = self._name_and_extras(identifier, candidate)
             information[name].extend(
                 info
                 for info in getattr(criteria.get(identifier), "information", None) or ()
                 if getattr(getattr(info, "parent", None), "name", None) != name
             )
         for identifier, candidate in mapping.items():
-            # identifier is (name, frozenset(extras)) per T3.
-            try:
-                _name, extras_set = identifier
-            except (TypeError, ValueError):
-                _name = getattr(candidate, "name", str(identifier))
-                extras_set = frozenset()
-
-            cand_name = getattr(candidate, "name", _name)
+            cand_name, extras_set = self._name_and_extras(identifier, candidate)
             cand_version = getattr(candidate, "version", None)
             if cand_version is None:
                 # Skip non-versioned candidates defensively — resolvelib
