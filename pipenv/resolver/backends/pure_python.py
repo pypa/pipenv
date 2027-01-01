@@ -900,7 +900,7 @@ class PurePythonBackend:
         * ``version``    ← ``"==" + candidate.version`` (matches the
           existing pip-backend lockfile shape — see
           ``Entry.get_cleaned_dict`` / ``_clean_version``).
-        * ``extras``     ← ``tuple(sorted(candidate.extras))``
+        * ``extras``     ← all extras requested for the same package
         * ``markers``    ← ``and``-join of:
             - the Requires-Python marker derived from
               ``candidate.requires_python`` (T_M3), and
@@ -947,8 +947,17 @@ class PurePythonBackend:
         # to cover the requirements of both. What a package requires of itself,
         # as "pkg[extra]" does of "pkg", does not say when it is needed.
         information: dict[str, list[Any]] = defaultdict(list)
+        index_extras: dict[str, set[str]] = defaultdict(set)
         for identifier, candidate in mapping.items():
-            name, _ = self._name_and_extras(identifier, candidate)
+            name, extras = self._name_and_extras(identifier, candidate)
+            # Separate requirements for pkg[a] and pkg[b] share one lock
+            # entry. Direct references are merged by their locator below.
+            if (
+                extras
+                and getattr(candidate, "version", None) is not None
+                and identifier not in (direct_refs or {})
+            ):
+                index_extras[name].update(extras)
             information[name].extend(
                 info
                 for info in getattr(criteria.get(identifier), "information", None) or ()
@@ -963,7 +972,6 @@ class PurePythonBackend:
                 # would otherwise crash the LockedRequirement constructor.
                 continue
 
-            extras_tuple = tuple(sorted(extras_set or frozenset()))
             requires_python_marker = _requires_python_to_marker(
                 getattr(candidate, "requires_python", None)
             )
@@ -979,7 +987,7 @@ class PurePythonBackend:
                     version=(
                         None if direct.vcs or direct.editable else f"=={cand_version}"
                     ),
-                    extras=extras_tuple,
+                    extras=tuple(sorted(extras_set or ())),
                     markers=marker_string,
                     hashes=tuple(direct.hashes),
                     editable=direct.editable,
@@ -1072,7 +1080,7 @@ class PurePythonBackend:
                 LockedRequirement(
                     name=cand_name,
                     version=f"=={cand_version}",
-                    extras=extras_tuple,
+                    extras=tuple(sorted(index_extras.get(cand_name, ()))),
                     markers=marker_string,
                     hashes=hashes_tuple,
                     index=index_value,
