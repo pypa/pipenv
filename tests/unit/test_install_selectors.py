@@ -19,6 +19,7 @@ import pytest
 
 from pipenv.cli import cli
 from pipenv.exceptions import DeployException, InstallError, PipenvUsageError
+from pipenv.patched.pip._internal.commands import create_command
 from pipenv.patched.pip._internal.exceptions import InstallationError
 from pipenv.patched.pip._vendor.rich.console import Console
 from pipenv.project import Project
@@ -482,6 +483,33 @@ def test_install_editable_project(pyproject_dir, monkeypatch, path):
     assert _run_cli(monkeypatch, ["install", "-e", path, "--skip-lock"]) == 0
     assert installed == [pyproject_dir.resolve().as_uri()]
     assert (pyproject_dir / "pyproject.toml").read_text(encoding="utf-8") == LIB_MANIFEST
+
+
+@pytest.mark.parametrize(
+    "extra_pip_args",
+    [
+        ["--no-binary", "idna", "--no-binary", "toml"],
+        ["--config-settings", "mode=first", "--config-settings", "mode=second"],
+        ["--find-links", "example.org", "--trusted-host", "example.org"],
+    ],
+    ids=["no-binary", "config-settings", "repeated-value"],
+)
+def test_get_pip_args_preserves_extra_pip_args(extra_pip_args):
+    project = SimpleNamespace(settings={})
+    expected = ["--no-input", *extra_pip_args]
+
+    assert get_pip_args(project, extra_pip_args=extra_pip_args) == expected
+
+
+def test_get_pip_args_repeated_no_binary_has_no_positional_args():
+    project = SimpleNamespace(settings={})
+    extra_pip_args = ["--no-binary", "idna", "--no-binary", "toml"]
+    pip_args = get_pip_args(project, extra_pip_args=extra_pip_args)
+
+    options, args = create_command("install", isolated=True).parse_args(pip_args)
+
+    assert args == []
+    assert {"idna", "toml"} <= options.format_control.no_binary
 
 
 def test_editable_project_installs_default_and_group_with_build_settings(
