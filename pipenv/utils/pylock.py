@@ -3221,6 +3221,18 @@ VCS_TYPES = ("git", "hg", "svn", "bzr")
 ARCHIVE_SUFFIXES = (".whl", ".zip", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar")
 
 
+def is_editable_vcs_package(package: dict[str, Any]) -> bool:
+    """Whether a pylock VCS package has pipenv's ``tool.pipenv.editable`` flag.
+
+    PEP 751 has an editable field for directories only.
+    """
+    if package.get("vcs") is None:
+        return False
+    tool = package.get("tool")
+    pipenv_tool = tool.get("pipenv") if isinstance(tool, dict) else None
+    return isinstance(pipenv_tool, dict) and pipenv_tool.get("editable") is True
+
+
 def _pylock_source_from_lockfile_entry(package_data: dict[str, Any]) -> dict[str, Any]:
     """Map a Pipfile.lock path, VCS or file entry to PEP 751 package fields."""
     vcs_type = next((vcs for vcs in VCS_TYPES if vcs in package_data), None)
@@ -3310,9 +3322,7 @@ def _lockfile_source_from_pylock_package(
             entry["ref"] = ref
         if vcs.get("subdirectory"):
             entry["subdirectory"] = vcs["subdirectory"]
-        tool = package.get("tool")
-        pipenv_tool = tool.get("pipenv") if isinstance(tool, dict) else None
-        if isinstance(pipenv_tool, dict) and pipenv_tool.get("editable") is True:
+        if is_editable_vcs_package(package):
             entry = {"editable": True, **entry}
         return entry
 

@@ -46,7 +46,7 @@ from pipenv.utils.dependencies import (
     parse_categories,
     requirement_from_lockfile,
 )
-from pipenv.utils.pylock import PylockError, PylockFile
+from pipenv.utils.pylock import PylockError, PylockFile, is_editable_vcs_package
 
 __all__ = [
     "ArtifactRef",
@@ -259,9 +259,11 @@ def _is_editable(package):
     if not isinstance(package, dict):
         return False
     directory = package.get("directory")
-    return bool(
-        isinstance(directory, dict) and directory.get("editable") is True
-    ) or bool(package.get("editable"))
+    return (
+        bool(isinstance(directory, dict) and directory.get("editable") is True)
+        or bool(package.get("editable"))
+        or is_editable_vcs_package(package)
+    )
 
 
 def _version_key(version):
@@ -501,6 +503,8 @@ def _pylock_entries(pylock, selected, statuses, categories):
             commit = vcs.get("commit-id") if isinstance(vcs, dict) else None
             if not isinstance(commit, str) or not _FULL_HEX_RE.fullmatch(commit.strip()):
                 notes.append("mutable-ref")
+            if is_editable_vcs_package(package):
+                notes.append("editable")
         elif directory is not None:
             editable = (
                 bool(directory.get("editable")) if isinstance(directory, dict) else False
