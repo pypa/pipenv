@@ -716,3 +716,115 @@ name = "pypi"
             assert p.lockfile_path.read_bytes() == lock
             c = p.pipenv("verify")
             assert c.returncode == 1, c.stdout
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize(
+    "command, needs, parent, shared",
+    [
+        ("install", "newshared", "2.0", "2.0"),
+        ("install", "newshared<2", "0.9", "1.0"),
+        ("upgrade", "newshared", "2.0", "2.0"),
+    ],
+)
+def test_new_package_keeps_the_lock_consistent(
+    pipenv_instance_pypi, tmp_path, monkeypatch, command, needs, parent, shared
+):
+    """A new package can move a shared dependency out of the range of a locked parent."""
+    add_to_index(tmp_path, "newshared", "1.0")
+    add_to_index(tmp_path, "newparent", "0.9", requires=["newshared"])
+    add_to_index(tmp_path, "newbystander", "1.0", requires=["newshared"])
+    if parent == "2.0":
+        add_to_index(tmp_path, "newparent", "1.0", requires=["newshared<2"])
+    else:
+        add_to_index(tmp_path, "newshared", "2.0")
+        add_to_index(tmp_path, "newparent", "1.0", requires=["newshared>=2"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        c = p.pipenv("install newparent newbystander")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["newparent"]["version"] == "==1.0"
+
+        add_to_index(tmp_path, "newpackage", "1.0", requires=[needs])
+        add_to_index(tmp_path, "newbystander", "2.0", requires=["newshared"])
+        if parent == "2.0":
+            add_to_index(tmp_path, "newshared", "2.0")
+            add_to_index(tmp_path, "newparent", "2.0", requires=["newshared>=2"])
+        # Do not use the cached index pages.
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cache"))
+        c = p.pipenv(f"{command} newpackage")
+        assert c.returncode == 0, c.stderr
+        versions = {name: pin["version"] for name, pin in p.lockfile["default"].items()}
+        assert versions == {
+            "newpackage": "==1.0",
+            "newparent": f"=={parent}",
+            "newshared": f"=={shared}",
+            "newbystander": "==1.0",
+        }
+        assert "Also locking newparent again" in c.stderr
+        assert p.pipenv("sync").returncode == 0
+        c = p.pipenv("run python -m pip check")
+        assert c.returncode == 0, c.stdout
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("extra", ["", "[x]"])
+def test_package_locked_again_gets_all_its_dependencies(
+    pipenv_instance_pypi, tmp_path, monkeypatch, extra
+):
+    """Another package can require a version of the parent that needs more packages."""
+    helper = "newhelper; extra == 'x'" if extra else "newhelper"
+    add_to_index(tmp_path, "newshared", "1.0")
+    add_to_index(tmp_path, "newparent", "1.0", requires=["newshared<2"], extras=["x"])
+    add_to_index(tmp_path, "newlimit", "1.0", requires=[f"newparent{extra}<3"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        c = p.pipenv("install newlimit")
+        assert c.returncode == 0, c.stderr
+
+        add_to_index(tmp_path, "newshared", "2.0")
+        add_to_index(tmp_path, "newhelper", "1.0")
+        requires = ["newshared>=2", helper]
+        add_to_index(tmp_path, "newparent", "2.0", requires=requires, extras=["x"])
+        add_to_index(tmp_path, "newparent", "3.0", requires=["newshared>=2"])
+        add_to_index(tmp_path, "newpackage", "1.0", requires=["newshared>=2"])
+        # Do not use the cached index pages.
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cache"))
+        c = p.pipenv("install newpackage")
+        assert c.returncode == 0, c.stderr
+        versions = {name: pin["version"] for name, pin in p.lockfile["default"].items()}
+        assert versions == {
+            "newpackage": "==1.0",
+            "newparent": "==2.0",
+            "newshared": "==2.0",
+            "newlimit": "==1.0",
+            "newhelper": "==1.0",
+        }
+
+
+@pytest.mark.cli
+def test_upgrade_keeps_compatible_packages_if_the_environment_is_outdated(
+    pipenv_instance_pypi, tmp_path, monkeypatch
+):
+    add_to_index(tmp_path, "newshared", "1.0")
+    add_to_index(tmp_path, "newparent", "1.0", requires=["newshared<2"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        c = p.pipenv("install newparent")
+        assert c.returncode == 0, c.stderr
+
+        add_to_index(tmp_path, "newshared", "2.0")
+        add_to_index(tmp_path, "newparent", "2.0", requires=["newshared>=2"])
+        add_to_index(tmp_path, "newpackage", "1.0", requires=["newshared>=2"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cache1"))
+        c = p.pipenv("upgrade newpackage")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["default"]["newparent"]["version"] == "==2.0"
+
+        # The environment still has newparent 1.0, which needs newshared<2.
+        add_to_index(tmp_path, "newshared", "2.1")
+        add_to_index(tmp_path, "newparent", "2.1", requires=["newshared>=2"])
+        add_to_index(tmp_path, "newother", "1.0", requires=["newshared"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "cache2"))
+        c = p.pipenv("upgrade newother")
+        assert c.returncode == 0, c.stderr
+        assert "Also locking" not in c.stderr
+        assert p.lockfile["default"]["newshared"]["version"] == "==2.1"
+        assert p.lockfile["default"]["newparent"]["version"] == "==2.0"

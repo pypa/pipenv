@@ -439,6 +439,8 @@ A plain package name keeps the package's entry in the `Pipfile`, so the new vers
 $ pipenv upgrade "requests>=2.32"
 ```
 
+If another locked package in the same category does not accept one of the new versions, it is locked again as well. `install` and `update` with package names do the same. Pipenv reads the requirements of locked packages from the environment, so run `pipenv sync` before `pipenv upgrade`. Packages that are locked from a repository, URL or path are not checked.
+
 ### Options
 
 | Option | Description |

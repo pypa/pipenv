@@ -14,6 +14,7 @@ from pipenv.routines.update import (
     _prepare_categories,
     _process_package_args,
     _requirement_name,
+    _resolve_and_update_lockfile,
     do_update,
     get_reverse_dependencies,
     upgrade,
@@ -991,3 +992,125 @@ def test_update_keeps_dotted_dep_of_unchanged_parent():
         {"foo-bar": {("parent-pkg", "<3")}},
     )
     assert lockfile == original
+
+
+# ---------------------------------------------------------------------------
+# _resolve_and_update_lockfile: packages that do not accept a new version
+# ---------------------------------------------------------------------------
+
+
+def _upgrade_new_package(names, closures, reverse_deps, locked, installed=None):
+    """Add "new" to a lock of version 1. The full resolution has version 2 of ``names``."""
+    resolution = {name: {"version": "==2", "hashes": ["sha256:2"]} for name in names}
+    project = _make_project()
+    project.environment.reverse_dependencies.return_value = {
+        name.title(): {"installed": version}
+        for name, version in {
+            **dict.fromkeys((*locked, "manual"), "1.0"),
+            "broken": None,  # No version in the metadata.
+            **(installed or {}),
+        }.items()
+    }
+    complete = project.pipfile.get_section.return_value = {"new": "*", "parent": "*"}
+    lockfile = {"default": {name: {"version": "==1"} for name in locked}}
+
+    def resolve(packages, **kwargs):
+        if packages is complete:
+            return resolution
+        return {
+            name: {"version": "==3"}
+            for name in set().union(*(closures[name] for name in packages))
+        }
+
+    with patch(
+        "pipenv.routines.update.venv_resolve_deps", side_effect=resolve
+    ) as resolver:
+        _resolve_and_update_lockfile(
+            project,
+            RoutineContext.from_cli(),
+            requested_packages={"packages": {"new": "*"}},
+            pipfile_category="packages",
+            category="default",
+            package_args=["new"],
+            lockfile=lockfile,
+            reverse_deps=reverse_deps,
+        )
+    versions = {name: pin["version"] for name, pin in lockfile["default"].items()}
+    return versions, [call.args[0] for call in resolver.call_args_list]
+
+
+CLOSURES = {
+    "new": ["new", "shared"],
+    "shared": ["shared"],
+    "middle": ["middle", "shared"],
+    "parent": ["parent", "added"],
+    "added": ["added", "nested"],
+    "nested": ["nested"],
+    "manual": ["manual"],
+}
+
+
+def test_new_package_leaves_compatible_packages_locked():
+    versions, resolved = _upgrade_new_package(
+        ["new", "shared", "parent", "added", "nested"],
+        CLOSURES,
+        {"shared": {("parent", "<3")}},
+        ["shared", "parent"],
+    )
+    assert versions == {"new": "==2", "shared": "==2", "parent": "==1"}
+    assert len(resolved) == 2  # No extra resolution.
+
+
+@pytest.mark.parametrize("dependent", ["parent", "middle"])
+def test_requirements_of_another_installed_version_are_ignored(dependent):
+    versions, resolved = _upgrade_new_package(
+        ["new", "shared", "parent", "added", "nested"],
+        CLOSURES,
+        {"shared": {(dependent, "<2")}, "middle": {("parent", "Any")}},
+        ["shared", "middle", "parent"],
+        installed={dependent: "0.9"},
+    )
+    assert versions["parent"] == "==1"
+    assert len(resolved) == 2
+
+
+def test_new_package_locks_incompatible_packages_again(capsys):
+    versions, resolved = _upgrade_new_package(
+        ["new", "shared", "middle", "parent", "added", "nested", "other"],
+        CLOSURES,
+        {
+            "shared": {("middle", "<2"), ("parent", "Any")},
+            "middle": {("parent", "==1")},
+        },
+        ["shared", "middle", "parent", "other"],
+    )
+    updated = ("new", "shared", "middle", "parent", "added", "nested")
+    assert versions == {**dict.fromkeys(updated, "==2"), "other": "==1"}
+    assert resolved[-1] == {name: {"version": "==2"} for name in updated}
+    stderr = capsys.readouterr().err
+    assert "Also locking middle again" in stderr
+    assert "Also locking parent again" in stderr
+
+
+def test_incompatible_package_that_is_no_longer_needed():
+    versions, _ = _upgrade_new_package(
+        ["new", "shared", "parent", "added", "nested", "manual"],
+        CLOSURES,
+        {
+            "shared": {("middle", "<2")},
+            "middle": {("parent", "Any"), ("manual", "Any")},
+        },
+        ["shared", "middle", "parent"],
+    )
+    assert versions["parent"] == "==2"
+    assert "manual" not in versions
+
+
+def test_incompatible_package_outside_the_lock_is_ignored():
+    _, resolved = _upgrade_new_package(
+        ["new", "shared", "manual"],
+        CLOSURES,
+        {"shared": {("manual", "<2")}},
+        ["shared"],
+    )
+    assert len(resolved) == 2

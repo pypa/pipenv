@@ -12,7 +12,10 @@ from pipenv.exceptions import JSONParseError, ResolutionFailure
 from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.requirements import Requirement
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
-from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.patched.pip._vendor.packaging.utils import (
+    canonicalize_name,
+    canonicalize_version,
+)
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.patched.pip._vendor.rich.markup import escape as rich_escape
 from pipenv.routines.context import RoutineContext
@@ -941,6 +944,38 @@ def _process_package_args(
             }
 
 
+def _get_installed_as_locked(project, locked):
+    """Names in ``locked`` that the environment has at the locked version."""
+    installed = {
+        canonicalize_name(name): canonicalize_version(package["installed"] or "")
+        for name, package in project.environment.reverse_dependencies().items()
+    }
+    return {
+        canonicalize_name(name)
+        for name, entry in locked.items()
+        if isinstance(entry, Mapping)
+        and canonicalize_version(entry.get("version", "").removeprefix("=="))
+        == installed.get(canonicalize_name(name))
+    }
+
+
+def _get_outgrown_dependents(resolution, requested, locked, reverse_deps):
+    """Packages in ``locked`` that do not accept a version that ``requested`` gets.
+
+    If ``resolution`` has no such package, return the ones that depend on it, because
+    they get a version that does not need it.
+    """
+    outgrown = set()
+    for name in requested & resolution.keys():
+        version = resolution[name].get("version", "").removeprefix("==")
+        conflicts = check_version_conflicts(name, version, reverse_deps, locked)
+        for dependent in conflicts & locked:
+            outgrown.add(dependent)
+            if dependent not in resolution:
+                outgrown.update(parent for parent, _ in reverse_deps.get(dependent, ()))
+    return (outgrown & locked & resolution.keys()) - requested
+
+
 def _resolve_and_update_lockfile(
     project,
     ctx: RoutineContext,
@@ -951,6 +986,7 @@ def _resolve_and_update_lockfile(
     package_args,
     lockfile,
     resolved_default_deps=None,
+    reverse_deps=None,
 ):
     """Resolve dependencies and update lockfile.
 
@@ -958,8 +994,8 @@ def _resolve_and_update_lockfile(
     inputs (``pre`` / ``system`` / ``pypi_mirror``). Upgrade-internal
     data flow (``requested_packages`` / ``pipfile_category`` /
     ``category`` / ``package_args`` / ``lockfile`` /
-    ``resolved_default_deps``) stays as keyword-only direct params
-    (design doc section 3, "other" group).
+    ``resolved_default_deps`` / ``reverse_deps``) stays as keyword-only
+    direct params (design doc section 3, "other" group).
     """
     pre = ctx.install_policy.pre
     system = ctx.target_env.system
@@ -982,45 +1018,68 @@ def _resolve_and_update_lockfile(
     # Groups which can't be combined should fail here, not in the resolver process.
     complete_packages = project.pipfile.get_section(pipfile_category)
 
+    def resolve(packages):
+        return venv_resolve_deps(
+            packages,
+            which=project.venv_locator._which,
+            project=project,
+            lockfile={},
+            pipfile_category=pipfile_category,
+            pre=pre,
+            allow_global=system,
+            pypi_mirror=pypi_mirror,
+            pipfile=packages,
+            resolved_default_deps=resolved_default_deps,
+            resolver_backend=resolver,
+        )
+
     # Resolve package to generate constraints of new package data
-    upgrade_lock_data = venv_resolve_deps(
-        requested_packages[pipfile_category],
-        which=project.venv_locator._which,
-        project=project,
-        lockfile={},
-        pipfile_category=pipfile_category,
-        pre=pre,
-        allow_global=system,
-        pypi_mirror=pypi_mirror,
-        pipfile=requested_packages[pipfile_category],
-        resolved_default_deps=resolved_default_deps,
-        resolver_backend=resolver,
-    )
+    upgrade_lock_data = resolve(requested_packages[pipfile_category])
 
     if not upgrade_lock_data:
         err.print("Nothing to upgrade!")
         return None
 
     # Upgrade a subset of packages
-    full_lock_resolution = venv_resolve_deps(
-        complete_packages,
-        which=project.venv_locator._which,
-        project=project,
-        lockfile={},
-        pipfile_category=pipfile_category,
-        pre=pre,
-        allow_global=system,
-        pypi_mirror=pypi_mirror,
-        pipfile=complete_packages,
-        resolved_default_deps=resolved_default_deps,
-        resolver_backend=resolver,
-    )
+    full_lock_resolution = resolve(complete_packages)
 
     # A subset resolution may spell a name differently from the full
     # resolution or existing lock. Update the original key instead of leaving
     # the old pin beside a second entry for the same distribution.
     requested = {canonicalize_name(name) for name in upgrade_lock_data}
     locked = {canonicalize_name(name): name for name in lockfile.get(category, {})}
+
+    # A new package can need another version of a package that is already locked.
+    # Lock the packages that do not accept that version again as well. Only installed
+    # packages have known requirements, and only for the installed version.
+    resolution = {
+        canonicalize_name(name): entry
+        for name, entry in full_lock_resolution.items()
+        if entry
+    }
+    known = (
+        _get_installed_as_locked(project, lockfile.get(category, {}))
+        if reverse_deps
+        else set()
+    )
+    while known and (
+        outgrown := _get_outgrown_dependents(resolution, requested, known, reverse_deps)
+    ):
+        err.print(
+            f"Also locking {', '.join(sorted(outgrown))} again "
+            "to work with the new versions."
+        )
+        # Another subset can have other versions than the full resolution, and so
+        # other dependencies. Resolve the versions that are written to the lock.
+        names = outgrown
+        while names - requested:
+            requested |= names
+            pins = {
+                name: {k: v for k, v in resolution[name].items() if k != "hashes"}
+                for name in requested & resolution.keys()
+            }
+            names = {canonicalize_name(name) for name in resolve(pins) or ()}
+
     for name, entry in full_lock_resolution.items():
         key = canonicalize_name(name)
         if key in requested and entry:
@@ -1332,6 +1391,7 @@ def upgrade(
                 package_args=package_args,
                 lockfile=lockfile,
                 resolved_default_deps=category_default_deps,
+                reverse_deps=reverse_deps,
             )
         except ResolutionFailure as exc:
             if category_default_deps and "conflict" in str(exc).lower():
