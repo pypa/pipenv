@@ -2843,3 +2843,80 @@ def test_release_without_a_file_for_this_platform_is_not_locked():
     )
     response = backend.resolve(_build_request({"alpha": "*"}))
     assert isinstance(response.result, ResolutionError)
+
+
+@pytest.mark.parametrize("extra_first", [False, True])
+@pytest.mark.parametrize(
+    ("base_marker", "extra_marker", "expected"),
+    [
+        (None, "sys_platform == 'win32'", None),
+        ("sys_platform == 'win32'", None, None),
+        (
+            "sys_platform == 'win32'",
+            "os_name == 'nt'",
+            {'sys_platform == "win32"', 'os_name == "nt"'},
+        ),
+        # Nothing but the extra requires the package.
+        (False, "sys_platform == 'win32'", {'sys_platform == "win32"'}),
+    ],
+)
+def test_marker_covers_a_package_with_and_without_extras(
+    base_marker, extra_marker, expected, extra_first
+):
+    """Both become one lock entry, which has to apply wherever one is needed."""
+    from dataclasses import replace
+
+    from pipenv.patched.pip._vendor.packaging.markers import Marker
+    from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
+    from pipenv.patched.pip._vendor.resolvelib.structs import RequirementInformation
+    from pipenv.resolver.backends.pure_python import PurePythonBackend
+    from pipenv.resolver.pure_python_requirement import Requirement
+
+    fast = frozenset({"fast"})
+    base = _wheel_candidate("pkg", "1.0")
+    with_extra = replace(base, extras=fast)
+
+    def row(marker, parent, extras=frozenset()):
+        requirement = Requirement(
+            name="pkg",
+            specifier=SpecifierSet(),
+            extras=extras,
+            marker=None,
+            source="transitive",
+            parent=parent.name,
+            introducing_marker=Marker(marker) if marker else None,
+        )
+        return RequirementInformation(requirement, parent)
+
+    # "pkg[fast]" requires the same version of "pkg".
+    base_rows = [row(None, with_extra)]
+    if base_marker is not False:
+        base_rows.append(row(base_marker, _wheel_candidate("alpha", "1.0")))
+    extra_rows = [row(extra_marker, _wheel_candidate("beta", "1.0"), fast)]
+    entries = [
+        (("pkg", frozenset()), base, base_rows),
+        (("pkg", fast), with_extra, extra_rows),
+    ]
+    if extra_first:
+        entries.reverse()
+    backend = PurePythonBackend(
+        cache=_FakeCache({(_INDEX, "pkg"): (base,)}),
+        fetcher=_FakeFetcher(),
+        session=mock.MagicMock(),
+        metadata_cache=mock.MagicMock(),
+    )
+    locked = backend._translate_mapping(
+        _FakeResult(
+            mapping={identifier: candidate for identifier, candidate, _ in entries},
+            criteria={
+                identifier: _FakeCriterion(rows) for identifier, _, rows in entries
+            },
+        ),
+        [_INDEX],
+    )
+    assert len(locked) == 2
+    for entry in locked:
+        if expected is None:
+            assert entry.markers is None
+        else:
+            assert {m.strip("()") for m in entry.markers.split(" or ")} == expected

@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import re
 import traceback
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -784,12 +785,12 @@ class PurePythonBackend:
         """Merge a bare twin with the extras twin of the same direct ref."""
         extras = tuple(sorted(set(a.extras) | set(b.extras)))
         hashes = tuple(sorted(set(a.hashes) | set(b.hashes)))
-        markers = _combine_markers([a.markers, b.markers])
         return LockedRequirement(
             name=a.name,
             version=a.version,
             extras=extras,
-            markers=markers,
+            # Both already have the marker for all requirements of the package.
+            markers=a.markers,
             hashes=hashes,
             index=None,
             vcs=a.vcs,
@@ -898,6 +899,17 @@ class PurePythonBackend:
 
         locked: list[LockedRequirement] = []
         direct_merge: dict[tuple, int] = {}
+        # The lock has one entry for "pkg" and "pkg[extra]", so its marker has
+        # to cover the requirements of both. What a package requires of itself,
+        # as "pkg[extra]" does of "pkg", does not say when it is needed.
+        information: dict[str, list[Any]] = defaultdict(list)
+        for identifier, candidate in mapping.items():
+            name = getattr(candidate, "name", str(identifier))
+            information[name].extend(
+                info
+                for info in getattr(criteria.get(identifier), "information", None) or ()
+                if getattr(getattr(info, "parent", None), "name", None) != name
+            )
         for identifier, candidate in mapping.items():
             # identifier is (name, frozenset(extras)) per T3.
             try:
@@ -918,11 +930,7 @@ class PurePythonBackend:
             requires_python_marker = _requires_python_to_marker(
                 getattr(candidate, "requires_python", None)
             )
-            criterion = criteria.get(identifier)
-            criterion_information = (
-                getattr(criterion, "information", ()) if criterion is not None else ()
-            )
-            introducing_marker = _introducing_marker_for(criterion_information)
+            introducing_marker = _introducing_marker_for(information[cand_name])
             marker_string = _combine_markers([requires_python_marker, introducing_marker])
 
             direct = (direct_refs or {}).get(identifier)
