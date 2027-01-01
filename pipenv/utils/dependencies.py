@@ -1343,21 +1343,21 @@ def ensure_path_is_relative(file_path):
 
 
 def determine_path_specifier(package: InstallRequirement):
+    from pipenv.resolver.direct_refs import is_hash_fragment
+
     if package.link:
+        hashes = [
+            part
+            for part in urlsplit(package.link.url).fragment.split("&")
+            if is_hash_fragment(part)
+        ]
         if package.link.scheme in ["http", "https"]:
             url = package.link.url_without_fragment
-            fragment = (
-                package.link.url.split("#", 1)[1] if "#" in package.link.url else ""
-            )
-            parts = [
-                part for part in fragment.split("&") if part.lower().startswith("sha256=")
-            ]
             subdirectory = package.link.subdirectory_fragment
-            if subdirectory:
-                parts.append(f"subdirectory={subdirectory}")
+            parts = hashes + ([f"subdirectory={subdirectory}"] if subdirectory else [])
             return f"{url}#{'&'.join(parts)}" if parts else url
         if package.link.scheme == "file":
-            if "#sha256=" in package.link.url.lower():
+            if hashes:
                 return package.link.url
             return ensure_path_is_relative(package.link.file_path)
     return None

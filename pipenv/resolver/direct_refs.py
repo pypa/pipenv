@@ -67,6 +67,10 @@ __all__ = [
     "prepare_direct_reference",
 ]
 
+# The checksums to check in a URL fragment, and the length of their hex digests.
+# Not md5 or sha1: pip installs a locked file that matches any of its checksums.
+_HASH_LENGTHS = {"sha256": 64, "sha384": 96, "sha512": 128}
+
 
 class DirectRefError(Exception):
     """A direct reference could not be parsed or prepared."""
@@ -377,7 +381,7 @@ def parse_direct_reference(line: str) -> DirectReference | None:
         kept = [
             part
             for part in frag.split("&")
-            if part.partition("=")[0].lower() in ("sha256", "subdirectory")
+            if is_hash_fragment(part) or part.partition("=")[0].lower() == "subdirectory"
         ]
         if kept:
             loc += "#" + "&".join(kept)
@@ -669,35 +673,42 @@ def _prepare_local(ref: DirectReference) -> PreparedDirectRef:
     )
 
 
-def _expected_sha256(url: str) -> str | None:
-    """Return a declared SHA-256 digest, rejecting malformed or ambiguous values."""
-    fragment = urlsplit(url).fragment
-    values = [
-        part.partition("=")[2]
-        for part in fragment.split("&")
-        if part.partition("=")[0].lower() == "sha256"
-    ]
-    if not values:
-        return None
-    if len(values) != 1 or not re.fullmatch(r"[0-9a-fA-F]{64}", values[0]):
-        raise DirectRefError("invalid direct reference SHA-256 checksum")
-    return values[0].lower()
+def is_hash_fragment(part: str) -> bool:
+    """Whether a part of a URL fragment declares a checksum, as in ``sha512=...``."""
+    return part.partition("=")[0].lower() in _HASH_LENGTHS
 
 
-def _check_sha256(data: bytes, expected: str) -> None:
-    if hashlib.sha256(data).hexdigest() != expected:
-        raise DirectRefError("direct reference SHA-256 checksum mismatch")
+def _declared_hashes(url: str) -> dict[str, str]:
+    """Return the declared digests, rejecting malformed or ambiguous values."""
+    declared: dict[str, str] = {}
+    for part in urlsplit(url).fragment.split("&"):
+        if not is_hash_fragment(part):
+            continue
+        name, _, value = part.partition("=")
+        name = name.lower()
+        if name in declared or not re.fullmatch(
+            rf"[0-9a-fA-F]{{{_HASH_LENGTHS[name]}}}", value
+        ):
+            raise DirectRefError(f"invalid direct reference {name} checksum")
+        declared[name] = value.lower()
+    return declared
+
+
+def _check_hashes(data: bytes, declared: dict[str, str]) -> None:
+    for name, expected in declared.items():
+        if hashlib.new(name, data).hexdigest() != expected:
+            raise DirectRefError(f"direct reference {name} checksum mismatch")
 
 
 def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
     url = ref.url
-    expected = _expected_sha256(url)
+    declared = _declared_hashes(url)
     if urlsplit(url).scheme == "file":
         local = _file_url_to_path(url)
         if local is None:
             raise DirectRefError(f"could not parse file URL: {url!r}")
-        if expected is not None:
-            _check_sha256(local.read_bytes(), expected)
+        if declared:
+            _check_hashes(local.read_bytes(), declared)
         local_ref = DirectReference(
             raw=ref.raw,
             url=str(local),
@@ -745,9 +756,8 @@ def _prepare_url(ref: DirectReference, *, session: Any) -> PreparedDirectRef:
         raise DirectRefError(f"empty response downloading {url}")
     if isinstance(body, str):
         body = body.encode("utf-8")
+    _check_hashes(body, declared)
     digest = hashlib.sha256(body).hexdigest()
-    if expected is not None and digest != expected:
-        raise DirectRefError("direct reference SHA-256 checksum mismatch")
     filename = _filename_from_url(url)
     if filename.lower().endswith(".whl"):
         metadata = _wheel_metadata(body)
