@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from pipenv.exceptions import ResolutionFailure
+from pipenv.patched.pip._vendor.packaging import tags
 from pipenv.patched.pip._vendor.packaging.requirements import InvalidRequirement
 from pipenv.patched.pip._vendor.packaging.requirements import (
     Requirement as PackagingRequirement,
@@ -430,6 +431,8 @@ class PurePythonBackend:
             fetcher=self._fetcher,
             metadata_fetcher=_metadata_fetcher,
             target_env=self._resolved_target_env(),
+            # The project's Python runs the resolver, so its tags apply.
+            supported_tags=frozenset(tags.sys_tags()),
             index_urls=default_indexes,
             restricted_indexes=restricted,
             allow_prereleases=bool(request.options.pre),

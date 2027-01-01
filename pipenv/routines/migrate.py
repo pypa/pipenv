@@ -12,6 +12,7 @@ from pipenv.patched.pip._vendor.packaging.markers import Marker
 from pipenv.patched.pip._vendor.packaging.specifiers import SpecifierSet
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.utils import console
+from pipenv.utils.dependencies import COMPARE_OP
 from pipenv.utils.project_formats import (
     optional_dependency_refs,
     pop_vcs_url,
@@ -62,7 +63,10 @@ def _check_pins(original, staged):
 def _comparable(entry):
     spec = {"version": entry} if isinstance(entry, str) else dict(entry)
     version = spec.pop("version", "*")
-    if version != "*":
+    if version and version != "*":
+        # A Pipfile version without an operator is an exact pin.
+        if not COMPARE_OP.match(version):
+            version = f"=={version}"
         spec["version"] = SpecifierSet(version)
     if "markers" in spec:
         spec["markers"] = Marker(spec["markers"])

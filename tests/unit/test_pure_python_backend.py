@@ -35,10 +35,12 @@ Mocks everything (no HTTP, no real resolvelib drive).
 from __future__ import annotations
 
 import tarfile
+from dataclasses import replace
 from unittest import mock
 
 import pytest
 
+from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.schema import (
     SCHEMA_VERSION,
@@ -2824,3 +2826,20 @@ class TestBootstrapFromRequest:
         request = _build_request({"requests": "*"})
         resolved = PurePythonBackend._cache_dir_from_request(request)
         assert resolved == _Path.home() / ".cache" / "pipenv"
+
+
+def test_release_without_a_file_for_this_platform_is_not_locked():
+    """The backend must hand the running interpreter's tags to the provider."""
+    from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+    foreign = replace(
+        _wheel_candidate("alpha", "1.0"), wheel_tags=parse_tag("cp313-cp313-noplatform")
+    )
+    backend = PurePythonBackend(
+        cache=_FakeCache({(_INDEX, "alpha"): (foreign,)}),
+        fetcher=_FakeFetcher(),
+        session=mock.MagicMock(),
+        metadata_cache=mock.MagicMock(),
+    )
+    response = backend.resolve(_build_request({"alpha": "*"}))
+    assert isinstance(response.result, ResolutionError)

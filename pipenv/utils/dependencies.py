@@ -840,7 +840,7 @@ def dependency_as_pip_install_line(
     constraint: bool = False,
 ):
     if isinstance(dep, str):
-        if is_star(dep):
+        if not dep or is_star(dep):
             return dep_name
         elif not COMPARE_OP.match(dep):
             return f"{dep_name}=={dep}"
@@ -2667,7 +2667,7 @@ def requirement_from_pipfile(package_name, package_spec, include_markers=True):
     """
     # Handle simple string specifications like "*", ">=1.0", "==1.0"
     if isinstance(package_spec, str):
-        if is_star(package_spec):
+        if not package_spec or is_star(package_spec):
             return package_name
         elif package_spec.startswith(("==", ">=", "<=", ">", "<", "~=", "!=")):
             return f"{package_name}{package_spec}"
