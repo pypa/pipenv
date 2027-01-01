@@ -1,3 +1,31 @@
+2027.0.2 (2027-01-01)
+=====================
+pipenv 2027.0.2 (2027-01-01)
+============================
+
+
+Bug Fixes
+---------
+
+- Check ``#sha384=`` and ``#sha512=`` in the URL of an archive, too. They were dropped
+  from the Pipfile and ignored, while ``#sha256=`` was checked.
+- Writing ``Pipfile.lock``, ``pylock.toml`` or ``pyproject.toml`` through a symlink now updates the file that the symlink points to.
+  Pipenv used to replace the symlink with a regular file, so a shared lock file kept its old contents.
+  If ``Pipfile.lock`` and ``pylock.toml`` lead to the same file, Pipenv now reports an error and does not write either of them.
+- ``pipenv install -r`` now restores the Pipfile and lock files when it fails, and removes a Pipfile that it created.
+  Previously the imported packages stayed in the Pipfile, so the next ``pipenv install --deploy`` failed too.
+  The import is kept if ``pylock.toml`` cannot be generated or written.
+  If something else saves the Pipfile before the import is written, the command stops to preserve the edit.
+  If that happens later and the command fails, the files stay as they are and a warning says so.
+- ``pipenv install`` and ``pipenv upgrade`` now lock the dependencies of extras, such as ``requests[socks]``, in projects that use ``pyproject.toml``.
+  They were missing until the next ``pipenv lock``.
+  Packages given as ``name @ url`` are no longer looked up on the package index, which failed for packages that are not there.
+- ``pipenv remove`` and ``pipenv --rm`` can now delete a virtualenv that contains read-only files on Windows, such as the git checkout of an editable VCS dependency.
+  They failed with ``Access is denied`` and left a half-deleted virtualenv behind. Recreating a virtualenv with another ``--python`` had the same problem.  `#1910 <https://github.com/pypa/pipenv/issues/1910>`_
+- Preserve repeated options and values in ``--extra-pip-args`` during installation.
+  This lets pip handle options such as ``--no-binary`` and ``--config-settings``
+  each time they appear.  `#7233 <https://github.com/pypa/pipenv/issues/7233>`_
+
 2027.0.1 (2026-12-31)
 =====================
 pipenv 2027.0.1 (2026-12-31)

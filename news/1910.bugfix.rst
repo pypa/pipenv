@@ -1,2 +1,0 @@
-``pipenv remove`` and ``pipenv --rm`` can now delete a virtualenv that contains read-only files on Windows, such as the git checkout of an editable VCS dependency.
-They failed with ``Access is denied`` and left a half-deleted virtualenv behind. Recreating a virtualenv with another ``--python`` had the same problem.
