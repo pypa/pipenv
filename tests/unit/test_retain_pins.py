@@ -51,3 +51,14 @@ def test_explicit_names_include_vcs_arguments():
     names = update._get_explicit_names(args, requested)
     assert "my-package" in names
     assert "parent" not in names
+
+
+def test_explicit_commit_is_not_replaced_by_the_locked_one():
+    url = "https://example.com/repo.git"
+    old = {"pkg": {"git": url, "ref": "a" * 40}}
+
+    def preferred(ref):
+        return update._get_preferred_pins({"Pkg": {"git": url, "ref": ref}}, old, set())
+
+    assert preferred("main") == {"pkg": {"ref": "a" * 40}}
+    assert preferred("b" * 40) == preferred("bbbbbbb") == {}

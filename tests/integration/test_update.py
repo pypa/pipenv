@@ -607,14 +607,8 @@ def test_upgrade_releases_pin_that_cannot_be_built(
         assert locked["cap"]["version"] == "==1"
 
 
-@pytest.mark.update
-@pytest.mark.parametrize("backend", ["pip", "pure-python"])
-@pytest.mark.parametrize("available", [True, False])
-def test_install_keeps_commit_of_unrelated_vcs_dependency(
-    pipenv_instance_pypi, tmp_path, monkeypatch, backend, available
-):
-    from tests.integration.package_fixtures import add_to_index
-
+def _make_vcs_dependency(tmp_path):
+    """Create a Git repository with one commit of a package named gitdep."""
     repo = tmp_path / "repo"
     repo.mkdir()
     # Build without setuptools, which the local index does not have.
@@ -653,6 +647,18 @@ def build_wheel(directory, config_settings=None, metadata_directory=None):
     git("init", "-b", "main")
     git("add", ".")
     git("commit", "-m", "first")
+    return repo, git
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("available", [True, False])
+def test_install_keeps_commit_of_unrelated_vcs_dependency(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend, available
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    repo, git = _make_vcs_dependency(tmp_path)
     first = git("rev-parse", "HEAD")
     index = tmp_path / "index"
     add_to_index(index, "shared", "1")
@@ -691,3 +697,114 @@ def build_wheel(directory, config_settings=None, metadata_directory=None):
         )
         assert ("gitdep" in report) is not available
         assert entry in pipfile.read_text()
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+@pytest.mark.parametrize("shared_changes", [True, False])
+def test_upgrade_does_not_hide_an_edited_commit(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend, shared_changes
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    repo, git = _make_vcs_dependency(tmp_path)
+    first = git("rev-parse", "HEAD")
+    index = tmp_path / "index"
+    add_to_index(index, "shared", "1")
+    add_to_index(index, "cap", "1", requires=["shared"])
+    with pipenv_instance_pypi(index_url=index.as_uri()) as p:
+        pipfile = Path(p.pipfile_path)
+        entry = f'gitdep = {{git = "{repo.as_uri()}", ref = "main"}}'
+        pipfile.write_text(
+            pipfile.read_text().replace("[packages]", f'[packages]\ncap = "*"\n{entry}')
+        )
+        result = p.pipenv(f"lock --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+        assert p.lockfile["default"]["gitdep"]["ref"] == first
+
+        git("commit", "--allow-empty", "-m", "second")
+        second = git("rev-parse", "HEAD")
+        pipfile.write_text(
+            pipfile.read_text().replace('ref = "main"', f'ref = "{second}"')
+        )
+        if shared_changes:
+            add_to_index(index, "shared", "2")
+        add_to_index(index, "newpkg", "1", requires=["shared"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        verified = p.pipenv("verify").returncode == 0
+        if shared_changes:
+            # The whole category was resolved again, so the lock is complete.
+            assert p.lockfile["default"]["gitdep"]["ref"] == second
+            assert verified
+        else:
+            # Only newpkg was locked. The lock must not pass as up to date.
+            assert p.lockfile["default"]["gitdep"]["ref"] == first
+            assert "out of date for gitdep" in result.stderr
+            assert not verified
+            result = p.pipenv(f"lock --resolver {backend}")
+            assert result.returncode == 0, result.stderr
+            assert p.lockfile["default"]["gitdep"]["ref"] == second
+            assert p.pipenv("verify").returncode == 0
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_upgrade_without_environment_updates_incompatible_parent(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "shared", "1")
+    add_to_index(tmp_path, "parent", "1", requires=["shared<2"])
+    add_to_index(tmp_path, "other", "1")
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        pipfile = Path(p.pipfile_path)
+        pipfile.write_text(
+            pipfile.read_text().replace(
+                "[packages]", '[packages]\nshared = "*"\nparent = "*"\nother = "*"'
+            )
+        )
+        # Nothing is installed, so the parents of shared are not known.
+        result = p.pipenv(f"lock --resolver {backend}")
+        assert result.returncode == 0, result.stderr
+        add_to_index(tmp_path, "shared", "2")
+        add_to_index(tmp_path, "parent", "2", requires=["shared>=2"])
+        add_to_index(tmp_path, "other", "2")
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"upgrade --resolver {backend} shared")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["shared"]["version"] == locked["parent"]["version"] == "==2"
+        assert locked["other"]["version"] == "==1"
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv("run python -m pip check")
+        assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.update
+@pytest.mark.parametrize("backend", ["pip", "pure-python"])
+def test_install_keeps_dependency_of_a_rejected_release(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+):
+    from tests.integration.package_fixtures import add_to_index
+
+    add_to_index(tmp_path, "limit", "1")
+    add_to_index(tmp_path, "stray", "1")
+    add_to_index(tmp_path, "other", "1", requires=["stray"])
+    with pipenv_instance_pypi(index_url=tmp_path.as_uri()) as p:
+        result = p.pipenv(f"install --resolver {backend} limit==1 other")
+        assert result.returncode == 0, result.stderr
+        add_to_index(tmp_path, "limit", "2")
+        add_to_index(tmp_path, "stray", "2")
+        add_to_index(tmp_path, "newpkg", "1")
+        # Alone, newpkg resolves to a release that the Pipfile does not allow.
+        add_to_index(tmp_path, "newpkg", "2", requires=["limit>=2", "stray"])
+        monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
+        result = p.pipenv(f"install --resolver {backend} newpkg")
+        assert result.returncode == 0, result.stderr
+        locked = p.lockfile["default"]
+        assert locked["newpkg"]["version"] == "==1"
+        assert locked["stray"]["version"] == "==1"

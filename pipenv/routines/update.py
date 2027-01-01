@@ -507,11 +507,18 @@ def _is_left_out_of_pylock(project, entry):
     return _is_excluded_by_marker(project, entry)
 
 
+def _is_commit(ref):
+    """Whether a manifest ``ref`` names a commit rather than a branch or tag."""
+    return isinstance(ref, str) and bool(re.fullmatch("[0-9a-fA-F]{7,64}", ref))
+
+
 def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
     """Names of the manifest ``entries`` that ``locked`` certainly does not cover."""
     names = set()
     locked = {canonicalize_name(name): entry for name, entry in locked.items()}
-    resolved_names = {canonicalize_name(name) for name in resolved or ()}
+    resolved = {
+        canonicalize_name(name): entry for name, entry in (resolved or {}).items()
+    }
 
     for name, entry in entries.items():
         key = canonicalize_name(name)
@@ -527,7 +534,17 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
                 and not (is_default_pin and _is_excluded_by_marker(project, entry))
             ):
                 names.add(name)
-        elif resolved and key not in resolved_names:
+            # A branch can have moved since it was locked, but a commit cannot.
+            # Compare what it resolves to: the manifest can have a short hash.
+            elif (
+                is_table
+                and not is_default_pin
+                and _is_commit(entry.get("ref"))
+                and resolved.get(key)
+                and resolved[key].get("ref") != locked[key].get("ref")
+            ):
+                names.add(name)
+        elif resolved and key not in resolved:
             continue  # A new lock would not have this name either.
         elif is_table and any(
             source in entry and locked_entry.get(source) == entry[source]
@@ -555,7 +572,7 @@ def _get_unlocked_names(project, lockfile, resolutions):
 
     Unlike get_modified_pipfile_entries, this must not report anything right after
     ``pipenv lock``: the lock would stay out of date for no reason. So it ignores
-    refs (a branch is locked as a commit), extras and markers.
+    branches and tags (they are locked as a commit), extras and markers.
     """
     names = set()
     default = _get_default_entries(project, lockfile)
@@ -1013,13 +1030,34 @@ def _get_preferred_pins(packages, old, skip):
         vcs = next((key for key in VCS_LIST if key in pin), None)
         if vcs:
             # Only the manifest entry can carry the commit, and only if it still
-            # points to the same repository.
+            # points to the same repository. A commit in the manifest is explicit,
+            # so it is never replaced by the locked one.
             spec = specs.get(name)
-            if pin.get("ref") and isinstance(spec, Mapping) and spec.get(vcs) == pin[vcs]:
+            if (
+                pin.get("ref")
+                and isinstance(spec, Mapping)
+                and spec.get(vcs) == pin[vcs]
+                and not _is_commit(spec.get("ref"))
+            ):
                 preferred[name] = {"ref": pin["ref"]}
         elif is_exact_version(pin.get("version")):
             preferred[name] = {"version": pin["version"]}
     return preferred
+
+
+def _is_environment_synced(project, old):
+    """Whether the locked versions are installed, so that their parents are known."""
+    installed = {
+        canonicalize_name(dist.name): dist.version
+        for dist in project.installed_packages
+        if dist.name and dist.version
+    }
+    return all(
+        name in installed
+        and _locked_version_satisfies_pipfile_specifier(pin["version"], installed[name])
+        for name, pin in old.items()
+        if is_exact_version(pin.get("version"))
+    )
 
 
 def _get_explicit_names(package_args, requested):
@@ -1114,11 +1152,11 @@ def _resolve_and_update_lockfile(
     # A different release can have dependencies absent from the subset.
     # A changed transitive dependency can also inherit extras or constraints
     # from a retained parent. A simple direct upgrade needs neither retry: the
-    # parents of a named package are requested too. Those of an edited manifest
-    # entry are not, so its own change has to be checked as well.
+    # installed parents of a named package are requested too. Without them, or for
+    # an edited manifest entry, its own change has to be checked as well.
     roots = (
         {canonicalize_name(name) for name in requested_packages[pipfile_category]}
-        if package_args
+        if package_args and _is_environment_synced(project, old)
         else set()
     )
     different = any(
@@ -1135,14 +1173,28 @@ def _resolve_and_update_lockfile(
             for field in ("version", "extras")
         )
     ):
-        fixed = {
-            name: {"version": pins[name]["version"]}
-            for name in requested & pins.keys()
-            if is_exact_version(pins[name].get("version"))
+        selected = {
+            name: {"version": pin["version"]}
+            for name, pin in pins.items()
+            if is_exact_version(pin.get("version"))
         }
-        fixed.update(
-            {canonicalize_name(k): v for k, v in (resolved_default_deps or {}).items()}
-        )
+        default_pins = {
+            canonicalize_name(k): v for k, v in (resolved_default_deps or {}).items()
+        }
+        if different:
+            # The subset can contain dependencies of a release that the category
+            # rejected. Find those of the selected releases instead.
+            try:
+                with console.capture(), err.capture():
+                    subset = resolve(
+                        requested_packages[pipfile_category], {**selected, **default_pins}
+                    )
+                requested = {canonicalize_name(name) for name in subset}
+            except ResolutionFailure:
+                # With --lock-only, the arguments need not match the manifest.
+                pass
+        fixed = {name: pin for name, pin in selected.items() if name in requested}
+        fixed.update(default_pins)
         preferred = _get_preferred_pins(complete_packages, old, requested | fixed.keys())
         result = _retain_pins(
             resolve, complete_packages, full_lock_resolution, fixed, preferred

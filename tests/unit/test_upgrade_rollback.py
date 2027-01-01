@@ -110,6 +110,10 @@ def project(tmp_path, monkeypatch, setup, sync):
     monkeypatch.setattr(
         "pipenv.routines.update.get_reverse_dependencies", mock.Mock(return_value={})
     )
+    # Nothing is installed here, but the parents above are meant to be complete.
+    monkeypatch.setattr(
+        "pipenv.routines.update._is_environment_synced", mock.Mock(return_value=True)
+    )
     (tmp_path / "Pipfile").write_bytes(PIPFILE)
     (tmp_path / "Pipfile.lock").write_bytes(LOCK)
     return Project(chdir=False)
