@@ -380,17 +380,18 @@ def handle_new_packages(
                     pkg_requirement, _ = expansive_install_req_from_line(
                         pkg_line, expand_env=True
                     )
+                    index_name = default_index = None
                     if index:
                         source = project.sources.get_index_by_name(index)
                         default_index = project.sources.get_default_index()["name"]
-                        if not source:
+                        if source:
+                            index_name = source["name"]
+                        else:
                             index_name = add_index_to_pipfile_with_trust_check(
                                 project, index
                             )
-                            if index_name != default_index:
-                                pkg_requirement.index = index_name
-                        elif source["name"] != default_index:
-                            pkg_requirement.index = source["name"]
+                        if index_name != default_index:
+                            pkg_requirement.index = index_name
                 except ValueError as e:
                     err.print(f"WARNING: {e}", style="red", markup=False, emoji=False)
                     err.print(
@@ -412,14 +413,19 @@ def handle_new_packages(
                             err.print(str(exc))
                             sys.exit(2)
 
-                        pinned_index = getattr(pkg_requirement, "index", None)
-
-                        def edit(target, preview, line=line, index=pinned_index):
+                        def edit(
+                            target,
+                            preview,
+                            line=line,
+                            index=index_name,
+                            default_index=default_index,
+                        ):
                             return add_requirement(
                                 manifest_path,
                                 line,
                                 target,
                                 index=index,
+                                default_index=default_index,
                                 preview=preview,
                             )
 

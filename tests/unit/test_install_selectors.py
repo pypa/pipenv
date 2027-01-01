@@ -402,6 +402,29 @@ def test_index_of_an_optional_dependency(
         assert "overrides" not in manifest.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("command", ["install", "upgrade"])
+def test_default_index_replaces_a_recorded_one(tmp_path, monkeypatch, command):
+    manifest = tmp_path / "pyproject.toml"
+    text = LIB_GROUP_MANIFEST + "".join(
+        f'\n[[tool.pipenv.source]]\nname = "{name}"\n'
+        f'url = "https://{name}.example.org/simple"\nverify_ssl = true\n'
+        for name in ("pypi", "private")
+    )
+    overrides = '\n[tool.pipenv.overrides.test]\npytest = {index = "private"}\n'
+    manifest.write_text(text + overrides, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _mock_install_pipeline(monkeypatch)
+    _mock_upgrade_pipeline(monkeypatch)
+
+    argv = ["pipenv", command, "--group", "test", "pytest", "--index", "pypi"]
+    if command == "install":
+        argv.append("--skip-lock")
+    monkeypatch.setattr(sys, "argv", argv)
+    with contextlib.suppress(SystemExit):
+        cli()
+    assert 'pytest = {index = "pypi"}' in manifest.read_text(encoding="utf-8")
+
+
 def test_dynamic_dependencies_refusal_exits_2(tmp_path, monkeypatch, capsys):
     (tmp_path / "pyproject.toml").write_text(DYNAMIC_MANIFEST, encoding="utf-8")
     monkeypatch.chdir(tmp_path)

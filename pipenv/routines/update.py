@@ -780,8 +780,7 @@ def _process_package_args_pyproject(
     contamination guards do not apply: the targets are explicit
     (``--group`` / ``--optional`` / the default target).
     """
-    if index_name == project.sources.get_default_index()["name"]:
-        index_name = None
+    default_index = project.sources.get_default_index()["name"]
     parsed = []
     for package in package_args:
         try:
@@ -803,7 +802,13 @@ def _process_package_args_pyproject(
 
             def edit(target, preview, name=normalized_name, line=specifier_line):
                 return upgrade_requirement(
-                    manifest_path, name, line, target, index=index_name, preview=preview
+                    manifest_path,
+                    name,
+                    line,
+                    target,
+                    index=index_name,
+                    default_index=default_index,
+                    preview=preview,
                 )
 
             results = run_edit(lambda: apply_edits(pyproject_targets, edit))
@@ -812,17 +817,15 @@ def _process_package_args_pyproject(
         # Resolve what the manifest says now: without the extras or the URL, their
         # dependencies are missing from the lock.
         entry = project.pipfile.get_entry(normalized_name, pipfile_category)
-        index = index_name or (entry.get("index") if isinstance(entry, Mapping) else None)
         if specifier_line is not None and (lock_only or not entry):
+            index = entry.get("index") if isinstance(entry, Mapping) else None
             _, entry = _entry_from_requirement(Requirement(specifier_line))
-        entry = entry or "*"
-        if index:
-            # --lock-only does not write the index to the manifest.
-            entry = dict(entry) if isinstance(entry, Mapping) else {"version": entry}
+            if index and isinstance(entry, str):
+                entry = {"version": entry}
             # Packages from Git, a URL or a path do not come from an index.
-            if "version" in entry:
+            if index and "version" in entry:
                 entry["index"] = index
-        requested_packages[pipfile_category][normalized_name] = entry
+        requested_packages[pipfile_category][normalized_name] = entry or "*"
 
         # Handle reverse dependencies
         if normalized_name in reverse_deps:
@@ -1205,11 +1208,10 @@ def upgrade(
         ]
         if package_args and not lock_only:
             # upgrade_requirement refuses an index for optional dependencies.
-            index_name = None
+            index_name = default_index = None
             if index_url:
                 index_name = add_index_to_pipfile_with_trust_check(project, index_url)
-                if index_name == project.sources.get_default_index()["name"]:
-                    index_name = None
+                default_index = project.sources.get_default_index()["name"]
             for pkg_arg in package_args:
                 try:
                     name, line = split_requirement_arg(pkg_arg)
@@ -1224,6 +1226,7 @@ def upgrade(
                         line,
                         target,
                         index=index_name,
+                        default_index=default_index,
                         preview=preview,
                     )
 

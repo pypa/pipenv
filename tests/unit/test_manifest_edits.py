@@ -650,6 +650,44 @@ def test_index_of_an_existing_requirement(tmp_path, edit):
     assert entry == {"editable": True, "index": "private"}
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        add_requirement,
+        lambda path, line, **kwargs: upgrade_requirement(path, "click", line, **kwargs),
+    ],
+)
+@pytest.mark.parametrize("line", ["click", "click>=9", "Click>=9"])
+def test_default_index_replaces_a_recorded_one(tmp_path, edit, line):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(LIB)
+    target = EditTarget("project")
+    edit(path, line, target=target, index="pypi", default_index="pypi")
+    assert "overrides" not in path.read_text()
+
+    edit(path, line, target=target, index="private", default_index="pypi")
+    assert edit(path, line, target=target, index="pypi", default_index="pypi").changed
+    (entry,) = tomlkit.parse(path.read_text())["tool"]["pipenv"]["overrides"][
+        "packages"
+    ].values()
+    assert entry == {"index": "pypi"}
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "[tool.pipenv]\noverrides = {packages = {click = {editable = true}}}\n",
+        "[tool]\npipenv = {allow_prereleases = true}\n",
+    ],
+)
+def test_index_in_an_inline_table(tmp_path, tail):
+    path = tmp_path / "pyproject.toml"
+    path.write_text(f"{LIB}\n{tail}")
+    add_requirement(path, "six", EditTarget("group", "docs"), index="private")
+    section = read_manifest(tomlkit.parse(path.read_text()))["docs"]
+    assert section["six"] == {"version": "*", "index": "private"}
+
+
 def test_index_of_an_optional_dependency_is_refused(tmp_path):
     path = tmp_path / "pyproject.toml"
     path.write_text(LIB)

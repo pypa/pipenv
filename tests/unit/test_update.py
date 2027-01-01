@@ -543,8 +543,16 @@ def test_process_package_args_pyproject_resolves_the_whole_request(
     assert requested_packages["packages"] == {"requests": entry}
 
 
-@pytest.mark.parametrize("lock_only", [False, True])
-@pytest.mark.parametrize("index_name", [None, "private"])
+@pytest.mark.parametrize(
+    ("recorded", "index_name", "lock_only", "expected"),
+    [
+        (None, "private", False, "private"),
+        ("private", None, False, "private"),
+        ("private", None, True, "private"),
+        # An explicit default index replaces the recorded one.
+        ("private", "pypi", False, "pypi"),
+    ],
+)
 @pytest.mark.parametrize(
     ("package", "entry"),
     [
@@ -553,15 +561,16 @@ def test_process_package_args_pyproject_resolves_the_whole_request(
     ],
 )
 def test_process_package_args_pyproject_resolves_from_the_index(
-    tmp_path, package, entry, index_name, lock_only
+    tmp_path, package, entry, recorded, index_name, lock_only, expected
 ):
     """The index comes from --index or from the manifest."""
     manifest = tmp_path / "pyproject.toml"
     text = '[project]\nname = "demo"\ndependencies = ["requests>=2"]\n'
-    if index_name is None:
-        text += '[tool.pipenv.overrides.packages]\nrequests = {index = "private"}\n'
+    if recorded:
+        text += f'[tool.pipenv.overrides.packages]\nrequests = {{index = "{recorded}"}}\n'
     manifest.write_text(text)
     project = MagicMock()
+    project.sources.get_default_index.return_value = {"name": "pypi"}
     project.pipfile.get_entry.side_effect = lambda name, category: read_manifest(
         tomllib.loads(manifest.read_text())
     )[category].get(name)
@@ -582,7 +591,7 @@ def test_process_package_args_pyproject_resolves_from_the_index(
         manifest_path=manifest,
     )
 
-    assert requested_packages["packages"]["requests"] == {**entry, "index": "private"}
+    assert requested_packages["packages"]["requests"] == {**entry, "index": expected}
     if lock_only:
         assert manifest.read_text() == text
 
