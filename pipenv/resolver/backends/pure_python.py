@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import traceback
 from collections import defaultdict
 from collections.abc import Sequence
@@ -432,8 +433,7 @@ class PurePythonBackend:
             fetcher=self._fetcher,
             metadata_fetcher=_metadata_fetcher,
             target_env=self._resolved_target_env(),
-            # The project's Python runs the resolver, so its tags apply.
-            supported_tags=frozenset(tags.sys_tags()),
+            supported_tags=_supported_tags(request.python_marker_override),
             index_urls=default_indexes,
             restricted_indexes=restricted,
             allow_prereleases=bool(request.options.pre),
@@ -589,6 +589,15 @@ class PurePythonBackend:
         # Session was created up front (before Step 1) so the
         # direct-reference preparation can download/clone artefacts.
         self._ensure_session(request)
+
+        # ``[requires]`` may name another Python than the one running us.
+        if self._target_env is None and request.python_marker_override:
+            full_version = request.python_marker_override
+            self._target_env = {
+                **self._resolved_target_env(),
+                "python_version": ".".join(full_version.split(".")[:2]),
+                "python_full_version": full_version,
+            }
 
         # Manifest cache: filesystem-backed, rooted under PIPENV_CACHE_DIR.
         if self._cache is None:
@@ -1092,6 +1101,22 @@ def _distribution_file(
         upload_time=(
             upload_time.isoformat() if isinstance(upload_time, datetime) else None
         ),
+    )
+
+
+def _supported_tags(python_full_version: str | None) -> frozenset[tags.Tag]:
+    """Return the wheel tags to accept, for the Python in ``[requires]`` if it
+    differs from the one running the resolver."""
+    version = Version(python_full_version).release[:2] if python_full_version else ()
+    if (
+        len(version) < 2
+        or version == sys.version_info[:2]
+        or sys.implementation.name != "cpython"
+    ):
+        return frozenset(tags.sys_tags())
+    interpreter = f"cp{''.join(map(str, version))}"
+    return frozenset(tags.cpython_tags(version)) | frozenset(
+        tags.compatible_tags(version, interpreter)
     )
 
 
