@@ -7,6 +7,7 @@ dynamic-version providers declared in a ``pyproject.toml``-style document
 source files are read, and no environment is consulted.
 """
 
+from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "bump",
     "detect_dynamic",
     "has_dynamic_dependencies",
+    "normalize_requires_python",
     "normalize_version",
     "parse_version",
     "read_project_version",
@@ -45,6 +47,15 @@ def parse_version(s):
         return Version(s)
     except InvalidVersion as exc:
         raise VersionError(f"{s!r} is not a valid PEP 440 version: {exc}") from exc
+
+
+def normalize_requires_python(spec):
+    """Validate a specifier and keep Requires-Python on one metadata line."""
+    try:
+        SpecifierSet(spec)
+    except (InvalidSpecifier, TypeError) as exc:
+        raise VersionError(str(exc)) from exc
+    return " ".join(spec.splitlines())
 
 
 def normalize_version(s):
