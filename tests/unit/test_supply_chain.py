@@ -228,6 +228,29 @@ def test_pylock_editable_entry_marked_and_skippable(tmp_path):
     assert [e.name for e in skipped.entries] == ["six"]
 
 
+@pytest.mark.parametrize("flag, editable", [(True, True), (False, False), ("yes", False)])
+def test_pylock_editable_vcs_entry_marked_and_skippable(tmp_path, flag, editable):
+    package = {
+        "name": "gitpkg",
+        "vcs": {
+            "type": "git",
+            "url": "https://example.com/gitpkg.git",
+            "commit-id": "a" * 40,
+        },
+        "tool": {"pipenv": {"editable": flag}},
+    }
+    path = write_pylock(tmp_path, [dict(INDEX_PKG), package])
+
+    inventory = select_inventory(lock_path=path, environment=PY312)
+    entry = next(e for e in inventory.entries if e.name == "gitpkg")
+    assert entry.source_kind == "vcs"
+    assert entry.unverifiable == (["editable"] if editable else [])
+
+    skipped = select_inventory(lock_path=path, environment=PY312, skip_editable=True)
+    names = {e.name for e in skipped.entries}
+    assert names == ({"six"} if editable else {"six", "gitpkg"})
+
+
 def test_pylock_vcs_branch_ref_is_mutable(tmp_path):
     package = {
         "name": "gitpkg",

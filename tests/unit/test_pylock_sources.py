@@ -25,6 +25,12 @@ LOCAL_ENTRIES = {
         "subdirectory": "packages/archivepkg",
         "hashes": ["sha256:" + "a" * 64],
     },
+    "editablegitpkg": {
+        "editable": True,
+        "git": "https://github.com/example/editablegitpkg.git",
+        "ref": "4f2a9c1e7b3d5a8f0c6e2b9d1a7f3c5e8b0d2a4f",
+        "subdirectory": "src",
+    },
 }
 
 
@@ -244,6 +250,11 @@ def test_from_lockfile_keeps_local_and_vcs_sources(tmp_path):
         "url": "https://github.com/example/gitpkg.git",
         "commit-id": "4f2a9c1e7b3d5a8f0c6e2b9d1a7f3c5e8b0d2a4f",
     }
+    assert "tool" not in _package(pylock, "gitpkg")
+    # PEP 751 has no editable field for packages from a VCS.
+    editable_vcs = _package(pylock, "editablegitpkg")
+    assert "editable" not in editable_vcs["vcs"]
+    assert editable_vcs["tool"] == {"pipenv": {"editable": True}}
     assert _package(pylock, "archivepkg")["archive"] == {
         "url": "https://example.com/archivepkg-1.0.tar.gz",
         "subdirectory": "packages/archivepkg",
@@ -268,6 +279,34 @@ def test_local_and_vcs_sources_round_trip_to_pipfile_lock(tmp_path, name):
     entry = lockfile["default"][name]
     assert {key: value for key, value in entry.items() if key != "hashes"} == expected
     assert "version" not in entry
+
+
+@pytest.mark.parametrize(
+    "tool", ["pipenv = {editable = false}", 'pipenv = {editable = "yes"}', "other = {}"]
+)
+def test_convert_vcs_package_without_editable_flag(tmp_path, tool):
+    path = tmp_path / "pylock.toml"
+    path.write_text(
+        """lock-version = "1.0"
+created-by = "other"
+
+[[packages]]
+name = "gitpkg"
+vcs = {type = "git", url = "https://example.com/gitpkg.git", commit-id = "abc"}
+
+[packages.tool]
+"""
+        + tool
+        + "\n",
+        encoding="utf-8",
+    )
+
+    lockfile = PylockFile.from_path(path).convert_to_pipenv_lockfile()
+
+    assert lockfile["default"]["gitpkg"] == {
+        "git": "https://example.com/gitpkg.git",
+        "ref": "abc",
+    }
 
 
 def test_convert_directory_package_from_another_tool(tmp_path):

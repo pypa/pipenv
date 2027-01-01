@@ -258,3 +258,22 @@ def test_migrate_git_url_with_at_sign_in_path(root, extra):
     suffix = "".join(f"@{value}" for value in extra.values())
     assert doc["project"]["dependencies"] == [f"pkg @ git+{url}{suffix}"]
     assert read_manifest(doc)["packages"]["pkg"] == {"git": url, **extra}
+
+
+def test_migrate_legacy_lock_with_editable_git_package(root):
+    url = "https://example.test/org/repo.git"
+    (root / "Pipfile").write_text(
+        f'[packages]\npkg = {{git = "{url}", ref = "v1", editable = true}}\n\n'
+        "[dev-packages]\n",
+        encoding="utf-8",
+    )
+    project = Project(chdir=False)
+    pin = {"editable": True, "git": url, "ref": "a" * 40}
+    data = {"_meta": project.lockfile.meta(), "default": {"pkg": pin}, "develop": {}}
+    (root / "Pipfile.lock").write_text(json.dumps(data), encoding="utf-8")
+
+    migrate(project)
+
+    lock = PylockFile.from_path(root / "pylock.toml").convert_to_pipenv_lockfile()
+    entry = lock["default"]["pkg"]
+    assert {key: entry.get(key) for key in pin} == pin
