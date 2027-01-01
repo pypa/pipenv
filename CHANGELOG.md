@@ -1,3 +1,35 @@
+2027.0.5 (2027-01-01)
+=====================
+pipenv 2027.0.5 (2027-01-01)
+============================
+
+
+Bug Fixes
+---------
+
+- Locking now fails when a Pipfile entry for a path or URL has a different name than the package it points to.
+  With the pip resolver, Pipenv could drop the path, then lock and install the version with that name from the package index.
+  The error names the package, so that the entry can be renamed.
+
+Improved Documentation
+----------------------
+
+- Shorten the README to an overview, installation, a quick start and common commands,
+  and link to the documentation for the rest.
+  Describe ``pyproject.toml`` and ``pylock.toml`` as the default for new projects,
+  recommend ``pipx`` for installation, and replace the deprecated ``pipenv check`` with ``pipenv audit``.  `#readme-cleanup <https://github.com/pypa/pipenv/issues/readme-cleanup>`_
+- Update the documentation index, quick start and installation pages for ``pyproject.toml`` and ``pylock.toml``,
+  the default for new projects.
+  Recommend ``pipx`` on every platform, stop suggesting ``sudo pip install``,
+  and correct the FreeBSD and Gentoo instructions.  `#start-pages <https://github.com/pypa/pipenv/issues/start-pages>`_
+
+Relates to dev process changes
+------------------------------
+
+- Publish to PyPI and create the GitHub release from a single workflow, so the two no longer race to create the same release.
+  The changelog and release are generated only after the PyPI upload succeeds.
+  Maintainers can regenerate notes for an existing tag from the Upload Python Package workflow.
+
 2027.0.4 (2027-01-01)
 =====================
 pipenv 2027.0.4 (2027-01-01)
