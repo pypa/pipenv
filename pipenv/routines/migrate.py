@@ -107,6 +107,13 @@ def _prepare_manifest(project, dest, *, has_legacy_lock):
     if metadata.get("dependencies") or "dependencies" in metadata.get("dynamic", []):
         raise PipenvUsageError("Existing project dependencies need a manual merge.")
     before = metadata.get("requires-python")
+    scripts = data.get("scripts")
+    if isinstance(scripts, dict):
+        for name, script in scripts.items():
+            # Only an inline table is accepted for a callable script.
+            if isinstance(script, dict):
+                scripts[name] = tomlkit.inline_table()
+                scripts[name].update(script)
     text = write_manifest(doc, data, dest.parent)
     if before and before != doc["project"].get("requires-python"):
         raise PipenvUsageError("The projects specify different Python requirements.")

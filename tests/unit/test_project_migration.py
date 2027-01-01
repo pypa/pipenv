@@ -48,6 +48,44 @@ def locked_project(root, monkeypatch):
     return project, data["default"]["idna"]
 
 
+@pytest.mark.parametrize(
+    ("inline", "tool"),
+    [
+        (False, "[tool.example]\nsetting = true # existing setting\n"),
+        (True, "[tool.example]\nsetting = true # existing setting\n"),
+        (False, "tool = {example = {setting = true}} # existing setting\n"),
+    ],
+    ids=["section", "inline-scripts", "inline-tool"],
+)
+def test_migrate_preserves_scripts(root, inline, tool):
+    entries = (
+        'plain = "echo hello"',
+        'steps = ["echo first", "echo second"]',
+        '"say.hello" = {call = "tasks:hello()"}',
+        'goodbye = {call = "tasks:goodbye()"}',
+    )
+    scripts = (
+        "scripts = {" + ", ".join(entries) + "} # script settings\n"
+        if inline
+        else "[scripts] # script settings\n" + "\n".join(entries) + "\n"
+    )
+    (root / "Pipfile").write_text(scripts, encoding="utf-8")
+    dest = root / "pyproject.toml"
+    dest.write_text(
+        tool + '\n[project]\nname = "example"\nversion = "1"\n', encoding="utf-8"
+    )
+
+    migrate(Project(chdir=False))
+
+    migrated = Project(chdir=False).pipfile
+    assert migrated.build_script("plain").cmd_args == ["echo", "hello"]
+    assert migrated.build_script("steps").is_sequence
+    assert migrated.build_script("say.hello").is_callable
+    assert migrated.build_script("goodbye").is_callable
+    text = dest.read_text(encoding="utf-8")
+    assert "# existing setting" in text
+
+
 @pytest.mark.parametrize("options", MIGRATION_OPTIONS, ids=MIGRATION_MODES)
 def test_migrate_legacy_lock_with_empty_extras(root, locked_project, options):
     project, pin = locked_project
