@@ -131,7 +131,8 @@ def test_archive_url_keeps_subdirectory():
 def test_pipfile_entry_keeps_file_url(
     tmp_path, monkeypatch, template, extra_keys, fragment
 ):
-    archive = _write_archive(tmp_path / "demo.zip", {**_PYPROJECT, **_NESTED})
+    # Decoding the URL here would turn the # into a fragment and %20 into a space.
+    archive = _write_archive(tmp_path / "demo #1%20.zip", {**_PYPROJECT, **_NESTED})
     (tmp_path / "Pipfile").write_text("[packages]\n")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
@@ -143,6 +144,8 @@ def test_pipfile_entry_keeps_file_url(
     )
 
     assert entry == {"file": url, **extra_keys}
+    if not fragment:
+        assert _file_url_to_relative_path(entry["file"], tmp_path) == "./demo #1%20.zip"
 
 
 def test_lock_keeps_file_url_with_subdirectory():

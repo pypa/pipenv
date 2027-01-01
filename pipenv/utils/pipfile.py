@@ -1176,7 +1176,7 @@ class Pipfile:
             key = "file" if (is_http_url or is_file_url) else "path"
             if is_file_url:
                 # Preserve the original file:// URL exactly as the user typed it.
-                entry[key] = unquote(raw_ref)
+                entry[key] = raw_ref
             else:
                 entry[key] = unquote(
                     normalize_editable_path_for_pip(path_specifier)
