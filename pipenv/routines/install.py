@@ -790,8 +790,9 @@ def do_install(project, ctx: RoutineContext) -> None:
     lock_snapshots = {}
     pipfile_snapshot = None
     restore_pipfile = adding_packages
-    if adding_packages:
-        # Setup can create the Pipfile and the first lock before the upgrade.
+    if adding_packages or sel.requirementstxt:
+        # Setup can create the Pipfile and the first lock before the upgrade
+        # or the import.
         pipfile_snapshot = project.pipfile.snapshot()
     if adding_packages and not policy.skip_lock:
         lock_snapshots = snapshot_locks(project)
@@ -858,6 +859,16 @@ def do_install(project, ctx: RoutineContext) -> None:
     except BaseException as exc:
         if isinstance(exc, SystemExit) and exc.code in (None, 0):
             raise
+        if (
+            sel.requirementstxt
+            and not pipfile_snapshot
+            and isinstance(
+                exc,
+                (exceptions.RequirementsConflictError, exceptions.RequirementsIndexError),
+            )
+        ):
+            # Don't leave a new Pipfile without the requirements.
+            restore_pipfile = True
         # do_update leaves the files alone when the Pipfile was edited meanwhile.
         if restore_pipfile and project.pipfile.keeps_edit is not True:
             restore_project_files(project, pipfile_snapshot, lock_snapshots)

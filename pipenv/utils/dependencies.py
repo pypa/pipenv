@@ -2414,7 +2414,10 @@ def _apply_constraints(package, constraints):
         return
     filename = package.link.filename
     wheel = parse_wheel_filename(filename)
-    name, version = wheel[:2] if wheel else parse_sdist_filename(filename) or (None, None)
+    # The filename of an archive does not tell the version of a project in a
+    # subdirectory of it.
+    sdist = None if package.link.subdirectory_fragment else parse_sdist_filename(filename)
+    name, version = wheel[:2] if wheel else sdist or (None, None)
     if name == canonicalize_name(package.name):
         if limit.contains(version, prereleases=True):
             return

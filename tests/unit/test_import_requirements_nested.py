@@ -8,6 +8,8 @@ from pipenv.patched.pip._internal.exceptions import (
     RequirementsFileParseError,
 )
 from pipenv.project import Project
+from pipenv.routines import install
+from pipenv.routines.context import RoutineContext
 from pipenv.utils.dependencies import import_requirements
 from pipenv.utils.pipfile import ensure_pipfile
 
@@ -214,6 +216,8 @@ def test_conflicting_url_constraint_is_rejected(
         ("delta>=0.5", WHEEL, False),
         ("delta>=2", "https://files.example/archive/main.zip", True),
         ("delta>=2 ; python_version < '3'", WHEEL, True),
+        # The project in the subdirectory can have another version.
+        ("delta>=2", "https://files.example/delta-1.0.tar.gz#subdirectory=py", True),
     ],
 )
 def test_version_limit_with_url_constraint(
@@ -229,6 +233,29 @@ def test_version_limit_with_url_constraint(
     assert data["packages"]["delta"]["file"] == url
     printed = " ".join(capsys.readouterr().err.split())
     assert ("The limit delta>=2 was not imported" in printed) is warns
+
+
+def test_version_limit_with_requested_subdirectory(project, tmp_path, capsys):
+    data = import_files(
+        project,
+        tmp_path,
+        root="delta @ file:///tmp/delta-1.0.tar.gz#subdirectory=python\n-c limits.txt\n",
+        limits="delta>=2\n",
+    )
+
+    assert list(data["packages"]) == ["delta"]
+    printed = " ".join(capsys.readouterr().err.split())
+    assert "The limit delta>=2 was not imported" in printed
+
+
+def test_wheel_version_is_checked_despite_subdirectory(project, tmp_path):
+    with pytest.raises(RequirementsConflictError, match="conflicts with version 1.0"):
+        import_files(
+            project,
+            tmp_path,
+            root="delta>=2\n-c limits.txt\n",
+            limits=f"delta @ {WHEEL}#subdirectory=py\n",
+        )
 
 
 def test_conflict_message_hides_secrets(project, tmp_path):
@@ -282,6 +309,53 @@ def test_failed_conversion_leaves_no_new_pipfile(
     with pytest.raises(error):
         ensure_pipfile(Project(chdir=False))
 
+    assert (pipfile.read_text() if pipfile.exists() else None) == existing
+
+
+@pytest.mark.parametrize(
+    ("filename", "existing"),
+    [
+        ("reqs.txt", None),
+        ("reqs.txt", ""),
+        ("reqs.txt", "[packages]\n"),
+        # Converted without "-r".
+        ("requirements.txt", None),
+        ("requirements.txt", ""),
+    ],
+)
+@pytest.mark.parametrize(
+    ("requirements", "error"),
+    [
+        ("delta>=2\n-c limits.txt\n", RequirementsConflictError),
+        ("-i\ndelta\n", RequirementsIndexError),
+    ],
+)
+def test_failed_install_leaves_no_new_pipfile(
+    tmp_path, monkeypatch, filename, existing, requirements, error
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    monkeypatch.setattr(
+        install,
+        "ensure_project",
+        lambda project, **kwargs: ensure_pipfile(project, validate=False),
+    )
+    pipfile = tmp_path / "Pipfile"
+    if existing is not None:
+        pipfile.write_text(existing)
+    (tmp_path / filename).write_text(requirements)
+    (tmp_path / "limits.txt").write_text(f"delta @ {WHEEL}\n")
+    before = {path.name for path in tmp_path.iterdir()}
+
+    with pytest.raises(error):
+        install.do_install(
+            Project(chdir=False),
+            RoutineContext.from_cli(
+                requirementstxt=filename if filename == "reqs.txt" else None
+            ),
+        )
+
+    assert {path.name for path in tmp_path.iterdir()} == before
     assert (pipfile.read_text() if pipfile.exists() else None) == existing
 
 
