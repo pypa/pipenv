@@ -1826,6 +1826,16 @@ def normalize_vcs_url(vcs_url):
     return vcs_url, vcs_ref
 
 
+def _split_vcs_path_ref(path):
+    """Split the path of a VCS URL into the repository path and its ref.
+
+    An "@" that starts a path segment (``/@scope/repo.git``) belongs to the
+    repository, not to a ref.
+    """
+    match = re.fullmatch(r"(.*[^/])@(.*)", path)
+    return match.groups() if match else (path, "")
+
+
 def _vcs_url_with_ref(vcs, vcs_url, ref=""):
     """Put ``ref`` at the end of the URL path, before any query or fragment.
 
@@ -1840,7 +1850,7 @@ def _vcs_url_with_ref(vcs, vcs_url, ref=""):
     # Parse the transport alone so git+file:/// retains all three slashes.
     prefix = f"{vcs}+" if vcs_url.startswith(f"{vcs}+") else ""
     parsed_url = urlparse(vcs_url.removeprefix(prefix))
-    repository_path = parsed_url.path.rsplit("@", 1)[0]
+    repository_path, _ = _split_vcs_path_ref(parsed_url.path)
     path = f"{repository_path}@{ref}"
     return prefix + parsed_url._replace(path=path).geturl()
 

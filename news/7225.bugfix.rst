@@ -1,1 +1,2 @@
 Write git dependencies given in the SSH shorthand, such as ``git@github.com:org/repo.git``, to ``pyproject.toml`` as ``git+ssh://`` URLs. The ref was lost when the entry was read back, and ``pipenv migrate`` refused such a Pipfile.
+An ``@`` that starts a part of the repository path, as in ``https://example.com/@scope/repo.git``, is no longer taken for the start of a ref.

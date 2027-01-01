@@ -127,6 +127,8 @@ def default_lock_format(project):
 
 
 def _entry_from_requirement(req):
+    from pipenv.utils.dependencies import _split_vcs_path_ref
+
     version = str(req.specifier) or "*"
     entry = {}
     if req.url:
@@ -141,9 +143,12 @@ def _entry_from_requirement(req):
                 entry["subdirectory"] = fragment.split("=", 1)[1]
             # Like pip, look for the ref in the path only, not in the query.
             url, separator, query = url.partition("?")
-            if "@" in url.partition("://")[2].partition("/")[2]:
-                url, entry["ref"] = url.rsplit("@", 1)
-            entry[kind] = url + separator + query
+            scheme, scheme_end, location = url.partition("://")
+            host, slash, path = location.partition("/")
+            path, ref = _split_vcs_path_ref(slash + path)
+            if ref:
+                entry["ref"] = ref
+            entry[kind] = scheme + scheme_end + host + path + separator + query
         else:
             entry["file"] = req.url
     else:

@@ -73,6 +73,14 @@ def test_inline_ref_of_shorthand_is_replaced(convert, fragment):
 
 
 @pytest.mark.parametrize("convert", ALL)
+@pytest.mark.parametrize("inline_ref", ["", "@old", "@feature/old"])
+def test_at_sign_starting_a_path_segment_is_not_a_ref(convert, inline_ref):
+    url = "https://example.test/@scope/repo.git"
+    line = convert("pkg", {"git": url + inline_ref, "ref": "v1"})
+    assert line == f"pkg @ git+{url}@v1"
+
+
+@pytest.mark.parametrize("convert", ALL)
 @pytest.mark.parametrize("vcs", ["hg", "svn", "bzr"])
 def test_other_backends_do_not_expand_git_shorthand(convert, vcs):
     assert convert("pkg", {vcs: SHORTHAND}) == f"pkg @ {vcs}+{SHORTHAND}"

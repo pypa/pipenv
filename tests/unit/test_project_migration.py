@@ -242,3 +242,19 @@ def test_migrate_git_url_with_query(root, query):
     assert updated["project"]["dependencies"] == [
         f"pkg @ git+https://example.test/repo.git@v2?{query}"
     ]
+
+
+@pytest.mark.parametrize("extra", [{}, {"ref": "v1"}, {"ref": "feature/x"}])
+def test_migrate_git_url_with_at_sign_in_path(root, extra):
+    url = "https://example.test/@scope/repo.git"
+    ref = "".join(f', ref = "{value}"' for value in extra.values())
+    (root / "Pipfile").write_text(
+        f'[packages]\npkg = {{git = "{url}"{ref}}}\n', encoding="utf-8"
+    )
+
+    migrate(Project(chdir=False))
+
+    doc = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
+    suffix = "".join(f"@{value}" for value in extra.values())
+    assert doc["project"]["dependencies"] == [f"pkg @ git+{url}{suffix}"]
+    assert read_manifest(doc)["packages"]["pkg"] == {"git": url, **extra}
