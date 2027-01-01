@@ -940,6 +940,17 @@ class TestDependencyAsPipInstallLineEditable:
         result = self._call("sibling-lib", dep)
         assert result == "-e ../sibling-lib"
 
+    @pytest.mark.parametrize("key", ["path", "file"])
+    def test_bare_local_dependency_without_directory(self, key, tmp_path, monkeypatch):
+        from pipenv.utils.dependencies import requirement_from_pipfile
+
+        monkeypatch.chdir(tmp_path)
+        dep = {key: "pkg", "extras": ["dev"]}
+        assert self._call("pkg", dep) == "./pkg[dev]"
+        assert requirement_from_pipfile("pkg", dep) == "./pkg[dev]"
+        assert requirement_from_lockfile("pkg", dep) == "./pkg[dev]"
+        assert requirement_from_lockfile("pkg", {key: "pkg"}) == "./pkg"
+
     def test_non_editable_file_url_produces_pep508_line(self):
         """Non-editable remote-file dep produces a PEP 508 '@' line."""
         dep = {"file": "https://example.com/pkg-1.0-py3-none-any.whl"}

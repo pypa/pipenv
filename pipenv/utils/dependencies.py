@@ -836,6 +836,18 @@ def is_editable_path(path):
     return Path(path).is_dir()
 
 
+def _explicit_local_path(location):
+    """Keep bare paths unambiguous even if the target is missing on this machine."""
+    if (
+        location
+        and location not in (".", "..")
+        and not os.path.dirname(location)
+        and not location.startswith(("http:", "https:", "ftp:", "file:"))
+    ):
+        return f"./{location}"
+    return location
+
+
 def dependency_as_pip_install_line(
     dep_name: str,
     dep: str | Mapping,
@@ -886,7 +898,7 @@ def dependency_as_pip_install_line(
                     # e.g. ".whl".
                     req_str = f"{dep_name}{extras} @ {location}"
                 else:
-                    req_str = f"{location}{extras}"
+                    req_str = f"{_explicit_local_path(location)}{extras}"
                 # Add markers for file/path dependencies
                 if include_markers and dep.get("markers"):
                     req_str = f"{req_str}; {dep['markers']}"
@@ -2638,6 +2650,7 @@ def add_index_to_pipfile_with_trust_check(project, index, trusted_hosts=None):
 
 def _location_with_extras(name, location, extras):
     """Return a pip line for a file/path dependency, keeping its extras."""
+    location = _explicit_local_path(location)
     if not extras:
         return location
     extras_str = f"[{','.join(extras)}]"

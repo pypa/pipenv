@@ -196,3 +196,47 @@ editable-local = {{path = "{package_path}", editable = true, markers = "{marker}
         )
         assert result.returncode == 0
         assert result.stdout.strip() == str(matches)
+
+
+@pytest.mark.install
+@pytest.mark.parametrize("backend", ["pure-python", "pip"])
+def test_lock_and_sync_bare_directory(pipenv_instance_file_pypi, backend):
+    """The fixture index also has idna, but the Pipfile selects the local project."""
+    with pipenv_instance_file_pypi() as p:
+        package = Path(p.path) / "idna"
+        package.mkdir()
+        (package / "pyproject.toml").write_text(
+            """\
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idna"
+version = "0.3"
+""",
+            encoding="utf-8",
+        )
+        (package / "idna.py").touch()
+        Path(p.pipfile_path).write_text(
+            f"""\
+[[source]]
+name = "local"
+url = "{p.index_url}"
+verify_ssl = true
+
+[packages]
+idna = {{path = "idna"}}
+""",
+            encoding="utf-8",
+        )
+        result = p.pipenv(f"lock --backend {backend}")
+        assert result.returncode == 0, result.stderr
+        entry = p.lockfile["default"]["idna"]
+        assert Path(entry["path"]) == Path("idna")
+        assert not entry.get("hashes")
+        result = p.pipenv("sync")
+        assert result.returncode == 0, result.stderr
+        result = p.pipenv("run python -m pip show idna")
+        assert result.returncode == 0, result.stderr
+        assert "Version: 0.3" in result.stdout
