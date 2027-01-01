@@ -31,6 +31,10 @@ def _python_version_matches_required(actual_ver_str, required_ver_str):
     if not actual_ver_str or not required_ver_str:
         return False
 
+    # A Python built from a git checkout reports "3.13.1+", which is not a valid
+    # PEP 440 version.
+    actual_ver_str = actual_ver_str.removesuffix("+")
+
     # If the required string contains a PEP 440 operator, treat it as a
     # SpecifierSet (e.g. ">=3.8", ">=3.9,<4").
     if any(op in required_ver_str for op in ("==", ">=", "<=", "!=", "~=", ">", "<")):
