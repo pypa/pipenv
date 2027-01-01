@@ -944,8 +944,9 @@ def test_upgrade_without_environment_keeps_retained_parents_dependency(
 
 @pytest.mark.update
 @pytest.mark.parametrize("backend", ["pip", "pure-python"])
-def test_install_accepts_a_moved_branch_that_looks_like_a_commit(
-    pipenv_instance_pypi, tmp_path, monkeypatch, backend
+@pytest.mark.parametrize("change_repo", [False, True])
+def test_install_checks_repository_of_moved_hexadecimal_branch(
+    pipenv_instance_pypi, tmp_path, monkeypatch, backend, change_repo
 ):
     from tests.integration.package_fixtures import add_to_index
 
@@ -964,11 +965,22 @@ def test_install_accepts_a_moved_branch_that_looks_like_a_commit(
         assert result.returncode == 0, result.stderr
         git("commit", "--allow-empty", "-m", "second")
         monkeypatch.setenv("PIPENV_CACHE_DIR", str(tmp_path / "fresh"))
-        # Nothing else changes, so only newpkg is added to the lock.
+        if change_repo:
+            other = tmp_path / "other"
+            subprocess.run(["git", "clone", str(repo), str(other)], check=True)
+            pipfile.write_text(pipfile.read_text().replace(repo.as_uri(), other.as_uri()))
         result = p.pipenv(f"install --resolver {backend} newpkg")
         assert result.returncode == 0, result.stderr
         assert p.lockfile["default"]["gitdep"]["ref"] == first
-        assert "out of date" not in result.stderr
+        assert p.lockfile["default"]["gitdep"]["git"] == repo.as_uri()
+        if change_repo:
+            assert "out of date for gitdep" in result.stderr
+            assert p.pipenv("verify").returncode != 0
+            result = p.pipenv(f"lock --resolver {backend}")
+            assert result.returncode == 0, result.stderr
+            assert p.lockfile["default"]["gitdep"]["git"] == other.as_uri()
+        else:
+            assert "out of date" not in result.stderr
         assert p.pipenv("verify").returncode == 0
 
 

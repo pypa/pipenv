@@ -11,3 +11,5 @@ out of date until that category is locked again.
 Checking a Git commit tolerates unrelated tags with non-UTF-8 names (#7238).
 Named upgrades retain commits of Git branches with hexadecimal names and
 preserve dependencies of retained releases even before the first sync.
+A changed Git repository URL keeps the lock out of date until the new
+repository is locked, even when both repositories share a branch or commit.

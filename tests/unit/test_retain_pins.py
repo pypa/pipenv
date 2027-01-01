@@ -134,3 +134,15 @@ def test_moved_branch_with_a_hexadecimal_name_is_not_an_edit(monkeypatch):
 
     assert not unlocked("deadbeef")
     assert unlocked("b" * 8) == unlocked("b" * 40) == {"Pkg"}
+
+
+@pytest.mark.parametrize("ref", ["main", "deadbeef"])
+def test_changed_git_repository_is_stale_even_at_the_same_commit(ref):
+    locked = {"pkg": {"git": "https://example.com/old.git", "ref": "a" * 40}}
+    url = "https://example.com/new.git"
+    entries = {"pkg": {"git": url, "ref": ref}}
+    resolved = {"pkg": {"git": url, "ref": "a" * 40}}
+    for solution in (None, resolved):
+        assert update._get_unlocked_entries(
+            None, entries, locked, default={}, resolved=solution
+        ) == {"pkg"}

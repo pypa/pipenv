@@ -571,6 +571,7 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
         if isinstance(locked.get(key), Mapping):
             specifier = entry.get("version") if is_table else entry
             locked_version = locked[key].get("version")
+            resolved_pin = resolved.get(key) or {}
             is_default_pin = locked[key] == default.get(key)
             if (
                 isinstance(specifier, str)
@@ -579,9 +580,19 @@ def _get_unlocked_entries(project, entries, locked, *, default, resolved=None):
                 and not (is_default_pin and _is_excluded_by_marker(project, entry))
             ):
                 names.add(name)
+            elif (
+                is_table
+                and not is_default_pin
+                and "git" in entry
+                and "git" in locked[key]
+                and resolved_pin.get("git", entry["git"]) != locked[key]["git"]
+            ):
+                # A moving branch can explain a different commit only in the
+                # same repository. Prefer the resolver's normalized URL.
+                names.add(name)
             elif is_table and not is_default_pin and _is_commit(entry.get("ref")):
                 locked_ref = locked[key].get("ref")
-                resolved_ref = (resolved.get(key) or {}).get("ref")
+                resolved_ref = resolved_pin.get("ref")
                 # An untouched category has no resolution to compare with. In others,
                 # a branch with a hexadecimal name can have moved since it was locked.
                 if (
