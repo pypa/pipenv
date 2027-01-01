@@ -1,3 +1,15 @@
+2027.0.3 (2027-01-01)
+=====================
+pipenv 2027.0.3 (2027-01-01)
+============================
+
+
+Bug Fixes
+---------
+
+- Keep local directory dependencies local when locking and syncing,
+  even when their paths omit the leading ``./``.
+
 2027.0.2 (2027-01-01)
 =====================
 pipenv 2027.0.2 (2027-01-01)
