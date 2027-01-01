@@ -1,3 +1,0 @@
-Keep ``editable = true`` of VCS dependencies in ``pylock.toml``. ``pipenv sync`` installed them as regular packages, and ``pipenv migrate`` refused a ``Pipfile.lock`` that has one.
-``pipenv requirements`` now writes these packages from ``pylock.toml`` as ``-e`` lines, without their environment markers, because pip ignores markers on editable lines.
-``pipenv audit --skip-editable`` and the supply-chain inventory recognize them as editable.

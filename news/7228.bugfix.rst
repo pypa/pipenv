@@ -1,2 +1,0 @@
-``pipenv check`` works in projects that use ``pyproject.toml``, where it stopped with a traceback. It also accepts a range or ``*`` as the required ``python_version``, as ``pipenv install`` does.
-In a ``pyproject.toml`` project, it now fails if the Python in use does not match ``requires-python``.

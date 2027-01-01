@@ -1,1 +1,0 @@
-``pipenv migrate`` accepts a Pipfile version without an operator, such as ``six = "1.16.0"``, and ``pipenv lock`` accepts an empty one (``idna = ""``). Both stopped with a traceback.

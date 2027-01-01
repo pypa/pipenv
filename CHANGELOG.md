@@ -1,3 +1,36 @@
+2027.0.1 (2026-12-31)
+=====================
+pipenv 2027.0.1 (2026-12-31)
+============================
+
+
+Bug Fixes
+---------
+
+- The default ``pure-python`` resolver no longer locks a release that has only wheels for other platforms or Python versions and no sdist.
+  ``pipenv sync`` could not install such a release. Dependencies are now read from a wheel that fits the current platform, if the release has one.
+- The default ``pure-python`` resolver now uses ``#subdirectory=`` of an archive URL, as in ``pkg = {file = "https://example.org/repo.tar.gz#subdirectory=python"}``.
+  It read the project in the archive's root folder instead, so locking failed or used the name and dependencies of another package.
+- Importing a ``requirements.txt`` file no longer adds every package of its ``-c`` constraints files to the Pipfile.
+  A constraint now only limits the version of a package that the requirements file requests, wherever the ``-c`` line is.
+  Pipenv prints how many constraints it did not import because they match no named requirement.
+  This includes constraints on indirect dependencies: if you rely on those limits, add the packages to the Pipfile yourself.
+  If a package has both a URL and a version limit, Pipenv stops with an error when they conflict, and prints a warning when it cannot tell which version the URL has.
+  Two different URLs for one package are an error, too.
+  After such an error, or an invalid index option, Pipenv no longer leaves behind a new Pipfile without the requirements.  `#2322 <https://github.com/pypa/pipenv/issues/2322>`_
+- Corrected the guidance for ``pipenv pylock`` and ``--from-pyproject``
+  to explain how to create an installable lock from the active project manifest.  `#6911 <https://github.com/pypa/pipenv/issues/6911>`_
+- Fix ``pipenv migrate`` refusing a ``Pipfile.lock`` that contains a local path without a leading ``./``, such as ``.`` or ``libs/local``.  `#7223 <https://github.com/pypa/pipenv/issues/7223>`_
+- Write git dependencies given in the SSH shorthand, such as ``git@github.com:org/repo.git``, to ``pyproject.toml`` as ``git+ssh://`` URLs. The ref was lost when the entry was read back, and ``pipenv migrate`` refused such a Pipfile.
+  An ``@`` that starts a part of the repository path, as in ``https://example.com/@scope/repo.git``, is no longer taken for the start of a ref.  `#7225 <https://github.com/pypa/pipenv/issues/7225>`_
+- Keep ``editable = true`` of VCS dependencies in ``pylock.toml``. ``pipenv sync`` installed them as regular packages, and ``pipenv migrate`` refused a ``Pipfile.lock`` that has one.
+  ``pipenv requirements`` now writes these packages from ``pylock.toml`` as ``-e`` lines, without their environment markers, because pip ignores markers on editable lines.
+  ``pipenv audit --skip-editable`` and the supply-chain inventory recognize them as editable.  `#7226 <https://github.com/pypa/pipenv/issues/7226>`_
+- ``pipenv migrate`` accepts a Pipfile version without an operator, such as ``six = "1.16.0"``, and ``pipenv lock`` accepts an empty one (``idna = ""``). Both stopped with a traceback.  `#7227 <https://github.com/pypa/pipenv/issues/7227>`_
+- ``pipenv check`` works in projects that use ``pyproject.toml``, where it stopped with a traceback. It also accepts a range or ``*`` as the required ``python_version``, as ``pipenv install`` does.
+  In a ``pyproject.toml`` project, it now fails if the Python in use does not match ``requires-python``.  `#7228 <https://github.com/pypa/pipenv/issues/7228>`_
+- Changing a setting, such as with ``pipenv install --pre``, no longer copies ``requires-python`` from ``[project]`` to a ``[tool.pipenv.requires]`` table in ``pyproject.toml``. The copy stayed in effect after ``requires-python`` was removed.  `#7229 <https://github.com/pypa/pipenv/issues/7229>`_
+
 2027.0.0 (2026-12-31)
 =====================
 pipenv 2027.0.0 (2026-12-31)
