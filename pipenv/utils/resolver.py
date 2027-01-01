@@ -840,8 +840,46 @@ class Resolver:
                 raise ResolutionFailure(message=_format_resolution_error(e)) from e
             else:
                 self.results = set(results.all_requirements)
+                self._check_direct_reference_names()
                 self.resolved_tree.update(self.results)
         return self.resolved_tree
+
+    def _check_direct_reference_names(self):
+        """Fail if a Pipfile entry for a path or URL has another package's name.
+
+        The lock entry takes its path or URL from the Pipfile entry of the same
+        name. Without one it would keep only the version, and the install would
+        take that version from an index instead.
+        """
+        from pipenv.resolver.direct_refs import name_mismatch_message
+
+        names_by_url = {
+            ireq.link.url: canonicalize_name(ireq.name)
+            for ireq in self.results
+            if ireq.link and ireq.name
+        }
+        for ireq in self.results:
+            if ireq.name and getattr(ireq, "cached_wheel_source_link", None):
+                url = ireq.cached_wheel_source_link.url
+                names_by_url[url] = canonicalize_name(ireq.name)
+        direct_names = {
+            canonicalize_name(ireq.name)
+            for ireq in self.results
+            if ireq.name and ireq.is_direct
+        }
+        for key, install_req in self.install_reqs.items():
+            if key in self.skipped or not install_req.link:
+                continue
+            # A wheel's filename names it. A path to a source tree or archive
+            # has no name until pip has built its metadata.
+            name = install_req.name or names_by_url.get(install_req.link.url)
+            expected = canonicalize_name(key)
+            if name is None and expected in direct_names:
+                continue
+            if name is None or canonicalize_name(name) != expected:
+                raise ResolutionFailure(
+                    name_mismatch_message(key, install_req.link.url, name)
+                )
 
     def _get_pipfile_markers(self, pipfile_entry):
         sys_platform = pipfile_entry.get("sys_platform")

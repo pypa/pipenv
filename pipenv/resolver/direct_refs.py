@@ -50,6 +50,7 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
 )
 from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.resolver.auth import extract_url_credentials
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.pure_python_metadata import CoreMetadata, _parse_metadata_text
 from pipenv.resolver.pure_python_sdist import (
@@ -63,6 +64,7 @@ __all__ = [
     "DirectReference",
     "DirectRefError",
     "PreparedDirectRef",
+    "name_mismatch_message",
     "parse_direct_reference",
     "prepare_direct_reference",
 ]
@@ -74,6 +76,21 @@ _HASH_LENGTHS = {"sha256": 64, "sha384": 96, "sha512": 128}
 
 class DirectRefError(Exception):
     """A direct reference could not be parsed or prepared."""
+
+
+def name_mismatch_message(key: str, location: str, name: str | None) -> str:
+    """Explain that the Pipfile entry ``key`` names a different package."""
+    location, _ = extract_url_credentials(location)
+    if name is None:
+        return (
+            f"The Pipfile entry {key!r} points to {location}, but that package has a "
+            f"different name. Rename the entry to match the package."
+        )
+    return (
+        f"The Pipfile entry {key!r} points to {location}, but that package is named "
+        f"{name!r}. Rename the entry to {name!r}, or if Pipenv chose the name, run: "
+        f'pipenv install "{name} @ file:///absolute/path"'
+    )
 
 
 @dataclass(frozen=True)

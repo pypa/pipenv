@@ -69,6 +69,7 @@ from pipenv.resolver.direct_refs import (
     DirectRefError,
     PreparedDirectRef,
     direct_reference_from_requirement,
+    name_mismatch_message,
     parse_direct_reference,
     prepare_direct_reference,
 )
@@ -259,6 +260,18 @@ class PurePythonBackend:
                             pip_message=(
                                 f"The pure-python backend cannot resolve the direct "
                                 f"reference {direct.raw!r}: {exc}"
+                            ),
+                        ),
+                        diagnostics=Diagnostics(),
+                    )
+                if prepared.name != canonicalize_name(name):
+                    return ResolverResponse(
+                        schema_version=SCHEMA_VERSION,
+                        result=ResolutionError(
+                            kind="resolution_error",
+                            conflicts=(),
+                            pip_message=name_mismatch_message(
+                                name, direct.url, prepared.name
                             ),
                         ),
                         diagnostics=Diagnostics(),

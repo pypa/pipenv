@@ -1082,6 +1082,22 @@ class TestSpecValueTranslation:
         assert locked.editable is True
         assert fetcher.populate_calls == []
 
+    def test_direct_reference_with_another_name_fails(self, tmp_path):
+        from pipenv.resolver.backends.pure_python import PurePythonBackend
+
+        _write_in_tree_project(tmp_path / "dep", "actual")
+        backend = PurePythonBackend(
+            cache=_FakeCache({}),
+            fetcher=_FakeFetcher(),
+            session=mock.MagicMock(),
+            metadata_cache=mock.MagicMock(),
+            target_env={"sys_platform": "linux"},
+        )
+        response = backend.resolve(_build_request({"wrong": str(tmp_path / "dep")}))
+
+        assert isinstance(response.result, ResolutionError)
+        assert "named 'actual'" in response.result.pip_message
+
     @pytest.mark.parametrize("fragment", ["", "egg=subpkg&"])
     @pytest.mark.parametrize("scheme", ["https", "file"])
     def test_archive_url_uses_its_subdirectory(self, tmp_path, scheme, fragment):
