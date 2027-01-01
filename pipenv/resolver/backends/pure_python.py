@@ -446,9 +446,20 @@ class PurePythonBackend:
         # Local import to avoid module-load-time cost for callers who
         # never select this backend.
         from pipenv.patched.pip._vendor.resolvelib import ResolutionImpossible
+        from pipenv.resolver.pure_python_sdist import SdistBuildError
 
         try:
             result = _drive_resolver(requirements, provider)
+        except SdistBuildError as exc:
+            # A package that cannot be built is not a bug in the resolver. The pip
+            # backend reports it as a failed resolution too.
+            return ResolverResponse(
+                schema_version=SCHEMA_VERSION,
+                result=ResolutionError(
+                    kind="resolution_error", conflicts=(), pip_message=str(exc)
+                ),
+                diagnostics=Diagnostics(),
+            )
         except ResolutionImpossible as exc:
             pip_message = self._format_resolution_impossible(exc)
             details = quarantine_details(
@@ -655,9 +666,6 @@ class PurePythonBackend:
         )
 
         category = get_pipfile_category_using_lockfile_section(request.category)
-        if not category or category == "packages":
-            return {}
-
         if request.resolved_default_deps is not None:
             pins = {
                 entry.name: entry.to_lockfile_dict()
@@ -665,6 +673,8 @@ class PurePythonBackend:
             }
             specs = get_constraints_from_resolved_deps(pins)
         else:
+            if not category or category == "packages":
+                return {}
             # A category-only operation can reach the resolver without first
             # locking [packages]. Match pip's fallback to the Pipfile.
             from pipenv.project import Project

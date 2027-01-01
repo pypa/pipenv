@@ -736,9 +736,10 @@ class Resolver:
             )
         )
 
-        # Only add default constraints for dev packages if setting allows
-        if self.category != "default" and self.project.settings.get(
-            "use_default_constraints", True
+        # Explicit pins also constrain a named upgrade in the default category.
+        if self.resolved_default_deps is not None or (
+            self.category != "default"
+            and self.project.settings.get("use_default_constraints", True)
         ):
             constraints.extend(self.parsed_default_constraints)
 
@@ -1225,6 +1226,7 @@ def _generate_resolution_cache_key(
     pypi_mirror,
     extra_pip_args,
     resolver_backend,
+    resolved_default_deps=None,
 ):
     """Generate a cache key for resolution results from the selected backend."""
     # Get lockfile and pipfile modification times
@@ -1262,6 +1264,8 @@ def _generate_resolution_cache_key(
         lockfile_mtime,
         pipfile_mtime,
         deps_str,
+        # A partial upgrade can retry the same manifest with different pins.
+        json.dumps(resolved_default_deps, sort_keys=True),
         str(pipfile_category),
         str(pre),
         str(clear),
@@ -2088,6 +2092,7 @@ def venv_resolve_deps(
         pypi_mirror,
         extra_pip_args,
         resolver_backend=selected_backend,
+        resolved_default_deps=resolved_default_deps,
     )
 
     # Update and uninstall may call this without going through do_lock.
