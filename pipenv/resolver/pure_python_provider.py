@@ -543,9 +543,6 @@ class PurePythonProvider(AbstractProvider):
             # this memo for the relaxed pass and keep file checks below.
             matches_version: dict[str, bool] = {}
             for cand in unique:
-                cand_key = (cand.name, cand.version, cand.filename)
-                if cand_key in rejected:
-                    continue
                 if cand.version not in matches_version:
                     matches_version[cand.version] = (
                         self._candidate_satisfies_requirements(
@@ -561,10 +558,20 @@ class PurePythonProvider(AbstractProvider):
                 out.append(cand)
             return out
 
-        filtered = _filter_pass(strict_prereleases=True)
-        if not filtered and not self._allow_prereleases:
-            # PEP-440 fallback: no stables matched, admit prereleases.
-            filtered = _filter_pass(strict_prereleases=False)
+        def _not_rejected(cands: list[Any]) -> list[Any]:
+            return [c for c in cands if (c.name, c.version, c.filename) not in rejected]
+
+        stable = _filter_pass(strict_prereleases=True)
+        filtered = _not_rejected(stable)
+        # PEP-440 fallback: no stables matched, admit prereleases.  Stables
+        # that only a conflict ruled out still count as matched: running out
+        # of them is an error to report, not an opt-in to prereleases.
+        if (
+            not filtered
+            and not self._allow_prereleases
+            and (not stable or any(req.specifier.prereleases for req in reqs))
+        ):
+            filtered = _not_rejected(_filter_pass(strict_prereleases=False))
 
         # Step 8: sort by ``(Version, is_wheel)`` descending.  Highest
         # version wins; within a version, wheel beats sdist
