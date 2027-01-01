@@ -819,6 +819,7 @@ def _process_package_args_pyproject(
         if index:
             # --lock-only does not write the index to the manifest.
             entry = dict(entry) if isinstance(entry, Mapping) else {"version": entry}
+            # Packages from Git, a URL or a path do not come from an index.
             if "version" in entry:
                 entry["index"] = index
         requested_packages[pipfile_category][normalized_name] = entry
@@ -1203,6 +1204,12 @@ def upgrade(
             f"-e {pkg}" for pkg in (editable_packages or [])
         ]
         if package_args and not lock_only:
+            # upgrade_requirement refuses an index for optional dependencies.
+            index_name = None
+            if index_url:
+                index_name = add_index_to_pipfile_with_trust_check(project, index_url)
+                if index_name == project.sources.get_default_index()["name"]:
+                    index_name = None
             for pkg_arg in package_args:
                 try:
                     name, line = split_requirement_arg(pkg_arg)
@@ -1212,7 +1219,12 @@ def upgrade(
 
                 def edit(target, preview, name=name, line=line):
                     return upgrade_requirement(
-                        manifest_path, name, line, target, preview=preview
+                        manifest_path,
+                        name,
+                        line,
+                        target,
+                        index=index_name,
+                        preview=preview,
                     )
 
                 results = run_edit(lambda: apply_edits(pyproject_targets, edit))

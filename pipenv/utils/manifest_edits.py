@@ -515,12 +515,16 @@ def _rename_override(doc, target, old, new):
     """Keep the override of a dependency whose name is now spelled differently."""
     overrides = doc.get("tool", {}).get("pipenv", {}).get("overrides", {})
     entries = overrides.get(_override_category(target), {})
-    if target.kind == "optional" or old == new or old not in entries or new in entries:
+    if target.kind == "optional" or old == new or old not in entries:
         return
-    if "path" not in entries[old]:
+    # A path override defines a standalone local dependency.
+    if "path" in entries[old]:
+        return
+    override = entries.pop(old).unwrap()
+    if new not in entries:
         # A fresh table: tomlkit misplaces one written with dotted keys.
         entry = tomlkit.inline_table()
-        entry.update(entries.pop(old).unwrap())
+        entry.update(override)
         entries[new] = entry
 
 

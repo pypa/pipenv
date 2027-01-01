@@ -679,6 +679,11 @@ def test_no_index_for_a_direct_url(tmp_path):
         '[tool.pipenv.overrides.packages]\nclick = {index = "private"}\n',
         '[tool.pipenv.overrides.packages.click]\nindex = "private"\n',
         '[tool.pipenv.overrides]\npackages.click.index = "private"\n',
+        # An override for the new spelling stays, the old one would be invalid.
+        """[tool.pipenv.overrides.packages]
+click = {index = "old"}
+Click = {index = "private"}
+""",
     ],
 )
 def test_override_follows_a_new_spelling(tmp_path, edit, overrides):
