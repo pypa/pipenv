@@ -67,6 +67,45 @@ flag = true # unrelated
     assert project.pipfile.parsed["packages"]["six"] == "==1.17.0"
 
 
+def test_edit_does_not_copy_requires_python(root):
+    path = root / "pyproject.toml"
+    path.write_text(
+        '[project]\nname = "demo"\nversion = "1"\nrequires-python = ">=3.10"\n'
+    )
+    data = Project(chdir=False).pipfile.parsed
+    assert data["requires"] == {"python_version": ">=3.10"}
+    data["pipenv"] = {"allow_prereleases": True}
+    Project(chdir=False).pipfile.write_toml(data)
+
+    manifest = tomlkit.parse(path.read_text())
+    assert manifest["project"]["requires-python"] == ">=3.10"
+    assert manifest["tool"]["pipenv"] == {"allow_prereleases": True}
+
+    # So removing requires-python removes the requirement.
+    del manifest["project"]["requires-python"]
+    path.write_text(tomlkit.dumps(manifest))
+    assert "requires" not in Project(chdir=False).pipfile.parsed
+
+
+def test_edit_keeps_requires_table(root):
+    path = root / "pyproject.toml"
+    path.write_text("""[project]
+name = "demo"
+version = "1"
+requires-python = ">=3.10"
+[tool.pipenv.requires]
+python_version = "3.10"
+""")
+    project = Project(chdir=False)
+    data = project.pipfile.parsed
+    data["packages"]["six"] = "*"
+    project.pipfile.write_toml(data)
+
+    manifest = tomlkit.parse(path.read_text())
+    assert manifest["project"]["requires-python"] == ">=3.10"
+    assert manifest["tool"]["pipenv"]["requires"] == {"python_version": "3.10"}
+
+
 @pytest.mark.parametrize(
     "body",
     [

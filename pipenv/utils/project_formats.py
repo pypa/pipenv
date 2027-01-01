@@ -702,9 +702,17 @@ def write_manifest(doc, data, directory):
     project = doc.get("project")
     groups = doc.setdefault("dependency-groups", {})
     tool = doc.setdefault("tool", {}).setdefault("pipenv", {})
-    for key in ("source", "scripts", "requires"):
-        if key in data and data[key] != tool.get(key):
-            tool[key] = data[key]
+    settings = {
+        key: data[key] for key in ("source", "scripts", "requires") if key in data
+    }
+    if project is not None and "requires" not in tool:
+        # read_manifest derives this table from requires-python. A copy of it here
+        # would outlive a later change to requires-python.
+        if settings.get("requires") == {"python_version": project.get("requires-python")}:
+            del settings["requires"]
+    for key, value in settings.items():
+        if tool.get(key) != value:
+            tool[key] = value
     for key, value in data.get("pipenv", {}).items():
         if tool.get(key) != value:
             tool[key] = value
