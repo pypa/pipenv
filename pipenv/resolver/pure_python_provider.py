@@ -50,6 +50,7 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
     Requirement as PackagingRequirement,
 )
 from pipenv.patched.pip._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
+from pipenv.patched.pip._vendor.packaging.tags import Tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.patched.pip._vendor.packaging.version import InvalidVersion, Version
 from pipenv.patched.pip._vendor.resolvelib.providers import AbstractProvider
@@ -246,6 +247,8 @@ class PurePythonProvider(AbstractProvider):
         restricted_indexes: Mapping[str, tuple[str, ...]] | None = None,
         allow_prereleases: bool = False,
         cool_down_cutoff: datetime | None = None,
+        # Wheel tags the target interpreter can install; ``None`` skips the check.
+        supported_tags: frozenset[Tag] | None = None,
         constraints: Mapping[str, Requirement] | None = None,
         direct_refs: dict[Identifier, PreparedDirectRef] | None = None,
         # Called with ``(parsed_requirement, parent_name)`` for each
@@ -279,6 +282,7 @@ class PurePythonProvider(AbstractProvider):
         # as pip's ``--pre``.
         self._allow_prereleases: bool = bool(allow_prereleases)
         self._cool_down_cutoff = cool_down_cutoff
+        self._supported_tags = supported_tags
         # T_PARITY_REAL extras-work follow-up (2026-05-13): track
         # conflict-promotion state across :meth:`narrow_requirement_selection`
         # calls.  Mirrors pip's ``_conflict_counts`` /
@@ -503,6 +507,8 @@ class PurePythonProvider(AbstractProvider):
             seen.add(key)
             unique.append(cand)
 
+        unique = self._drop_unusable_wheels(unique, reqs)
+
         # Step 5b: per-version sdist suppression.  When a release has a
         # wheel anywhere in the cache (even if that wheel later gets
         # rejected by ``rejected`` / requires_python / yanked filters),
@@ -636,6 +642,41 @@ class PurePythonProvider(AbstractProvider):
         """
         spec_key = frozenset(req.match_key for req in reqs)
         return (identifier, spec_key, rejected)
+
+    def _drop_unusable_wheels(
+        self, candidates: list[Any], reqs: Sequence[Requirement]
+    ) -> list[Any]:
+        """Drop wheels built for another platform or interpreter.
+
+        A release with nothing else to install must not be locked, and the
+        dependencies must come from a wheel that ``sync`` can install.
+
+        If the release also has an sdist that can be installed, it stays
+        installable.  Its wheels are kept as the metadata source then, so
+        locking does not start a build.
+        """
+        supported = self._supported_tags
+        if supported is None:
+            return candidates
+        target_python = self._target_python()
+
+        def fits(cand: Any) -> bool:
+            return cand.wheel_tags is None or not supported.isdisjoint(cand.wheel_tags)
+
+        def eligible(cand: Any) -> bool:
+            return self._candidate_requires_python_ok(
+                cand, target_python
+            ) and not self._candidate_is_skippable_yanked(cand, reqs)
+
+        installable = [c for c in candidates if fits(c) and eligible(c)]
+        with_wheel = {c.version for c in installable if c.is_wheel}
+        with_sdist = {c.version for c in installable if not c.is_wheel}
+        metadata_only = with_sdist - with_wheel
+        return [
+            c
+            for c in candidates
+            if fits(c) or (c.version in metadata_only and eligible(c))
+        ]
 
     def _indexes_for(self, name):
         return self._restricted_indexes.get(name, self._index_urls)
