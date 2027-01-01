@@ -1183,9 +1183,9 @@ version = "4.6.0"
 marker = "('dev' in dependency_groups) and (python_version >= '3.10')"
 index = "https://pypi.org/simple/"
 wheels = [
-    {name = "pre_commit-4.6.0-py2.py3-none-any.whl", upload-time = 2026-04-21T20:31:40Z, url = "https://files.pythonhosted.org/packages/80/6e/4b28b62ecb6aae56769c34a8ff1d661473ec1e9519e2d5f8b2c150086b26/pre_commit-4.6.0-py2.py3-none-any.whl", size = 226472, hashes = {sha256 = "e2cf246f7299edcabcf15f9b0571fdce06058527f0a06535068a86d38089f29b"}},
+    {name = "pre_commit-4.6.0-py2.py3-none-any.whl", upload-time = 2026-04-21T20:31:40.092989Z, url = "https://files.pythonhosted.org/packages/80/6e/4b28b62ecb6aae56769c34a8ff1d661473ec1e9519e2d5f8b2c150086b26/pre_commit-4.6.0-py2.py3-none-any.whl", size = 226472, hashes = {sha256 = "e2cf246f7299edcabcf15f9b0571fdce06058527f0a06535068a86d38089f29b"}},
 ]
-sdist = {name = "pre_commit-4.6.0.tar.gz", upload-time = 2026-04-21T20:31:41Z, url = "https://files.pythonhosted.org/packages/8e/22/2de9408ac81acbb8a7d05d4cc064a152ccf33b3d480ebe0cd292153db239/pre_commit-4.6.0.tar.gz", size = 198525, hashes = {sha256 = "718d2208cef53fdc38206e40524a6d4d9576d103eb16f0fec11c875e7716e9d9"}}
+sdist = {name = "pre_commit-4.6.0.tar.gz", upload-time = 2026-04-21T20:31:41.613329Z, url = "https://files.pythonhosted.org/packages/8e/22/2de9408ac81acbb8a7d05d4cc064a152ccf33b3d480ebe0cd292153db239/pre_commit-4.6.0.tar.gz", size = 198525, hashes = {sha256 = "718d2208cef53fdc38206e40524a6d4d9576d103eb16f0fec11c875e7716e9d9"}}
 
 
 [[packages]]
@@ -1603,7 +1603,7 @@ sdist = {name = "zipp-4.1.2.tar.gz", upload-time = 2026-10-21T18:57:04.743529Z, 
 
 [tool.pipenv]
 generated_from = "Pipfile.lock"
-generation_date = "2026-12-25T11:45:41.154891+00:00"
+generation_date = "2027-01-01T14:28:46.243320+00:00"
 pipfile_hash = "4aecc26e6719f4b396cb877cf98bcf93724fdf10d80e201a00e34d743397f9a0"
 
 [tool.pipenv.categories]
