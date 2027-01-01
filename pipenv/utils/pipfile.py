@@ -1176,13 +1176,14 @@ class Pipfile:
             key = "file" if (is_http_url or is_file_url) else "path"
             if is_file_url:
                 # Preserve the original file:// URL exactly as the user typed it.
-                entry[key] = unquote(raw_ref)
+                entry[key] = raw_ref
             else:
-                entry[key] = unquote(
-                    normalize_editable_path_for_pip(path_specifier)
-                    if editable
-                    else str(path_specifier)
+                # A local path is not percent-encoded.
+                entry[key] = (
+                    unquote(path_specifier) if is_http_url else str(path_specifier)
                 )
+                if editable:
+                    entry[key] = normalize_editable_path_for_pip(entry[key])
             if editable:
                 entry["editable"] = editable
         elif vcs_specifier:

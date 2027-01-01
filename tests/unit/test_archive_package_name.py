@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from pipenv.project import Project
+from pipenv.resolver.direct_refs import parse_direct_reference
 from pipenv.utils.dependencies import (
     _file_url_to_relative_path,
     determine_package_name,
@@ -15,6 +16,7 @@ from pipenv.utils.dependencies import (
     expansive_install_req_from_line,
     find_package_name_from_tarball,
     find_package_name_from_zipfile,
+    import_requirements,
 )
 
 _NESTED = {"examples/demo/pyproject.toml": '[project]\nname = "demo"\n'}
@@ -131,7 +133,8 @@ def test_archive_url_keeps_subdirectory():
 def test_pipfile_entry_keeps_file_url(
     tmp_path, monkeypatch, template, extra_keys, fragment
 ):
-    archive = _write_archive(tmp_path / "demo.zip", {**_PYPROJECT, **_NESTED})
+    # Decoding the URL here would turn the # into a fragment and %20 into a space.
+    archive = _write_archive(tmp_path / "demo #1%20.zip", {**_PYPROJECT, **_NESTED})
     (tmp_path / "Pipfile").write_text("[packages]\n")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
@@ -143,6 +146,8 @@ def test_pipfile_entry_keeps_file_url(
     )
 
     assert entry == {"file": url, **extra_keys}
+    if not fragment:
+        assert _file_url_to_relative_path(entry["file"], tmp_path) == "./demo #1%20.zip"
 
 
 def test_lock_keeps_file_url_with_subdirectory():
@@ -150,3 +155,62 @@ def test_lock_keeps_file_url_with_subdirectory():
     url = "file:///project/archive.zip#subdirectory=examples/demo"
 
     assert _file_url_to_relative_path(url, "/project") == url
+
+
+@pytest.mark.parametrize("directory", ["a b", "a #1", "a%20b", "a%23"])
+@pytest.mark.parametrize("editable", [False, True])
+def test_pipfile_entry_keeps_local_path(tmp_path, monkeypatch, directory, editable):
+    (tmp_path / directory).mkdir()
+    if editable:
+        (tmp_path / directory / "pyproject.toml").write_text(_PYPROJECT["pyproject.toml"])
+        path, expected = f"./{directory}", {"editable": True}
+    else:
+        path, expected = f"./{directory}/mypkg-1.0-py3-none-any.whl", {}
+        (tmp_path / path).touch()
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    line = f"-e {path}" if editable else path
+
+    _, _, entry = Project(chdir=False).pipfile.generate_entry(
+        line, line, category="packages"
+    )
+
+    assert entry == {"path": path, **expected}
+
+
+@pytest.mark.parametrize("directory", ["a b", "a#1", "a%20b"])
+@pytest.mark.parametrize("as_url", [True, False])
+def test_requirements_import_keeps_file_url(tmp_path, monkeypatch, directory, as_url):
+    wheel = tmp_path / directory / "mypkg-1.0-py3-none-any.whl"
+    wheel.parent.mkdir()
+    wheel.touch()
+    (tmp_path / "Pipfile").write_text("[packages]\n")
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(wheel.as_uri() if as_url else f"./{directory}/{wheel.name}")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    project = Project(chdir=False)
+
+    import_requirements(project, r=str(requirements))
+
+    assert project.pipfile.parsed["packages"]["mypkg"] == {"file": wheel.as_uri()}
+
+
+@pytest.mark.parametrize(
+    "line, path, name, extras, subdirectory",
+    [
+        ("./demo #1/demo.zip", "./demo #1/demo.zip", None, (), None),
+        ("-e ./demo#1", "./demo#1", None, (), None),
+        ("./demo#1/demo.zip[cli]", "./demo#1/demo.zip", None, ("cli",), None),
+        ("./a#1/demo.zip#subdirectory=b/c", "./a#1/demo.zip", None, (), "b/c"),
+        ("-e ./demo#egg=demo[cli]", "./demo", "demo", ("cli",), None),
+        ("./demo.zip#md5=0", "./demo.zip", None, (), None),
+    ],
+)
+def test_direct_reference_keeps_hash_in_path(line, path, name, extras, subdirectory):
+    ref = parse_direct_reference(line)
+
+    assert ref.is_path
+    assert (ref.url, ref.name, ref.extras) == (path, name, extras)
+    assert ref.subdirectory == subdirectory
