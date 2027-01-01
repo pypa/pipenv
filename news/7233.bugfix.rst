@@ -1,0 +1,3 @@
+Preserve repeated options and values in ``--extra-pip-args`` during installation.
+This lets pip handle options such as ``--no-binary`` and ``--config-settings``
+each time they appear.

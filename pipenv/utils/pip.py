@@ -276,12 +276,7 @@ def get_pip_args(
         if key in locals() and locals().get(key):
             arg_set.extend(args)
     arg_set += extra_pip_args or []
-    pip_args = []
-    for arg in arg_set:
-        # A repeated build setting is one more value for the backend.
-        if arg not in pip_args or arg.startswith("--config-settings="):
-            pip_args.append(arg)
-    return pip_args
+    return arg_set
 
 
 def get_trusted_hosts():
