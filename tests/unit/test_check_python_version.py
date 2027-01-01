@@ -17,12 +17,12 @@ def run(tmp_path, monkeypatch, capsys):
         plain = Console(width=80, stderr=stderr, color_system=None)
         monkeypatch.setattr(pep508, name, plain)
 
-    def run(filename, content):
+    def run(filename, content, results=RESULTS):
         (tmp_path / filename).write_text(content)
         project = Project(chdir=False)
         project.s.PIPENV_VERBOSITY = 0
         try:
-            pep508.check_pep508_requirements(project, RESULTS, quiet=False)
+            pep508.check_pep508_requirements(project, results, quiet=False)
         except SystemExit as exc:
             assert exc.code == 1
         out, err = capsys.readouterr()
@@ -36,6 +36,24 @@ def run(tmp_path, monkeypatch, capsys):
 def test_pipfile_python_version_matches(run, required):
     content = f'[packages]\n\n[requires]\npython_version = "{required}"\n'
     assert run("Pipfile", content) == ["Passed!"]
+
+
+@pytest.mark.utils
+@pytest.mark.parametrize("full_version", ["3.11.4+", "3.11.0a3+"])
+@pytest.mark.parametrize(
+    "filename, content",
+    [
+        ("Pipfile", '[packages]\n\n[requires]\npython_version = "3.11"\n'),
+        ("Pipfile", '[packages]\n\n[requires]\npython_version = ">=3.10"\n'),
+        (
+            "pyproject.toml",
+            '[project]\nname = "demo"\nversion = "1.0"\nrequires-python = ">=3.10"\n',
+        ),
+    ],
+)
+def test_python_built_from_a_checkout_matches(run, filename, content, full_version):
+    results = {"python_version": "3.11", "python_full_version": full_version}
+    assert run(filename, content, results) == ["Passed!"]
 
 
 @pytest.mark.utils
