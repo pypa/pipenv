@@ -1,0 +1,1 @@
+Changing a setting, such as with ``pipenv install --pre``, no longer copies ``requires-python`` from ``[project]`` to a ``[tool.pipenv.requires]`` table in ``pyproject.toml``. The copy stayed in effect after ``requires-python`` was removed.
