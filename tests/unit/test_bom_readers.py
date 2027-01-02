@@ -226,6 +226,7 @@ def test_existing_netrc_with_bom_is_preserved(tmp_path, monkeypatch):
         "machine example.com\n  login alice\n  password secret\n",
     )
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("NETRC", raising=False)
     netrc_path = write_credentials_netrc(
         [{"url": "https://token@pypi.org/simple"}], tmp_path
