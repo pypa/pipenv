@@ -16,10 +16,9 @@ Design notes
   whole parse -> mutate -> render pipeline succeeded. The original exception
   is deliberately not wrapped: callers (and tests) can catch the exact error
   type raised by tomlkit or by their own mutator.
-* Newline style is detected from the raw bytes (``\\r\\n`` vs ``\\n``) and the
-  detected newline is passed to ``atomic_open_for_write(newline=...)`` so a
-  CRLF file stays CRLF. The written file always ends with exactly one
-  newline.
+* Newline style is detected from the raw bytes (``\\r\\n`` vs ``\\n``) and
+  applied to the rendered text, so a CRLF file stays CRLF. The written file
+  always ends with exactly one newline.
 * :func:`stage` snapshots the raw bytes of every path the operation plans to
   create or overwrite. :meth:`StagedEdit.rollback` restores pre-existing
   files byte-for-byte, unlinks files that did not exist before staging, and
@@ -76,13 +75,15 @@ def _exactly_one_trailing_newline(text):
     return text.rstrip("\n") + "\n"
 
 
-def edit_toml(path, mutator, *, preview=False):
+def edit_toml(path, mutator, *, preview=False, guard=None):
     """Edit a TOML file atomically.
 
     :param path: Path of the TOML file to edit.
     :param mutator: Callable receiving the parsed tomlkit document. It may
         mutate the document in place or return a replacement document.
     :param preview: When true, do not write; return a unified diff string.
+    :param guard: Called with the new bytes of the file. It returns a context
+        manager that wraps the final replacement and can raise to prevent it.
     :returns: Rendered TOML text, or the unified diff when ``preview=True``.
 
     A leading byte order mark is accepted on input and not written back, as
@@ -101,8 +102,10 @@ def edit_toml(path, mutator, *, preview=False):
     new_text = _exactly_one_trailing_newline(tomlkit.dumps(new_doc))
     if preview:
         return unified_diff(old_text, new_text, path, path)
-    with atomic_open_for_write(path, newline=newline, encoding="utf-8") as stream:
-        stream.write(new_text)
+    content = new_text.replace("\n", newline).encode("utf-8")
+    replace_guard = guard(content) if guard else None
+    with atomic_open_for_write(path, binary=True, replace_guard=replace_guard) as stream:
+        stream.write(content)
     return new_text
 
 

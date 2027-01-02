@@ -21,6 +21,7 @@ from pipenv.routines.update import (
     get_outdated_default_pins,
     upgrade,
 )
+from pipenv.utils.locking import atomic_open_for_write
 from pipenv.utils.pylock import PylockError
 
 PIPFILE = b"""\
@@ -581,6 +582,196 @@ def test_rollback_preserves_save_on_close(project, resolve, run, monkeypatch):
         run(project, packages=["six==2.0"])
 
     assert path.read_bytes() == external
+
+
+PYPROJECT = b"""\
+# Keep this comment
+[project]
+name = "demo"
+version = "1.0"
+dependencies = ["six"]
+
+[project.optional-dependencies]
+web = ["idna"]
+"""
+PYLOCK = b"""\
+lock-version = "1.0"
+created-by = "pipenv"
+
+[[packages]]
+name = "six"
+version = "1.0"
+"""
+
+
+@pytest.fixture
+def pyproject(project):
+    Path("Pipfile").unlink()
+    Path("Pipfile.lock").unlink()
+    Path("pyproject.toml").write_bytes(PYPROJECT)
+    Path("pylock.toml").write_bytes(PYLOCK)
+    return Project(chdir=False)
+
+
+@both_commands
+@pytest.mark.parametrize(
+    "packages, flags",
+    [
+        (["six==2.0"], {}),
+        (["idna"], {}),
+        (["six==2.0", "idna"], {}),
+        (["six==2.0"], {"index": INDEX}),
+    ],
+    ids=["changed", "added", "two-writes", "index"],
+)
+@pytest.mark.parametrize(
+    "content",
+    [PYPROJECT, PYPROJECT.replace(b"\n", b"\r\n"), b"\xef\xbb\xbf" + PYPROJECT],
+    ids=["lf", "crlf", "bom"],
+)
+def test_failure_restores_pyproject(pyproject, resolve, run, packages, flags, content):
+    path = Path("pyproject.toml")
+    path.write_bytes(content)
+    resolve.side_effect = ResolutionFailure("no candidates")
+
+    with pytest.raises(ResolutionFailure):
+        run(pyproject, packages=packages, **flags)
+
+    assert path.read_bytes() == content
+    assert Path("pylock.toml").read_bytes() == PYLOCK
+
+
+@both_commands
+def test_failed_restore_leaves_a_complete_pyproject(pyproject, resolve, run, monkeypatch):
+    @contextmanager
+    def full_disk(path, binary=False, **kwargs):
+        with atomic_open_for_write(path, binary=binary, **kwargs) as f:
+            yield f
+            raise OSError("No space left on device")
+
+    def fail(*args, **kwargs):
+        monkeypatch.setattr("pipenv.utils.locking.atomic_open_for_write", full_disk)
+        raise ResolutionFailure("no candidates")
+
+    resolve.side_effect = fail
+
+    with pytest.raises(ResolutionFailure):
+        run(pyproject, packages=["six==2.0"])
+
+    upgraded = PYPROJECT.replace(b'"six"', b'"six==2.0"')
+    assert Path("pyproject.toml").read_bytes() == upgraded
+
+
+@both_commands
+def test_failure_keeps_a_pyproject_edit_saved_during_the_restore(
+    pyproject, resolve, run, monkeypatch, caplog
+):
+    path = Path("pyproject.toml")
+    external = PYPROJECT + b"# saved meanwhile\n"
+    restore = pyproject.pipfile.restore
+
+    def save_then_restore(content):
+        path.write_bytes(external)
+        restore(content)
+
+    monkeypatch.setattr(pyproject.pipfile, "restore", save_then_restore)
+    resolve.side_effect = ResolutionFailure("no candidates")
+
+    with pytest.raises(ResolutionFailure):
+        run(pyproject, packages=["six==2.0"])
+
+    assert path.read_bytes() == external
+    assert pyproject.pipfile.keeps_edit
+    assert "was edited before pipenv could write it" in caplog.text
+
+
+def test_failure_restores_an_optional_dependency(pyproject, monkeypatch):
+    lock = mock.Mock(side_effect=ResolutionFailure("no candidates"))
+    monkeypatch.setattr("pipenv.routines.update.do_lock", lock)
+
+    with pytest.raises(ResolutionFailure):
+        run_update(pyproject, packages=["idna==2.0"], optionals=("web",))
+
+    lock.assert_called_once()
+    assert Path("pyproject.toml").read_bytes() == PYPROJECT
+
+
+@both_commands
+def test_failure_keeps_a_pyproject_edit_saved_while_it_resolves(pyproject, resolve, run):
+    path = Path("pyproject.toml")
+
+    def fail(*args, **kwargs):
+        with path.open("ab") as f:
+            f.write(b"# saved meanwhile\n")
+        raise ResolutionFailure("no candidates")
+
+    resolve.side_effect = fail
+
+    with pytest.raises(ResolutionFailure):
+        run(pyproject, packages=["six==2.0"])
+
+    upgraded = PYPROJECT.replace(b'"six"', b'"six==2.0"')
+    assert path.read_bytes() == upgraded + b"# saved meanwhile\n"
+
+
+@both_commands
+def test_save_while_staging_pyproject_prevents_replacement(
+    pyproject, resolve, run, monkeypatch
+):
+    path = Path("pyproject.toml")
+    external = PYPROJECT + b"# saved while staging\n"
+
+    @contextmanager
+    def save_before_replace(*args, **kwargs):
+        with atomic_open_for_write(*args, **kwargs) as stream:
+            yield stream
+            path.write_bytes(external)
+
+    monkeypatch.setattr(
+        "pipenv.utils.toml_edit.atomic_open_for_write", save_before_replace
+    )
+    with pytest.raises(SystemExit) as exc:
+        run(pyproject, packages=["six==2.0"])
+
+    assert exc.value.code == 1
+    resolve.assert_not_called()
+    assert path.read_bytes() == external
+    assert Path("pylock.toml").read_bytes() == PYLOCK
+    assert not list(path.parent.glob(".__atomic-write*"))
+
+
+@both_commands
+@pytest.mark.parametrize("moment", ["before", "during", "after"])
+def test_failure_keeps_a_pyproject_edit_saved_around_the_write(
+    pyproject, resolve, run, monkeypatch, moment
+):
+    path = Path("pyproject.toml")
+    external = PYPROJECT + b"# saved meanwhile\n"
+    edit = update.upgrade_requirement
+
+    def edit_and_save(*args, preview, guard, **kwargs):
+        @contextmanager
+        def save_around(content):
+            if moment == "during":
+                path.write_bytes(external)
+            with guard(content):
+                yield
+                if moment == "after":
+                    path.write_bytes(external)
+
+        if not preview and moment == "before":
+            path.write_bytes(external)
+        return edit(*args, preview=preview, guard=save_around, **kwargs)
+
+    monkeypatch.setattr(update, "upgrade_requirement", edit_and_save)
+    resolve.side_effect = ResolutionFailure("no candidates")
+
+    # pipenv does not write over the edit, and does not undo it.
+    with pytest.raises(ResolutionFailure if moment == "after" else SystemExit):
+        run(pyproject, packages=["six==2.0"])
+
+    assert path.read_bytes() == external
+    assert Path("pylock.toml").read_bytes() == PYLOCK
 
 
 @pytest.mark.parametrize("lock_format", ["both", "pylock"])

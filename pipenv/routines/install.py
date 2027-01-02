@@ -702,6 +702,11 @@ def restore_project_files(
         project.pipfile.restore(pipfile_snapshot)
     except OSError as error:
         _LOGGER.warning("Could not restore the Pipfile: %s", error)
+    except exceptions.PipenvException as error:
+        # Somebody else saved it just now. Keep that, and the lock files with it.
+        project.pipfile.keeps_edit = True
+        _LOGGER.warning("Could not restore the Pipfile: %s", error)
+        return
     for path, content in lock_snapshots.items():
         try:
             current = _read_lock_bytes(path)

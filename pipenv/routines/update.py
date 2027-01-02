@@ -910,6 +910,7 @@ def _process_package_args_pyproject(
                     index=index_name,
                     default_index=default_index,
                     preview=preview,
+                    guard=project.pipfile.guarded_write,
                 )
 
             results = run_edit(lambda: apply_edits(pyproject_targets, edit))
@@ -1671,6 +1672,7 @@ def upgrade(
                         index=index_name,
                         default_index=default_index,
                         preview=preview,
+                        guard=project.pipfile.guarded_write,
                     )
 
                 results = run_edit(lambda: apply_edits(pyproject_targets, edit))

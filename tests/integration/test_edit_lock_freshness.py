@@ -85,6 +85,31 @@ def test_group_install_and_upgrade(pipenv_instance_file_pypi, manifest, selector
         assert f"'{group}' in dependency_groups" in package["marker"]
 
 
+@pytest.mark.upgrade
+def test_failed_upgrade_keeps_the_project_deployable(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        manifest = Path(p.path, "pyproject.toml")
+        lock = Path(p.path, "pylock.toml")
+        manifest.write_text(
+            '[project]\nname = "demo"\nversion = "1.0"\n'
+            'requires-python = ">=3.8"\ndependencies = ["requests==2.18.4"]\n'
+            f'[[tool.pipenv.source]]\nname="local"\nurl="{p.index_url}"\nverify_ssl=true\n',
+            encoding="utf-8",
+        )
+        result = p.pipenv("install")
+        assert result.returncode == 0, result.stderr
+        before = manifest.read_bytes(), lock.read_bytes()
+
+        # There is no requests 99, and requests 2.18.4 needs idna<2.7.
+        for command in ("upgrade requests==99", "update idna==2.7"):
+            result = p.pipenv(command)
+            assert result.returncode != 0
+            assert "was edited" not in result.stderr
+            assert (manifest.read_bytes(), lock.read_bytes()) == before
+        result = p.pipenv("install --deploy")
+        assert result.returncode == 0, result.stderr
+
+
 def test_clean_sync_and_export_application_group(pipenv_instance_file_pypi):
     with pipenv_instance_file_pypi(pipfile=False) as p:
         root = Path(p.path)
