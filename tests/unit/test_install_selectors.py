@@ -14,6 +14,7 @@ import contextlib
 import json
 import re
 import sys
+import tomllib
 from types import SimpleNamespace
 
 import pytest
@@ -807,6 +808,87 @@ def test_install_default_target_is_project_dependencies(tmp_path, monkeypatch):
     project_section = re.search(r"(?ms)^\[project\].*?(?=^\[|\Z)", text).group(0)
     assert "requests>=2" in project_section
     assert text.count("requests>=2") == 1
+
+
+@pytest.mark.parametrize(
+    ("command", "category_args", "group", "env_category"),
+    [
+        ("install", ["--categories", "docs"], "docs", None),
+        ("upgrade", ["--categories", "docs"], "docs", None),
+        ("update", ["--categories", "docs"], "docs", None),
+        ("uninstall", ["--categories", "docs"], "docs", None),
+        ("install", ["--categories", "dev-packages"], "dev", None),
+        ("install", ["--categories", "develop"], "dev", None),
+        ("update", ["--categories", "dev"], "dev", None),
+        ("install", ["--categories", "packages"], None, None),
+        ("install", ["--categories", "packages docs"], None, None),
+        ("install", ["--all"], None, None),
+        ("install", ["--dev", "--categories", "docs"], "dev", None),
+        ("install", ["--extras", "web", "--categories", "docs"], "docs", None),
+        ("update", [], "docs", "docs"),
+    ],
+)
+def test_named_category_edit(
+    pyproject_dir, monkeypatch, command, category_args, group, env_category
+):
+    path = pyproject_dir / "pyproject.toml"
+    removing = command == "uninstall"
+    docs = '["six>=1"]' if removing else "[]"
+    path.write_text(
+        LIB_MANIFEST + "\n[project.optional-dependencies]\nweb = []\n"
+        f"\n[dependency-groups]\ndocs = {docs}\ndev = []\n"
+    )
+    _mock_install_pipeline(monkeypatch)
+    _mock_upgrade_pipeline(monkeypatch)
+    _mock_uninstall_pipeline(monkeypatch)
+    monkeypatch.setattr("pipenv.utils.project.ensure_project", lambda *a, **k: None)
+    monkeypatch.setattr("pipenv.routines.update.ensure_project", lambda *a, **k: None)
+    if env_category:
+        monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", env_category)
+    resolved = []
+    installed = []
+    monkeypatch.setattr(
+        "pipenv.routines.update.venv_resolve_deps",
+        lambda *a, pipfile_category, **k: resolved.append(pipfile_category) or {},
+    )
+
+    def record_install(project, ctx, *args):
+        installed.append(tuple(ctx.package_selection.categories))
+
+    monkeypatch.setattr("pipenv.routines.update.do_sync", record_install)
+    monkeypatch.setattr("pipenv.routines.install.do_install_dependencies", record_install)
+
+    package = "six" if removing else "six>=1"
+    argv = [command, *category_args, package]
+    if command in ("upgrade", "update"):
+        monkeypatch.setattr(sys, "argv", ["pipenv", *argv])
+        assert cli() == 0
+    else:
+        assert _run_cli(monkeypatch, argv) == 0
+    data = tomllib.loads(path.read_text())
+    assert data["project"]["dependencies"] == (
+        ["click>=8", "six>=1"] if group is None else ["click>=8"]
+    )
+    assert data["dependency-groups"] == {
+        name: ["six>=1"] if group == name and not removing else []
+        for name in ("docs", "dev")
+    }
+    if group and not removing and "--dev" not in category_args:
+        category = "dev-packages" if group == "dev" else group
+        assert resolved == [category]
+        assert all(selection == (category,) for selection in installed)
+        assert bool(installed) == (command != "upgrade")
+
+
+@pytest.mark.parametrize("command", ["install", "upgrade", "update", "uninstall"])
+def test_reserved_category_refused_before_edit(
+    pyproject_dir, monkeypatch, command, capsys
+):
+    monkeypatch.setattr("pipenv.utils.project.ensure_project", lambda *a, **k: None)
+
+    assert _run_cli(monkeypatch, [command, "--categories", "scripts", "click"]) == 2
+    assert "Reserved dependency group name: scripts" in capsys.readouterr().err
+    assert (pyproject_dir / "pyproject.toml").read_text() == LIB_MANIFEST
 
 
 def test_install_group_and_extras_exits_2(pyproject_dir, monkeypatch, capsys):
