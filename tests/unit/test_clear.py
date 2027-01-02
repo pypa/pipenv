@@ -51,6 +51,16 @@ def test_clear_refuses_a_directory_that_holds_more(project, monkeypatch, cache_d
 
 
 @pytest.mark.utils
+def test_clear_refuses_long_cache_dir_containing_project(project, tmp_path, monkeypatch):
+    cache_dir = tmp_path / ("project-cache/" * 20)
+    project_dir = cache_dir / "project"
+    extended_length_path(project_dir).mkdir(parents=True)
+    project.pipfile.project_directory = str(project_dir)
+
+    assert _clear(project, monkeypatch, str(cache_dir)) == []
+
+
+@pytest.mark.utils
 def test_clear_refuses_the_root_of_another_drive(project, monkeypatch):
     monkeypatch.setattr(clear, "_contains", lambda directory, path: False)
     assert _clear(project, monkeypatch, "${EMPTY}/") == []

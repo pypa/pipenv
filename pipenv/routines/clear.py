@@ -1,7 +1,6 @@
 import os
 import shutil
 import sys
-from pathlib import Path
 
 from pipenv import environments
 from pipenv.exceptions import PipenvUsageError
@@ -12,16 +11,16 @@ from pipenv.utils.funktools import handle_remove_readonly
 
 def _contains(directory, path):
     """Whether *path* is *directory* itself or lies in it."""
-    path = Path(path).resolve()
+    path = extended_length_path(path).resolve()
     return any(
         os.path.exists(p) and os.path.samefile(p, directory)
         for p in (path, *path.parents)
     )
 
 
-def _check_cache_dir(project):
+def _check_cache_dir(project, cache_dir):
     """Refuse to remove a ``PIPENV_CACHE_DIR`` that holds more than a cache."""
-    cache_dir = Path(project.s.PIPENV_CACHE_DIR).resolve()
+    cache_dir = cache_dir.resolve()
     if not cache_dir.exists():
         return
     needed = (
@@ -39,10 +38,11 @@ def _check_cache_dir(project):
 def do_clear(project):
     from pipenv.patched.pip._internal import locations
 
-    _check_cache_dir(project)
-    console.print("Clearing caches...", style="bold")
-    # The resolver caches can hold files beyond the Windows path length limit.
+    # Validate the same path we remove. On Windows an unprefixed long path
+    # can appear missing even when the directory exists.
     cache_dir = extended_length_path(project.s.PIPENV_CACHE_DIR)
+    _check_cache_dir(project, cache_dir)
+    console.print("Clearing caches...", style="bold")
     try:
         # Use onexc for Python 3.12+ and onerror for earlier versions
         if sys.version_info >= (3, 12):
