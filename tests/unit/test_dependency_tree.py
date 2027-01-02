@@ -350,3 +350,78 @@ def test_graph_reads_egg_info_requirements_and_skips_missing_names(tmp_path):
     assert root["key"] == "legacy"
     assert root["installed_version"] == "1.0"
     assert tree.dependents() == {"dep": [("legacy", ">=1")]}
+
+
+def test_duplicate_requires_dist_entries_are_one_edge():
+    tree = _tree(
+        _dist("app", ["dep>=1", "dep>=1", "Dep>=1", "dep<3"]),
+        _dist("dep"),
+    )
+
+    # Identical copies (including a case-variant spelling) collapse to
+    # one edge; the distinct bound stays a separate edge.
+    (app,) = tree.nested()
+    assert [d["required_version"] for d in app["dependencies"]] == [">=1", "<3"]
+    assert (
+        list(tree.text(unicode_tree=False)).count(
+            "  - dep [required: >=1, installed: 1.0]"
+        )
+        == 1
+    )
+    flat_app = next(p for p in tree.flat() if p["package"]["key"] == "app")
+    assert len(flat_app["dependencies"]) == 2
+    reverse_dep = next(p for p in tree.reverse().flat() if p["package"]["key"] == "dep")
+    assert len(reverse_dep["dependencies"]) == 2
+
+
+def test_unconditional_edge_subsumes_identical_extra_copy():
+    tree = _tree(
+        _dist("app", ["lib[x]", "lib[y]", "lib"]),
+        _dist(
+            "lib",
+            ["dep>=1", 'dep>=1; extra == "x"', 'dep>=1; extra == "y"'],
+            ["x", "y"],
+        ),
+        _dist("dep"),
+    )
+
+    # The unconditional dep edge already shows under every lib request,
+    # so the identical extra-activated copies add no duplicate rows.
+    for parent in tree.nested():
+        lib = parent["dependencies"][0]
+        assert [d["key"] for d in lib["dependencies"]] == ["dep"]
+
+
+def test_distinct_extras_each_reveal_the_same_dependency():
+    tree = _tree(
+        _dist("app", ["lib[x]"]),
+        _dist("other", ["lib[y]"]),
+        _dist(
+            "lib",
+            ['dep>=1; extra == "x"', 'dep>=1; extra == "y"'],
+            ["x", "y"],
+        ),
+        _dist("dep"),
+    )
+
+    # Without an unconditional edge, each extra keeps its own copy so
+    # requesting either extra alone still reveals dep.
+    for parent in tree.nested():
+        lib = parent["dependencies"][0]
+        assert [d["key"] for d in lib["dependencies"]] == ["dep"]
+
+
+def test_direct_parents_merge_missing_name_spellings():
+    tree = _tree(
+        _dist("app", ["Missing_Pkg>=1"]),
+        _dist("other", ["missing-pkg<3"]),
+    )
+
+    direct = tree.direct_parents()
+
+    assert direct["Missing_Pkg"] == {
+        "installed": "?",
+        "required": "<3,>=1",
+        "parents": {"app", "other"},
+    }
+    assert "missing-pkg" not in direct
