@@ -439,6 +439,8 @@ A plain package name keeps the package's entry in the `Pipfile`, so the new vers
 $ pipenv upgrade "requests>=2.32"
 ```
 
+Other categories have to work with the versions locked for `[packages]`. If an upgrade of `[packages]` changes the version of a dependency that `[dev-packages]`, a custom category or an optional dependency also locks, Pipenv updates it there too and keeps the other pins if they are compatible. If that category cannot be resolved with the new version, the command fails and the lock file stays as it was. `pipenv install <package>` and `pipenv update <package>` do the same. With `use_default_constraints = false` in the `[pipenv]` section, categories are locked independently and none of this applies.
+
 ### Options
 
 | Option | Description |
