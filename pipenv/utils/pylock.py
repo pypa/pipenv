@@ -1593,6 +1593,9 @@ def _record_lockfile_packages(
     """Append or merge Pipfile.lock entries for one group or extra into pylock."""
     from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 
+    def get_index_url(name):
+        return index_url_map.get(name, default_index)
+
     for name, package_data in packages.items():
         marker = package_data.get("markers")
         marker = f"({section_marker}) and ({marker})" if marker else section_marker
@@ -1620,7 +1623,7 @@ def _record_lockfile_packages(
             (
                 entry
                 for original, entry in entries_by_name.get(normalized_name, [])
-                if _same_locked_package(original, package_data)
+                if _same_locked_package(original, package_data, get_index_url)
             ),
             None,
         )
@@ -1644,11 +1647,7 @@ def _record_lockfile_packages(
 
         # Add package index URL (PEP 751 packages.index)
         # Use the index from package_data if specified, otherwise default
-        if "index" in package_data:
-            index_name = package_data["index"]
-            package["index"] = index_url_map.get(index_name, default_index)
-        else:
-            package["index"] = default_index
+        package["index"] = get_index_url(package_data.get("index"))
 
         # A Pipfile.lock hash does not identify a filename or URL. Match
         # it against the actual files in the package's Simple API page.
@@ -2330,15 +2329,23 @@ def _pipfile_requires_from_pylock(requires_python):
     return {"python_version": requires_python}
 
 
-def _same_locked_package(default_data, develop_data) -> bool:
-    """Whether two Pipfile.lock entries pin the same artifact, ignoring markers."""
+def _same_locked_package(default_data, develop_data, get_index_url) -> bool:
+    """Whether pylock.toml gets the same content for two entries, ignoring markers.
+
+    An entry read from that file names the index of a package, and never has
+    extras, no_binary or pip_args. One that was just resolved can have them, and
+    names the index only for a direct dependency.
+    """
     if not isinstance(default_data, dict) or not isinstance(develop_data, dict):
         return False
+    ignored = {"markers", "extras", "no_binary", "pip_args"}
 
-    def without_markers(data):
-        return {key: value for key, value in data.items() if key != "markers"}
+    def get_artifact(data):
+        artifact = {key: value for key, value in data.items() if key not in ignored}
+        artifact["index"] = get_index_url(data.get("index"))
+        return artifact
 
-    return without_markers(default_data) == without_markers(develop_data)
+    return get_artifact(default_data) == get_artifact(develop_data)
 
 
 def _simple_api_file_metadata(response) -> dict[str, dict[str, Any]]:

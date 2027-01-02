@@ -713,6 +713,47 @@ def test_from_lockfile_package_in_default_and_develop_has_one_entry(
     assert names.count("packaging") == 1
 
 
+@pytest.mark.parametrize(
+    "default_entry, develop_entry, entries",
+    [
+        # Only the entry that was read from pylock.toml names the default index.
+        ({}, {"index": "pypi"}, 1),
+        ({"index": "pypi"}, {}, 1),
+        # pylock.toml does not record these settings.
+        (
+            {"extras": ["socks"], "no_binary": True, "pip_args": ["--pre"]},
+            {"index": "pypi"},
+            1,
+        ),
+        # A mirror, for example: the file gets the default index for it as well.
+        ({}, {"index": "not-a-source"}, 1),
+        ({}, {"index": "private"}, 2),
+        ({}, {"index": "pypi", "version": "==2.29.0"}, 2),
+    ],
+)
+def test_from_lockfile_merges_entries_for_the_same_artifact(
+    tmp_path, default_entry, develop_entry, entries
+):
+    lockfile_content = {
+        "_meta": {
+            "sources": [
+                {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True},
+                {"name": "private", "url": "https://example.com/simple"},
+            ],
+        },
+        "default": {"requests": {"version": "==2.28.1", **default_entry}},
+        "develop": {"requests": {"version": "==2.28.1", **develop_entry}},
+    }
+
+    pylock = PylockFile.from_lockfile(
+        tmp_path / "Pipfile.lock",
+        lockfile_data=lockfile_content,
+        extras_data={"fast": lockfile_content["develop"]},
+    )
+
+    assert len(pylock.packages) == entries
+
+
 def test_from_lockfile_adds_package_index(tmp_path):
     """Test that from_lockfile adds packages.index field (PEP 751)."""
     lockfile_content = {

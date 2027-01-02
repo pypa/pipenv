@@ -11,6 +11,7 @@ import pytest
 from pipenv.patched.pip._vendor.rich.text import Text
 from pipenv.project import Project
 from pipenv.utils.pylock import PylockFile, find_pylock_file
+from tests.integration.package_fixtures import add_to_index
 
 
 @pytest.mark.parametrize("command", [["sync"], ["install", "--ignore-pipfile"]])
@@ -284,6 +285,47 @@ def test_lock_format_pylock_never_writes_pipfile_lock(pipenv_instance_file_pypi)
         assert result.returncode == 0, result.stdout + result.stderr
         assert not project.lockfile_path.exists()
         assert PylockFile.from_path(pylock_path).packages == []
+
+
+@pytest.mark.parametrize("manifest", ["Pipfile", "pyproject.toml"])
+def test_install_shares_a_locked_dependency_of_the_dev_group(
+    pipenv_instance_file_pypi, tmp_path, manifest
+):
+    """Both groups lock the same version, so there is nothing to resolve."""
+    index = tmp_path / "index"
+    for name, requires, extras in [
+        ("extension", [], []),
+        ("shared", ["extension; extra == 'x'"], ["x"]),
+        ("tool", ["shared"], []),
+        ("app", ["shared[x]"], []),
+    ]:
+        wheel = add_to_index(index, name, "1.0", requires=requires, extras=extras)
+        # pylock.toml needs the artifact hashes from the index.
+        digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        page = f'<a href="{wheel.name}#sha256={digest}">{wheel.name}</a>'
+        (wheel.parent / "index.html").write_text(page)
+    source = f'name = "local"\nurl = "{index.as_uri()}"\nverify_ssl = true\n'
+
+    with pipenv_instance_file_pypi(pipfile=False) as p:
+        root = Path(p.path)
+        if manifest == "Pipfile":
+            text = f'[[source]]\n{source}\n[pipenv]\nlock_format = "pylock"\n'
+        else:
+            text = (
+                '[project]\nname = "demo"\nversion = "1.0"\nrequires-python = ">=3.11"\n'
+                f"dependencies = []\n\n[[tool.pipenv.source]]\n{source}"
+            )
+        (root / manifest).write_text(text, encoding="utf-8")
+
+        for command in ["install --dev tool", "install app"]:
+            c = p.pipenv(command)
+            assert c.returncode == 0, c.stderr
+
+        packages = PylockFile.from_path(root / "pylock.toml").packages
+        names = sorted(package["name"] for package in packages)
+        assert names == ["app", "extension", "shared", "tool"]
+        c = p.pipenv("sync --dev")
+        assert c.returncode == 0, c.stderr
 
 
 @pytest.fixture
