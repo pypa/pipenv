@@ -180,6 +180,43 @@ def test_migrate_legacy_lock_with_editable_local_path(root, path):
     assert (root / entry["path"]).resolve() == (root / path).resolve()
 
 
+@pytest.mark.parametrize("file", [".", "libs/local", "./libs/local.whl"])
+def test_migrate_editable_local_file(root, file):
+    (root / "Pipfile").write_text(
+        "[packages]\n\n[dev-packages]\n"
+        f'basketcase = {{file = "{file}", editable = true}}\nbuild = "~=1.6.0"\n',
+        encoding="utf-8",
+    )
+    dest = root / "pyproject.toml"
+    dest.write_text('[project]\nname = "basketcase"\nversion = "1"\n', encoding="utf-8")
+
+    migrate(Project(chdir=False))
+
+    text = dest.read_text(encoding="utf-8")
+    # A bare local path is not a PEP 508 direct reference ("basketcase @ .").
+    assert f"@ {file}" not in text
+    manifest = tomlkit.parse(text)
+    assert manifest["dependency-groups"]["dev"] == ["build~=1.6.0"]
+    migrated = read_manifest(manifest).unwrap()
+    assert migrated["dev-packages"]["basketcase"] == {
+        "file": file,
+        "editable": True,
+    }
+
+
+def test_migrate_file_url_stays_direct_reference(root):
+    url = "https://example.test/basketcase-1.0-py3-none-any.whl"
+    (root / "Pipfile").write_text(
+        f'[packages]\nbasketcase = {{file = "{url}"}}\n\n[dev-packages]\n',
+        encoding="utf-8",
+    )
+
+    migrate(Project(chdir=False))
+
+    manifest = tomlkit.parse((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["project"]["dependencies"] == [f"basketcase @ {url}"]
+
+
 def test_migrate_refuses_changed_local_path(root, monkeypatch):
     (root / "Pipfile").write_text(
         '[packages]\nlocal = {path = "libs/local", editable = true}\n\n[dev-packages]\n',
