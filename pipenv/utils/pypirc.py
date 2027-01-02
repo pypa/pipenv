@@ -102,7 +102,7 @@ def load_pypirc(path) -> dict | None:
 
     parser = configparser.RawConfigParser()
     try:
-        with open(path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8-sig") as handle:
             parser.read_file(handle)
     except (configparser.Error, UnicodeDecodeError, OSError) as exc:
         raise PypircError(
