@@ -130,9 +130,28 @@ class PackageDAG:
                     provided_extras[key] = info.get_all("Provides-Extra")
 
         edges = {pkg: [] for pkg in packages.values()}
+        # Identical Requires-Dist entries (including case/separator
+        # spellings of the same name) are one edge, not several. An
+        # unconditional edge also subsumes an identical extra-activated
+        # copy, but copies activated by different extras are distinct:
+        # each extra must be able to reveal the dependency on its own.
+        # Unconditional edges are all added before extra expansion, so a
+        # subsuming edge is always recorded first.
+        seen_edges = {key: defaultdict(set) for key in packages}
+
+        def add_edge(parent_key, child):
+            identity = (child.key, child.spec, child.extras)
+            marker = canonicalize_name(child.extra) if child.extra else None
+            markers = seen_edges[parent_key][identity]
+            if None in markers or marker in markers:
+                return False
+            markers.add(marker)
+            edges[packages[parent_key]].append(child)
+            return True
+
         optional = defaultdict(list)
         pending = []
-        for key, pkg in packages.items():
+        for key in packages:
             for raw in requirements[key]:
                 try:
                     req = Requirement(raw)
@@ -144,8 +163,7 @@ class PackageDAG:
                         optional[key].append((req, target))
                     continue
                 child = _Package.requirement(req, target)
-                edges[pkg].append(child)
-                if explicit_extras and child.extras:
+                if add_edge(key, child) and explicit_extras and child.extras:
                     pending.append(child)
 
         # An extra can request further extras, including itself. Expand each
@@ -162,19 +180,14 @@ class PackageDAG:
                 ):
                     continue
                 expanded.add((child.key, extra))
-                seen = set()
                 for req, target in optional[child.key]:
                     if not req.marker.evaluate({"extra": extra}):
                         continue
                     dep = _Package.requirement(req, target, extra)
                     # One extra can specify separate bounds or request different
-                    # nested extras on the same distribution.
-                    edge = (dep.key, dep.spec, dep.extras)
-                    if edge in seen:
-                        continue
-                    seen.add(edge)
-                    edges[packages[child.key]].append(dep)
-                    if dep.extras:
+                    # nested extras on the same distribution; add_edge keeps
+                    # those distinct while dropping identical copies.
+                    if add_edge(child.key, dep) and dep.extras:
                         pending.append(dep)
         return cls(edges)
 
@@ -259,7 +272,16 @@ class PackageDAG:
 
     def direct_parents(self):
         """Summarize incoming edges for outdated checks without expanding paths."""
-        versions = {node.name: node.version for node in self.edges}
+        # Key by canonical name so parents spelling a missing package
+        # with different case/separators share one entry (and its
+        # combined constraints) instead of splitting it per spelling.
+        # The display name stays the installed spelling when present,
+        # otherwise the first spelling a parent used.
+        display = {}
+        versions = {}
+        for node in self.edges:
+            display[node.key] = node.name
+            versions[node.key] = node.version
         parents = defaultdict(set)
         constraints = defaultdict(set)
         for parent, children in self.edges.items():
@@ -267,20 +289,21 @@ class PackageDAG:
                 if child.key == parent.key:
                     continue
                 # Missing dependencies still appear with installed version "?".
-                versions.setdefault(child.name, child.version)
-                parents[child.name].add(parent.name)
+                display.setdefault(child.key, child.name)
+                versions.setdefault(child.key, child.version)
+                parents[child.key].add(parent.name)
                 if child.spec:
-                    constraints[child.name].add(child.spec)
+                    constraints[child.key].add(child.spec)
 
         result = {}
-        for name, version in versions.items():
+        for key, version in versions.items():
             required = version
-            if name in parents:
-                required = ",".join(sorted(constraints[name])) or "Any"
-            result[name] = {
+            if key in parents:
+                required = ",".join(sorted(constraints[key])) or "Any"
+            result[display[key]] = {
                 "installed": version,
                 "required": required,
-                "parents": parents.get(name, ()),
+                "parents": parents.get(key, ()),
             }
         return result
 
