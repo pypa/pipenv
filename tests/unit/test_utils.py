@@ -1,6 +1,7 @@
 import os
 import sys
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from pipenv.exceptions import PipenvUsageError
 from pipenv.patched.pip._vendor.packaging import markers as pip_markers
 from pipenv.utils import dependencies, indexes, internet, shell, toml, virtualenv
+from pipenv.utils.fileutils import extended_length_path
 
 # Pipfile format <-> requirements.txt format.
 DEP_PIP_PAIRS = [
@@ -649,6 +651,21 @@ twine = "*"
     @pytest.mark.skipif(os.name != "nt", reason="Windows file paths tested")
     def test_win_normalize_drive(self, input_path, expected):
         assert shell.normalize_drive(input_path) == expected
+
+    @pytest.mark.utils
+    @pytest.mark.skipif(os.name != "nt", reason="Windows path syntax")
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            ("C:/dir/../cache", r"\\?\C:\cache"),
+            (r"\\server\share\cache", r"\\?\UNC\server\share\cache"),
+            (r"\\.\C:\cache", r"\\.\C:\cache"),
+        ],
+    )
+    def test_extended_length_path(self, path, expected):
+        result = extended_length_path(Path(path))
+        assert result == Path(expected)
+        assert extended_length_path(result) == result
 
     @pytest.mark.utils
     @pytest.mark.parametrize(

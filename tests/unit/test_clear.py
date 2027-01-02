@@ -8,7 +8,9 @@ import pytest
 
 from pipenv.environments import Setting
 from pipenv.exceptions import PipenvUsageError
+from pipenv.resolver.manifest_cache import ParsedManifestCache
 from pipenv.routines import clear
+from pipenv.utils.fileutils import extended_length_path
 
 
 @pytest.fixture
@@ -49,6 +51,16 @@ def test_clear_refuses_a_directory_that_holds_more(project, monkeypatch, cache_d
 
 
 @pytest.mark.utils
+def test_clear_refuses_long_cache_dir_containing_project(project, tmp_path, monkeypatch):
+    cache_dir = tmp_path / ("project-cache/" * 20)
+    project_dir = cache_dir / "project"
+    extended_length_path(project_dir).mkdir(parents=True)
+    project.pipfile.project_directory = str(project_dir)
+
+    assert _clear(project, monkeypatch, str(cache_dir)) == []
+
+
+@pytest.mark.utils
 def test_clear_refuses_the_root_of_another_drive(project, monkeypatch):
     monkeypatch.setattr(clear, "_contains", lambda directory, path: False)
     assert _clear(project, monkeypatch, "${EMPTY}/") == []
@@ -68,7 +80,29 @@ def test_clear_follows_links(project, tmp_path, monkeypatch):
 def test_clear_removes_a_cache_directory(project, tmp_path, monkeypatch, exists):
     if exists:
         (tmp_path / "home" / "cache").mkdir()
-    assert _clear(project, monkeypatch, "~/cache")[0] == tmp_path / "home" / "cache"
+    expected = extended_length_path(tmp_path / "home" / "cache")
+    assert _clear(project, monkeypatch, "~/cache")[0] == expected
+
+
+@pytest.mark.utils
+def test_clear_removes_long_cache_paths(project, tmp_path, monkeypatch):
+    pip_cache = tmp_path / "pip-cache"
+    pip_cache.mkdir()
+    monkeypatch.setattr(
+        "pipenv.patched.pip._internal.locations.USER_CACHE_DIR", str(pip_cache)
+    )
+    # The manifests add more than 100 characters, which exceeds the Windows limit.
+    cache_dir = tmp_path / ("project-cache/" * 13)
+    manifests = ParsedManifestCache(cache_dir / "pipenv-manifests")
+    manifests.put("https://pypi.org/simple", "six", [], etag="v1", ttl_seconds=600)
+    assert manifests.get("https://pypi.org/simple", "six") is not None
+    monkeypatch.setenv("PIPENV_CACHE_DIR", str(cache_dir))
+    project.s = Setting()
+
+    clear.do_clear(project)
+
+    # On Windows, exists() is False for a path this long without the prefix.
+    assert not extended_length_path(cache_dir).exists()
 
 
 @pytest.mark.utils

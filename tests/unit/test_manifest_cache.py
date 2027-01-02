@@ -112,6 +112,22 @@ def _make_sdist_candidate(
 
 
 class TestRoundTripBasicAPI:
+    def test_long_manifest_path(self, tmp_path):
+        # The index directory alone adds 64 characters to the cache path.
+        root = tmp_path / ("project-cache/" * 13)
+        cache = ParsedManifestCache(root)
+        url = "https://pypi.org/simple"
+        candidate = _make_wheel_candidate()
+        cache.put(url, "numpy", [candidate], etag="v1", ttl_seconds=600)
+
+        reader = ParsedManifestCache(root)
+        assert reader.peek_etag(url, "numpy") == "v1"
+        hit = reader.get(url, "numpy")
+        assert hit is not None
+        assert hit.candidates == (candidate,)
+        reader.invalidate(url, "numpy")
+        assert cache.get(url, "numpy") is None
+
     def test_put_then_get_returns_equivalent_manifest(self, tmp_path):
         cache = ParsedManifestCache(tmp_path)
         cand = _make_wheel_candidate(
