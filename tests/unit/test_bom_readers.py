@@ -199,3 +199,55 @@ def test_init_package_accepts_pyproject_with_bom(tmp_path, monkeypatch):
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     assert data["project"]["name"] == "demo"
     assert data["tool"]["black"] == {"line-length": 90}
+
+
+@pytest.mark.utils
+def test_pypirc_with_bom_is_refused(tmp_path):
+    """Twine gets the same file for the upload, and cannot read the mark."""
+    from pipenv.utils.pypirc import PypircError, load_pypirc
+
+    path = write_bom(
+        tmp_path / ".pypirc",
+        "[distutils]\nindex-servers =\n    internal\n\n"
+        "[internal]\nrepository = https://example.com/legacy/\n",
+    )
+    with pytest.raises(PypircError, match="byte order mark") as error:
+        load_pypirc(path)
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.utils
+def test_resolver_reads_netrc_with_bom(tmp_path, monkeypatch):
+    from pipenv.resolver.auth import lookup_netrc_auth
+
+    # An unmatched host falls back to NETRC and then the user's home directory.
+    monkeypatch.delenv("NETRC", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    path = write_bom(
+        tmp_path / "netrc",
+        "machine example.com\n  login alice\n  password secret\n",
+    )
+    assert lookup_netrc_auth("example.com", str(path)) == ("alice", "secret")
+    assert lookup_netrc_auth("other.example.com", str(path)) is None
+
+
+@pytest.mark.utils
+def test_existing_netrc_with_bom_is_preserved(tmp_path, monkeypatch):
+    import netrc
+
+    from pipenv.utils.internet import write_credentials_netrc
+
+    write_bom(
+        tmp_path / ".netrc",
+        "machine example.com\n  login alice\n  password secret\n",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("NETRC", raising=False)
+    netrc_path = write_credentials_netrc(
+        [{"url": "https://token@pypi.org/simple"}], tmp_path
+    )
+    parsed = netrc.netrc(netrc_path)
+    assert parsed.authenticators("example.com") == ("alice", "", "secret")
+    assert parsed.authenticators("pypi.org") == ("token", "", "")

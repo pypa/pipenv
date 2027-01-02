@@ -316,7 +316,7 @@ def _read_existing_netrc_content() -> str:
         if not path or not os.path.isfile(path):
             continue
         try:
-            with open(path, encoding="utf-8") as fh:
+            with open(path, encoding="utf-8-sig") as fh:
                 return fh.read()
         except OSError:
             continue

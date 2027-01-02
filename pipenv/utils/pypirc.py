@@ -103,6 +103,14 @@ def load_pypirc(path) -> dict | None:
     parser = configparser.RawConfigParser()
     try:
         with open(path, encoding="utf-8") as handle:
+            # Twine reads the same file for the upload and fails on the mark,
+            # so stop before the distributions are checked.
+            if handle.read(1) == "\ufeff":
+                raise PypircError(
+                    f"{path}: starts with a UTF-8 byte order mark, which Twine "
+                    "cannot read. Save the file as UTF-8 without it."
+                )
+            handle.seek(0)
             parser.read_file(handle)
     except (configparser.Error, UnicodeDecodeError, OSError) as exc:
         raise PypircError(
