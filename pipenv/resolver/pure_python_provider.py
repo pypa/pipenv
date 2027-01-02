@@ -1623,7 +1623,7 @@ class PurePythonProvider(AbstractProvider):
                 Requirement(
                     name=canonicalize_name(parsed.name),
                     specifier=parsed.specifier,
-                    extras=frozenset(parsed.extras),
+                    extras=frozenset(canonicalize_name(e) for e in parsed.extras),
                     marker=runtime_marker,
                     source="transitive",
                     parent=parent_name,
