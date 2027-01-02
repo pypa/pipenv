@@ -383,3 +383,30 @@ def test_vcs_can_use_markers(pipenv_instance_file_pypi, monkeypatch, backend, ac
         if backend == "pure-python" and not active:
             expected_ref = "1.11.0"
         assert p.lockfile["default"]["six"]["ref"] == expected_ref
+
+
+@pytest.mark.install
+def test_failed_name_discovery(pipenv_instance_file_pypi):
+    with pipenv_instance_file_pypi() as p:
+        dep = Path(p.path) / "dep"
+        dep.mkdir()
+        (dep / "pyproject.toml").write_text(
+            '[build-system]\nrequires = []\nbuild-backend = "local"\nbackend-path = ["."]\n'
+        )
+        (dep / "local.py").write_text(
+            "def get_requires_for_build_wheel(config_settings=None):\n"
+            '    raise RuntimeError("no metadata")\n'
+        )
+        pipfile = Path(p.pipfile_path)
+        original = b"[packages]\n"
+        pipfile.write_bytes(original)
+
+        result = p.pipenv("install ./dep")
+
+        assert result.returncode == 1
+        output = result.stdout + result.stderr
+        assert "Could not determine the package name of ./dep" in output
+        assert "Name it explicitly:" in output
+        assert "Traceback" not in output
+        assert "Installation Succeeded" not in output
+        assert pipfile.read_bytes() == original

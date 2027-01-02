@@ -575,6 +575,7 @@ class Pipfile:
         self._parsed_mtime_ns = None
         self._expanded_cache = None
         self._optional_deps_cache = None
+        self._install_names = {}
         # What the snapshot or a later write of pipenv left in the file.
         self._known_content = None
         self.guard_writes = False
@@ -1139,6 +1140,19 @@ class Pipfile:
                     del parsed[category][pkg_name]
         self.write_toml(parsed)
 
+    def _entry_name(self, package, allow_build):
+        # The update pass revisits each unnamed source with a new requirement.
+        # Only install can start a build, never a lookup such as uninstall.
+        link = package.link
+        if link and not package.name:
+            if link.url in self._install_names:
+                return self._install_names[link.url]
+            if allow_build:
+                name = determine_package_name(package, allow_build=True)
+                self._install_names[link.url] = name
+                return name
+        return determine_package_name(package)
+
     def generate_entry(
         self,
         package,
@@ -1147,6 +1161,8 @@ class Pipfile:
         index_name=None,
         no_binary=False,
         pip_args=None,
+        *,
+        allow_build=False,
     ):
         """Build a Pipfile entry dict from an ``InstallRequirement`` and the
         raw pip-install line that produced it.
@@ -1160,7 +1176,7 @@ class Pipfile:
             _, req_name = expansive_install_req_from_line(pip_line.strip())
 
         if req_name is None:
-            req_name = determine_package_name(package)
+            req_name = self._entry_name(package, allow_build)
         path_specifier = determine_path_specifier(package)
         vcs_specifier = determine_vcs_specifier(package)
         name = self.get_package_name(req_name, category=category)
@@ -1299,6 +1315,7 @@ class Pipfile:
             category=category,
             no_binary=no_binary,
             pip_args=pip_args,
+            allow_build=True,
         )
         return self.add_entry(name, normalized_name, entry, category=category)
 

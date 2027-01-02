@@ -33,6 +33,7 @@ from pipenv.routines.manifest_routing import (
 from pipenv.utils import console, err, fileutils
 from pipenv.utils.benchmark_events import span, traced
 from pipenv.utils.dependencies import (
+    PackageNameError,
     add_index_to_pipfile_with_trust_check,
     expansive_install_req_from_line,
     get_lockfile_section_using_pipfile_category,
@@ -461,6 +462,9 @@ def handle_new_packages(
                         )
                         if added:
                             new_packages.append((normalized_name, cat))
+                except PackageNameError as exc:
+                    err.print(str(exc), style="bold red", markup=False, emoji=False)
+                    sys.exit(1)
                 except ValueError:
                     import traceback
 

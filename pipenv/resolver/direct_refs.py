@@ -490,12 +490,12 @@ def _clone_git(url: str, ref: str | None, dest_parent: Path) -> tuple[Path, str]
     return repo, sha
 
 
-def _build_tree_metadata(source_root: Path) -> CoreMetadata:
+def _build_tree_metadata(source_root: Path, *, quiet: bool = False) -> CoreMetadata:
     backend, backend_path = _resolve_build_backend(source_root)
     with tempfile.TemporaryDirectory(prefix="pipenv-direct-meta-") as meta_dir:
         try:
             return _run_prepare_metadata(
-                source_root, backend, backend_path, Path(meta_dir)
+                source_root, backend, backend_path, Path(meta_dir), quiet=quiet
             )
         except SdistBuildError:
             raise
@@ -515,7 +515,9 @@ def _wheel_metadata(wheel_bytes: bytes) -> CoreMetadata:
     raise DirectRefError("wheel does not contain a .dist-info/METADATA file")
 
 
-def _archive_metadata(path: Path, subdirectory: str | None) -> CoreMetadata:
+def _archive_metadata(
+    path: Path, subdirectory: str | None, *, quiet: bool = False
+) -> CoreMetadata:
     with tempfile.TemporaryDirectory(prefix="pipenv-direct-src-") as src_dir:
         source_root = _extract_sdist(path, Path(src_dir))
         if subdirectory:
@@ -529,7 +531,17 @@ def _archive_metadata(path: Path, subdirectory: str | None) -> CoreMetadata:
                 raise DirectRefError(
                     f"subdirectory {subdirectory!r} does not exist in {path.name!r}"
                 )
-        return _build_tree_metadata(source_root)
+        return _build_tree_metadata(source_root, quiet=quiet)
+
+
+def build_source_name(source: Path, url: str, subdirectory: str | None) -> str:
+    """Get an install target's name from its source tree or a verified archive."""
+    if source.is_dir():
+        return _build_tree_metadata(source, quiet=True).name
+    declared = _declared_hashes(url)
+    if declared:
+        _check_hashes(source.read_bytes(), declared)
+    return _archive_metadata(source, subdirectory, quiet=True).name
 
 
 def _filename_from_url(url: str) -> str:
