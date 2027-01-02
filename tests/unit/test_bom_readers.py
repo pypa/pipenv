@@ -217,9 +217,13 @@ def test_pypirc_with_bom_is_refused(tmp_path):
 
 
 @pytest.mark.utils
-def test_resolver_reads_netrc_with_bom(tmp_path):
+def test_resolver_reads_netrc_with_bom(tmp_path, monkeypatch):
     from pipenv.resolver.auth import lookup_netrc_auth
 
+    # An unmatched host falls back to NETRC and then the user's home directory.
+    monkeypatch.delenv("NETRC", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     path = write_bom(
         tmp_path / "netrc",
         "machine example.com\n  login alice\n  password secret\n",
