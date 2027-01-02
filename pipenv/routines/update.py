@@ -1261,6 +1261,7 @@ def _resolve_and_update_lockfile(
     resolved_default_deps=None,
     shared_pins=None,
     complete_packages=None,
+    edited=(),
 ):
     """Resolve dependencies and update lockfile.
 
@@ -1385,7 +1386,15 @@ def _resolve_and_update_lockfile(
                 pass
         fixed = {name: pin for name, pin in selected.items() if name in requested}
         fixed.update(default_pins)
-        preferred = _get_preferred_pins(complete_packages, old, requested | fixed.keys())
+        # The lock does not tell whether its commit is from another branch or tag.
+        edited_refs = {
+            name
+            for name in map(canonicalize_name, edited)
+            if any(vcs in old.get(name, {}) for vcs in VCS_LIST)
+        }
+        preferred = _get_preferred_pins(
+            complete_packages, old, requested | fixed.keys() | edited_refs
+        )
         result = _retain_pins(
             resolve, complete_packages, full_lock_resolution, fixed, preferred
         )
@@ -1735,11 +1744,13 @@ def upgrade(
         pipfile_category = get_pipfile_category_using_lockfile_section(category)
         category_args = [] if category in following else package_args
 
-        # Get modified entries if no explicit packages specified
+        # Get modified entries if no explicit packages specified. In a section that
+        # only follows "default", they are not a request to upgrade the section.
+        edited = {}
         if not package_args and project.lockfile.any_exists:
-            modified_entries = get_modified_pipfile_entries(project, [pipfile_category])
-            for name, entry in modified_entries[category].items():
-                requested_packages[pipfile_category][name] = entry
+            edited = get_modified_pipfile_entries(project, [pipfile_category])[category]
+            if category not in following:
+                requested_packages[pipfile_category].update(edited)
 
         # Process package arguments
         if category_args:
@@ -1788,6 +1799,7 @@ def upgrade(
                 lockfile=lockfile,
                 resolved_default_deps=category_default_deps,
                 shared_pins=shared_pins,
+                edited=edited,
             )
         except ResolutionFailure as exc:
             if category_default_deps:
@@ -1797,6 +1809,12 @@ def upgrade(
         # Store the full resolution for this category
         if full_lock_resolution:
             category_resolutions[category] = full_lock_resolution
+            if category in following:
+                # Pins kept for other platforms were not resolved. Compared with
+                # themselves, they would always look up to date.
+                [category_resolutions[category]] = _get_active_pins(
+                    project, full_lock_resolution
+                )
 
             # Clean up unused dependencies, passing the reverse-dependency map so
             # that transitive deps of un-upgraded (pinned) packages are preserved.

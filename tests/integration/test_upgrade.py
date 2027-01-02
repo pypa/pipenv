@@ -832,6 +832,90 @@ def test_dev_dependents_accept_the_replaced_shared_pin(
 
 @pytest.mark.dev
 @pytest.mark.upgrade
+@pytest.mark.parametrize("section", ["develop", "docs"])
+def test_edited_section_that_follows_keeps_pins_for_other_platforms(
+    pipenv_instance_file_pypi, tmp_path, section
+):
+    index = tmp_path / "index"
+    add_to_index(index, "base", "1.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "plain", "1.0")
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+
+    def write_pipfile(packages, others):
+        in_docs = section == "docs"
+        _write_shared_project(
+            p,
+            index,
+            packages,
+            "" if in_docs else others,
+            f"[docs]\n{others}\n" if in_docs else "",
+        )
+
+    with pipenv_instance_file_pypi() as p:
+        write_pipfile('base = "*"', 'tool = "*"')
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        # Locked on another platform, where tool has one more dependency.
+        helper = {"version": "==1.0", "markers": "sys_platform == 'other'"}
+        lockfile = p.lockfile
+        assert lockfile[section]["shared"]["version"] == "==2.0"
+        lockfile[section]["helper"] = helper
+        p.lockfile_path.write_text(json.dumps(lockfile))
+
+        # Both are edited, but only "default" is upgraded without --dev.
+        write_pipfile('base = "*"\napp = "*"', 'tool = "*"\nplain = "*"')
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        locked = p.lockfile[section]
+        assert locked["shared"]["version"] == "==1.0"
+        assert locked["plain"]["version"] == "==1.0"
+        assert locked["helper"] == helper
+        c = p.pipenv("verify")
+        assert c.returncode == 0, c.stderr
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
+@pytest.mark.parametrize("marker", ["", "sys_platform == 'other'"])
+def test_edited_ref_in_a_section_that_follows_is_not_hidden(
+    pipenv_instance_file_pypi, tmp_path, local_git_repo_with_two_commits, marker
+):
+    repo, old, new = local_git_repo_with_two_commits
+    index = tmp_path / "index"
+    add_to_index(index, "base", "1.0")
+    add_to_index(index, "app", "1.0", requires=["shared<2"])
+    add_to_index(index, "shared", "1.0")
+    add_to_index(index, "shared", "2.0")
+    add_to_index(index, "tool", "1.0", requires=["shared"])
+
+    def write_pipfile(packages, ref):
+        entry = f'commitpkg = {{git = "{repo.as_uri()}", ref = "{ref}"'
+        entry += f', markers = "{marker}"}}' if marker else "}"
+        _write_shared_project(p, index, packages, f'tool = "*"\n{entry}')
+
+    with pipenv_instance_file_pypi() as p:
+        write_pipfile('base = "*"', old)
+        c = p.pipenv("lock")
+        assert c.returncode == 0, c.stderr
+        assert p.lockfile["develop"]["commitpkg"]["ref"] == old
+
+        # A branch does not contradict the old commit, but a commit does.
+        write_pipfile('base = "*"\napp = "*"', new if marker else "main")
+        c = p.pipenv("upgrade")
+        assert c.returncode == 0, c.stderr
+        locked = p.lockfile["develop"]
+        assert locked["shared"]["version"] == "==1.0"
+        # It cannot be resolved for another platform here, so the lock is stale.
+        assert locked["commitpkg"]["ref"] == (old if marker else new)
+        c = p.pipenv("verify")
+        assert c.returncode == (1 if marker else 0), c.stderr
+
+
+@pytest.mark.dev
+@pytest.mark.upgrade
 def test_dev_install_repairs_a_lock_with_different_shared_pins(
     pipenv_instance_file_pypi, tmp_path
 ):
