@@ -1862,10 +1862,6 @@ def upgrade(
                 )
                 categories.extend(sorted(following))
 
-        # Reset package args for next category if needed
-        if not has_package_args:
-            package_args = []
-
     if not project.lockfile.any_exists:
         # Only the requested packages were resolved. Without a lock, as_dict() fills
         # the rest with raw Pipfile entries, which cannot be installed.
