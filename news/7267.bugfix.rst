@@ -1,2 +1,0 @@
-In a project that keeps its dependencies in ``pyproject.toml``, ``pipenv install --categories docs <package>`` now adds the package to the ``docs`` dependency group and installs it, instead of adding it to ``project.dependencies`` without installing it.
-``upgrade``, ``update`` and ``uninstall`` choose the group in the same way.

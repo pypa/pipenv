@@ -1,2 +1,0 @@
-Select the ``dev`` dependency group in ``pyproject.toml`` projects
-when it is named in ``--categories`` or ``PIPENV_DEFAULT_CATEGORIES``.

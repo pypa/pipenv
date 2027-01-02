@@ -1,1 +1,0 @@
-Fixed ``pipenv migrate`` writing an invalid ``name @ .`` requirement for an editable local ``file`` dependency; local paths now stay in the Pipenv overrides like ``path`` entries. See :issue:`7258`.

@@ -1,3 +1,52 @@
+2027.0.7 (2027-01-02)
+=====================
+pipenv 2027.0.7 (2027-01-02)
+============================
+
+
+Bug Fixes
+---------
+
+- Fixed ``pipenv graph`` repeating a dependency when its metadata listed
+  the same ``Requires-Dist`` entry more than once (including an
+  unconditional entry repeated under an extra), and fixed the outdated
+  check splitting a missing package into separate entries when parents
+  spelled its name with different case or separators.
+- If ``pipenv upgrade`` or ``pipenv update`` cannot resolve a named package, ``pyproject.toml`` is now restored, like a ``Pipfile``, unless somebody else edited it meanwhile.
+  Before, it kept the new requirement, and ``pipenv install --deploy`` failed afterwards.
+  The command also warned that the file was edited while pipenv was running, although nobody else had changed it.
+  Both commands also check for edits after writing the temporary file,
+  just before replacing ``pyproject.toml``.
+- Installing or upgrading a package no longer fails with "Conflicting entries" when ``pylock.toml`` already locks the same version of one of its dependencies, from the same index, for the development group.
+  For example, ``pipenv install black`` failed after ``pipenv install --dev pytest`` in a new project.
+  Installing optional dependencies that share such a package works too.
+- Named installs, updates and upgrades of ``[packages]`` now also update ``[dev-packages]``, custom categories and optional dependencies when they lock a shared dependency at its old version.
+  Before, ``pipenv sync --dev`` failed afterwards with "Conflicting pins", or installed a version that a development package does not support.
+  With ``pylock.toml``, the command itself failed with "Conflicting entries".
+  Other pins of those categories are kept if they are compatible, and so are their pins for other platforms.
+  But without a package name, ``pipenv upgrade`` locks the newest commit of a Git branch in them.
+  If a category cannot work with the new versions, the command fails and keeps the lock file.
+  This does not apply with ``use_default_constraints = false``.
+- On Windows, the pure-Python resolver can now cache package indexes and wheel
+  metadata under long paths without reporting that a package has no candidates.
+  ``pipenv --clear`` removes these files too, while still protecting the home,
+  working and project directories even on long paths.
+- Read the logins of a netrc file saved with a UTF-8 byte order mark,
+  both in the pure-Python resolver and when the package sources have credentials.
+  ``pipenv publish`` explains that a ``.pypirc`` with this mark has to be saved without it,
+  because Twine cannot read it.
+- The pure-Python resolver now treats equivalent extra names such as
+  ``Fast_X`` and ``fast-x`` as one extra.
+  This prevents duplicates in ``Pipfile.lock`` and conflicts with local wheels.
+- ``pipenv install`` now checks out the requested Git revision when a
+  ``#subdirectory`` contains an ``@scope`` directory.
+  Pipfile entries keep the URL query separate from the revision.
+- Fixed ``pipenv migrate`` writing an invalid ``name @ .`` requirement for an editable local ``file`` dependency; local paths now stay in the Pipenv overrides like ``path`` entries. See :issue:`7258`.  `#7258 <https://github.com/pypa/pipenv/issues/7258>`_
+- Select the ``dev`` dependency group in ``pyproject.toml`` projects
+  when it is named in ``--categories`` or ``PIPENV_DEFAULT_CATEGORIES``.  `#7260 <https://github.com/pypa/pipenv/issues/7260>`_
+- In a project that keeps its dependencies in ``pyproject.toml``, ``pipenv install --categories docs <package>`` now adds the package to the ``docs`` dependency group and installs it, instead of adding it to ``project.dependencies`` without installing it.
+  ``upgrade``, ``update`` and ``uninstall`` choose the group in the same way.  `#7267 <https://github.com/pypa/pipenv/issues/7267>`_
+
 2027.0.6 (2027-01-01)
 =====================
 pipenv 2027.0.6 (2027-01-01)
