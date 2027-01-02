@@ -202,17 +202,30 @@ def test_init_package_accepts_pyproject_with_bom(tmp_path, monkeypatch):
 
 
 @pytest.mark.utils
-def test_pypirc_with_bom_is_read(tmp_path):
-    from pipenv.utils.pypirc import find_repository, load_pypirc
+def test_pypirc_with_bom_is_refused(tmp_path):
+    """Twine gets the same file for the upload, and cannot read the mark."""
+    from pipenv.utils.pypirc import PypircError, load_pypirc
 
     path = write_bom(
         tmp_path / ".pypirc",
         "[distutils]\nindex-servers =\n    internal\n\n"
         "[internal]\nrepository = https://example.com/legacy/\n",
     )
-    assert find_repository(load_pypirc(path), "internal") == (
-        "https://example.com/legacy/"
+    with pytest.raises(PypircError, match="byte order mark") as error:
+        load_pypirc(path)
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.utils
+def test_resolver_reads_netrc_with_bom(tmp_path):
+    from pipenv.resolver.auth import lookup_netrc_auth
+
+    path = write_bom(
+        tmp_path / "netrc",
+        "machine example.com\n  login alice\n  password secret\n",
     )
+    assert lookup_netrc_auth("example.com", str(path)) == ("alice", "secret")
+    assert lookup_netrc_auth("other.example.com", str(path)) is None
 
 
 @pytest.mark.utils

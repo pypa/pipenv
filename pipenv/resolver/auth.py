@@ -20,6 +20,7 @@ pre-commit gate added in T17 enforces this constraint via grep.
 
 from __future__ import annotations
 
+import codecs
 import netrc
 import os
 from urllib.parse import unquote, urlparse, urlunsplit
@@ -88,6 +89,16 @@ def _netrc_candidate_paths(netrc_path: str | None) -> list[str]:
     return candidates
 
 
+def _parse_netrc(path: str) -> netrc.netrc:
+    """Parse a netrc file, which can start with a UTF-8 byte order mark."""
+    with open(path, "rb", buffering=0) as stream:
+        if stream.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8:
+            # netrc passes its argument to open(), which accepts a descriptor and
+            # continues after the mark. This needs no copy of the credentials.
+            return netrc.netrc(os.dup(stream.fileno()))  # type: ignore[arg-type]
+    return netrc.netrc(path)
+
+
 def lookup_netrc_auth(host: str, netrc_path: str | None = None) -> tuple[str, str] | None:
     """Return ``(login, password)`` for ``host`` from netrc, or ``None``.
 
@@ -107,7 +118,7 @@ def lookup_netrc_auth(host: str, netrc_path: str | None = None) -> tuple[str, st
         if not path or not os.path.isfile(path):
             continue
         try:
-            parsed = netrc.netrc(path)
+            parsed = _parse_netrc(path)
         except (netrc.NetrcParseError, OSError):
             continue
         auth = parsed.authenticators(host)
