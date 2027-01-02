@@ -881,10 +881,19 @@ def test_edited_section_that_follows_keeps_pins_for_other_platforms(
 @pytest.mark.upgrade
 @pytest.mark.parametrize("marker", ["", "sys_platform == 'other'"])
 def test_edited_ref_in_a_section_that_follows_is_not_hidden(
-    pipenv_instance_file_pypi, tmp_path, local_git_repo_with_two_commits, marker
+    pipenv_instance_file_pypi,
+    local_pypi_index_root,
+    local_git_repo_with_two_commits,
+    monkeypatch,
+    tmp_path,
+    marker,
 ):
     repo, old, new = local_git_repo_with_two_commits
     index = tmp_path / "index"
+    # The repository is built with setuptools. The pip backend gets it from the
+    # source in the Pipfile, and the default backend from PIP_INDEX_URL.
+    shutil.copytree(local_pypi_index_root / "setuptools", index / "setuptools")
+    monkeypatch.setenv("PIP_INDEX_URL", index.as_uri())
     add_to_index(index, "base", "1.0")
     add_to_index(index, "app", "1.0", requires=["shared<2"])
     add_to_index(index, "shared", "1.0")
