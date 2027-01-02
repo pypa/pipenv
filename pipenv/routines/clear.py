@@ -6,6 +6,7 @@ from pathlib import Path
 from pipenv import environments
 from pipenv.exceptions import PipenvUsageError
 from pipenv.utils import console
+from pipenv.utils.fileutils import extended_length_path
 from pipenv.utils.funktools import handle_remove_readonly
 
 
@@ -40,10 +41,12 @@ def do_clear(project):
 
     _check_cache_dir(project)
     console.print("Clearing caches...", style="bold")
+    # The resolver caches can hold files beyond the Windows path length limit.
+    cache_dir = extended_length_path(project.s.PIPENV_CACHE_DIR)
     try:
         # Use onexc for Python 3.12+ and onerror for earlier versions
         if sys.version_info >= (3, 12):
-            shutil.rmtree(project.s.PIPENV_CACHE_DIR, onexc=handle_remove_readonly)
+            shutil.rmtree(cache_dir, onexc=handle_remove_readonly)
             # Other processes may be writing into this directory simultaneously.
             shutil.rmtree(
                 locations.USER_CACHE_DIR,
@@ -51,7 +54,7 @@ def do_clear(project):
                 onexc=handle_remove_readonly,
             )
         else:
-            shutil.rmtree(project.s.PIPENV_CACHE_DIR, onerror=handle_remove_readonly)
+            shutil.rmtree(cache_dir, onerror=handle_remove_readonly)
             # Other processes may be writing into this directory simultaneously.
             shutil.rmtree(
                 locations.USER_CACHE_DIR,
