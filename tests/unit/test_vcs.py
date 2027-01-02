@@ -246,6 +246,26 @@ def test_normalize_vcs_url_ref_handling(url_input, expected_ref):
     assert ref == expected_ref
 
 
+@pytest.mark.parametrize(
+    "url, expected_url, ref",
+    [
+        (
+            "git+file:///tmp/repo.git@feature/api#subdirectory=packages/@scope/pkg",
+            "git+file:///tmp/repo.git",
+            "feature/api",
+        ),
+        (
+            "https://example.com/org/repo.git@dev?user=me@example.com",
+            "https://example.com/org/repo.git?user=me@example.com",
+            "dev",
+        ),
+        ("git+file:///tmp/repo.git@", "git+file:///tmp/repo.git", ""),
+    ],
+)
+def test_normalize_vcs_url_splits_only_the_path(url, expected_url, ref):
+    assert normalize_vcs_url(url) == (expected_url, ref)
+
+
 def test_complex_ssh_url_handling():
     """Test handling of complex SSH URLs."""
     pipfile = {"git": "git+ssh://git@${HOST}:${PORT}/${REPO}.git", "ref": "main"}
