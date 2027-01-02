@@ -93,6 +93,22 @@ def validate_selection(
         )
 
 
+def category_groups(categories, *, groups, optionals, dev):
+    """Treat one ``--categories NAME`` as ``--group NAME`` for a named package.
+
+    Other selectors win, and several categories keep the default target.
+    """
+    if groups or optionals or dev or len(categories or ()) != 1:
+        return groups
+    (name,) = categories
+    if name in ("packages", "default"):
+        return groups
+    if name in ("dev-packages", "develop"):
+        return ("dev",)
+    _check_names((name,), "--group")
+    return (name,)
+
+
 def edit_targets(project, *, groups, optionals, dev=False):
     """Resolve the T10 edit targets for a selector set.
 

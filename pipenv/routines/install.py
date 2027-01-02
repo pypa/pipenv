@@ -20,6 +20,7 @@ from pipenv.routines.context import RoutineContext
 from pipenv.routines.lock import do_lock
 from pipenv.routines.manifest_routing import (
     apply_edits,
+    category_groups,
     edit_targets,
     group_categories,
     is_pyproject_backed,
@@ -864,6 +865,19 @@ def do_install(project, ctx: RoutineContext) -> None:
         )
 
     categories = pkg_sel.categories
+    if (
+        pyproject_backed
+        and ctx.package_selection.package_args
+        and not ctx.install_policy.deploy
+    ):
+        groups = category_groups(
+            categories,
+            groups=pkg_sel.groups,
+            optionals=pkg_sel.optionals,
+            dev=pkg_sel.dev,
+        )
+        pkg_sel = replace(ctx.package_selection, groups=groups)
+        ctx = replace(ctx, package_selection=pkg_sel)
     if pyproject_backed and (pkg_sel.groups or not categories):
         targets = edit_targets(
             project, groups=pkg_sel.groups, optionals=pkg_sel.optionals, dev=pkg_sel.dev

@@ -21,6 +21,7 @@ from pipenv.routines.install import restore_files_on_failure
 from pipenv.routines.lock import do_lock, overwrite_with_default
 from pipenv.routines.manifest_routing import (
     apply_edits,
+    category_groups,
     edit_targets,
     group_categories,
     is_pyproject_backed,
@@ -96,6 +97,16 @@ def do_update(project, ctx: RoutineContext):
     # downstream intent. Historical behaviour: outdated || bool(dry_run).
     outdated = bool(policy.dry_run)
 
+    sync_sel = sel
+    if is_pyproject_backed(project) and (packages or editable) and not outdated:
+        groups = category_groups(
+            categories, groups=sel.groups, optionals=sel.optionals, dev=sel.dev
+        )
+        if groups != sel.groups:
+            # Sync the group that upgrade() edits.
+            targets = edit_targets(project, groups=groups, optionals=())
+            sync_sel = replace(sel, categories=tuple(group_categories(targets)))
+
     system = target.system
 
     # Handle --system flag — env propagation mirrors the pre-migration shape.
@@ -134,6 +145,7 @@ def do_update(project, ctx: RoutineContext):
             sync_ctx = replace(
                 ctx,
                 target_env=replace(target, system=system, allow_global=system),
+                package_selection=sync_sel,
             )
             if not packages and not editable:
                 # Documented behavior of `pipenv update` (no args) is `lock + sync`:
@@ -1452,6 +1464,8 @@ def upgrade(
         extras=extras,
         pyproject_backed=pyproject_backed,
     )
+    if pyproject_backed and (packages or editable_packages):
+        groups = category_groups(categories, groups=groups, optionals=optionals, dev=dev)
     pyproject_targets = (
         edit_targets(project, groups=groups, optionals=optionals, dev=dev)
         if pyproject_backed

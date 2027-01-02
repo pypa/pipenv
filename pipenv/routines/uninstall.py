@@ -16,6 +16,7 @@ from pipenv.routines.install import restore_project_files, snapshot_locks
 from pipenv.routines.lock import do_lock
 from pipenv.routines.manifest_routing import (
     apply_edits,
+    category_groups,
     edit_targets,
     is_pyproject_backed,
     print_results,
@@ -345,6 +346,14 @@ def _do_uninstall(project: Project, ctx: RoutineContext):
         extras=sel.extras,
         pyproject_backed=pyproject_backed,
     )
+    if pyproject_backed and sel.package_args and not (sel.all or sel.all_dev):
+        groups = category_groups(
+            sel.categories,
+            groups=sel.groups,
+            optionals=sel.optionals,
+            dev=sel.dev,
+        )
+        sel = replace(sel, groups=groups)
     manifest_path = Path(project.pipfile.location) if pyproject_backed else None
     pyproject_targets = (
         edit_targets(project, groups=sel.groups, optionals=sel.optionals, dev=sel.dev)
