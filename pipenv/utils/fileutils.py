@@ -66,6 +66,20 @@ if os.name == "nt":
         return buffer.value
 
 
+def extended_length_path(path: Path) -> Path:
+    """Allow Windows file operations beyond MAX_PATH without a system setting."""
+    if os.name != "nt":
+        return Path(path)
+
+    # Extended-length paths must be absolute and use native separators.
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def normalize_path(path: str | Path) -> str:
     """Return a case-normalized absolute variable-expanded path."""
     # Convert to string if it's a Path object

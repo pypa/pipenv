@@ -412,13 +412,14 @@ class TestMetadataCache:
         cache = MetadataCache(tmp_path / "metadata-cache")
         assert cache.get("https://example.org/nonexistent.whl") is None
 
-    def test_cache_put_then_get_round_trip(self, tmp_path):
+    @pytest.mark.parametrize("directory", ["metadata-cache", "project-cache/" * 13])
+    def test_cache_put_then_get_round_trip(self, tmp_path, directory):
         from pipenv.resolver.pure_python_metadata import (
             CoreMetadata,
             MetadataCache,
         )
 
-        cache = MetadataCache(tmp_path / "metadata-cache")
+        cache = MetadataCache(tmp_path / directory)
         meta = CoreMetadata(
             name="six",
             version="1.16.0",

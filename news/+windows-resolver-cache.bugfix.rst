@@ -1,0 +1,2 @@
+On Windows, the pure-Python resolver can now cache package indexes and wheel
+metadata under long paths without reporting that a package has no candidates.

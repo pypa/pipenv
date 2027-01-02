@@ -50,6 +50,7 @@ from pipenv.patched.pip._vendor.packaging.tags import parse_tag
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate, Hash
 from pipenv.resolver.project_status import ProjectStatus
+from pipenv.utils.fileutils import extended_length_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +104,7 @@ class ParsedManifestCache:
     SCHEMA_VERSION = 3
 
     def __init__(self, root: Path, schema_version: int = SCHEMA_VERSION) -> None:
-        self._root = Path(root)
+        self._root = extended_length_path(root)
         self._schema_version = schema_version
         # Cache the versioned subdirectory once at construction time
         # so per-call ``get`` / ``put`` don't pay the f-string cost.

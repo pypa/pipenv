@@ -58,6 +58,7 @@ from urllib.parse import urlsplit
 
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
 from pipenv.resolver.candidate import Candidate
+from pipenv.utils.fileutils import extended_length_path
 
 __all__ = [
     "CoreMetadata",
@@ -160,7 +161,7 @@ class MetadataCache:
     """
 
     def __init__(self, root: Path) -> None:
-        self._root = Path(root)
+        self._root = extended_length_path(root)
 
     def get(self, wheel_url: str) -> CoreMetadata | None:
         """Return cached metadata for ``wheel_url`` or ``None`` on miss.
