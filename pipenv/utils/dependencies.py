@@ -477,7 +477,7 @@ def extract_vcs_url(vcs_url):
             parsed.netloc,
             parsed.path,
             "",  # params
-            "",  # query
+            parsed.query,
             "",  # fragment
         )
     )
@@ -1832,14 +1832,15 @@ def file_path_from_pipfile(path_str, pipfile_entry, name=None):
 
 def normalize_vcs_url(vcs_url):
     """Split a revision from the URL path, never from the host, query or fragment."""
-    _, ref = _split_vcs_path_ref(urlsplit(vcs_url).path)
-    if not ref:
+    path = urlsplit(vcs_url).path
+    repository, ref = _split_vcs_path_ref(path)
+    if repository == path:
         return vcs_url, ""
 
-    # Keep the original URL spelling (notably git+file:///). The subdirectory
-    # is read separately from the link fragment.
-    base = vcs_url.partition("#")[0].partition("?")[0]
-    return base.removesuffix(f"@{ref}"), ref
+    # Strip even an empty revision, preserving the query and git+file:/// spelling.
+    # The subdirectory is read separately from the link fragment.
+    base, separator, query = vcs_url.partition("#")[0].partition("?")
+    return base.removesuffix(f"@{ref}") + separator + query, ref
 
 
 def _split_vcs_path_ref(path):

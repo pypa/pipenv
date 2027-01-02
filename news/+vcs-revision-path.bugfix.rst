@@ -1,2 +1,3 @@
-``pipenv install`` now keeps the correct Git URL and revision when a repository
-path or a ``#subdirectory`` contains an ``@scope`` directory.
+``pipenv install`` now checks out the requested Git revision when a
+``#subdirectory`` contains an ``@scope`` directory.
+Pipfile entries keep the URL query separate from the revision.
