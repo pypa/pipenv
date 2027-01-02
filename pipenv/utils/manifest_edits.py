@@ -608,7 +608,7 @@ def _location_desc(target):
 # -- driver -----------------------------------------------------------------
 
 
-def _apply(path, target, preview, work):
+def _apply(path, target, preview, work, guard=None):
     """Run ``work(doc)`` (which mutates ``doc`` and returns
     ``(changed, action, message)``) against the file, via edit_toml."""
     path = Path(path)
@@ -629,7 +629,7 @@ def _apply(path, target, preview, work):
         _guard(doc, target)
         _changed, holder["action"], holder["message"] = work(doc)
 
-    diff = edit_toml(path, mutate, preview=preview)
+    diff = edit_toml(path, mutate, preview=preview, guard=guard)
     return EditResult(
         True,
         holder["action"],
@@ -770,7 +770,15 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
 
 
 def upgrade_requirement(
-    path, name, requirement, target, *, index=None, default_index=None, preview=False
+    path,
+    name,
+    requirement,
+    target,
+    *,
+    index=None,
+    default_index=None,
+    preview=False,
+    guard=None,
 ):
     """Upgrade ``name`` in place to ``requirement``.
 
@@ -780,7 +788,8 @@ def upgrade_requirement(
     follows the same include rules as :func:`remove_requirement`. Markers and
     extras carried by the existing entry are preserved unless the new
     requirement sets them. ``index`` and ``default_index`` work as in
-    :func:`add_requirement`.
+    :func:`add_requirement`, and ``guard`` as in
+    :func:`~pipenv.utils.toml_edit.edit_toml`.
     """
     _validate_target(target)
     try:
@@ -841,4 +850,4 @@ def upgrade_requirement(
             )
         return True, "upgraded", f"upgraded {old_raw} to {candidate}{extra}"
 
-    return _apply(path, target, preview, work)
+    return _apply(path, target, preview, work, guard)
