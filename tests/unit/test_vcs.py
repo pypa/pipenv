@@ -237,6 +237,7 @@ def test_ssh_protocol_variations():
     [
         ("https://github.com/org/repo.git", ""),
         ("https://github.com/org/repo.git@dev", "dev"),
+        ("https://example.com/org/repo.git@dev?user=me@example.com", "dev"),
         ("https://github.com/org/repo.git@feature", "feature"),
     ],
 )
@@ -244,6 +245,11 @@ def test_normalize_vcs_url_ref_handling(url_input, expected_ref):
     """Test reference handling in normalize_vcs_url."""
     normalized_url, ref = normalize_vcs_url(url_input)
     assert ref == expected_ref
+
+
+def test_normalize_vcs_url_preserves_file_scheme():
+    url = "git+file:///tmp/repo.git@feature/api#subdirectory=packages/@scope/pkg"
+    assert normalize_vcs_url(url) == ("git+file:///tmp/repo.git", "feature/api")
 
 
 def test_complex_ssh_url_handling():

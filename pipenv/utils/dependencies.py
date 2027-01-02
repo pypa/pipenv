@@ -1831,17 +1831,15 @@ def file_path_from_pipfile(path_str, pipfile_entry, name=None):
 
 
 def normalize_vcs_url(vcs_url):
-    """Return vcs_url and possible vcs_ref from a given vcs_url."""
-    # We have to handle the fact that some vcs urls have a ref in them
-    # and some have a netloc with a username and password in them, and some have both
-    vcs_ref = ""
-    if "@" in vcs_url:
-        parsed_url = urlparse(vcs_url)
-        if "@" in parsed_url.path:
-            url_parts = vcs_url.rsplit("@", 1)
-            vcs_url = url_parts[0]
-            vcs_ref = url_parts[1]
-    return vcs_url, vcs_ref
+    """Split a revision from the URL path, never from the host, query or fragment."""
+    _, ref = _split_vcs_path_ref(urlsplit(vcs_url).path)
+    if not ref:
+        return vcs_url, ""
+
+    # Keep the original URL spelling (notably git+file:///). The subdirectory
+    # is read separately from the link fragment.
+    base = vcs_url.partition("#")[0].partition("?")[0]
+    return base.removesuffix(f"@{ref}"), ref
 
 
 def _split_vcs_path_ref(path):

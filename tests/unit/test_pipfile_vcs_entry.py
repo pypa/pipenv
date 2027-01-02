@@ -170,6 +170,20 @@ GIT = "git+https://example.com/org/repo.git@v1"
             },
         ),
         (
+            "pkg @ git+https://example.com/@scope/repo.git",
+            "pkg",
+            {"git": "https://example.com/@scope/repo.git"},
+        ),
+        (
+            f"pkg @ {GIT}#subdirectory=packages/@scope/pkg",
+            "pkg",
+            {
+                "git": "https://example.com/org/repo.git",
+                "ref": "v1",
+                "subdirectory": "packages/@scope/pkg",
+            },
+        ),
+        (
             f"pkg [b, a] @ {GIT}",
             "pkg",
             {
