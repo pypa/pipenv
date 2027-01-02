@@ -338,13 +338,16 @@ def read_manifest(doc):
         for name, extra in entries.items():
             if not isinstance(extra, dict):
                 raise PipenvUsageError(f"Invalid override for {name}.")
-            if "path" in extra:
-                if name in data[category]:
+            if "path" in extra or _is_local_file(extra.get("file")):
+                if name not in data[category]:
+                    # A local path/file lives only in the overrides: it has
+                    # no PEP 508 line in the group to merge into.
+                    data[category][name] = extra
+                    continue
+                if "path" in extra:
                     raise PipenvUsageError(
                         f"Both a local path and dependency exist for {name}"
                     )
-                data[category][name] = extra
-                continue
             if name not in data[category]:
                 raise PipenvUsageError(f"Missing dependency for Pipenv override {name}")
             base = data[category][name]
@@ -644,6 +647,16 @@ def pop_vcs_url(spec):
     return None
 
 
+def _is_local_file(value):
+    """True for a ``file`` entry that is a local path, not a URL.
+
+    A scheme needs at least two characters, so a Windows drive (``C:``)
+    still counts as a path. A bare path cannot be a PEP 508 direct
+    reference: ``basketcase @ .`` is not a valid requirement.
+    """
+    return isinstance(value, str) and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]+:", value)
+
+
 def _render(name, spec):
     from pipenv.utils.dependencies import requirement_from_pipfile
 
@@ -752,7 +765,9 @@ def write_manifest(doc, data, directory):
         for name, entry in deps.items():
             # A bare name in project.dependencies would send other tools to
             # an index for a local package. Keep relative paths tool-local.
-            if isinstance(entry, dict) and "path" in entry:
+            if isinstance(entry, dict) and (
+                "path" in entry or _is_local_file(entry.get("file"))
+            ):
                 overrides.setdefault(category, {})[name] = entry
                 continue
             line, extra = _render(name, entry)
