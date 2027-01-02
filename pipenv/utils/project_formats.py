@@ -338,7 +338,7 @@ def read_manifest(doc):
         for name, extra in entries.items():
             if not isinstance(extra, dict):
                 raise PipenvUsageError(f"Invalid override for {name}.")
-            if "path" in extra or "file" in extra:
+            if "path" in extra or _is_local_file(extra.get("file")):
                 if name not in data[category]:
                     # A local path/file lives only in the overrides: it has
                     # no PEP 508 line in the group to merge into.

@@ -59,6 +59,7 @@ from pipenv.patched.pip._vendor.packaging.requirements import (
     Requirement,
 )
 from pipenv.patched.pip._vendor.packaging.utils import canonicalize_name
+from pipenv.utils.project_formats import _is_local_file
 from pipenv.utils.toml_edit import edit_toml
 from pipenv.vendor import tomlkit
 from pipenv.vendor.tomlkit.items import InlineTable
@@ -560,6 +561,42 @@ def _remove_overrides(doc, target, matches):
             del entries[name]
 
 
+def _standalone_local_overrides(doc, target, canon):
+    """Names of standalone local dependencies in the target's override table.
+
+    A local ``path``/``file`` dependency lives only in
+    ``tool.pipenv.overrides`` (see read_manifest): it has no requirement
+    line in the target array, so removal must find it here. A non-local
+    ``file`` override is not standalone; it needs a dependency line.
+    """
+    if target.kind == "optional":
+        return []
+    overrides = doc.get("tool", {})
+    for key in ("pipenv", "overrides"):
+        overrides = overrides.get(key, {}) if isinstance(overrides, dict) else {}
+    entries = overrides.get(_override_category(target)) if overrides else None
+    if not isinstance(entries, dict):
+        return []
+    return [
+        name
+        for name, entry in entries.items()
+        if canonicalize_name(name) == canon
+        and isinstance(entry, dict)
+        and ("path" in entry or _is_local_file(entry.get("file")))
+    ]
+
+
+def _delete_overrides(doc, target, names):
+    entries = (
+        doc.get("tool", {})
+        .get("pipenv", {})
+        .get("overrides", {})
+        .get(_override_category(target), {})
+    )
+    for name in names:
+        entries.pop(name, None)
+
+
 def _location_desc(target):
     if target.kind == "project":
         return "[project] dependencies"
@@ -685,21 +722,17 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
         ) from exc
 
     def work(doc):
-        if not _target_exists(doc, target):
-            if target.kind == "project":
-                return False, "unchanged", "no [project] dependencies to remove"
-            return (
-                False,
-                "unchanged",
-                f"{_location_desc(target)} is not present; nothing to remove",
-            )
+        exists = _target_exists(doc, target)
         owners = None
-        if target.kind == "group":
+        if target.kind == "group" and exists:
             _mapping, _resolved, owners_fn = _group_analysis(doc, target.name, canon)
             owners = owners_fn(canon)
-        array = _get_array(doc, target, create=False)
-        matches = _direct_matches(array, canon)
-        if not matches:
+        array = _get_array(doc, target, create=False) if exists else None
+        matches = _direct_matches(array, canon) if array is not None else []
+        # A standalone local dependency has no line in the array, even
+        # when the array is empty or absent; it lives in the overrides.
+        standalone = _standalone_local_overrides(doc, target, canon)
+        if not matches and not standalone:
             if owners:
                 raise EditRefusedError(
                     f"Cannot remove {requirement_or_name!r} from group "
@@ -707,19 +740,30 @@ def remove_requirement(path, requirement_or_name, target, *, preview=False):
                     f"include; it is owned by group(s): {', '.join(owners)}. "
                     f"Edit the owning group instead."
                 )
+            if not exists:
+                if target.kind == "project":
+                    return False, "unchanged", "no [project] dependencies to remove"
+                return (
+                    False,
+                    "unchanged",
+                    f"{_location_desc(target)} is not present; nothing to remove",
+                )
             return False, "unchanged", f"{requirement_or_name!r} not found"
         _remove_overrides(doc, target, matches)
-        _delete_indices(array, [i for i, _ in matches])
-        entry_word = "entry" if len(matches) == 1 else "entries"
+        _delete_overrides(doc, target, standalone)
+        if array is not None:
+            _delete_indices(array, [i for i, _ in matches])
+        removed = len(matches) or len(standalone)
+        entry_word = "entry" if removed == 1 else "entries"
         if owners:
             message = (
-                f"removed {len(matches)} direct {entry_word} for "
+                f"removed {removed} direct {entry_word} for "
                 f"{requirement_or_name!r} from group {target.name!r}; "
                 f"include-provided copies remain (owned by group(s): "
                 f"{', '.join(owners)})"
             )
         else:
-            message = f"removed {len(matches)} {entry_word} for {requirement_or_name!r}"
+            message = f"removed {removed} {entry_word} for {requirement_or_name!r}"
         return True, "removed", message
 
     return _apply(path, target, preview, work)

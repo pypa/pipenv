@@ -5,6 +5,7 @@ import pytest
 from pipenv.exceptions import PipenvUsageError
 from pipenv.project import Project
 from pipenv.routines.migrate import migrate
+from pipenv.utils.manifest_edits import EditTarget, remove_requirement
 from pipenv.utils.project_formats import read_manifest, write_manifest
 from pipenv.utils.pylock import PylockFile
 from pipenv.vendor import tomlkit
@@ -202,6 +203,47 @@ def test_migrate_editable_local_file(root, file):
         "file": file,
         "editable": True,
     }
+
+
+@pytest.mark.parametrize("other", [True, False], ids=["with-other", "empty-group"])
+def test_migrate_local_file_then_uninstall(root, other):
+    dev = 'basketcase = {file = ".", editable = true}\n'
+    if other:
+        dev += 'build = "~=1.6.0"\n'
+    (root / "Pipfile").write_text(
+        f"[packages]\n\n[dev-packages]\n{dev}", encoding="utf-8"
+    )
+    dest = root / "pyproject.toml"
+    dest.write_text('[project]\nname = "basketcase"\nversion = "1"\n', encoding="utf-8")
+
+    migrate(Project(chdir=False))
+
+    manifest = tomlkit.parse(dest.read_text(encoding="utf-8"))
+    assert manifest["dependency-groups"]["dev"] == (["build~=1.6.0"] if other else [])
+    result = remove_requirement(dest, "basketcase", EditTarget("group", "dev"))
+
+    assert result.changed
+    migrated = read_manifest(tomlkit.parse(dest.read_text(encoding="utf-8"))).unwrap()
+    assert "basketcase" not in migrated["dev-packages"]
+    if other:
+        assert migrated["dev-packages"]["build"] == "~=1.6.0"
+    else:
+        assert migrated["dev-packages"] == {}
+
+
+@pytest.mark.parametrize(
+    "file", ['"https://example.org/dep.whl"', "42"], ids=["url", "non-string"]
+)
+def test_standalone_file_override_must_be_local(file):
+    doc = tomlkit.parse(
+        '[project]\nname = "demo"\nversion = "1"\ndependencies = []\n'
+        f"[tool.pipenv.overrides.packages.dep]\nfile = {file}\n"
+    )
+
+    with pytest.raises(
+        PipenvUsageError, match="Missing dependency for Pipenv override dep"
+    ):
+        read_manifest(doc)
 
 
 def test_migrate_file_url_stays_direct_reference(root):
