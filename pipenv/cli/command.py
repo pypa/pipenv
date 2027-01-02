@@ -7,6 +7,7 @@ from pathlib import Path
 from pipenv import environments
 from pipenv.cli.options import (
     apply_default_categories,
+    apply_dev_group,
     apply_env_vars,
     apply_extra_categories,
     build_parser,
@@ -1233,6 +1234,9 @@ def cli():
     handler = _DISPATCH.get(cmd)
     if handler is None:
         parser.error(f"No such command: {cmd!r}.")
+
+    if state is not None:
+        apply_dev_group(args, state)
 
     if cmd == "run":
         handler(args, state, extra_args=remaining)

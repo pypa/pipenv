@@ -1104,6 +1104,115 @@ def test_extras_with_default_categories(
     assert list(routine.call_args.args[1].package_selection.categories) == expected
 
 
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "manifest, expected",
+    [
+        ("pyproject.toml", ["docs", "dev-packages", "lint"]),
+        ("Pipfile", ["docs", "Dev", "lint", "develop", "dev", "dev-packages"]),
+    ],
+)
+@pytest.mark.parametrize("use_default", [False, True])
+def test_dev_category_alias(tmp_path, monkeypatch, manifest, expected, use_default):
+    from pipenv.cli.options import (
+        apply_default_categories,
+        apply_dev_group,
+        build_parser,
+        build_state,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    if manifest == "pyproject.toml":
+        (tmp_path / manifest).write_text('[dependency-groups]\nDev = ["iniconfig"]\n')
+    else:
+        (tmp_path / manifest).write_text('[dev]\niniconfig = "*"\n')
+    categories = "docs,Dev lint develop dev dev-packages"
+    if use_default:
+        monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", categories)
+        args = build_parser().parse_args(["sync"])
+    else:
+        args = build_parser().parse_args(["requirements", "--categories", categories])
+
+    state = build_state(args)
+    apply_dev_group(args, state)
+    apply_default_categories(args, state)
+    if use_default:
+        assert args.categories is None
+    else:
+        assert args.categories == (
+            "docs,dev-packages,lint" if manifest == "pyproject.toml" else categories
+        )
+    assert state.installstate.categories == expected
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("command", ["audit", "sbom", "verify"])
+def test_dev_category_with_explicit_lockfile(tmp_path, monkeypatch, command):
+    from pipenv.cli.options import (
+        apply_default_categories,
+        apply_dev_group,
+        build_parser,
+        build_state,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["iniconfig"]\n')
+    args = build_parser().parse_args(
+        [command, "--lockfile", "other/pylock.toml", "--categories", "dev"]
+    )
+
+    state = build_state(args)
+    apply_dev_group(args, state)
+    apply_default_categories(args, state)
+    assert args.categories == "dev"
+    assert state.installstate.categories == ["dev"]
+
+
+@pytest.mark.core
+@pytest.mark.parametrize("use_default", [False, True])
+@pytest.mark.parametrize("load_dotenv", [False, True])
+def test_dev_category_alias_uses_dotenv_manifest(
+    tmp_path, monkeypatch, use_default, load_dotenv
+):
+    from pipenv.cli.command import _DISPATCH, cli
+    from pipenv.cli.options import apply_default_categories
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIPENV_PIPFILE", raising=False)
+    monkeypatch.delenv("PIPENV_DOTENV_LOCATION", raising=False)
+    if load_dotenv:
+        monkeypatch.delenv("PIPENV_DONT_LOAD_ENV", raising=False)
+    else:
+        monkeypatch.setenv("PIPENV_DONT_LOAD_ENV", "1")
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+    (tmp_path / "legacy").mkdir()
+    pipfile = tmp_path / "legacy" / "Pipfile"
+    pipfile.write_text('[dev]\niniconfig = "*"\n')
+    (tmp_path / ".env").write_text(
+        "PIPENV_PIPFILE=legacy/Pipfile\nPIPENV_DEFAULT_CATEGORIES=dev\n"
+    )
+    expected = "dev" if load_dotenv else "dev-packages"
+    if use_default:
+        if load_dotenv:
+            monkeypatch.delenv("PIPENV_DEFAULT_CATEGORIES", raising=False)
+        else:
+            monkeypatch.setenv("PIPENV_DEFAULT_CATEGORIES", "dev")
+        argv = ["pipenv", "sync"]
+    else:
+        argv = ["pipenv", "requirements", "--categories", "dev"]
+    monkeypatch.setattr("sys.argv", argv)
+
+    with temp_environ(), patch.dict(_DISPATCH, {argv[1]: MagicMock()}):
+        assert cli() == 0
+        args, state = _DISPATCH[argv[1]].call_args.args
+        apply_default_categories(args, state)  # as cmd_sync does
+
+    if load_dotenv:
+        assert state.project.s.PIPENV_PIPFILE == str(pipfile.resolve())
+    assert args.categories == (None if use_default else expected)
+    assert state.installstate.categories == [expected]
+
+
 # --- Tests for shell detection (GH-5478) ---
 
 

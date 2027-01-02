@@ -1659,6 +1659,39 @@ def build_state(args):
     return state
 
 
+def _map_dev_group(project, categories):
+    """Use ``dev-packages`` for the ``dev`` group of a ``pyproject.toml`` project.
+
+    A Pipfile can have a custom ``[dev]`` category, so its names are kept.
+    """
+    from pipenv.routines.manifest_routing import is_pyproject_backed
+
+    if "dev" not in map(str.lower, categories) or not is_pyproject_backed(project):
+        return categories
+    aliases = {"dev", "develop"}
+    return list(
+        dict.fromkeys(
+            "dev-packages" if category.lower() in aliases else category
+            for category in categories
+        )
+    )
+
+
+def apply_dev_group(args, state):
+    """Let ``--categories dev`` select the ``dev`` group of ``pyproject.toml``.
+
+    Runs after ``.env`` is loaded, which can change the manifest. Some commands
+    read ``args.categories`` and others the install state, so both are set.
+    """
+    # A lockfile given by path has its own category names.
+    if getattr(args, "lockfile", None):
+        return
+    categories = _map_dev_group(state.project, state.installstate.categories)
+    if categories != state.installstate.categories:
+        state.installstate.categories = categories
+        args.categories = ",".join(categories)
+
+
 def apply_extra_categories(args, state):
     """Add the ``--extras`` names to the categories of a Pipfile project.
 
@@ -1705,4 +1738,4 @@ def apply_default_categories(args, state):
         return  # already populated
     default_categories = parse_categories(state.project.s.PIPENV_DEFAULT_CATEGORIES)
     if default_categories:
-        state.installstate.categories = default_categories
+        state.installstate.categories = _map_dev_group(state.project, default_categories)
