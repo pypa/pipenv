@@ -3,7 +3,7 @@ import itertools
 import os
 import stat
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from json import JSONDecodeError
 from pathlib import Path
@@ -143,7 +143,7 @@ def resolve_write_target(path: Path) -> Path:
 
 @contextmanager
 def atomic_open_for_write(
-    target, binary=False, newline=None, encoding=None
+    target, binary=False, newline=None, encoding=None, *, replace_guard=None
 ) -> Iterator[Any]:
     """Atomically open `target` for writing.
     This is based on Lektor's `atomic_open()` utility, but simplified a lot
@@ -155,6 +155,8 @@ def atomic_open_for_write(
         from system if not supplied.
     :param Optional[str] encoding: The encoding to use when writing, defaults to system
         encoding.
+    :param replace_guard: Optional context manager entered after closing the
+        temporary file, immediately before replacing the target.
     How this works:
     * Create a temp file (in the same directory of the actual target), and
       yield for surrounding code to write to it.
@@ -216,15 +218,14 @@ def atomic_open_for_write(
         temp_path.chmod(stat.S_IWUSR | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
 
     try:
-        yield f
+        with f:
+            yield f
+        with replace_guard if replace_guard is not None else nullcontext():
+            temp_path.replace(target_path)
     except BaseException:
-        f.close()
         with suppress(OSError):
             temp_path.unlink(missing_ok=True)
         raise
-    else:
-        f.close()
-        temp_path.replace(target_path)
 
 
 @dataclass

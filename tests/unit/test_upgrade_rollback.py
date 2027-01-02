@@ -715,6 +715,32 @@ def test_failure_keeps_a_pyproject_edit_saved_while_it_resolves(pyproject, resol
 
 
 @both_commands
+def test_save_while_staging_pyproject_prevents_replacement(
+    pyproject, resolve, run, monkeypatch
+):
+    path = Path("pyproject.toml")
+    external = PYPROJECT + b"# saved while staging\n"
+
+    @contextmanager
+    def save_before_replace(*args, **kwargs):
+        with atomic_open_for_write(*args, **kwargs) as stream:
+            yield stream
+            path.write_bytes(external)
+
+    monkeypatch.setattr(
+        "pipenv.utils.toml_edit.atomic_open_for_write", save_before_replace
+    )
+    with pytest.raises(SystemExit) as exc:
+        run(pyproject, packages=["six==2.0"])
+
+    assert exc.value.code == 1
+    resolve.assert_not_called()
+    assert path.read_bytes() == external
+    assert Path("pylock.toml").read_bytes() == PYLOCK
+    assert not list(path.parent.glob(".__atomic-write*"))
+
+
+@both_commands
 @pytest.mark.parametrize("moment", ["before", "during", "after"])
 def test_failure_keeps_a_pyproject_edit_saved_around_the_write(
     pyproject, resolve, run, monkeypatch, moment

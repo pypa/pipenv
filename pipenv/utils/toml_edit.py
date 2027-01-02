@@ -43,7 +43,6 @@ Return values
 """
 
 import difflib
-from contextlib import nullcontext
 from pathlib import Path
 
 from pipenv.utils.locking import atomic_open_for_write
@@ -84,7 +83,7 @@ def edit_toml(path, mutator, *, preview=False, guard=None):
         mutate the document in place or return a replacement document.
     :param preview: When true, do not write; return a unified diff string.
     :param guard: Called with the new bytes of the file. It returns a context
-        manager, which wraps the write and can raise to prevent it.
+        manager that wraps the final replacement and can raise to prevent it.
     :returns: Rendered TOML text, or the unified diff when ``preview=True``.
 
     A leading byte order mark is accepted on input and not written back, as
@@ -104,10 +103,8 @@ def edit_toml(path, mutator, *, preview=False, guard=None):
     if preview:
         return unified_diff(old_text, new_text, path, path)
     content = new_text.replace("\n", newline).encode("utf-8")
-    with (
-        guard(content) if guard else nullcontext(),
-        atomic_open_for_write(path, binary=True) as stream,
-    ):
+    replace_guard = guard(content) if guard else None
+    with atomic_open_for_write(path, binary=True, replace_guard=replace_guard) as stream:
         stream.write(content)
     return new_text
 

@@ -1010,9 +1010,10 @@ class Pipfile:
             from pipenv.utils.locking import atomic_open_for_write
 
             # It has more than the packages, so a failed write must not truncate it.
-            with atomic_open_for_write(self.location, binary=True) as f:
+            with atomic_open_for_write(
+                self.location, binary=True, replace_guard=self.guarded_write(content)
+            ) as f:
                 f.write(content)
-                self._refuse_unknown_edit()
         else:
             Path(self.location).write_bytes(content)
 
